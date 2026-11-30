@@ -1,5 +1,25 @@
 # Plan
 
+## 多格式剪贴板
+
+- [x] 桌面 Clipboard 增加 `SetData` 和 `RequestData`，支持纯文本、HTML 和私有
+  MIME。GUI 与 UI 保留纯文本和调度接口。格式、错误与生命周期契约见
+  [Clipboard](Clipboard.md)。
+- [x] Linux X11 独立会话通过原生进程间纯文本和多格式往返，HTML 与私有表示分别
+  达到 8 MiB，含双向 INCR、中文、空表示、缺失格式和尾部零字节。独立 X11 客户端
+  读取 HTML 与长度匹配。外部所有者覆盖无 MULTIPLE、有／无 XFixes、同窗口更换
+  剪贴板、超时及退出。X11／Xfwm4／Software／1× 的原有 XDND 例程双向核对
+  256 KiB 跨进程拖放，内容和结果通过。
+- [x] Windows 10 22H2 amd64 隔离会话、macOS 15.7.7 arm64 的原生剪贴板各通过
+  1 MiB 多格式跨进程往返及独立原生 HTML／纯文本双向互通。Windows CF_HTML 字节
+  偏移回归通过。macOS 原有项目和格式已恢复并核对。剪贴板用例无绘制后端与缩放。
+- [x] Linux 独立 X11 会话执行 `go test -p 6 -json ./... -count=1`，6,565 项测试与
+  子测试通过，无失败或测试跳过。专项 race 和 vet 通过。受影响包及 Demo 的
+  Windows amd64、macOS arm64／amd64 编译通过。三个目标的全仓 `go build ./...`
+  仍受 `tests/window/platform/mobile_surface`、`mobile_start` 缺桌面 main 阻塞，
+  改动前基线同样复现。
+- [ ] 后续完成原生位图和文件列表互通、MarkDoc 的富文本命令接入及应用间编辑体验验收。
+
 ## 原生窗口亮暗外观（2026-11-30）
 
 - [x] 在原生 Window 上提供可选 `WindowAppearance`，由 GUI 和声明式窗口转发。

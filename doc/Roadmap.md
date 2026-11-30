@@ -720,16 +720,12 @@ InkBounds、文本布局图片或 Widget 回调接口。Linux arm64 全仓的既
 
 <a id="future-clipboard"></a>
 
-### Clipboard 错误反馈：待实现；INCR：需求触发
+### 多格式 Clipboard
 
-- 基线：三平台纯文本读写、编辑快捷键及菜单已经接入；FileDialog 的访问资源与
-  错误结果迁移也已完成，不能继续与 Clipboard 合并写成“两项都未迁移”。
-- 缺口：GUI／UI 写入失败和读取失败的明确操作结果。按
-  [错误反馈规则](DesignConventions.md#错误反馈规则) 单独设计兼容范围，不假定底层
-  bool 结果已能区分“无文本”和系统失败，不以日志／空字符串伪装成功。
-- X11 Clipboard 当前不支持 INCR；DnD 的 INCR 不是 Clipboard 实现。
-  大数据分块、PRIMARY、富格式与变更通知按具体需求评估；不承诺任意文本长度。
-  现行 v1 见 [Clipboard](Clipboard.md)。
+- 桌面已支持纯文本、HTML 和私有 MIME 的同一内容读写，X11 支持双向 INCR。
+  保留纯文本读写及结果契约。参见 [Clipboard](Clipboard.md)。
+- 待扩展原生图片和文件列表互通。PRIMARY、clipboard manager 退出交接、
+  变更通知和延迟渲染按具体应用需求推进。
 
 ## 需要重新设计或评估的方向
 
