@@ -73,6 +73,33 @@ GUI WindowOptions.NoKeepRunning independently controls whether a window keeps
 the application running. It is not a native decoration or window-type flag and
 is not passed to platform. See the [application lifetime contract](DesignApp.md#35-窗口保活与退出清理2026-11-22).
 
+## Native window appearance
+
+`platform.WindowAppearance` is an optional capability of the native Window.
+`SetAppearance` requests `System`, `Light` or `Dark` for that window. Call it on
+the window thread before first show or while visible. The same window retains
+its placement, state, focus and content. A successful call reports acceptance
+of the native request. The platform determines the resulting appearance.
+
+- AppKit sets `NSWindow.appearance` to Aqua, Dark Aqua or nil. Nil restores
+  inheritance, which follows the system with the default application appearance.
+  See [AppKit appearance](https://developer.apple.com/documentation/appkit/nsappearancecustomization/appearance).
+- Windows 11 build 22000 and later use `DWMWA_USE_IMMERSIVE_DARK_MODE`. Light
+  disables dark decorations. System and Dark allow DWM dark decorations. The
+  public contract does not guarantee that Dark overrides a light system.
+  See [DWM window attributes](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute#constants).
+- X11 and mobile hosts keep their native defaults. X11 Integrated decorations
+  are already styled by GUI. Windows builds before 22000 report unsupported.
+
+`gui.Window.SetAppearance` forwards the request and returns
+`ErrWindowAppearanceUnsupported` when the facility is absent. The stylesheet
+and `Settings.ColorScheme()` are independent. Applications can use one policy
+to select both appearance and content colors. `ui.Window(...).Appearance(mode)`
+applies before Show and updates in place when the declaration changes. An
+omitted declaration on a new window leaves the native default intact. Removing
+an existing declaration requests System. Unsupported hosts keep running with
+their native decorations, and other errors follow window reconciliation.
+
 ## Explicit Widget composition
 
 Chrome does not insert an application root or a HeaderBar. Applications compose

@@ -5,6 +5,7 @@ import (
 
 	"github.com/golang-gui/goui/core/bits"
 	"github.com/golang-gui/goui/core/geometry"
+	"github.com/golang-gui/goui/core/optional"
 	"github.com/golang-gui/goui/gui"
 )
 
@@ -13,6 +14,7 @@ type WindowView struct {
 	shortcuts      []*ShortcutView
 	commands       []*CommandView
 	options        gui.WindowOptions
+	appearance     optional.Optional[WindowAppearanceMode]
 	id             string
 	title          string
 	content        View
@@ -25,13 +27,18 @@ type WindowView struct {
 }
 
 type (
-	WindowChromeMode = gui.WindowChromeMode
+	WindowChromeMode     = gui.WindowChromeMode
+	WindowAppearanceMode = gui.WindowAppearanceMode
 )
 
 const (
 	WindowChromeNative     = gui.WindowChromeNative
 	WindowChromeIntegrated = gui.WindowChromeIntegrated
 	WindowChromeNone       = gui.WindowChromeNone
+
+	WindowAppearanceSystem = gui.WindowAppearanceSystem
+	WindowAppearanceLight  = gui.WindowAppearanceLight
+	WindowAppearanceDark   = gui.WindowAppearanceDark
 )
 
 // Window creates a top-level window view with a stable identity.
@@ -64,6 +71,15 @@ func (w WindowView) Size(width, height float32) WindowView {
 // unsupported Integrated falls back to Native.
 func (w WindowView) Chrome(chrome WindowChromeMode) WindowView {
 	w.options.Chrome = chrome
+	return w
+}
+
+// Appearance requests a native window appearance before first Show and on
+// updates of this window ID. Removing the declaration restores System. An
+// undeclared window keeps its native default. Unsupported hosts keep their
+// native appearance. Use StyleSheet separately to style the GOUI content.
+func (w WindowView) Appearance(mode WindowAppearanceMode) WindowView {
+	w.appearance = optional.Value(mode)
 	return w
 }
 

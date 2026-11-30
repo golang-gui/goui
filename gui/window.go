@@ -27,6 +27,12 @@ type Window interface {
 
 	SetTitle(string) error
 
+	// SetAppearance requests a native window appearance before or after Show.
+	// It applies to native elements, independently of the application's style
+	// sheet. The backend determines which elements and overrides it supports.
+	// Unsupported platforms return ErrWindowAppearanceUnsupported.
+	SetAppearance(WindowAppearanceMode) error
+
 	// Chrome returns the stable, non-nil titlebar integration signal service.
 	// Unsupported integration uses a service that reports disabled information.
 	Chrome() WindowChrome
@@ -95,6 +101,18 @@ type ModalTarget interface {
 	DispatchEvent(events.Event) error
 	RequestDismiss()
 }
+
+type WindowAppearanceMode = platform.WindowAppearanceMode
+
+const (
+	WindowAppearanceSystem = platform.WindowAppearanceSystem
+	WindowAppearanceLight  = platform.WindowAppearanceLight
+	WindowAppearanceDark   = platform.WindowAppearanceDark
+)
+
+// ErrWindowAppearanceUnsupported indicates that the host cannot apply a native
+// appearance request. Applications may continue using their own style sheet.
+var ErrWindowAppearanceUnsupported = platform.ErrUnsupported
 
 type WindowState = platform.WindowState
 
@@ -223,6 +241,24 @@ func (w *window) SetTitle(title string) error {
 	}
 	w.title = title
 	return nil
+}
+
+func (w *window) SetAppearance(mode WindowAppearanceMode) error {
+	if w.destroyed || w.platformWindow == nil {
+		return platform.ErrUnavailable
+	}
+	if err := mode.Validate(); err != nil {
+		return err
+	}
+	native, ok := w.platformWindow.(platform.WindowAppearance)
+	if !ok {
+		return ErrWindowAppearanceUnsupported
+	}
+	err := native.SetAppearance(mode)
+	if w.destroyed || w.platformWindow == nil {
+		return platform.ErrUnavailable
+	}
+	return err
 }
 
 func (w *window) Show() error {
