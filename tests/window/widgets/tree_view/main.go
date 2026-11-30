@@ -21,7 +21,7 @@
 //     Home/End、PageUp/PageDown、左右方向键导航；Primary+A 仅选展开后的节点。
 //     折叠包含当前项的分支后，当前项与选择回到该分支，分支外多选保留。
 //  3. 展开 Delayed，日志 load 只输出一次，约 500 ms 后出现 loaded child；
-//     加载期间折叠，结果不自动展开；再次展开日志可再次 request，但不重复插入。
+//     加载期间折叠，结果不自动展开；再次展开已完成分支不会重复请求或插入。
 //  4. 展开 10000 rows，滚轮滚动，行不残留旧文字、选中背景或展开箭头。
 //     点击 Reveal last 定位末项，终端输出 reveal；随后向上滚动不会被拉回。
 //     缩窄窗口查看水平滚动，纵向定位不重置已有水平偏移。
@@ -106,6 +106,10 @@ func (m *model) RequestChildren(id string) {
 			m.Append(id, "loaded", entry{title: "loaded child"})
 		}
 	})
+}
+
+func (m *model) CanRequestChildren(id string) bool {
+	return id == "delayed" && !m.pending && len(m.Children(id)) == 0 && m.delay != nil
 }
 func sheet(dark, fallback bool) style.StyleSheet {
 	if fallback {
