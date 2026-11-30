@@ -16,11 +16,11 @@ func TestClipboardReadDeadlineAndReentry(t *testing.T) {
 		t.Fatal("idle clipboard has a deadline")
 	}
 	calls := 0
-	next := &clipboardRead{deadline: now.Add(time.Second), callback: func(string, error) {}}
-	c.pending = &clipboardRead{deadline: now.Add(time.Microsecond), callback: func(text string, err error) {
+	next := &clipboardRead{deadline: now.Add(time.Second), callback: func(common.ClipboardData, error) {}}
+	c.pending = &clipboardRead{deadline: now.Add(time.Microsecond), callback: func(data common.ClipboardData, err error) {
 		calls++
-		if text != "" || !errors.Is(err, common.ErrClipboardTimeout) || c.pending != nil {
-			t.Fatal("timeout did not release read state before callback", text, err)
+		if len(data.Formats()) != 0 || !errors.Is(err, common.ErrClipboardTimeout) || c.pending != nil {
+			t.Fatal("timeout did not release read state before callback", data, err)
 		}
 		c.pending = next // 完成通知不能清除重入的新请求。
 	}}
@@ -41,7 +41,7 @@ func TestClipboardReadDeadlineAndReentry(t *testing.T) {
 func TestClipboardCloseCompletesOnceAndRejectsReentry(t *testing.T) {
 	c := newClipboard()
 	calls := 0
-	c.pending = &clipboardRead{callback: func(_ string, err error) {
+	c.pending = &clipboardRead{callback: func(_ common.ClipboardData, err error) {
 		calls++
 		if !errors.Is(err, common.ErrUnavailable) {
 			t.Fatal(err)
@@ -66,7 +66,7 @@ func TestClipboardIgnoresUnrelatedAndLateReplies(t *testing.T) {
 	defer func() { platform = previous }()
 	platform.atoms.CLIPBOARD = 10
 	c := newClipboard()
-	r := &clipboardRead{requestor: 20, target: 30, callback: func(string, error) { t.Fatal("unrelated reply completed read") }}
+	r := &clipboardRead{requestor: 20, target: 30, callback: func(common.ClipboardData, error) { t.Fatal("unrelated reply completed read") }}
 	c.pending = r
 	for _, ev := range []xlib.SelectionEvent{
 		{Requestor: 19, Selection: 10, Target: 30},
@@ -90,7 +90,7 @@ func TestClipboardLoopExitSettlesRead(t *testing.T) {
 	c := newClipboard()
 	platform.eventLoop, platform.clipboard = l, c
 	calls := 0
-	c.pending = &clipboardRead{callback: func(_ string, err error) {
+	c.pending = &clipboardRead{callback: func(_ common.ClipboardData, err error) {
 		calls++
 		if !errors.Is(err, common.ErrUnavailable) {
 			t.Fatal("lost loop-exit error", err)

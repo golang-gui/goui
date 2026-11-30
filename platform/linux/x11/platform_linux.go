@@ -20,6 +20,7 @@ import (
 	"github.com/golang-gui/goui/platform/graphics/software"
 	"github.com/golang-gui/goui/platform/linux/internal/portal"
 	"github.com/golang-gui/goui/platform/linux/libs/libc"
+	"github.com/golang-gui/goui/platform/linux/libs/xfixes"
 	"github.com/golang-gui/goui/platform/linux/libs/xlib"
 	"github.com/golang-gui/goui/platform/linux/libs/xsync"
 	"github.com/golang-gui/goui/platform/typography"
@@ -54,6 +55,12 @@ type Platform struct {
 		CLIPBOARD                    xlib.Atom
 		TARGETS                      xlib.Atom
 		GOUI_CLIPBOARD               xlib.Atom
+		clipboardHTML                xlib.Atom
+		clipboardHTMLUTF8            xlib.Atom
+		clipboardPlain               xlib.Atom
+		clipboardPlainUTF8           xlib.Atom
+		clipboardMultiple            xlib.Atom
+		clipboardAtomPair            xlib.Atom
 		XdndAware                    xlib.Atom
 		XdndEnter                    xlib.Atom
 		XdndPosition                 xlib.Atom
@@ -77,6 +84,7 @@ type Platform struct {
 	defScreen           *xlib.Screen
 	helper              xlib.Window
 	clipboard           *clipboard
+	selectionWatches    map[xlib.Window]selectionWatch
 	numLockMask         uint32
 	altGraphMasks       [4]uint32   // XKB effective group -> Level3 modifier mask
 	modifierMasks       [256]uint32 // native modifier map indexed by keycode
@@ -137,6 +145,12 @@ func NewPlatform(appId string) (_ *Platform, err error) {
 	p.atoms.CLIPBOARD = p.display.InternAtom("CLIPBOARD", false)
 	p.atoms.TARGETS = p.display.InternAtom("TARGETS", false)
 	p.atoms.GOUI_CLIPBOARD = p.display.InternAtom("GOUI_CLIPBOARD", false)
+	p.atoms.clipboardHTML = p.display.InternAtom("text/html", false)
+	p.atoms.clipboardHTMLUTF8 = p.display.InternAtom("text/html;charset=utf-8", false)
+	p.atoms.clipboardPlain = p.display.InternAtom("text/plain", false)
+	p.atoms.clipboardPlainUTF8 = p.display.InternAtom("text/plain;charset=utf-8", false)
+	p.atoms.clipboardMultiple = p.display.InternAtom("MULTIPLE", false)
+	p.atoms.clipboardAtomPair = p.display.InternAtom("ATOM_PAIR", false)
 	p.initDragAtoms()
 
 	p.defScreen = p.display.DefaultScreenOfDisplay()
@@ -329,6 +343,7 @@ func (p *Platform) NewSettings() (common.Settings, error) {
 func (p *Platform) NewClipboard() (common.Clipboard, error) {
 	if p.clipboard == nil {
 		p.clipboard = newClipboard()
+		p.clipboard.ownerEvent, _ = xfixes.QuerySelectionNotify(p.display)
 	}
 	return p.clipboard, nil
 }

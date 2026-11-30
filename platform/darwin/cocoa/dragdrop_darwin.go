@@ -96,8 +96,12 @@ func macType(format dragdrop.Format) (string, error) {
 		if !strings.HasPrefix(string(format), "mime:") || dragdrop.MIMEFormat(strings.TrimPrefix(string(format), "mime:")) != format {
 			return "", fmt.Errorf("cocoa dragdrop: invalid format %q", format)
 		}
-		return dragMIMEPrefix + hex.EncodeToString([]byte(strings.TrimPrefix(string(format), "mime:"))), nil
+		return macMIMEType(strings.TrimPrefix(string(format), "mime:")), nil
 	}
+}
+
+func macMIMEType(mediaType string) string {
+	return dragMIMEPrefix + hex.EncodeToString([]byte(mediaType))
 }
 
 func (d *dragService) SetFormats(formats []dragdrop.Format) (err error) {

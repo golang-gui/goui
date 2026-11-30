@@ -1157,13 +1157,14 @@ func (s *xdndSource) handleSelectionRequest(ev *xlib.SelectionRequestEvent) bool
 			if _, exists := s.transfers[key]; exists {
 				s.removeTransfer(key)
 			}
-			if windowMap[ev.Requestor] == nil {
-				p.display.SelectInput(ev.Requestor, xlib.EventMaskPropertyChange)
+			if !p.watchSelectionProperty(ev.Requestor) {
+				property = 0
+			} else {
+				s.transfers[key] = &xdndTransfer{typ: ev.Target, data: value}
+				size := []xlib.Atom{xlib.Atom(len(value))}
+				p.display.ChangeProperty(ev.Requestor, property, p.atoms.INCR, 32,
+					xlib.PropModeReplace, cgo.CSlice(size), 1)
 			}
-			s.transfers[key] = &xdndTransfer{typ: ev.Target, data: value}
-			size := []xlib.Atom{xlib.Atom(len(value))}
-			p.display.ChangeProperty(ev.Requestor, property, p.atoms.INCR, 32,
-				xlib.PropModeReplace, cgo.CSlice(size), len(size))
 		}
 	} else {
 		property = 0
@@ -1204,15 +1205,7 @@ func (s *xdndSource) handleProperty(ev *xlib.PropertyEvent) bool {
 
 func (s *xdndSource) removeTransfer(key xdndTransferKey) {
 	delete(s.transfers, key)
-	if windowMap[key.requestor] != nil {
-		return // GOUI windows already listen for PropertyNotify.
-	}
-	for other := range s.transfers {
-		if other.requestor == key.requestor {
-			return
-		}
-	}
-	s.service.platform.display.SelectInput(key.requestor, 0)
+	s.service.platform.unwatchSelectionProperty(key.requestor)
 }
 
 func (s *xdndSource) handleSelectionClear(ev *xlib.SelectionClearEvent) bool {
