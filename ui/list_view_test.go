@@ -396,3 +396,23 @@ func TestListViewRowsFollowRootTeardownMode(t *testing.T) {
 		})
 	}
 }
+
+func TestListViewLoadingOptionsReconcileWithoutReinstall(t *testing.T) {
+	root := newRoot()
+	model := &listBindingModel{SliceListModel: gui.NewSliceListModel([]int{1, 2})}
+	build := func() *ListViewView[int] { return ListView[int](model, nil) }
+	view := root.update(build().AutoLoad(false).PrefetchDistance(120)).(*gui.ListView)
+	defer view.SetModel(nil)
+	delegate := view.Delegate()
+	if view.AutoLoad() || view.PrefetchDistance() != 120 {
+		t.Fatal("声明没有转发自动加载与预取距离")
+	}
+	if root.update(build()) != view || !view.AutoLoad() || view.PrefetchDistance() != 0 ||
+		view.Delegate() != delegate || model.connections != 1 {
+		t.Fatal("省略配置未恢复默认，或重装了模型与委托")
+	}
+	build().Unmount(nil, view)
+	if view.AutoLoad() {
+		t.Fatal("声明式会话卸载后仍允许自动取数")
+	}
+}

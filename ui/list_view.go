@@ -11,8 +11,10 @@ import (
 // the typed item data (ListData[T]), so the builder never sees `any`.
 type ListViewView[T any] struct {
 	ViewBase[ListViewView[T]]
-	model   gui.ListData[T]
-	builder func(index int, data T) View
+	model            gui.ListData[T]
+	builder          func(index int, data T) View
+	autoLoad         bool
+	prefetchDistance float32
 }
 
 // ListView creates a virtualized list driven by model. item receives the
@@ -25,7 +27,7 @@ type ListViewView[T any] struct {
 // Non-pointer model values are reinstalled on each update, without comparing
 // their contents. A nil interface clears the model; typed nils are not supported.
 func ListView[T any](model gui.ListData[T], item func(index int, data T) View) *ListViewView[T] {
-	v := &ListViewView[T]{model: model, builder: item}
+	v := &ListViewView[T]{model: model, builder: item, autoLoad: true}
 	v.Self = v
 	return v
 }
@@ -55,8 +57,23 @@ func (v *ListViewView[T]) Mount(ctx BuildContext) gui.Widget {
 	return lv
 }
 
+// AutoLoad enables model requests from viewport demand. Omission restores true.
+func (v *ListViewView[T]) AutoLoad(enabled bool) *ListViewView[T] {
+	v.autoLoad = enabled
+	return v
+}
+
+// PrefetchDistance declares the vertical loaded-end distance in DIP.
+// Omission restores zero.
+func (v *ListViewView[T]) PrefetchDistance(distance float32) *ListViewView[T] {
+	v.prefetchDistance = distance
+	return v
+}
+
 func (v *ListViewView[T]) Update(ctx BuildContext, widget gui.Widget) {
 	lv := widget.(*gui.ListView)
+	lv.SetAutoLoad(v.autoLoad)
+	lv.SetPrefetchDistance(v.prefetchDistance)
 	if d, ok := lv.Delegate().(*uiItemDelegate[T]); ok {
 		// Reuse the delegate (a new one would reload the list on every update);
 		// refresh its data so future Bind calls see the new model/builder.
@@ -75,6 +92,7 @@ func (v *ListViewView[T]) Update(ctx BuildContext, widget gui.Widget) {
 
 func (v *ListViewView[T]) Unmount(ctx BuildContext, widget gui.Widget) {
 	lv := widget.(*gui.ListView)
+	lv.SetAutoLoad(false)
 	if d, ok := lv.Delegate().(*uiItemDelegate[T]); ok {
 		// Root has already released registered row targets. In the window
 		// destruction path their GUI trees deliberately remain intact.
