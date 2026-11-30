@@ -1,5 +1,26 @@
 # Plan
 
+## 列表、表格与树按需加载
+
+- [x] ListItemsRequester 提供首批及连续分页，三个控件的 AutoLoad 默认 true，
+  PrefetchDistance 默认 0 DIP。模型通知同时唤醒加载可用性变化，排队请求核对模型、
+  挂载和可见性。ListView.ItemBounds 复用只读行位置估算。
+- [x] TreeChildrenRequester 增加 CanRequestChildren，支持虚拟根、展开激活及各分支
+  含展开后代的末尾分页。共享模型合并在途请求，失败、取消和空批次上限归模型管理。
+  契约见 [列表](DesignListUpdates.md#按需加载)和[树](DesignTreeView.md#23-按需加载)。
+- [x] 声明式薄封装省略时恢复默认配置，重建保留模型和行身份。GUI/UI 窗口例程提供
+  已加载数量、请求数、等待、失败、空批次，以及暂停、重试、重建、复位和语义断言。
+- [x] Linux amd64 / Go 1.25.8 独立 X11 会话运行
+  `go test -p 6 -json -count=1 ./...`，85 个测试包、6,602 项测试与子测试通过，
+  零失败、零测试跳过。gui、ui、widgets、widgets/ui 的完整 race 通过，
+  最终生命周期回归的 race 与受影响包、两个窗口入口的 vet 通过。
+- [x] Linux X11 / xfwm4 / Software / 1× 的 GUI、UI 两入口通过首屏补满后停止、
+  暂停期间程序定位、失败后重建保持失败、显式重试、空批次继续、嵌套分支、
+  在途复位和放大视口后续读。OpenGL / 1×、2× 的 UI 重复上述操作通过。
+  操作通过实际窗口输入，语义数量与模型独立计数核对，正常关闭。
+- [x] 新按需加载窗口和原树窗口的 Windows amd64、macOS arm64 交叉构建通过。
+  本轮对应平台的结果为编译验证，窗口操作验收在 Linux 完成。
+
 ## 表格列收缩开关
 
 - [x] `TableColumn.Shrink`／`SetShrink` 和声明式 `.Shrink(bool)` 默认开启。关闭时

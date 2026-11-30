@@ -28,6 +28,54 @@ ListView 只订阅一种通知，优先使用精确能力。校验范围和前�
 滚动仍按视口回收，不固定无限数量的编辑器。请求中的 Reveal 跟随保留项平移，
 目标被删除则取消。回调重入、销毁或重装模型后停止旧批次，收敛到当前模型。
 
+## 按需加载
+
+列表和表格支持连续追加的分页模型，ItemsCount 表示当前可访问的已加载条数。
+模型可选实现 gui.ListItemsRequester：
+
+```go
+type ListItemsRequester interface {
+    CanRequestItems() bool
+    RequestItems()
+}
+```
+
+CanRequestItems 是同步只读查询，加载中、结束、暂停和等待用户重试时返回 false。
+RequestItems 及时返回，在 GUI 线程检查就绪并同步登记请求，再启动异步任务。
+多个视图共享模型时，由模型合并在途请求。游标、超时、取消、错误、空批次扫描上限
+和过期结果校验归模型管理。
+
+数据和可加载状态提交后，模型发送已有通知。仅可加载状态变化也需要通知，
+ListModelChanges 使用零长度 ListChange；TableView 将相同 RowID 的通知转为
+内部零长度更新，保留行、编辑器和选择。异步空批次可以推进游标并通知下一次需求，
+模型负责限制连续空扫描，避免无限取数。
+
+ListView、TableView 提供 AutoLoad/SetAutoLoad，默认 true，
+PrefetchDistance/SetPrefetchDistance 默认 0 DIP。负数和非有限距离归零。
+声明式提供 .AutoLoad(bool)、.PrefetchDistance(float32)，省略恢复默认。
+关闭自动加载只暂停当前视图的新请求，在途任务仍属于模型。
+声明式会话卸载时关闭该视图的自动请求，新的声明协调恢复其 AutoLoad 配置。
+
+有效视口的已加载末尾进入预取距离后形成需求，空模型可请求首批。滚轮、滚动条、
+键盘、Reveal、程序定位、视口变化和模型通知使用相同判断。短列表逐批补满视口和
+预取区。恢复位置期间可关闭 AutoLoad，恢复后重新启用。
+
+需求合并后投递到 GUI 队列，Measure、Paint 和行 Bind 不直接启动取数。
+执行前复查挂载、可见性、模型和请求代次，再查询 CanRequestItems。
+相同需求只尝试一次。模型通知、视口变化、重新启用、预取配置变化或离开后重新进入
+预取区形成新的判断机会，普通 Refresh 和声明式重建保持当前请求状态。
+模型更换、卸载、销毁及需求过期会使尚未执行的请求失效。
+
+ListView.ItemBounds 提供默认行的内容坐标估算，复用 Reveal 的行高计算。
+查询不会实现行、绑定内容或发起加载；未测量行随估值变化而更新。
+TreeView 用于按父节点确定分页边界，行布局委托可另行调整横向外观。
+
+设计参考 Qt 6.8 的 canFetchMore/fetchMore 模型能力，Qt 6.8.3 的空模型和末项需求
+检查，以及几何更新后的延后检查。GOUI 采用小型可选接口、DIP 预取距离和请求代次，
+多视图并发与业务失败由模型处理。
+[Qt 契约](https://doc.qt.io/qt-6.8/qabstractitemmodel.html#canFetchMore)、
+[Qt 6.8.3 源码](https://github.com/qt/qtbase/blob/v6.8.3/src/widgets/itemviews/qabstractitemview.cpp#L4363-L4378)。
+
 ## TableView 与 UI
 
 TableView 已拥有稳定模型内 RowID。比较更新前后的 ID 序列，保留相同前缀和后缀，

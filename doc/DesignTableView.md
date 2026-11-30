@@ -238,12 +238,23 @@ type TableCellDelegate interface {
 - 列表管理行壳复用，行壳管理各列单元格；复用池有界，不保留全部历史记录的 Widget。
 - 内容 Widget 可以拥有布局和交互，业务编辑状态不能只存于将被回收的 Widget。
 
+TableModel 可选实现 gui.ListItemsRequester，为首批和后续连续分页提供就绪查询与
+非阻塞请求。TableView 的 AutoLoad 默认 true，PrefetchDistance 默认 0 DIP，
+委托内部 ListView 使用实际表体视口判断需求。全部列隐藏时暂停请求。
+相同 RowID 的模型通知也唤醒需求判断，保留行和单元格身份。声明式使用
+.AutoLoad(bool)、.PrefetchDistance(float32)。完整时序与模型责任见
+[列表按需加载](DesignListUpdates.md#按需加载)。
+
 ## 4. TableView 接口与状态
 
 ```go
 func NewTableView() *TableView
 func (v *TableView) Model() TableModel
 func (v *TableView) SetModel(TableModel)
+func (v *TableView) AutoLoad() bool
+func (v *TableView) SetAutoLoad(bool)
+func (v *TableView) PrefetchDistance() float32
+func (v *TableView) SetPrefetchDistance(float32)
 func (v *TableView) SelectionMode() SelectionMode
 func (v *TableView) SetSelectionMode(SelectionMode)
 func (v *TableView) Selection() []string
