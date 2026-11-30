@@ -136,33 +136,47 @@ store.Modify(func(m *widgets.TreeStore[Entry]) {
 
 ### 2.3 按需加载
 
-可选模型能力：
+可选模型能力支持每个父节点的首批与后续分页：
 
 ```go
 type TreeChildrenRequester interface {
-    RequestChildren(id string)
+    CanRequestChildren(parentID string) bool
+    RequestChildren(parentID string)
 }
 ```
 
-加载请求不能只依赖应用监听 OnExpanded：声明式初始展开或受控展开在协调时不应
-回送 UI 状态回调，但仍然必须触发数据加载。因此请求由 TreeView 依据模型能力发起。
+空 ID 表示虚拟根。CanRequestChildren 是同步只读查询，模型在加载中、结束、暂停和
+等待重试时返回 false。RequestChildren 同步检查并登记请求后及时返回。
+可加载状态或数据改变后发送 Items，包括只改变游标的空批次。异步任务、取消、错误、
+重试、空批次扫描上限和旧请求结果校验归模型管理。共享模型由模型合并在途请求。
 
-- 节点自身和全部祖先均展开，且 TreeView 已挂载时，激活该节点的加载请求。
-- 每次激活周期请求一次；Measure、Paint、滚动和普通数据刷新不重复请求。
-- 折叠后再次展开、从祖先折叠中重新显现、卸载后重新挂载可以再次请求。
-  模型通过 Loaded／Loading 状态保证幂等，不把重复请求等同于强制重新加载。
-- 未挂载时允许配置 Expanded，但不执行加载。请求发生在状态提交后，不在模型查询、
-  Measure 或 Paint 内发起。
-- RequestChildren 可以同步补充内存数据，或启动异步操作，但不能阻塞 GUI 线程。
-- 异步任务、取消、加载状态、错误和重试由模型／应用管理，不由 TreeView 启动或持有
-  业务 goroutine。结果通过模型通知刷新行。
-- 折叠一个 TreeView 不自动取消共享模型的加载。删除节点或复用 ID 时，模型用请求代次
-  或记录身份校验结果，避免旧请求污染新节点。
+TreeView 提供 AutoLoad/SetAutoLoad，默认 true，
+PrefetchDistance/SetPrefetchDistance 默认 0 DIP；声明式使用同名链式配置。
+关闭只暂停当前视图的新需求。折叠和卸载也停止新请求，模型决定在途任务如何处理。
+声明式会话卸载时关闭该视图的自动请求，新声明协调时恢复配置。
 
-加载中／失败可以由业务数据和行构建器呈现；需要占位子项时，它是普通模型节点。
-不在首版额外添加 LoadingWidget／ErrorWidget 或另一套错误弹窗策略。
-GTK4 对叶子与暂时为空分支的区分可参考
-[TreeListModelCreateModelFunc](https://docs.gtk.org/gtk4/callback.TreeListModelCreateModelFunc.html)。
+- 挂载并获得有效视口后，虚拟根可以请求顶层首批。节点自身及全部祖先展开后，
+  每个激活周期可以请求首批子项，声明式初始展开与普通展开使用同一路径。
+- 模型的 Expandable 表示潜在子项。暂时为空或加载中仍可展开，确认叶子后可设 false。
+- 后续分页按各父节点已加载子项区段的末尾判断，包含最后一个子项的展开后代。
+  该末尾进入视口或其后的预取区时形成需求。后续兄弟节点仍可保持在树中。
+  空分支以父行末尾作为边界，空根以内容起点作为边界。
+- 一批追加后仍在需求范围内，下一轮可以继续请求。滚轮、键盘、Reveal、程序定位、
+  视口变化均按最终几何判断。普通 Refresh、状态重绘和相同声明重建保持请求状态。
+- 请求合并后投递到 GUI 队列。执行前复查模型、挂载、可见性、展开状态和请求代次，
+  再查询 CanRequestChildren。布局、Measure、Paint 和行绑定不直接启动取数。
+- 模型通知、视口或预取配置变化、重新启用、折叠后重新激活及离开后重新进入
+  预取区会重新评估。没有状态变化的请求只尝试一次，避免持续重绘触发重复请求。
+
+不依赖 OnExpanded 发起加载，因为受控展开会阻止状态回送信号。加载中和失败可由业务
+行内容或外部状态区呈现；模型内占位子项继续遵守普通节点的 ID、语义和选择规则。
+
+Qt 6.8 的模型能力按 parent 区分请求，Qt 6.8.3 在展开时取数，并在树末尾沿祖先寻找
+可加载分支。GOUI 进一步按每个父节点的区段末尾预取，需要验证嵌套分支和后续兄弟。
+GTK4 的子模型契约区分确定叶子与暂时为空分支。以上为文档与源码依据。
+[Qt 展开源码](https://github.com/qt/qtbase/blob/v6.8.3/src/widgets/itemviews/qtreeview.cpp#L3174-L3182)、
+[Qt 树末尾源码](https://github.com/qt/qtbase/blob/v6.8.3/src/widgets/itemviews/qtreeview.cpp#L4166-L4180)、
+[GTK4 子模型契约](https://docs.gtk.org/gtk4/callback.TreeListModelCreateModelFunc.html)。
 
 ## 3. TreeView 公共接口与状态
 
@@ -179,6 +193,10 @@ const (
 func NewTreeView() *TreeView
 func (v *TreeView) Model() TreeModel
 func (v *TreeView) SetModel(TreeModel)
+func (v *TreeView) AutoLoad() bool
+func (v *TreeView) SetAutoLoad(bool)
+func (v *TreeView) PrefetchDistance() float32
+func (v *TreeView) SetPrefetchDistance(float32)
 func (v *TreeView) Delegate() TreeItemDelegate
 func (v *TreeView) SetDelegate(TreeItemDelegate)
 func (v *TreeView) SelectionMode() SelectionMode
