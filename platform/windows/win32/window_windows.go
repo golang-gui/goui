@@ -61,6 +61,7 @@ type Window struct {
 }
 
 var _ common.WindowManagement = (*Window)(nil)
+var _ common.WindowAppearance = (*Window)(nil)
 
 func newWindow(size geometry.Size, onEvent events.EventHandler, options common.WindowOptions) (w *Window, err error) {
 	if err := common.ValidateWindowSize(size); err != nil {
@@ -221,6 +222,34 @@ func (w *Window) Title() string {
 func (w *Window) SetTitle(title string) (err error) {
 	text, _ := syscall.UTF16PtrFromString(title)
 	return winapi.SetWindowText(w.hwnd, text)
+}
+
+func (w *Window) SetAppearance(mode common.WindowAppearanceMode) error {
+	if w.closed || w.destroying || w.hwnd == 0 {
+		return common.ErrUnavailable
+	}
+	if err := mode.Validate(); err != nil {
+		return err
+	}
+	build, err := platform.windowsBuild()
+	if err != nil {
+		return fmt.Errorf("query Windows build: %w", err)
+	}
+	if build < windows11Build {
+		return common.ErrUnsupported
+	}
+	// DWM documents TRUE as allowing the frame to honor system dark mode.
+	// Dark uses the same permission, with no promise to override a light system.
+	value := winapi.BOOL(winapi.TRUE)
+	if mode == common.WindowAppearanceLight {
+		value = winapi.FALSE
+	}
+	err = winapi.DwmSetWindowAttribute(w.hwnd, winapi.DWMWA_USE_IMMERSIVE_DARK_MODE,
+		unsafe.Pointer(&value), winapi.DWORD(unsafe.Sizeof(value)))
+	if w.closed || w.destroying || w.hwnd == 0 {
+		return common.ErrUnavailable
+	}
+	return err
 }
 
 func (w *Window) Show() error {

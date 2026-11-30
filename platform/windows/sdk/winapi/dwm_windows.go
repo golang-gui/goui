@@ -8,6 +8,8 @@ import (
 const (
 	DWM_BB_ENABLE     = 0x1
 	DWM_BB_BLURREGION = 0x2
+
+	DWMWA_USE_IMMERSIVE_DARK_MODE = 20
 )
 
 type DWM_BLURBEHIND struct {
@@ -22,6 +24,7 @@ var (
 
 	procDwmGetColorizationColor      = dwmapiDll.NewProc("DwmGetColorizationColor")
 	procDwmGetWindowAttribute        = dwmapiDll.NewProc("DwmGetWindowAttribute")
+	procDwmSetWindowAttribute        = dwmapiDll.NewProc("DwmSetWindowAttribute")
 	procDwmDefWindowProc             = dwmapiDll.NewProc("DwmDefWindowProc")
 	procDwmIsCompositionEnabled      = dwmapiDll.NewProc("DwmIsCompositionEnabled")
 	procDwmEnableBlurBehindWindow    = dwmapiDll.NewProc("DwmEnableBlurBehindWindow")
@@ -44,6 +47,18 @@ func DwmGetWindowAttribute(wnd HWND, attribute DWORD, value unsafe.Pointer, size
 		return err
 	}
 	ret, _, _ := syscall.SyscallN(procDwmGetWindowAttribute.Addr(), uintptr(wnd), uintptr(attribute),
+		uintptr(value), uintptr(size))
+	if int32(ret) < 0 {
+		return syscall.Errno(uint32(ret))
+	}
+	return nil
+}
+
+func DwmSetWindowAttribute(wnd HWND, attribute DWORD, value unsafe.Pointer, size DWORD) error {
+	if err := procDwmSetWindowAttribute.Find(); err != nil {
+		return err
+	}
+	ret, _, _ := syscall.SyscallN(procDwmSetWindowAttribute.Addr(), uintptr(wnd), uintptr(attribute),
 		uintptr(value), uintptr(size))
 	if int32(ret) < 0 {
 		return syscall.Errno(uint32(ret))

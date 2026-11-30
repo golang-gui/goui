@@ -61,6 +61,8 @@ type Window struct {
 	dragDown      NSEvent     // retained mouse-down event required by AppKit's dragging API
 }
 
+var _ common.WindowAppearance = (*Window)(nil)
+
 // newNativeWindow creates the NSWindow shared by top-level windows and popups:
 // it allocates the delegate/view, initializes the window with the given style
 // and rect, wires the content view and delegate, and registers it for event
@@ -238,6 +240,40 @@ func (w *Window) SetTitle(title string) (err error) {
 		w.updateControlsPosition()
 	})
 	return nil
+}
+
+func (w *Window) SetAppearance(mode common.WindowAppearanceMode) (err error) {
+	if w.closed || w.destroying || !w.window.Valid() {
+		return common.ErrUnavailable
+	}
+	if err := mode.Validate(); err != nil {
+		return err
+	}
+	native := w.window
+	if !native.RespondsToSelector("setAppearance:") {
+		return common.ErrUnsupported
+	}
+	AutoReleasePool(func() {
+		var appearance NSAppearance // nil inherits the AppKit appearance
+		if mode != common.WindowAppearanceSystem {
+			name := NSAppearanceNameAqua
+			if mode == common.WindowAppearanceDark {
+				name = NSAppearanceNameDarkAqua
+			}
+			appearance = NSAppearanceClassId.AppearanceNamed(name)
+			if !appearance.Valid() {
+				err = common.ErrUnsupported
+				return
+			}
+		}
+		native.Retain()
+		defer native.Release()
+		native.SetAppearance(appearance)
+	})
+	if w.closed || w.destroying || !w.window.Valid() {
+		return common.ErrUnavailable
+	}
+	return err
 }
 
 func (w *Window) Show() (err error) {
