@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"math"
 	"slices"
 	"sync"
 	"testing"
@@ -1144,4 +1145,313 @@ func TestListViewItemAllocationStopsAfterLifecycleChange(t *testing.T) {
 			}
 		})
 	}
+}
+
+// 分页替身只使用内存和明确的任务队列，覆盖请求时序及模型通知。
+type listPagingModel struct {
+	count, requests int
+	ready, pending  bool
+	changed         signal.Signal1[ListChange]
+	onQuery         func()
+	onCount         func()
+	onRequest       func()
+}
+
+func (m *listPagingModel) ItemsCount() int {
+	if m.onCount != nil {
+		m.onCount()
+	}
+	return m.count
+}
+func (m *listPagingModel) ConnectItems(fn func()) signal.Handle {
+	return m.changed.Connect(func(ListChange) { fn() })
+}
+func (m *listPagingModel) ConnectItemsChanged(fn func(ListChange)) signal.Handle {
+	return m.changed.Connect(fn)
+}
+func (m *listPagingModel) CanRequestItems() bool {
+	if fn := m.onQuery; fn != nil {
+		m.onQuery = nil
+		fn()
+	}
+	return m.ready && !m.pending
+}
+func (m *listPagingModel) RequestItems() {
+	if !m.CanRequestItems() {
+		return
+	}
+	m.pending = true
+	m.requests++
+	if m.onRequest != nil {
+		m.onRequest()
+	}
+}
+func (m *listPagingModel) complete(added int, ready bool) {
+	before := m.count
+	m.count += added
+	m.pending, m.ready = false, ready
+	m.changed.Emit(ListChange{Position: before, Added: added})
+}
+
+func listPagingFixture(t *testing.T, count int) (*ListView, *listPagingModel, *activationTestLoop, *window) {
+	t.Helper()
+	setTestApplication(t, nil)
+	loop := &activationTestLoop{tasks: make(chan func(), 32)}
+	App.(*application).loop = loop
+	m := &listPagingModel{count: count, ready: true}
+	v := NewListView()
+	v.SetModel(m)
+	v.SetDelegate(newMockListDelegate(nil))
+	win := testWindowWithSurface(&window{})
+	win.visible = true
+	win.SetWidget(v)
+	t.Cleanup(win.Destroy)
+	return v, m, loop, win
+}
+
+func dispatchListPaging(t *testing.T, loop *activationTestLoop) {
+	t.Helper()
+	select {
+	case task := <-loop.tasks:
+		task()
+	default:
+		t.Fatal("没有预期的分页任务")
+	}
+}
+
+func TestListViewPagingInitialShortAppendAndEmptyBatch(t *testing.T) {
+	v, m, loop, _ := listPagingFixture(t, 0)
+	layout := func() {
+		v.LayoutVisible(geometry.Size{Width: 100, Height: 60}, geometry.Point{})
+	}
+	layout()
+	layout()
+	if m.requests != 0 || len(loop.tasks) != 1 {
+		t.Fatal("空列表应合并需求并在布局之外请求")
+	}
+	dispatchListPaging(t, loop)
+	if m.requests != 1 || !m.pending {
+		t.Fatal("首批没有进入加载状态")
+	}
+	for range 4 {
+		v.Refresh()
+		layout()
+	}
+	if len(loop.tasks) != 0 || m.requests != 1 {
+		t.Fatal("重建或刷新重复请求在途批次")
+	}
+	m.complete(3, true)
+	layout()
+	first := v.items[0]
+	dispatchListPaging(t, loop)
+	m.complete(0, true)
+	layout()
+	if v.items[0] != first || len(loop.tasks) != 1 {
+		t.Fatal("空批次状态通知未唤醒请求或替换了行")
+	}
+	dispatchListPaging(t, loop)
+	m.complete(8, true)
+	layout()
+	if m.requests != 3 || len(loop.tasks) != 0 || v.Snapshot().ItemCount != 11 {
+		t.Fatal("补满视口后应停止，快照只统计已加载数据")
+	}
+	v.LayoutVisible(geometry.Size{Width: 100, Height: 60}, geometry.Point{Y: 40})
+	if len(loop.tasks) != 0 {
+		t.Fatal("末尾还在视口外时不应请求")
+	}
+	v.SetPrefetchDistance(10)
+	v.LayoutVisible(geometry.Size{Width: 100, Height: 60}, geometry.Point{Y: 40})
+	dispatchListPaging(t, loop)
+	if m.requests != 4 {
+		t.Fatal("预取边界没有请求下一批")
+	}
+	m.complete(0, false)
+	layout()
+	if len(loop.tasks) != 0 {
+		t.Fatal("结束或失败后仍继续加载")
+	}
+	m.complete(0, true)
+	v.LayoutVisible(geometry.Size{Width: 100, Height: 60}, geometry.Point{Y: 40})
+	dispatchListPaging(t, loop)
+	if m.requests != 5 {
+		t.Fatal("就绪状态通知未唤醒重试")
+	}
+}
+
+func TestListViewPagingQueuedLifecycleAndReadiness(t *testing.T) {
+	for _, action := range []string{"pause", "model", "unmount", "destroy", "hidden", "host-hidden", "scroll-away", "query-replace"} {
+		t.Run(action, func(t *testing.T) {
+			v, m, loop, win := listPagingFixture(t, 10)
+			v.LayoutVisible(geometry.Size{Width: 100, Height: 30}, geometry.Point{Y: 70})
+			if len(loop.tasks) != 1 {
+				t.Fatal("没有形成末尾需求")
+			}
+			switch action {
+			case "pause":
+				v.SetAutoLoad(false)
+			case "model":
+				v.SetModel(&listPagingModel{ready: true})
+			case "unmount":
+				win.SetWidget(nil)
+			case "destroy":
+				win.Destroy()
+			case "hidden":
+				v.SetVisible(false)
+			case "host-hidden":
+				win.visible = false
+			case "scroll-away":
+				v.LayoutVisible(geometry.Size{Width: 100, Height: 30}, geometry.Point{})
+			case "query-replace":
+				m.onQuery = func() { v.SetModel(nil) }
+			}
+			dispatchListPaging(t, loop)
+			if m.requests != 0 {
+				t.Fatal("过期、不可见或模型查询中失效的请求仍执行")
+			}
+		})
+	}
+}
+
+func TestListViewPagingSharedModelAndSynchronousAppend(t *testing.T) {
+	a, m, loop, _ := listPagingFixture(t, 0)
+	b := NewListView()
+	b.SetModel(m)
+	b.SetDelegate(newMockListDelegate(nil))
+	host := testWindowWithSurface(&window{})
+	host.visible = true
+	host.SetWidget(b)
+	defer host.Destroy()
+	for _, v := range []*ListView{a, b} {
+		v.LayoutVisible(geometry.Size{Width: 100, Height: 30}, geometry.Point{})
+	}
+	for len(loop.tasks) > 0 {
+		dispatchListPaging(t, loop)
+	}
+	if m.requests != 1 {
+		t.Fatal("共享模型启动了重复的异步请求")
+	}
+	m.complete(0, true)
+	m.onRequest = func() { m.complete(2, true) }
+	for range 4 {
+		a.LayoutVisible(geometry.Size{Width: 100, Height: 30}, geometry.Point{})
+		if len(loop.tasks) > 0 {
+			dispatchListPaging(t, loop)
+		}
+	}
+	if m.count != 4 || m.requests != 3 || len(loop.tasks) != 0 {
+		t.Fatalf("同步追加没有逐轮收敛：count=%d requests=%d queued=%d", m.count, m.requests, len(loop.tasks))
+	}
+}
+
+func TestListViewPagingReenableResizeAndEstimateQuery(t *testing.T) {
+	v, m, loop, _ := listPagingFixture(t, 10)
+	v.SetAutoLoad(false)
+	v.LayoutVisible(geometry.Size{Width: 100, Height: 30}, geometry.Point{Y: 70})
+	if len(loop.tasks) != 0 {
+		t.Fatal("暂停仍产生请求")
+	}
+	v.SetAutoLoad(true)
+	v.LayoutVisible(geometry.Size{Width: 100, Height: 30}, geometry.Point{Y: 70})
+	dispatchListPaging(t, loop)
+	m.complete(0, false)
+	v.LayoutVisible(geometry.Size{Width: 100, Height: 30}, geometry.Point{Y: 70})
+	m.ready = true
+	v.LayoutVisible(geometry.Size{Width: 100, Height: 100}, geometry.Point{})
+	dispatchListPaging(t, loop)
+	if m.requests != 2 {
+		t.Fatal("视口变化未重新评估需求")
+	}
+	before := v.VisibleIndexes()
+	for _, index := range []int{-1, 0, 8, 9, 10} {
+		bounds, ok := v.ItemBounds(index)
+		if ok != (index >= 0 && index < 10) {
+			t.Fatal("估算查询的索引边界错误")
+		}
+		if ok && bounds != geometry.Rect(0, float32(index*10), 100, 10) {
+			t.Fatal("估算查询的内容坐标错误", index, bounds)
+		}
+	}
+	if !slices.Equal(v.VisibleIndexes(), before) {
+		t.Fatal("几何查询改变了实现范围")
+	}
+	for _, distance := range []float32{-1, float32(math.Inf(1)), float32(math.NaN())} {
+		v.SetPrefetchDistance(distance)
+		if v.PrefetchDistance() != 0 {
+			t.Fatal("非法预取距离没有归零")
+		}
+	}
+}
+
+func TestListViewPagingUsesNormalScrollInputAndReveal(t *testing.T) {
+	for _, action := range []string{"wheel", "bar", "reveal"} {
+		t.Run(action, func(t *testing.T) {
+			v, m, loop, win := listPagingFixture(t, 30)
+			win.SetWidget(nil)
+			scroll := NewScrollView()
+			scroll.SetChild(v)
+			win.SetWidget(scroll)
+			arrange := func() {
+				scroll.Measure(layout.Tight(geometry.Size{Width: 120, Height: 80}))
+				scroll.Arrange(geometry.Rect(0, 0, 120, 80))
+			}
+			arrange()
+			switch action {
+			case "wheel":
+				if err := win.DispatchEvent(events.WheelEvent{Position: geometry.Point{X: 12, Y: 12}, DeltaY: 1000, Mode: events.WheelDeltaPixel}); err != nil {
+					t.Fatal(err)
+				}
+			case "bar":
+				bounds := scroll.vbar.Snapshot().Bounds
+				down := geometry.Point{X: bounds.X + bounds.Width/2, Y: bounds.Y + 4}
+				up := geometry.Point{X: down.X, Y: bounds.Y + bounds.Height - 4}
+				for _, event := range []events.PointerEvent{
+					{EventType: events.PointerDown, Position: down, Button: events.PointerButtonLeft, Buttons: events.PointerButtonLeftDown},
+					{EventType: events.PointerMove, Position: up, Buttons: events.PointerButtonLeftDown},
+					{EventType: events.PointerUp, Position: up, Button: events.PointerButtonLeft},
+				} {
+					if err := win.DispatchEvent(event); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case "reveal":
+				v.Reveal(29)
+			}
+			for range 6 {
+				arrange()
+			}
+			for len(loop.tasks) > 0 {
+				dispatchListPaging(t, loop)
+			}
+			if m.requests != 1 || scroll.ScrollY() != scroll.Snapshot().MaxScrollY {
+				t.Fatalf("%s未通过正常滚动路径产生末尾需求：requests=%d scroll=%g max=%g", action, m.requests, scroll.ScrollY(), scroll.Snapshot().MaxScrollY)
+			}
+		})
+	}
+}
+
+type listPagingUnbindDelegate struct {
+	*mockListDelegate
+	release func()
+}
+
+func (d *listPagingUnbindDelegate) Unbind(index int, widget Widget) {
+	d.mockListDelegate.Unbind(index, widget)
+	if fn := d.release; fn != nil {
+		d.release = nil
+		fn()
+	}
+}
+
+func TestListViewPagingStopsWhenEmptyingRowsDestroysHost(t *testing.T) {
+	view, model, _, host := listPagingFixture(t, 3)
+	delegate := &listPagingUnbindDelegate{mockListDelegate: newMockListDelegate(nil)}
+	view.SetDelegate(delegate)
+	viewport := geometry.Size{Width: 100, Height: 30}
+	view.LayoutVisible(viewport, geometry.Point{})
+	delegate.release = func() {
+		host.Destroy()
+		model.onCount = func() { t.Fatal("解绑销毁宿主后仍读取已释放模型") }
+	}
+	model.count = 0
+	view.LayoutVisible(viewport, geometry.Point{})
 }

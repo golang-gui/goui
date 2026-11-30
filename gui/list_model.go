@@ -11,11 +11,27 @@ import (
 // data access lives in ListData[T], so a ListView can drive any model without
 // knowing what the items are.
 type ListModel interface {
-	// ItemsCount returns the total number of items.
+	// ItemsCount returns the number of addressable items. Paged models expose
+	// the items loaded so far.
 	ItemsCount() int
 	// ConnectItems subscribes to any model change. Handlers run synchronously
 	// on mutation; disconnect via the returned handle.
 	ConnectItems(f func()) signal.Handle
+}
+
+// ListItemsRequester optionally loads the next batch, including the first one.
+// CanRequestItems is a synchronous, read-only readiness query. It returns false
+// while loading, exhausted, paused, or awaiting an explicit retry. RequestItems
+// must return promptly, recheck readiness, and mark asynchronous work as pending
+// before returning, including when several views share this model.
+//
+// Commit data and readiness changes on the GUI thread and emit the model's
+// existing change notification, even when an empty batch only advances a cursor.
+// A zero-length ListChange preserves item identities for readiness-only changes.
+// The model owns cancellation, failures, retries, and stale-result validation.
+type ListItemsRequester interface {
+	CanRequestItems() bool
+	RequestItems()
 }
 
 // ListChange replaces Removed items at Position with Added items. Positions

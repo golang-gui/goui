@@ -78,14 +78,113 @@ type ListView struct {
 	revealPending     bool
 	revealSignal      signal.Signal1[geometry.Rectangle]
 	revealed          signal.Signal1[int]
+	autoLoad          bool
+	prefetchDistance  float32
+	loadEpoch         uint64
+	loadQueued        bool
+	loadChecked       bool
 }
 
 // NewListView returns an empty ListView.
 func NewListView() *ListView {
-	return &ListView{
-		items:   make(map[int]Widget),
-		heights: make(map[int]float32),
+	lv := &ListView{
+		items:    make(map[int]Widget),
+		heights:  make(map[int]float32),
+		autoLoad: true,
 	}
+	lv.ConnectUnmount(func() {
+		lv.resetItemsRequest()
+		lv.viewport = geometry.Size{}
+	})
+	return lv
+}
+
+// AutoLoad reports whether viewport demand can request more model items.
+func (lv *ListView) AutoLoad() bool { return lv.autoLoad }
+
+// SetAutoLoad enables model requests. The default is true. It does not cancel
+// model-owned work. Re-enabling reevaluates demand on the next layout.
+func (lv *ListView) SetAutoLoad(enabled bool) {
+	if lv.Destroyed() || lv.autoLoad == enabled {
+		return
+	}
+	lv.autoLoad = enabled
+	lv.resetItemsRequest()
+	lv.RequestLayout()
+}
+
+// PrefetchDistance returns the distance beyond the viewport in DIP at which
+// the loaded end becomes demand for another batch.
+func (lv *ListView) PrefetchDistance() float32 { return lv.prefetchDistance }
+
+// SetPrefetchDistance configures vertical prefetching. The default is zero.
+// Negative and non-finite values become zero. Wheel input, programmatic
+// scrolling, Reveal, resize, and model updates use the same demand rule.
+func (lv *ListView) SetPrefetchDistance(distance float32) {
+	if math.IsNaN(float64(distance)) || math.IsInf(float64(distance), 0) {
+		distance = 0
+	}
+	distance = max(0, distance)
+	if lv.Destroyed() || lv.prefetchDistance == distance {
+		return
+	}
+	lv.prefetchDistance = distance
+	lv.resetItemsRequest()
+	lv.RequestLayout()
+}
+
+func (lv *ListView) resetItemsRequest() {
+	lv.loadEpoch++
+	lv.loadQueued = false
+	lv.loadChecked = false
+}
+
+func (lv *ListView) requestItems() {
+	if lv.Destroyed() || !lv.autoLoad || lv.delegate == nil || lv.Root() == nil ||
+		lv.viewport.Width <= 0 || lv.viewport.Height <= 0 || App == nil {
+		return
+	}
+	requester, ok := lv.model.(ListItemsRequester)
+	if !ok {
+		return
+	}
+	if lv.lastContentHeight > lv.scrollY+lv.viewport.Height+lv.prefetchDistance {
+		lv.resetItemsRequest()
+		return
+	}
+	if lv.loadQueued || lv.loadChecked {
+		return
+	}
+	epoch, root := lv.loadEpoch, lv.Root()
+	ready := requester.CanRequestItems()
+	if lv.Destroyed() || lv.loadEpoch != epoch || lv.Root() != root {
+		return
+	}
+	if !ready {
+		lv.loadChecked = true
+		return
+	}
+	lv.loadQueued = true
+	App.Post(func() {
+		if lv.Destroyed() || lv.loadEpoch != epoch || lv.Root() != root {
+			return
+		}
+		lv.loadQueued = false
+		if host, ok := root.(interface{ Visible() bool }); ok && !host.Visible() {
+			return
+		}
+		for widget := Widget(lv); widget != nil; widget = widget.Parent() {
+			if !windowVisible(widget) {
+				return
+			}
+		}
+		lv.loadChecked = true
+		ready := requester.CanRequestItems()
+		if !ready || lv.Destroyed() || lv.loadEpoch != epoch || lv.Root() != root {
+			return
+		}
+		requester.RequestItems()
+	})
 }
 
 // Model returns the current data model.
@@ -188,11 +287,8 @@ func (lv *ListView) revealItem() {
 		lv.revealPending = false
 		return
 	}
-	y := float32(0)
-	for i := 0; i < index; i++ {
-		y += lv.heightAt(i)
-	}
-	h := lv.heightAt(index)
+	bounds, _ := lv.ItemBounds(index)
+	y, h := bounds.Y, bounds.Height
 	row, realized := lv.items[index]
 	exact := realized && row.base().measureValid
 	visible := y >= lv.scrollY && y+h <= lv.scrollY+lv.viewport.Height
@@ -213,12 +309,28 @@ func (lv *ListView) revealItem() {
 	lv.revealSignal.Emit(geometry.Rect(lv.scrollX, y, lv.viewport.Width, h))
 }
 
+// ItemBounds returns the estimated default allocation in content-local DIP,
+// before subtracting the scroll offset. Unmeasured heights use the same
+// estimates as Reveal. It does not realize items or change layout. A layout
+// delegate may customize the final allocation. Invalid indices return false.
+func (lv *ListView) ItemBounds(index int) (geometry.Rectangle, bool) {
+	if lv.Destroyed() || index < 0 || index >= lv.ItemsCount() {
+		return geometry.Rectangle{}, false
+	}
+	y := float32(0)
+	for i := 0; i < index; i++ {
+		y += lv.heightAt(i)
+	}
+	return geometry.Rect(0, y, max(lv.viewport.Width, lv.widths[index]), lv.heightAt(index)), true
+}
+
 // reload unbinds items and drops index-based measurements. Shells remain
 // reusable with the same delegate even when the model's order changes.
 func (lv *ListView) reload() {
 	if lv.Destroyed() {
 		return
 	}
+	lv.resetItemsRequest()
 	if lv.reloading {
 		lv.revision++
 		lv.reloadPending = true
@@ -257,6 +369,7 @@ func (lv *ListView) itemsChanged(change ListChange) {
 	if lv.Destroyed() {
 		return
 	}
+	lv.resetItemsRequest()
 	if change.Reset || lv.reloading {
 		lv.reload()
 		return
@@ -358,13 +471,20 @@ func (lv *ListView) LayoutVisible(viewport geometry.Size, offset geometry.Point)
 		return
 	}
 	revision := lv.revision
+	if lv.viewport != viewport {
+		lv.resetItemsRequest()
+	}
 	lv.viewport = viewport
 	lv.scrollY = offset.Y
 	lv.scrollX = offset.X
 
 	n := lv.ItemsCount()
 	if n == 0 || lv.delegate == nil || viewport.Height <= 0 {
+		if n == 0 {
+			lv.lastContentHeight = 0
+		}
 		lv.detachAll()
+		lv.requestItems()
 		return
 	}
 	if lv.refresh {
@@ -522,6 +642,9 @@ func (lv *ListView) LayoutVisible(viewport geometry.Size, offset geometry.Point)
 		lv.RequestLayout()
 	}
 	lv.revealItem()
+	if !lv.Destroyed() && revision == lv.revision {
+		lv.requestItems()
+	}
 }
 
 // detachAll unbinds and detaches all realized rows using the current delegate.
