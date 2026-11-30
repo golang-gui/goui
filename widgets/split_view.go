@@ -7,6 +7,8 @@ import (
 	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/gui"
 	"github.com/golang-gui/goui/layout"
+	"github.com/golang-gui/goui/platform/events"
+	"github.com/golang-gui/goui/style"
 )
 
 const defaultSplitHandleSize float32 = 5
@@ -328,6 +330,352 @@ func (p *splitPane) limits(v *SplitView) splitLimit {
 	}
 	return splitLimit{min: lo, max: max(lo, hi)}
 }
+
 func splitFinite(value float32) bool {
 	return !math.IsNaN(float64(value)) && !math.IsInf(float64(value), 0)
+}
+
+// splitBounds never returns an inverted range. Under impossible minima the
+// hard parent wins by compressing both minima proportionally. With insufficient
+// maxima, fill wins and maxima are relaxed (minima remain honored).
+func splitBounds(available float32, start, end splitLimit) (lo, hi float32) {
+	available = max(0, available)
+	if sum := start.min + end.min; sum > available {
+		position := available * (start.min / sum)
+		return position, position
+	}
+	if start.max+end.max < available {
+		return start.min, available - end.min
+	}
+	return max(start.min, available-end.max), min(start.max, available-end.min)
+}
+
+func splitAllocate(available float32, preference splitPreference, naturalStart, naturalEnd float32, start, end splitLimit) float32 {
+	target := available / 2
+	switch preference.mode {
+	case splitStart:
+		target = preference.value
+	case splitEnd:
+		target = available - preference.value
+	case splitRatio:
+		target = available * preference.value
+	case splitAuto:
+		if total := naturalStart + naturalEnd; total > 0 {
+			target = available * (naturalStart / total)
+		}
+	}
+	lo, hi := splitBounds(available, start, end)
+	return min(hi, max(lo, target))
+}
+
+type splitLayout struct{ view *SplitView }
+
+func (l *splitLayout) natural(children []layout.Child, maximum geometry.Size) (start, end layout.Measurement) {
+	// Wrappers always occupy the first two tree positions. Measuring through
+	// layout.Child preserves GUI's cache and style-notification path.
+	if l.view.start.present() {
+		start = children[0].Measure(layout.Loose(maximum))
+	}
+	if l.view.end.present() {
+		end = children[1].Measure(layout.Loose(maximum))
+	}
+	return
+}
+
+func (l *splitLayout) Measure(children []layout.Child, c layout.Constraint) layout.Measurement {
+	v := l.view
+	s, e := l.natural(children, c.Max)
+	main := v.axis(s.Size) + v.axis(e.Size)
+	if v.active() {
+		main += v.lineWidth()
+	}
+	cross := max(v.cross(s.Size), v.cross(e.Size))
+	result := c.Clamp(v.size(main, cross))
+	// Re-measure at the allocated width/height for wrapping content. This is
+	// observational: Measure must not establish or overwrite the saved ratio.
+	if v.active() {
+		a := max(0, v.axis(result)-v.lineWidth())
+		position := splitAllocate(a, v.preference, v.axis(s.Size), v.axis(e.Size), v.start.limits(v), v.end.limits(v))
+		s = children[0].Measure(layout.Constraint{Min: v.size(position, 0), Max: v.size(position, v.cross(c.Max))})
+		e = children[1].Measure(layout.Constraint{Min: v.size(a-position, 0), Max: v.size(a-position, v.cross(c.Max))})
+		result = c.Clamp(v.size(v.axis(result), max(v.cross(s.Size), v.cross(e.Size))))
+	}
+	return layout.Measured(result)
+}
+
+func (l *splitLayout) Arrange(children []layout.Child, rect geometry.Rectangle) {
+	v := l.view
+	main, cross := max(0, v.axis(rect.Size)), max(0, v.cross(rect.Size))
+	var s, e layout.Measurement
+	if v.preference.mode == splitAuto && v.active() {
+		s, e = l.natural(children, rect.Size)
+	}
+	start, end, gap := float32(0), float32(0), float32(0)
+	if v.active() {
+		gap = min(v.lineWidth(), main)
+		a := main - gap
+		if v.preference.mode == splitAuto && a > 0 {
+			ratio := float32(.5)
+			if total := v.axis(s.Size) + v.axis(e.Size); total > 0 {
+				ratio = v.axis(s.Size) / total
+			}
+			v.preference = splitPreference{mode: splitRatio, value: ratio}
+		}
+		start = splitAllocate(a, v.preference, v.axis(s.Size), v.axis(e.Size), v.start.limits(v), v.end.limits(v))
+		end = a - start
+	} else if v.start.present() {
+		start = main
+	} else if v.end.present() {
+		end = main
+	}
+	v.startSize, v.endSize = start, end
+	for i, allocation := range []struct{ pos, extent float32 }{{0, start}, {start + gap, end}} {
+		childSize := v.size(allocation.extent, cross)
+		children[i].Measure(layout.Tight(childSize))
+		childRect := geometry.Rectangle{Size: childSize}
+		if v.direction == layout.DirectionVertical {
+			childRect.Y = allocation.pos
+		} else {
+			childRect.X = allocation.pos
+		}
+		children[i].Arrange(childRect)
+	}
+	v.handle.SetVisible(v.active())
+	v.separator.SetVisible(v.active())
+	if !v.active() {
+		v.handle.cancel()
+		return
+	}
+	axisRect := func(position, extent float32) geometry.Rectangle {
+		r := geometry.Rectangle{Size: v.size(extent, cross)}
+		if v.direction == layout.DirectionVertical {
+			r.Y = position
+		} else {
+			r.X = position
+		}
+		return r
+	}
+	v.separator.Arrange(axisRect(start, gap))
+	// Clip, rather than shift, the centered grab band at container edges.
+	// Its last-child order owns the covered pane edges, including intersections.
+	left := max(0, start+gap/2-v.handleSize/2)
+	right := min(main, start+gap/2+v.handleSize/2)
+	v.handle.Arrange(axisRect(left, max(0, right-left)))
+}
+
+func (v *SplitView) cross(size geometry.Size) float32 {
+	if v.direction == layout.DirectionVertical {
+		return size.Width
+	}
+	return size.Height
+}
+
+type splitHandle struct {
+	gui.WidgetBase
+	view       *SplitView
+	drag       *gui.DragEventController
+	dragging   bool
+	before     splitPreference
+	grabOffset float32
+}
+
+func newSplitHandle(view *SplitView) *splitHandle {
+	h := &splitHandle{view: view}
+	h.SetFocusable(true)
+	h.SetVisible(false)
+	h.updateCursor()
+	motion := gui.NewMotionEventController()
+	h.AddEventController(motion)
+	h.ConnectFocused(func(bool) { h.RequestPaint() })
+	h.drag = gui.NewDragEventController()
+	h.connectDrag()
+	h.AddEventController(h.drag)
+	h.ConnectUnmount(h.cancel)
+	key := gui.NewKeyEventController()
+	key.ConnectKeyDown(h.keyDown)
+	h.AddEventController(key)
+	return h
+}
+
+func (h *splitHandle) updateCursor() {
+	cursor := gui.CursorResizeHorizontal
+	if h.view.direction == layout.DirectionVertical {
+		cursor = gui.CursorResizeVertical
+	}
+	h.SetCursor(cursor)
+}
+
+func (h *splitHandle) connectDrag() {
+	view, drag := h.view, h.drag
+	drag.ConnectBegin(func(_ gui.EventContext, info gui.DragInfo) {
+		if view.Destroyed() || !view.active() {
+			drag.Reset()
+			return
+		}
+		h.dragging, h.before = true, view.preference
+		h.grabOffset = view.point(info.Position.Add(h.Rect().Pos)) - view.startSize
+		h.SetState(style.Pressed, true)
+		if host, ok := view.Root().(gui.EventTarget); ok {
+			host.SetFocusedWidget(h)
+		}
+		if h.Destroyed() || view.Destroyed() || !view.active() || !h.dragging {
+			drag.Reset()
+			return
+		}
+		h.RequestPaint()
+	})
+	move := func(info gui.DragInfo) {
+		if h.dragging {
+			view.adjust(view.point(info.Position.Add(h.Rect().Pos)) - h.grabOffset)
+		}
+	}
+	drag.ConnectUpdate(func(_ gui.EventContext, info gui.DragInfo) { move(info) })
+	drag.ConnectEnd(func(_ gui.EventContext, info gui.DragInfo) {
+		move(info)
+		if h.Destroyed() {
+			return
+		}
+		h.dragging = false
+		h.SetState(style.Pressed, false)
+		h.RequestPaint()
+	})
+	drag.ConnectCanceled(func(gui.GestureCancelReason) { h.cancel() })
+}
+
+func (h *splitHandle) cancel() {
+	wasDragging := h.dragging
+	h.dragging = false // Reset may recursively deliver ConnectCanceled.
+	h.drag.Reset()
+	if !wasDragging {
+		return
+	}
+	h.SetState(style.Pressed, false)
+	v := h.view
+	if v.Destroyed() || h.Destroyed() {
+		return
+	}
+	v.preference = h.before
+	if v.active() {
+		a := v.available()
+		position := splitAllocate(a, v.preference, 0, 0, v.start.limits(v), v.end.limits(v))
+		changed := position != v.startSize
+		v.startSize, v.endSize = position, a-position
+		v.RequestLayout()
+		if changed {
+			v.emitResize()
+		}
+	} else {
+		v.RequestLayout()
+	}
+	if !h.Destroyed() {
+		h.RequestPaint()
+	}
+}
+
+func (h *splitHandle) keyDown(ctx gui.EventContext, event events.KeyEvent) {
+	v := h.view
+	if v.Destroyed() || !v.active() {
+		return
+	}
+	if (gui.KeyGesture{Key: gui.KeyEscape}).Matches(event) && h.dragging {
+		ctx.StopPropagation()
+		event.PreventDefault()
+		h.cancel()
+		return
+	}
+	decrease, increase := gui.KeyArrowLeft, gui.KeyArrowRight
+	if v.direction == layout.DirectionVertical {
+		decrease, increase = gui.KeyArrowUp, gui.KeyArrowDown
+	}
+	for _, modifiers := range []gui.KeyModifiers{0, gui.ModShift} {
+		step := float32(1)
+		if modifiers != 0 {
+			step = 10
+		}
+		for _, action := range []struct {
+			key   gui.Key
+			value float32
+		}{
+			{decrease, v.startSize - step}, {increase, v.startSize + step},
+		} {
+			if (gui.KeyGesture{Key: action.key, Modifiers: modifiers}).Matches(event) {
+				ctx.StopPropagation()
+				event.PreventDefault()
+				v.adjust(action.value)
+				return
+			}
+		}
+	}
+	lo, hi := v.limits(v.available())
+	for _, action := range []struct {
+		key   gui.Key
+		value float32
+	}{{gui.KeyHome, lo}, {gui.KeyEnd, hi}} {
+		if (gui.KeyGesture{Key: action.key}).Matches(event) {
+			ctx.StopPropagation()
+			event.PreventDefault()
+			v.adjust(action.value)
+			return
+		}
+	}
+}
+
+func (h *splitHandle) paintState() style.State {
+	state := h.State() &^ (style.Focused | style.FocusVisible | style.ContainsFocus)
+	if !gui.IsEnabled(h) {
+		return style.Disabled
+	}
+	if h.FocusVisible() {
+		state |= style.Focused | style.FocusVisible
+	}
+	return state
+}
+
+func (v *SplitView) partStyle(part string, state style.State) style.Style {
+	name := v.StyleName()
+	if name == "" {
+		name = "split-view"
+	}
+	return gui.ResolveWidgetStyle(v, name, part, state)
+}
+
+// The line and grab band have separate bounds: neither clips nor enlarges the
+// other. Radius/CornerRadius shape only the painted line; rounded corners never
+// change its rectangular grab band or layout. Zero radius keeps nested lines
+// continuous. This decoration is omitted from SplitView's semantic snapshot.
+type splitSeparator struct {
+	gui.WidgetBase
+	view *SplitView
+}
+
+func (s *splitSeparator) Paint(p gui.Painter) {
+	v := s.view
+	if s.Rect().Width <= 0 || s.Rect().Height <= 0 {
+		return
+	}
+	appearance := v.partStyle("separator", v.handle.paintState())
+	if ink, ok := appearance.ForegroundColor(); ok && ink != nil {
+		radius, _ := appearance.CornerRadius()
+		// BorderWidth already defines the line's allocation, not a box stroke.
+		fill := style.Default().BackgroundColor(ink).CornerRadius(radius).Style
+		gui.PaintStyledBackground(p, geometry.Rectangle{Size: s.Rect().Size}, fill)
+	}
+}
+
+func (h *splitHandle) StyleChanged() {
+	if h.view.separator != nil {
+		h.view.separator.RequestPaint()
+	}
+}
+
+func (h *splitHandle) Snapshot() gui.WidgetInfo {
+	info := h.WidgetBase.Snapshot()
+	info.Role = RoleSeparator
+	info.Enabled = info.Enabled && h.view.active()
+	lo, hi := h.view.limits(h.view.available())
+	info.Range = &gui.RangeInfo{Value: h.view.startSize, Min: lo, Max: hi, Direction: h.view.direction}
+	if info.Enabled {
+		info.Actions = []gui.Action{gui.ActionFocus}
+	}
+	return info
 }
