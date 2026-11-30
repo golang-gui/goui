@@ -151,6 +151,49 @@ func TestTableResizeRightAllocationAndCancel(t *testing.T) {
 	}
 }
 
+func TestTableResizeKeepsProtectedNeighborBaseWidth(t *testing.T) {
+	v, _, first, _ := tableFixture(0)
+	defer v.SetModel(nil)
+	protected, last := NewTableColumn("protected", "Protected"), NewTableColumn("last", "Last")
+	for _, c := range []*TableColumn{first, protected, last} {
+		c.SetWidth(100)
+	}
+	protected.SetShrink(false)
+	protected.SetExpand(true)
+	v.SetColumns(first, protected, last)
+	// 表格外框两侧各占 1 DIP，内容视口宽 320 DIP。
+	tableArrange(v, 322, 180)
+	tableCheckWidths(t, v, []float32{100, 120, 100})
+	var resized []float32
+	protected.ConnectResize(func(width float32) { resized = append(resized, width) })
+	d, host := new(gui.EventDispatcher), &tabInputHost{root: v}
+	x := v.headers[first].Snapshot().Bounds.X + first.allocatedWidth - 4
+	dispatchTabPointer(t, d, host, events.PointerDown, x, 16)
+	dispatchTabPointer(t, d, host, events.PointerMove, x+50, 16)
+	tableArrange(v, 322, 180)
+	tableCheckWidths(t, v, []float32{150, 100, 70})
+	dispatchTabPointer(t, d, host, events.PointerMove, x+110, 16)
+	tableArrange(v, 322, 180)
+	tableCheckWidths(t, v, []float32{210, 100, 40})
+	if v.scroll.Snapshot().MaxScrollX <= 0 || len(resized) != 0 || protected.Width() != 100 {
+		t.Fatal("相邻列拖宽时应保留受保护的基础宽度并允许横滚")
+	}
+	tableKey(t, d, host, events.KeyEscape, 0)
+	dispatchTabPointer(t, d, host, events.PointerUp, x+110, 16)
+	tableArrange(v, 322, 180)
+	tableCheckWidths(t, v, []float32{100, 120, 100})
+
+	x = v.headers[protected].Snapshot().Bounds.X + protected.allocatedWidth - 4
+	dispatchTabPointer(t, d, host, events.PointerDown, x, 16)
+	dispatchTabPointer(t, d, host, events.PointerMove, x-40, 16)
+	dispatchTabPointer(t, d, host, events.PointerUp, x-40, 16)
+	tableArrange(v, 322, 180)
+	tableCheckWidths(t, v, []float32{100, 80, 100})
+	if protected.Width() != 80 || protected.Shrink() || !slices.Equal(resized, []float32{80}) {
+		t.Fatalf("直接拖窄未更新基础宽度，或改变收缩配置：base=%g signals=%v", protected.Width(), resized)
+	}
+}
+
 // 受控应用写入新值后，旧输入和Esc都不能恢复旧快照。
 func TestTableResizeExplicitWriteInvalidatesGesture(t *testing.T) {
 	v, _, column, _ := tableFixture(100)

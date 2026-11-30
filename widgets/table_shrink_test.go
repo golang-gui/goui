@@ -91,6 +91,42 @@ func TestTableColumnShrinkFractionalAndRestore(t *testing.T) {
 	}
 }
 
+func TestTableColumnShrinkProtectionReallocatesSilently(t *testing.T) {
+	v, _, first, _ := tableFixture(0)
+	defer v.SetModel(nil)
+	other := NewTableColumn("other", "Other")
+	first.SetWidth(180)
+	first.SetMinWidth(60)
+	first.SetExpand(true)
+	other.SetWidth(100)
+	other.SetMinWidth(60)
+	v.SetColumns(first, other)
+	for _, c := range v.Columns() {
+		c.ConnectResize(func(float32) { t.Fatal("切换自动收缩或改变视口不应发送 Resize") })
+	}
+	if !first.Shrink() || !other.Shrink() {
+		t.Fatal("列默认应参与收缩")
+	}
+	tableArrange(v, 222, 180)
+	tableCheckWidths(t, v, []float32{150, 70})
+	first.SetShrink(false)
+	tableArrange(v, 222, 180)
+	tableCheckWidths(t, v, []float32{180, 60})
+	if v.scroll.Snapshot().MaxScrollX <= 0 || first.MinWidth() != 60 || first.Width() != 180 || other.Width() != 100 {
+		t.Fatal("保护基础宽度后的横滚或基础配置错误")
+	}
+	tableArrange(v, 342, 180)
+	tableCheckWidths(t, v, []float32{240, 100})
+	tableArrange(v, 222, 180)
+	tableCheckWidths(t, v, []float32{180, 60})
+	first.SetShrink(true)
+	tableArrange(v, 222, 180)
+	tableCheckWidths(t, v, []float32{150, 70})
+	if v.scroll.Snapshot().MaxScrollX != 0 {
+		t.Fatal("恢复收缩后仍有横向溢出")
+	}
+}
+
 func TestTableColumnShrinkViewportAndResizeCancel(t *testing.T) {
 	v, _, first, _ := tableFixture(100)
 	defer v.SetModel(nil)
