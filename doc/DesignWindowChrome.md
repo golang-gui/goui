@@ -83,6 +83,8 @@ of the native request. The platform determines the resulting appearance.
 
 - AppKit sets `NSWindow.appearance` to Aqua, Dark Aqua or nil. Nil restores
   inheritance, which follows the system with the default application appearance.
+  AppKit can lay out the title bar again during this call. The window backend
+  reapplies any requested button placement before returning.
   See [AppKit appearance](https://developer.apple.com/documentation/appkit/nsappearancecustomization/appearance).
 - Windows 11 build 22000 and later use `DWMWA_USE_IMMERSIVE_DARK_MODE`. Light
   disables dark decorations. System and Dark allow DWM dark decorations. The

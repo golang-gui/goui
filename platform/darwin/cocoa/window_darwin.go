@@ -269,6 +269,11 @@ func (w *Window) SetAppearance(mode common.WindowAppearanceMode) (err error) {
 		native.Retain()
 		defer native.Release()
 		native.SetAppearance(appearance)
+		if !w.closed && !w.destroying && w.window.Valid() {
+			// AppKit can lay out the titlebar again when its appearance changes.
+			// Restore the requested placement on the resulting native controls.
+			w.updateControlsPosition()
+		}
 	})
 	if w.closed || w.destroying || !w.window.Valid() {
 		return common.ErrUnavailable

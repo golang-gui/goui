@@ -126,6 +126,19 @@ func checkWindowControlsPosition(plat platform.Platform) error {
 			if err := check(geometry.Point{X: 44, Y: 26}); err != nil {
 				return fmt.Errorf("after show: %w", err)
 			}
+			appearance := win.(platform.WindowAppearance)
+			for _, mode := range []platform.WindowAppearanceMode{platform.WindowAppearanceLight, platform.WindowAppearanceDark, platform.WindowAppearanceSystem} {
+				if err := appearance.SetAppearance(mode); err != nil {
+					return fmt.Errorf("set appearance %d: %w", mode, err)
+				}
+				if err := check(geometry.Point{X: 44, Y: 26}); err != nil {
+					return fmt.Errorf("after appearance %d: %w", mode, err)
+				}
+				native.Display()
+				if err := check(geometry.Point{X: 44, Y: 26}); err != nil {
+					return fmt.Errorf("after display with appearance %d: %w", mode, err)
+				}
+			}
 			got, err := desktop.ControlsRect()
 			want := controlsUnion(nativeControlRects(native, pointsPerDIP))
 			if err != nil || !controlsRectClose(got, want) {
