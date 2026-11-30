@@ -43,6 +43,7 @@ type (
 	Popup              = common.Popup
 	EventLoop          = common.EventLoop
 	Clipboard          = common.Clipboard
+	ClipboardData      = common.ClipboardData
 	InputMethod        = common.InputMethod
 	InputMethodHandler = common.InputMethodHandler
 	InputMethodResult  = common.InputMethodResult
@@ -67,6 +68,9 @@ type (
 )
 
 const (
+	ClipboardText = common.ClipboardText
+	ClipboardHTML = common.ClipboardHTML
+
 	FileFilterUnknown   = common.FileFilterUnknown
 	FileFilterGlob      = common.FileFilterGlob
 	FileFilterWildcard  = common.FileFilterWildcard
@@ -210,6 +214,9 @@ type Platform interface {
 
 var ErrUnsupported = common.ErrUnsupported
 var ErrUnavailable = common.ErrUnavailable
+
+// ErrClipboardChanged means the clipboard contents changed during a read.
+var ErrClipboardChanged = common.ErrClipboardChanged
 
 // NewPlatform creates the named backend with an immutable application identity.
 // appId may be empty; explicit IDs are checked here before backend creation.

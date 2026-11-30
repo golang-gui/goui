@@ -103,7 +103,7 @@ func (l *EventLoop) Destroy() {
 
 func (l *EventLoop) abortClipboardRead() {
 	if platform != nil && platform.clipboard != nil {
-		platform.clipboard.finish("", common.ErrUnavailable)
+		platform.clipboard.finish(common.ClipboardData{}, common.ErrUnavailable)
 	}
 }
 

@@ -348,6 +348,7 @@ func initNSPasteboard() {
 	NSPasteboardSel.SetStringForType = objc.RegisterName("setString:forType:")
 	NSPasteboardSel.StringForType = objc.RegisterName("stringForType:")
 	NSPasteboardSel.Items = objc.RegisterName("pasteboardItems")
+	NSPasteboardSel.ChangeCount = objc.RegisterName("changeCount")
 	NSPasteboardSel.WriteObjects = objc.RegisterName("writeObjects:")
 	NSPasteboardSel.ReleaseGlobally = objc.RegisterName("releaseGlobally")
 }
@@ -361,6 +362,7 @@ var (
 		SetStringForType  objc.SEL
 		StringForType     objc.SEL
 		Items             objc.SEL
+		ChangeCount       objc.SEL
 		WriteObjects      objc.SEL
 		ReleaseGlobally   objc.SEL
 	}
@@ -394,6 +396,10 @@ func (p NSPasteboard) StringForType(dataType NSString) NSString {
 
 func (p NSPasteboard) Items() NSArray {
 	return Cast[NSArray](p.Send(NSPasteboardSel.Items))
+}
+
+func (p NSPasteboard) ChangeCount() int {
+	return objc.Send[int](p.ID, NSPasteboardSel.ChangeCount)
 }
 
 func (p NSPasteboard) WriteObjects(items NSArray) bool {

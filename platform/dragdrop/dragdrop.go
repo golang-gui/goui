@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/golang-gui/goui/core/geometry"
+	"github.com/golang-gui/goui/platform/internal/mimetype"
 )
 
 // Action is a set of actions while advertising a source or target, and a
@@ -47,7 +48,7 @@ const (
 // MIMEFormat returns an empty Format for an invalid media type or one reserved
 // for the built-in text/URI representations.
 func MIMEFormat(mediaType string) Format {
-	canonical, ok := canonicalMIME(mediaType)
+	canonical, ok := mimetype.Canonical(mediaType)
 	if !ok || reservedMIME(canonical) {
 		return ""
 	}
@@ -101,7 +102,7 @@ func (d *Data) SetBytes(mediaType string, value []byte) {
 	if d.mimes == nil {
 		d.mimes = make(map[string][]byte)
 	}
-	if canonical, ok := canonicalMIME(mediaType); ok {
+	if canonical, ok := mimetype.Canonical(mediaType); ok {
 		mediaType = canonical
 	}
 	d.mimes[mediaType] = slices.Clone(value)
@@ -111,7 +112,7 @@ func (d *Data) Bytes(mediaType string) ([]byte, bool) {
 	if d == nil {
 		return nil, false
 	}
-	if canonical, ok := canonicalMIME(mediaType); ok {
+	if canonical, ok := mimetype.Canonical(mediaType); ok {
 		mediaType = canonical
 	}
 	value, ok := d.mimes[mediaType]
@@ -213,7 +214,7 @@ func (d *Data) Validate() error {
 		}
 	}
 	for mediaType, value := range d.mimes {
-		canonical, ok := canonicalMIME(mediaType)
+		canonical, ok := mimetype.Canonical(mediaType)
 		if !ok || canonical != mediaType || reservedMIME(mediaType) {
 			return fmt.Errorf("dragdrop: invalid or reserved MIME type %q", mediaType)
 		}
@@ -328,17 +329,6 @@ func (r Result) Validate() error {
 		return fmt.Errorf("dragdrop: invalid end position")
 	}
 	return nil
-}
-
-func canonicalMIME(mediaType string) (string, bool) {
-	t, params, err := mime.ParseMediaType(mediaType)
-	if err != nil || t == "" || !strings.Contains(t, "/") {
-		return "", false
-	}
-	if len(params) != 0 {
-		return mime.FormatMediaType(t, params), true
-	}
-	return t, true
 }
 
 func reservedMIME(mediaType string) bool {

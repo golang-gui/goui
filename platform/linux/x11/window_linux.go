@@ -453,10 +453,19 @@ func handleEvent(event xlib.Event) {
 	// Synthetic SendEvent input does not authorize foreground activation.
 	if platform != nil {
 		platform.recordUserTime(&event)
+		if c := platform.clipboard; c != nil && c.ownerEvent != 0 && event.Type == c.ownerEvent &&
+			event.AnyEvent().SendEvent == 0 && c.pending != nil && event.AnyEvent().Window == c.pending.requestor {
+			c.finish(common.ClipboardData{}, common.ErrClipboardChanged)
+			return
+		}
 	}
 	// A native lifetime event must not be swallowed by XIM or drag filtering.
 	if event.Type == xlib.DestroyNotify && event.AnyEvent().SendEvent == 0 {
-		if w := windowMap[event.DestroyWindowEvent().Window]; w != nil {
+		wid := event.DestroyWindowEvent().Window
+		if platform != nil {
+			platform.clipboardPeerDestroyed(wid)
+		}
+		if w := windowMap[wid]; w != nil {
 			w.destroyNative(true)
 			return
 		}
@@ -568,6 +577,9 @@ func handleEvent(event xlib.Event) {
 		}
 	case xlib.PropertyNotify:
 		ev := event.PropertyEvent()
+		if platform.clipboard != nil && platform.clipboard.handleProperty(ev) {
+			return
+		}
 		if platform.dragSource != nil && platform.dragSource.handleProperty(ev) {
 			return
 		}
