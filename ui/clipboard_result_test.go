@@ -5,6 +5,8 @@ import (
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/golang-gui/goui/gui"
 )
 
 type clipboardTestApplication struct {
@@ -15,6 +17,7 @@ type clipboardTestApplication struct {
 func (a *clipboardTestApplication) Post(fn func()) { a.tasks <- fn }
 
 type clipboardTestNative struct {
+	gui.Clipboard
 	err error
 }
 
