@@ -11,7 +11,7 @@ type TableColumn struct {
 	width, minWidth, maxWidth float32
 	allocatedWidth            float32
 	resizable, sortable       bool
-	visible, expand           bool
+	visible, expand, shrink   bool
 	delegate                  TableCellDelegate
 	owner                     *TableView
 	resize                    signal.Signal1[tableColumnResize]
@@ -27,7 +27,7 @@ func NewTableColumn(id, title string) *TableColumn {
 	if id == "" {
 		panic("widgets: empty table column ID")
 	}
-	return &TableColumn{id: id, title: title, width: 160, allocatedWidth: 160, minWidth: 40, resizable: true, visible: true}
+	return &TableColumn{id: id, title: title, width: 160, allocatedWidth: 160, minWidth: 40, resizable: true, visible: true, shrink: true}
 }
 func (c *TableColumn) ID() string    { return c.id }
 func (c *TableColumn) Title() string { return c.title }
@@ -61,10 +61,8 @@ func (c *TableColumn) SetVisible(visible bool) {
 func (c *TableColumn) Expand() bool { return c.expand }
 
 // SetExpand shares extra space equally among visible expanding columns, up to
-// MaxWidth during automatic allocation. All visible columns can shrink to
-// MinWidth when space is short, independently of Expand. Manual resizing keeps
-// earlier columns stable and distributes changes only to later columns.
-// Allocation does not change Width or emit Resize.
+// MaxWidth during automatic allocation. Allocation does not change Width or
+// emit Resize.
 func (c *TableColumn) SetExpand(expand bool) {
 	if c.expand == expand {
 		return
@@ -75,8 +73,32 @@ func (c *TableColumn) SetExpand(expand bool) {
 	}
 }
 
-// Width returns the configured base width. Actual width may shrink to MinWidth
-// or expand to MaxWidth; header and cell Snapshot bounds expose the allocation.
+// Shrink reports whether allocation can reduce the column below Width.
+func (c *TableColumn) Shrink() bool { return c.shrink }
+
+// SetShrink lets automatic allocation and resizing another column reduce this
+// column below Width, down to MinWidth. The default is true. Disabling shrink
+// still lets the column give back extra space from Expand. Directly resizing
+// this column continues to use Resizable and the configured width limits.
+func (c *TableColumn) SetShrink(shrink bool) {
+	if c.shrink == shrink {
+		return
+	}
+	c.shrink = shrink
+	if c.owner != nil {
+		c.owner.columnsChanged()
+	}
+}
+
+func (c *TableColumn) shrinkLimit() float32 {
+	if c.shrink {
+		return c.minWidth
+	}
+	return c.width
+}
+
+// Width returns the configured base width. Actual width follows Shrink and
+// Expand; header and cell Snapshot bounds expose the allocation.
 func (c *TableColumn) Width() float32    { return c.width }
 func (c *TableColumn) MinWidth() float32 { return c.minWidth }
 func (c *TableColumn) MaxWidth() float32 { return c.maxWidth }

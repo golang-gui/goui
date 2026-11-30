@@ -569,7 +569,7 @@ func (v *TableView) updateColumnPositions() {
 func tableShrinkColumns(columns []*TableColumn, deficit float64) {
 	var shrinking []*TableColumn
 	for _, c := range columns {
-		if c.allocatedWidth > c.minWidth {
+		if c.allocatedWidth > c.shrinkLimit() {
 			shrinking = append(shrinking, c)
 		}
 	}
@@ -578,16 +578,17 @@ func tableShrinkColumns(columns []*TableColumn, deficit float64) {
 		used := float64(0)
 		next := shrinking[:0]
 		for _, c := range shrinking {
-			target := max(float64(c.minWidth), float64(c.allocatedWidth)-share)
+			limit := c.shrinkLimit()
+			target := max(float64(limit), float64(c.allocatedWidth)-share)
 			allocated := float32(target)
-			// Keep the sum within a fractional viewport without crossing MinWidth.
+			// Keep the sum within a fractional viewport without crossing the limit.
 			if float64(allocated) > target {
 				allocated = math.Nextafter32(allocated, 0)
 			}
-			allocated = max(c.minWidth, allocated)
+			allocated = max(limit, allocated)
 			used += float64(c.allocatedWidth) - float64(allocated)
 			c.allocatedWidth = allocated
-			if allocated > c.minWidth {
+			if allocated > limit {
 				next = append(next, c)
 			}
 		}
