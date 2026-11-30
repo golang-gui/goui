@@ -25,6 +25,8 @@ type TreeViewView[T any] struct {
 	indentation         float32
 	rowInsetLeft        float32
 	rowInsetRight       float32
+	autoLoad            bool
+	prefetchDistance    float32
 	rowStyle            func(widgets.TreeRow, T) string
 	rowContentDepth     func(widgets.TreeRow, T) (int, bool)
 	fields              bits.Bitmap[uint8]
@@ -48,7 +50,7 @@ const (
 // every update; their contents are never compared. A nil interface clears the
 // model; typed nil pointers are not supported.
 func TreeView[T any](model widgets.TreeData[T], item func(widgets.TreeRow, T) baseui.View) *TreeViewView[T] {
-	v := &TreeViewView[T]{model: model, item: item}
+	v := &TreeViewView[T]{model: model, item: item, autoLoad: true}
 	v.Self = v
 	return v
 }
@@ -60,6 +62,19 @@ func (v *TreeViewView[T]) Model(model widgets.TreeData[T]) *TreeViewView[T] {
 }
 func (v *TreeViewView[T]) Item(item func(widgets.TreeRow, T) baseui.View) *TreeViewView[T] {
 	v.item = item
+	return v
+}
+
+// AutoLoad enables requests for root and expanded branches. Omission restores true.
+func (v *TreeViewView[T]) AutoLoad(enabled bool) *TreeViewView[T] {
+	v.autoLoad = enabled
+	return v
+}
+
+// PrefetchDistance declares the vertical branch-end distance in DIP.
+// Omission restores zero.
+func (v *TreeViewView[T]) PrefetchDistance(distance float32) *TreeViewView[T] {
+	v.prefetchDistance = distance
 	return v
 }
 
@@ -217,6 +232,8 @@ func (v *TreeViewView[T]) Update(ctx baseui.BuildContext, widget gui.Widget) {
 	state.contextMenu, state.onError = v.contextMenu, v.onContextMenuError
 	state.handles.Block()
 	defer state.handles.Unblock()
+	tree.SetAutoLoad(v.autoLoad)
+	tree.SetPrefetchDistance(v.prefetchDistance)
 	if !identity.SamePointer(tree.Model(), v.model) {
 		tree.SetModel(v.model)
 	}
@@ -247,6 +264,7 @@ func (*TreeViewView[T]) Unmount(ctx baseui.BuildContext, widget gui.Widget) {
 	state.contextMenu, state.onError = nil, nil
 	state.rowStyle, state.rowContentDepth = nil, nil
 	tree := widget.(*widgets.TreeView)
+	tree.SetAutoLoad(false)
 	tree.SetRowStyle(nil)
 	tree.SetRowContentDepth(nil)
 }
