@@ -1,8 +1,9 @@
 package ui
 
 import (
-	"github.com/golang-gui/goui/gui"
 	"testing"
+
+	"github.com/golang-gui/goui/gui"
 )
 
 func TestLabelStylePartReconciliation(t *testing.T) {
