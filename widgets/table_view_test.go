@@ -3063,3 +3063,140 @@ func TestTableColumnShrinkViewportAndResizeCancel(t *testing.T) {
 		t.Fatal("放大后未恢复基础宽度")
 	}
 }
+
+type pagingTableModel struct {
+	*tableTestModel
+	ready, pending bool
+	requests       int
+}
+
+func (m *pagingTableModel) CanRequestItems() bool { return m.ready && !m.pending }
+func (m *pagingTableModel) RequestItems() {
+	if m.CanRequestItems() {
+		m.pending = true
+		m.requests++
+	}
+}
+func (m *pagingTableModel) complete(added int, ready bool) {
+	m.pending, m.ready = false, ready
+	m.Modify(func(rows []tableRecord) []tableRecord {
+		before := len(rows)
+		for i := range added {
+			rows = append(rows, tableRecord{fmt.Sprintf("r%d", before+i), 60, 20})
+		}
+		return rows
+	})
+}
+
+func TestTableViewPagingKeepsRowsAndStateNotifications(t *testing.T) {
+	app := newPagingTestApp(t)
+	v, base, column, _ := tableFixture(0)
+	m := &pagingTableModel{tableTestModel: base, ready: true}
+	v.SetModel(m)
+	host := newProgressTestHost()
+	host.AddChild(host, v)
+	defer host.RemoveChild(v)
+	tableArrange(v, 300, 200)
+	if m.requests != 0 {
+		t.Fatal("表体布局同步发起了取数")
+	}
+	app.dispatch()
+	if m.requests != 1 {
+		t.Fatal("空表没有请求首批")
+	}
+	m.complete(1, true)
+	tableArrange(v, 300, 200)
+	v.SetCurrent("r0")
+	v.SetSelection([]string{"r0"})
+	row := v.realized["r0"]
+	app.dispatch()
+	if m.requests != 2 {
+		t.Fatal("短表没有继续补满")
+	}
+	m.complete(0, false)
+	tableArrange(v, 300, 200)
+	app.dispatch()
+	if v.realized["r0"] != row || v.Current() != "r0" || !slices.Equal(v.Selection(), []string{"r0"}) {
+		t.Fatal("空批次状态通知丢失行身份或选择")
+	}
+	m.complete(0, true)
+	tableArrange(v, 300, 200)
+	app.dispatch()
+	if m.requests != 3 {
+		t.Fatal("仅加载状态改变没有唤醒重试")
+	}
+	m.complete(30, true)
+	tableArrange(v, 300, 200)
+	app.dispatch()
+	if m.requests != 3 || v.Snapshot().ItemCount != 31 {
+		t.Fatal("已覆盖表体视口时仍继续取数，或快照计入未加载数据")
+	}
+	column.SetVisible(false)
+	tableArrange(v, 300, 200)
+	app.dispatch()
+	if m.requests != 3 {
+		t.Fatal("没有可见列时仍取数")
+	}
+	column.SetVisible(true)
+	v.SetAutoLoad(false)
+	tableArrange(v, 300, 200)
+	v.scroll.SetScrollY(v.scroll.Snapshot().MaxScrollY)
+	tableArrange(v, 300, 200)
+	app.dispatch()
+	if m.requests != 3 {
+		t.Fatal("暂停没有覆盖程序滚动")
+	}
+	v.SetAutoLoad(true)
+	tableArrange(v, 300, 200)
+	app.dispatch()
+	if m.requests != 4 {
+		t.Fatal("恢复后未根据真实表体末尾请求")
+	}
+}
+
+func TestTableViewPagingSharedModelAndExpiredRequest(t *testing.T) {
+	app := newPagingTestApp(t)
+	a, base, _, _ := tableFixture(0)
+	m := &pagingTableModel{tableTestModel: base, ready: true}
+	a.SetModel(m)
+	b, _, _, _ := tableFixture(0)
+	b.SetModel(m)
+	hosts := []*progressTestHost{newProgressTestHost(), newProgressTestHost()}
+	for i, table := range []*TableView{a, b} {
+		host := hosts[i]
+		host.AddChild(host, table)
+		defer host.RemoveChild(table)
+		tableArrange(table, 300, 180)
+	}
+	app.dispatch()
+	if m.requests != 1 {
+		t.Fatal("共享模型收到重复的在途请求")
+	}
+	m.complete(0, true)
+	tableArrange(a, 300, 180)
+	a.SetModel(nil)
+	app.dispatch()
+	if m.requests != 1 {
+		t.Fatal("已排队的旧表格模型仍取数")
+	}
+}
+
+func TestTableViewPagingKeyboardEnd(t *testing.T) {
+	app := newPagingTestApp(t)
+	table, base, _, _ := tableFixture(30)
+	model := &pagingTableModel{tableTestModel: base, ready: true}
+	table.SetModel(model)
+	host := newProgressTestHost()
+	host.AddChild(host, table)
+	defer host.RemoveChild(table)
+	tableArrange(table, 300, 180)
+	input := &tabInputHost{root: table, focus: table}
+	tableKey(t, new(gui.EventDispatcher), input, events.KeyEnd, 0)
+	for range 6 {
+		tableArrange(table, 300, 180)
+	}
+	app.dispatch()
+	if model.requests != 1 || table.Current() != "r29" {
+		t.Fatal("End导航未定位已加载末行并触发分页", table.Current(), model.requests)
+	}
+}
