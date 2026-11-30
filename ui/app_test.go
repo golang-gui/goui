@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -63,6 +64,54 @@ func TestAppMountsAndUpdatesWindow(t *testing.T) {
 	}
 	if len(app.windows) != 1 || app.windows[0] != win {
 		t.Fatal("same window id should reuse the existing gui.Window")
+	}
+}
+
+func TestWindowAppearanceReconcilesBeforeShowAndOnUpdates(t *testing.T) {
+	mode, declared := WindowAppearanceDark, true
+	var atFirstMount []gui.WindowAppearanceMode
+	app := newWindowTestApplication()
+	rt := newApp(app, func() RootView {
+		w := Window("main").Content(Build(func() View {
+			if win := app.windows[0]; win.shows == 0 {
+				atFirstMount = slices.Clone(win.appearances)
+			}
+			return Label("content")
+		}))
+		if declared {
+			w = w.Appearance(mode)
+		}
+		return w
+	})
+	if err := rt.rebuild(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(atFirstMount, []gui.WindowAppearanceMode{gui.WindowAppearanceDark}) {
+		t.Fatalf("首次挂载前应设置外观: %v", atFirstMount)
+	}
+	win := app.windows[0]
+	if err := rt.rebuild(); err != nil {
+		t.Fatal(err)
+	}
+	mode = WindowAppearanceLight
+	if err := rt.rebuild(); err != nil {
+		t.Fatal(err)
+	}
+	// 不支持外观的后端仍应更新内容，省略属性时尝试恢复 System。
+	win.appearanceErr = gui.ErrWindowAppearanceUnsupported
+	declared = false
+	if err := rt.rebuild(); err != nil {
+		t.Fatal(err)
+	}
+	wants := []gui.WindowAppearanceMode{gui.WindowAppearanceDark, gui.WindowAppearanceLight, gui.WindowAppearanceSystem}
+	if len(app.windows) != 1 || win.shows != 1 || !slices.Equal(win.appearances, wants) {
+		t.Fatalf("应更新现有窗口，仅转发变化的外观: %v, shows=%d, windows=%d", win.appearances, win.shows, len(app.windows))
+	}
+	if err := rt.reconcileWindows([]WindowView{Window("plain")}); err != nil {
+		t.Fatal(err)
+	}
+	if len(app.windows[1].appearances) != 0 {
+		t.Fatal("从未声明外观的窗口应使用原生默认外观")
 	}
 }
 

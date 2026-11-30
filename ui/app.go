@@ -603,12 +603,13 @@ func (a *app) createWindow(view WindowView) (*windowMount, error) {
 		return nil, err
 	}
 
-	mount := &windowMount{hostMount: newHostMount(a, window, view.commonView()), window: window, view: view}
+	mount := &windowMount{hostMount: newHostMount(a, window, view.commonView()), window: window}
 
 	if err := mount.applyWindowProperties(view); err != nil {
 		window.Destroy()
 		return nil, err
 	}
+	mount.view = view
 	// Register the hidden host before mounting its tree. AfterUpdate callbacks
 	// may position the window or adopt a node from another root;
 	// both need the same ordinary ID lookup and ownership as visible windows.
@@ -652,6 +653,12 @@ func (m *windowMount) applyWindowProperties(view WindowView) error {
 	if min := view.mergedMinSize(); min != m.appliedMinSize {
 		m.appliedMinSize = min
 		m.window.SetMinSize(min)
+	}
+	if view.appearance != m.view.appearance {
+		mode := view.appearance.ValueOr(WindowAppearanceSystem)
+		if err := m.window.SetAppearance(mode); err != nil && !errors.Is(err, gui.ErrWindowAppearanceUnsupported) {
+			return fmt.Errorf("window %q: set native appearance: %w", view.id, err)
+		}
 	}
 	return nil
 }

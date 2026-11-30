@@ -844,6 +844,43 @@ func TestDesktopRequestsDoNotPredictState(t *testing.T) {
 	}
 }
 
+type appearanceTestWindow struct {
+	chromeTestWindow
+	apply func(platform.WindowAppearanceMode) error
+}
+
+func (w *appearanceTestWindow) SetAppearance(mode platform.WindowAppearanceMode) error {
+	return w.apply(mode)
+}
+
+func TestWindowAppearanceRequest(t *testing.T) {
+	native := &appearanceTestWindow{}
+	w := testWindowWithSurface(&window{surfaceBase: surfaceBase{platformWindow: native}})
+	var requests []platform.WindowAppearanceMode
+	failure := errors.New("native appearance failed")
+	native.apply = func(mode platform.WindowAppearanceMode) error {
+		requests = append(requests, mode)
+		return failure
+	}
+	if err := w.SetAppearance(WindowAppearanceDark); !errors.Is(err, failure) {
+		t.Fatalf("窗口外观设置应传递原生错误: %v", err)
+	}
+	if err := w.SetAppearance(WindowAppearanceMode(255)); err == nil || len(requests) != 1 || requests[0] != platform.WindowAppearanceDark {
+		t.Fatalf("原生窗口收到错误的外观请求: %v, %v", requests, err)
+	}
+	unsupported := &window{surfaceBase: surfaceBase{platformWindow: &chromeTestWindow{}}}
+	if err := unsupported.SetAppearance(WindowAppearanceLight); !errors.Is(err, ErrWindowAppearanceUnsupported) {
+		t.Fatalf("基础宿主应报告不支持: %v", err)
+	}
+	native.apply = func(mode platform.WindowAppearanceMode) error {
+		w.Destroy()
+		return nil
+	}
+	if err := w.SetAppearance(WindowAppearanceSystem); !errors.Is(err, platform.ErrUnavailable) {
+		t.Fatalf("原生调用期间销毁的窗口应报告不可用: %v", err)
+	}
+}
+
 func TestNonDesktopWindowNeedsNoDesktopImplementation(t *testing.T) {
 	native := &chromeTestWindow{}
 	win := testWindowWithSurface(&window{surfaceBase: surfaceBase{platformWindow: native}})

@@ -553,6 +553,8 @@ type testWindow struct {
 	focused       bool
 	focusedWidget gui.Widget
 	minSizes      []geometry.Size // every SetMinSize call, in order
+	appearances   []gui.WindowAppearanceMode
+	appearanceErr error
 	closeRequest  signal.Signal1[*bool]
 	destroy       signal.Signal0
 	focusChanged  signal.Signal1[bool]
@@ -665,6 +667,11 @@ func (w *testWindow) SetFocusedWidget(widget gui.Widget) bool {
 func (w *testWindow) Show() error {
 	w.shows++
 	return w.showErr
+}
+
+func (w *testWindow) SetAppearance(mode gui.WindowAppearanceMode) error {
+	w.appearances = append(w.appearances, mode)
+	return w.appearanceErr
 }
 
 func (w *testWindow) RequestClose() error {
