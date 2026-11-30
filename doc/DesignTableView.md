@@ -111,6 +111,8 @@ func (c *TableColumn) Visible() bool
 func (c *TableColumn) SetVisible(bool)
 func (c *TableColumn) Expand() bool
 func (c *TableColumn) SetExpand(bool)
+func (c *TableColumn) Shrink() bool
+func (c *TableColumn) SetShrink(bool)
 func (c *TableColumn) Width() float32
 func (c *TableColumn) SetWidth(float32)
 func (c *TableColumn) MinWidth() float32
@@ -159,19 +161,26 @@ UI 提供 `.Visible(bool)`，默认 true；同 ID 的隐藏声明仍保留 Colum
 Width 始终表示基础宽度（包括用户调整结果），不是随窗口变化的实际分配宽度；实际
 几何由表头／单元格 Snapshot.Bounds 表达。空间充足时非伸展列保持基础宽度；可见伸展列平分
 基础总宽之外的额外空间，达到 MaxWidth 的列退出分配，余量分给其它伸展列。上限全部
-达到后允许空白。2026-11-12修订：空间不足时所有可见列平分缺口，到达MinWidth
-的列退出，缺口继续分给其余列；全部达到下限仍不足才横向滚动。无需Shrink开关，
-Expand仍只控制多余空间；Resizable只控制用户拖动。需要保持基础宽度的列可令
-MinWidth=Width。自动分配从基础宽度重新计算，恢复空间后恢复基础宽度及伸展；
-不改写用户选择或发送Resize。首次尚无视口的列集合保留基础宽度，已知零宽视口
-则收缩至下限；无界测量不虚构额外空间，也不改写现有分配。
+达到后允许空白。
+
+窗口变窄时，有收缩余量的可见列平分缺口。拖宽某一列时，由其右侧有收缩余量的列
+平分超出可用空间的部分。参与分配的列达到各自下限后仍不足时横向滚动。
+`Shrink` 默认 true，分配下限为 `MinWidth`。`Shrink(false)` 保住当前基础
+`Width`，列仍可交回 `Expand` 获得的额外宽度。用户直接拖动本列时，手柄仍由
+`Resizable` 控制，宽度受 `MinWidth`／`MaxWidth` 约束。拖动更新基础宽度，
+后续分配采用新的下限。
+
+自动分配每次从基础宽度计算，空间恢复时恢复基础宽度及伸展；不改写偏好或发送
+Resize。首次尚无视口的列集合保留基础宽度，已知零宽视口按各列分配下限计算；
+无界测量不虚构可用空间或改写现有分配。声明式 `.Shrink(bool)` 省略时恢复 true，
+列 ID、基础宽度和宽度的受控／非受控规则保持一致。
 
 此默认行为修订不保留旧版“空间不足不压缩”分支。参考Qt **6.8**
 [QHeaderView.ResizeMode](https://doc.qt.io/qt-6.8/qheaderview.html#ResizeMode-enum)
 的可用空间分配概念；其Stretch禁止用户/程序直接调整尺寸，不符合GOUI保留基础
 宽度和用户拖宽的契约，因此不引入其模式枚举。该参考是公共文档语义，不是原生
-后端或运行结果。数值分配在GUI层共享，边界向下舍入但不低于MinWidth，避免小数
-累加造成原本能放下的列产生横向滚动。
+后端或运行结果。数值分配在GUI层共享，边界向下舍入并遵守各列的分配下限，避免
+小数累加造成原本能放下的列产生横向滚动。
 
 分配依据是 ScrollView 给 TableBody.LayoutVisible 的实际视口，计入边框、滚动条
 占用及其显隐变化。表头、正文、网格、命中与调整手柄共享同一实际宽度；行宽变化复用
@@ -191,8 +200,17 @@ Measure 不调用实际列分配方法。无界宽度下，表头按基础宽度
 
 该较小模型参考 GTK4 [ColumnViewColumn.set_expand](https://docs.gtk.org/gtk4/method.ColumnViewColumn.set_expand.html)
 （在线文档 4.23.x，2026-10-30 查阅）对额外空间的平均分配契约；没有引入权重列宽、
-内容扫描、Qt 的多套 ResizeMode 或末列专属表格开关。Visible 与 Expand 均属于列配置，
-与样式、数据模型及底层平台无关。
+内容扫描、Qt 的多套 ResizeMode 或末列专属表格开关。Visible、Expand 与 Shrink
+均属于列配置，与样式、数据模型及底层平台无关。Flutter 3.44 的
+[RenderTable 列分配](https://github.com/flutter/flutter/blob/3.44.0/packages/flutter/lib/src/rendering/table.dart#L1068-L1235)
+也以每列下限处理缺口。GOUI 的下限基于应用设置的基础宽度和最小宽度，无需测量全部行。
+
+GTK 4.20.0 源码将 `fixed-width` 用作列的最小和自然请求宽度，拖动手柄会更新该值，
+`expand` 仍可增加实际分配。GOUI 的 `Shrink(false)` 保留相同的基础宽度与伸展
+组合，并保留独立的 `MinWidth` 作为手动拖动的下限。
+[GTK 列测量](https://github.com/GNOME/gtk/blob/4.20.0/gtk/gtkcolumnviewcolumn.c#L454-L497)、
+[宽度分配](https://github.com/GNOME/gtk/blob/4.20.0/gtk/gtkcolumnview.c#L366-L433)、
+[手动调整](https://github.com/GNOME/gtk/blob/4.20.0/gtk/gtkcolumnview.c#L1272-L1287)。
 
 ### 3.2 Delegate
 
@@ -434,8 +452,9 @@ newActualWidth = clamp(startActualWidth + contentPointerDeltaX, minWidth, maxWid
 
 1. 按下记录整组实际宽度、目标列基础Width、实际视口及内容坐标；当前水平偏移
    计入指针位移。目标左侧各列实际宽度保持不变，目标边缘按上式跟手。
-2. 拖宽先消耗起始空白，再仅将右侧列从起始实际宽度等量收缩至MinWidth；
-   到达下限仍不足时横向滚动。已有溢出不因第一次小幅移动突然重新分配。
+2. 拖宽先消耗起始空白，再从右侧列的起始实际宽度等量收回空间。`Shrink(true)`
+   的列可缩到 MinWidth，`Shrink(false)` 的列只交回超出基础 Width 的宽度。达到
+   各自下限仍不足时横向滚动。已有溢出不因第一次小幅移动突然重新分配。
 3. 拖窄先减少已有横向溢出，再让右侧受压缩列平分余量恢复到各自基础Width，
    剩余空间由右侧Expand列平分至MaxWidth。Resizable仅控制直接拖动，不锁住
    右侧列的自动分配。每次从起始快照和总位移求解，反向与回到起点保持连续。
@@ -444,7 +463,7 @@ newActualWidth = clamp(startActualWidth + contentPointerDeltaX, minWidth, maxWid
    没有有效位移，包括被上下限挡住时，不写偏好或发信号。
 5. 松手保留整组实际分配；Refresh、相同列配置／顺序的UI重建、OnResize受控
    写回相同Width都不重算。表格外部分配面积（扣除外框）真正变化、列宽／上下限／
-   Expand／显隐／集合／顺序变化后恢复全表自动分配。拖动造成的内部滚动条
+   Expand／Shrink／显隐／集合／顺序变化后恢复全表自动分配。拖动造成的内部滚动条
    占位变化仍使用当前手调上下文向右侧调整，不能覆盖左侧和目标边缘。
 
 手调允许左侧列未达到MinWidth就横向滚动，也允许缩窄伸展末列后留白；Expand
@@ -463,8 +482,8 @@ newActualWidth = clamp(startActualWidth + contentPointerDeltaX, minWidth, maxWid
 从当前sectionSize加总位移计算。采用实际边缘起算和职责划分，不采用禁止伸展列
 拖动的模式互斥。Avalonia DataGrid11.3.0的[Resize源码](https://github.com/AvaloniaUI/Avalonia.Controls.DataGrid/blob/11.3.0/src/Avalonia.Controls.DataGrid/DataGridColumn.cs#L956-L1039)
 在有限宽度且使用Star时向右侧列借还空间；其[手柄准入](https://github.com/AvaloniaUI/Avalonia.Controls.DataGrid/blob/11.3.0/src/Avalonia.Controls.DataGrid/DataGridColumnHeader.cs#L343-L358)
-限制末列拖动。GOUI保留默认全列自动收缩、允许末列手调，采用溢出／留白处理
-极限，不引入Star权重、模式枚举或新的Shrink开关。以上是共享控件层的官方契约／
+限制末列拖动。GOUI 默认各列参与自动收缩，允许末列手调，采用溢出／留白处理
+极限。Shrink 设定可自动借出的宽度，Resizable 控制手柄准入。以上是共享控件层的官方契约／
 指定版本源码观察，不是对这些框架各原生平台的运行验证。
 
 回归覆盖实际边缘位移、Size→Description连续拖动、空白／已有溢出、右侧恢复／
@@ -530,7 +549,7 @@ func TableColumn[T any](
 ```
 
 列描述器不是独立 View，不对应可通过 Widget ID 查找的节点。通过链式调用设置
-Width、MinWidth、MaxWidth、Resizable、Sortable 和 OnResize。TableView 链式提供
+Width、MinWidth、MaxWidth、Expand、Shrink、Resizable、Sortable 和 OnResize。TableView 链式提供
 SelectionMode、Selection、Current、Sort、对应 OnSelection／OnCurrent／OnActivate／
 OnSortRequest，以及 ContextMenu(builder)／OnContextMenuError。
 

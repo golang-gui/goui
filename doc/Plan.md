@@ -1,5 +1,17 @@
 # Plan
 
+## 表格列收缩开关
+
+- [x] `TableColumn.Shrink`／`SetShrink` 和声明式 `.Shrink(bool)` 默认开启。关闭时
+  保留基础宽度，仍可交回伸展所得的额外空间。直接拖动仍按最小／最大宽度约束，
+  新的基础宽度随用户调整生效。见 [TableView](DesignTableView.md)。
+- [x] Linux 独立 X11 会话执行 `go test -p 6 -json -count=1 ./...`，85 个测试包、
+  6,569 项测试与子测试通过，零失败、零测试跳过。表格定向 race 与 vet 通过。
+  表格窗口用例的 Windows amd64、macOS arm64 交叉构建通过。
+- [x] 本机 Linux/X11／xfwm4／Software／1× 的 GUI、UI 表格窗口各验证关闭收缩、
+  相邻列拖宽、窄窗横滚、直接拖窄及恢复收缩。Description 在 400 DIP 窗口保留
+  420 DIP，直接拖窄后基础宽度更新为 396 DIP；切换和缩放不发送 Resize。
+
 ## 多格式剪贴板
 
 - [x] 桌面 Clipboard 增加 `SetData` 和 `RequestData`，支持纯文本、HTML 和私有
