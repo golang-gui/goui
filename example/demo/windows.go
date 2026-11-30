@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/golang-gui/goui/core/geometry"
@@ -21,6 +22,7 @@ type windowsDemo struct {
 	inspection         *ui.TextModel
 	inspectionRevision uint64
 	latest             gui.Window
+	auxiliary          map[gui.Window]struct{}
 	capture            *diagnostics.Capture
 	hud                *diagnostics.HUD
 	hudVisible         ui.State[bool]
@@ -115,6 +117,11 @@ func (d *windowsDemo) openWindow(options gui.WindowOptions, borderBox bool) {
 	w, err := gui.App.NewWindow(&options)
 	if err != nil {
 		d.host.result(resource.CreateWindow(), err)
+		return
+	}
+	if err := w.SetAppearance(d.host.mode); err != nil && !errors.Is(err, gui.ErrWindowAppearanceUnsupported) {
+		w.Destroy()
+		d.host.result(resource.Windows(), err)
 		return
 	}
 	if options.SkipTaskbar || borderBox {
@@ -220,6 +227,7 @@ func (d *windowsDemo) openWindow(options gui.WindowOptions, borderBox bool) {
 	w.ConnectDestroy(func() {
 		closed = true
 		languageChanged.Disconnect()
+		delete(d.auxiliary, w)
 		if d.latest == w {
 			d.latest = nil
 		}
@@ -227,6 +235,7 @@ func (d *windowsDemo) openWindow(options gui.WindowOptions, borderBox bool) {
 	// Choose this window's background style and construct its content before
 	// showing it, so the initial position is applied before it becomes visible.
 	d.latest = w
+	d.auxiliary[w] = struct{}{}
 	d.host.app.Post(func() {
 		if closed {
 			return
@@ -271,7 +280,15 @@ func auxWindowContent(column gui.Widget, transparent, borderBox bool) gui.Widget
 }
 
 func newWindowsDemo(host *demo) *windowsDemo {
-	return &windowsDemo{host: host, inspection: ui.NewTextModel(resource.InspectionSample())}
+	return &windowsDemo{host: host, inspection: ui.NewTextModel(resource.InspectionSample()), auxiliary: make(map[gui.Window]struct{})}
+}
+
+func (d *windowsDemo) updateAppearance() {
+	for w := range d.auxiliary {
+		if err := w.SetAppearance(d.host.mode); err != nil && !errors.Is(err, gui.ErrWindowAppearanceUnsupported) {
+			d.host.result(resource.Windows(), err)
+		}
+	}
 }
 
 func (d *windowsDemo) showExisting() {

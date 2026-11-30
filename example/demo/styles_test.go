@@ -12,7 +12,7 @@ import (
 
 // 单元格透明外框不能使文本选区也透明；各部件随现有主题切换。
 func TestDemoCellEditSelectionStyles(t *testing.T) {
-	for _, mode := range []int{1, 2} {
+	for _, mode := range []ui.WindowAppearanceMode{ui.WindowAppearanceLight, ui.WindowAppearanceDark} {
 		for accent := 0; accent < 4; accent++ {
 			d := &demo{mode: mode, accent: accent}
 			sheet := style.Sheet(d.styleRules(ui.Settings{})...)
@@ -73,7 +73,7 @@ func demoStyleColor(c color.Color) color.NRGBA {
 
 // 边线开关不能通过样式回退把外框复制到内部宿主；切换外观后表头、滚动条和选区仍完整。
 func TestDemoTableBorderScopesAndOwnedParts(t *testing.T) {
-	for _, mode := range []int{1, 2} {
+	for _, mode := range []ui.WindowAppearanceMode{ui.WindowAppearanceLight, ui.WindowAppearanceDark} {
 		for _, tc := range []struct {
 			look                        int
 			outer, horizontal, vertical float32

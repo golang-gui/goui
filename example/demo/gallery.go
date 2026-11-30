@@ -22,7 +22,7 @@ var pageNames = []mlang.Getter{resource.Basic, resource.Text, resource.Layout, r
 type demo struct {
 	app      ui.App
 	page     ui.State[int]
-	mode     int
+	mode     ui.WindowAppearanceMode
 	accent   int
 	status   ui.State[string]
 	input    sampleInput
@@ -99,7 +99,11 @@ func (d *demo) build(app ui.App) ui.RootView {
 	content := ui.VBox(
 		ui.HeaderBar(ui.HBox(ui.Icon(d.logo).Size(24), ui.Label(resource.Title()).Style("demo-title")).Spacing(10)).Padding(6),
 		ui.HWrap(
-			ui.Button(fmt.Sprintf(resource.AppearanceFormat(), []string{resource.FollowSystem(), resource.Light(), resource.Dark()}[d.mode])).ID("theme-mode").OnClick(func() { d.mode = (d.mode + 1) % 3; app.RequestUpdate() }),
+			ui.Button(fmt.Sprintf(resource.AppearanceFormat(), []string{resource.FollowSystem(), resource.Light(), resource.Dark()}[d.mode])).ID("theme-mode").OnClick(func() {
+				d.mode = (d.mode + 1) % 3
+				app.RequestUpdate()
+				d.windows.updateAppearance()
+			}),
 			ui.Button(fmt.Sprintf(resource.AccentFormat(), []string{resource.SystemAccent(), resource.Purple(), resource.Green(), resource.Orange()}[d.accent])).ID("theme-accent").OnClick(func() { d.accent = (d.accent + 1) % 4; app.RequestUpdate() }),
 			d.languageMenu(settings.Language()),
 			ui.Label(fmt.Sprintf(resource.LanguageStatus(), settings.Language(), mlang.Language())).ID("language-status").Style(modern.MutedText),
@@ -115,6 +119,7 @@ func (d *demo) build(app ui.App) ui.RootView {
 		).Spacing(12).Padding(6).MinHeight(28),
 	).CrossAlign(layout.CrossStretch)
 	windows := []ui.WindowView{ui.Window("main").Title(resource.Title()).Chrome(ui.WindowChromeIntegrated).Size(1120, 800).MinSize(820, 600).Center(true).
+		Appearance(d.mode).
 		Commands(d.overlays.command(), d.overlays.checkedCommand()).
 		Shortcuts(ui.Shortcut(ui.KeyF5).OnActivate(func() { app.RequestUpdate(); d.report(resource.Refreshed()) }),
 			ui.Shortcut(ui.KeyF6).Command("demo.execute"),
