@@ -2,6 +2,7 @@ package style
 
 import (
 	"image/color"
+	"strings"
 	"testing"
 
 	"github.com/golang-gui/goui/core/geometry"
@@ -181,5 +182,71 @@ func TestTableFallbackDecorationParts(t *testing.T) {
 	}
 	if width, _ := sheet.Resolve(basestyle.Sel{Name: "table-view", Part: "header-separator"}).BorderWidth(); width != 1 {
 		t.Fatal("header separator is not style controlled")
+	}
+}
+
+func TestSwitchFallback(t *testing.T) {
+	sheet := basestyle.Sheet(append(gui.DefaultStyleRules(), Rules()...)...)
+	for _, part := range []string{"track", "track-checked", "thumb", "thumb-checked"} {
+		for _, state := range []basestyle.State{basestyle.Normal, basestyle.Hovered, basestyle.Pressed, basestyle.Disabled, basestyle.Hovered | basestyle.Pressed, basestyle.Disabled | basestyle.Hovered | basestyle.Pressed} {
+			s := sheet.Resolve(basestyle.Sel{Name: "switch", Part: part, State: state})
+			if bg, ok := s.BackgroundColor(); !ok || bg == nil {
+				t.Fatal("missing background")
+			}
+			wantWidth := float32(1)
+			if part == "track-checked" {
+				wantWidth = 0
+			}
+			if strings.HasPrefix(part, "thumb") {
+				wantWidth = 0
+				if bg, _ := s.BackgroundColor(); state&basestyle.Disabled == 0 && color.RGBAModel.Convert(bg) != (color.RGBA{R: 255, G: 255, B: 255, A: 255}) {
+					t.Fatal("enabled thumb must stay white")
+				}
+			}
+			if width, _ := s.BorderWidth(); width != wantWidth {
+				t.Fatal("unstable border")
+			}
+			if part == "track-checked" {
+				bg, _ := s.BackgroundColor()
+				edge, _ := s.BorderColor()
+				if color.RGBAModel.Convert(bg) != color.RGBAModel.Convert(edge) {
+					t.Fatal("checked track outline must follow its fill")
+				}
+			}
+		}
+	}
+	if width, _ := sheet.Resolve(basestyle.Sel{Name: "switch", Part: "focus", State: basestyle.FocusVisible}).BorderWidth(); width != 2 {
+		t.Fatal("missing focus")
+	}
+	if size, _ := sheet.Resolve(basestyle.Sel{Name: "switch-text"}).FontSize(); size <= 0 {
+		t.Fatal("missing independent font")
+	}
+	if bg, ok := gui.DefaultStyleSheet().Resolve(basestyle.Sel{Name: "switch", Part: "track-checked"}).BackgroundColor(); !ok || color.RGBAModel.Convert(bg) != (color.RGBA{R: 70, G: 130, B: 220, A: 255}) {
+		t.Fatal("default sheet lacks the selected switch track")
+	}
+}
+
+func TestDropDownFallbackRules(t *testing.T) {
+	sheet := basestyle.Sheet(Rules()...)
+	for _, name := range []string{"drop-down", "drop-down-popup"} {
+		s := sheet.Resolve(basestyle.Sel{Name: name})
+		if width, _ := s.BorderWidth(); width != 1 {
+			t.Fatal("missing surface outline")
+		}
+		if radius, _ := s.CornerRadius(); radius.Max() <= 0 {
+			t.Fatal("missing surface radius")
+		}
+	}
+	if width, _ := sheet.Resolve(basestyle.Sel{Name: "drop-down", Part: "focus", State: basestyle.FocusVisible}).BorderWidth(); width != 2 {
+		t.Fatal("focus-visible width")
+	}
+	for _, name := range []string{"drop-down-text", "drop-down-item-text", "drop-down-item-text-disabled", "drop-down-placeholder"} {
+		s := sheet.Resolve(basestyle.Sel{Name: name})
+		if _, ok := s.FontSize(); !ok {
+			t.Fatal("child implicitly inherits typography")
+		}
+		if fg, ok := s.ForegroundColor(); !ok || fg == nil {
+			t.Fatal("missing child foreground")
+		}
 	}
 }
