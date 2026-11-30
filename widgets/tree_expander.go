@@ -47,6 +47,7 @@ func NewTreeExpander() *TreeExpander {
 func (e *TreeExpander) Child() gui.Widget {
 	return e.child
 }
+
 func (e *TreeExpander) SetChild(w gui.Widget) {
 	if e.Destroyed() || e.Child() == w || w == e || w == e.button {
 		return
@@ -67,7 +68,9 @@ func (e *TreeExpander) SetChild(w gui.Widget) {
 	}
 	e.RequestLayout()
 }
+
 func (e *TreeExpander) Depth() int { return e.depth }
+
 func (e *TreeExpander) SetDepth(v int) {
 	v = max(0, v)
 	if e.depth != v {
@@ -75,7 +78,9 @@ func (e *TreeExpander) SetDepth(v int) {
 		e.RequestLayout()
 	}
 }
+
 func (e *TreeExpander) Indentation() float32 { return e.indentation }
+
 func (e *TreeExpander) SetIndentation(v float32) {
 	if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
 		return
@@ -86,7 +91,9 @@ func (e *TreeExpander) SetIndentation(v float32) {
 		e.RequestLayout()
 	}
 }
+
 func (e *TreeExpander) Expandable() bool { return e.expandable }
+
 func (e *TreeExpander) SetExpandable(v bool) {
 	if e.Destroyed() || e.expandable == v {
 		return
@@ -102,13 +109,16 @@ func (e *TreeExpander) SetExpandable(v bool) {
 	}
 	e.button.RequestPaint()
 }
+
 func (e *TreeExpander) Expanded() bool { return e.expanded }
+
 func (e *TreeExpander) SetExpanded(v bool) {
 	if e.expanded != v {
 		e.expanded = v
 		e.button.RequestPaint()
 	}
 }
+
 func (e *TreeExpander) ConnectToggle(fn func()) signal.Handle {
 	return e.toggle.Connect(func() {
 		if !e.Destroyed() {
@@ -147,6 +157,7 @@ func (b *treeDisclosure) Paint(p gui.Painter) {
 	p.DrawLine(center.Add(a), center.Add(c), 1.5, graphics.ColorOf(fg))
 	p.DrawLine(center.Add(c), center.Add(d), 1.5, graphics.ColorOf(fg))
 }
+
 func (b *treeDisclosure) Snapshot() gui.WidgetInfo {
 	info := b.WidgetBase.Snapshot()
 	if b.expander.expandable {
@@ -161,6 +172,7 @@ func (b *treeDisclosure) Snapshot() gui.WidgetInfo {
 	}
 	return info
 }
+
 func (e *TreeExpander) Snapshot() gui.WidgetInfo {
 	info := e.WidgetBase.Snapshot()
 	info.Role = gui.RoleBox
@@ -175,6 +187,7 @@ type treeExpanderLayout struct{ e *TreeExpander }
 func (l *treeExpanderLayout) prefix() float32 {
 	return treeContentStart(l.e.depth, l.e.indentation)
 }
+
 func (l *treeExpanderLayout) Measure(children []layout.Child, c layout.Constraint) layout.Measurement {
 	w, h := l.prefix()+treeRowPadding.Right, treeRowMinHeight
 	if len(children) > 1 {
@@ -186,6 +199,7 @@ func (l *treeExpanderLayout) Measure(children []layout.Child, c layout.Constrain
 	}
 	return layout.Measured(c.Clamp(geometry.Size{Width: w, Height: h}))
 }
+
 func (l *treeExpanderLayout) Arrange(children []layout.Child, r geometry.Rectangle) {
 	if len(children) == 0 {
 		return

@@ -48,6 +48,7 @@ type TreeStore[T any] struct {
 func NewTreeStore[T any]() *TreeStore[T] {
 	return &TreeStore[T]{nodes: make(map[string]*treeRecord[T])}
 }
+
 func (m *TreeStore[T]) Children(parentID string) []string {
 	if parentID == "" {
 		return slices.Clone(m.roots)
@@ -57,22 +58,26 @@ func (m *TreeStore[T]) Children(parentID string) []string {
 	}
 	return nil
 }
+
 func (m *TreeStore[T]) Parent(id string) (string, bool) {
 	if n := m.nodes[id]; n != nil {
 		return n.parent, true
 	}
 	return "", false
 }
+
 func (m *TreeStore[T]) Expandable(id string) bool {
 	n := m.nodes[id]
 	return n != nil && (n.expandable || len(n.children) != 0)
 }
+
 func (m *TreeStore[T]) Item(id string) T {
 	if n := m.nodes[id]; n != nil {
 		return n.value
 	}
 	panic("widgets: unknown tree node " + id)
 }
+
 func (m *TreeStore[T]) ConnectItems(fn func()) signal.Handle { return m.changed.Connect(fn) }
 
 func (m *TreeStore[T]) Insert(parentID string, index int, id string, value T) {
@@ -97,6 +102,7 @@ func (m *TreeStore[T]) Insert(parentID string, index int, id string, value T) {
 	*children = slices.Insert(*children, index, id)
 	m.notify()
 }
+
 func (m *TreeStore[T]) Append(parentID, id string, value T) {
 	index := len(m.roots)
 	if parentID != "" {
@@ -108,6 +114,7 @@ func (m *TreeStore[T]) Append(parentID, id string, value T) {
 	}
 	m.Insert(parentID, index, id, value)
 }
+
 func (m *TreeStore[T]) Set(id string, value T) {
 	n := m.nodes[id]
 	if n == nil {
@@ -116,6 +123,7 @@ func (m *TreeStore[T]) Set(id string, value T) {
 	n.value = value
 	m.notify()
 }
+
 func (m *TreeStore[T]) Remove(id string) {
 	n := m.nodes[id]
 	if n == nil {
@@ -135,6 +143,7 @@ func (m *TreeStore[T]) Remove(id string) {
 	}
 	m.notify()
 }
+
 func (m *TreeStore[T]) SetExpandable(id string, expandable bool) {
 	n := m.nodes[id]
 	if n == nil {
@@ -146,6 +155,7 @@ func (m *TreeStore[T]) SetExpandable(id string, expandable bool) {
 	n.expandable = expandable
 	m.notify()
 }
+
 func (m *TreeStore[T]) Modify(fn func(*TreeStore[T])) {
 	m.depth++
 	defer func() {
@@ -157,6 +167,7 @@ func (m *TreeStore[T]) Modify(fn func(*TreeStore[T])) {
 	}()
 	fn(m)
 }
+
 func (m *TreeStore[T]) notify() {
 	if m.depth != 0 {
 		m.dirty = true
