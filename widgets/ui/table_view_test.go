@@ -1,6 +1,10 @@
 package ui
 
 import (
+	"math"
+	"slices"
+	"testing"
+
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/gui"
@@ -8,8 +12,6 @@ import (
 	"github.com/golang-gui/goui/platform/events"
 	baseui "github.com/golang-gui/goui/ui"
 	"github.com/golang-gui/goui/widgets"
-	"slices"
-	"testing"
 )
 
 // 使用已有普通 Container 协调替身验证绑定；通用协调仍由 ui 包测试负责。
@@ -399,5 +401,113 @@ func TestTableViewValueModelsReinstallWithoutComparison(t *testing.T) {
 		}
 		v.Unmount(ctx, table)
 		table.SetModel(nil)
+	}
+}
+
+// 受控OnResize写回及普通重建都保留手调实际分配，不另建声明式调整状态机。
+func TestTableViewControlledResizeKeepsAllocation(t *testing.T) {
+	m, ctx := newTableBindingModel(), new(treeBindingContext)
+	widths := map[string]float32{"name": 200, "size": 200, "description": 200}
+	notifications := map[string]int{}
+	build := func() *TableViewView[string] {
+		columns := make([]*TableColumnView[string], 0, 3)
+		for _, id := range []string{"name", "size", "description"} {
+			columns = append(columns, TableColumn[string](id, id, nil).Width(widths[id]).OnResize(func(w float32) { widths[id] = w; notifications[id]++ }))
+		}
+		return TableView[string](m, columns...)
+	}
+	v := build()
+	table := v.Mount(ctx).(*widgets.TableView)
+	defer table.SetModel(nil)
+	defer v.Unmount(ctx, table)
+	v.Update(ctx, table)
+	arrange := func() {
+		size := geometry.Size{Width: 320, Height: 180}
+		table.Measure(layout.Tight(size))
+		table.Arrange(geometry.Rectangle{Size: size})
+	}
+	arrange()
+	columns := table.Columns()
+	host, d := &tableBindingHost{widget: table}, new(gui.EventDispatcher)
+	for _, index := range []int{1, 2} {
+		before := table.Snapshot()
+		bounds := before.Children[index].Bounds
+		x := bounds.X + bounds.Width - 4
+		for _, step := range []struct {
+			kind  events.EventType
+			delta float32
+		}{{events.PointerDown, 0}, {events.PointerMove, 12}, {events.PointerUp, 12}} {
+			buttons := events.PointerButtonLeftDown
+			if step.kind == events.PointerUp {
+				buttons = 0
+			}
+			if err := d.DispatchEvent(host, events.PointerEvent{EventType: step.kind, Position: geometry.Point{X: x + step.delta, Y: 16}, Button: events.PointerButtonLeft, Buttons: buttons}); err != nil {
+				t.Fatal(err)
+			}
+			v = build()
+			v.Update(ctx, table)
+			arrange()
+		}
+		after := table.Snapshot()
+		for i := 0; i <= index; i++ {
+			want := before.Children[i].Bounds.Width
+			if i == index {
+				want += 12
+			}
+			if math.Abs(float64(after.Children[i].Bounds.Width-want)) > .001 || table.Columns()[i] != columns[i] {
+				t.Fatalf("受控重建改变列%d身份或分配：%g，预期%g", i, after.Children[i].Bounds.Width, want)
+			}
+		}
+	}
+	if notifications["name"] != 0 || notifications["size"] != 1 || notifications["description"] != 1 || m.connections != 1 {
+		t.Fatalf("额外通知或订阅：%v/%d", notifications, m.connections)
+	}
+}
+
+// 声明式重建不能把自动收缩后的实际宽度写回基础配置或发出用户调整通知。
+func TestTableViewShrinkBindingPreservesUserWidth(t *testing.T) {
+	m := newTableBindingModel()
+	ctx := new(treeBindingContext)
+	resizes := 0
+	build := func(protect bool) *TableViewView[string] {
+		column := TableColumn[string]("name", "Name", nil).MinWidth(80).OnResize(func(float32) { resizes++ })
+		if protect {
+			column.Shrink(false)
+		}
+		return TableView[string](m, column)
+	}
+	v := build(false)
+	table := v.Mount(ctx).(*widgets.TableView)
+	defer table.SetModel(nil)
+	defer v.Unmount(ctx, table)
+	v.Update(ctx, table)
+	c := table.Columns()[0]
+	c.SetWidth(200)
+	for _, step := range []struct {
+		width   float32
+		protect bool
+	}{{120, false}, {40, false}, {320, false}, {120, false}, {120, true}, {120, false}, {320, false}} {
+		width := step.width
+		v = build(step.protect)
+		v.Update(ctx, table)
+		size := geometry.Size{Width: width, Height: 180}
+		table.Measure(layout.Tight(size))
+		table.Arrange(geometry.Rectangle{Size: size})
+		allocated := table.Snapshot().Children[0].Bounds.Width
+		if c.Width() != 200 || table.Columns()[0] != c || resizes != 0 || m.connections != 1 {
+			t.Fatal("自动收缩/重建改变基础宽度、列身份、用户信号或订阅")
+		}
+		if c.Shrink() == step.protect {
+			t.Fatal("显式关闭或省略 Shrink 未协调到列配置")
+		}
+		if step.protect {
+			if allocated != 200 || table.Snapshot().MaxScrollX <= 0 {
+				t.Fatal("关闭收缩后应保留基础宽度并横滚")
+			}
+			continue
+		}
+		if width == 40 && allocated != 80 || width == 120 && (allocated < 80 || allocated >= 120) || width == 320 && allocated != 200 {
+			t.Fatalf("视口%g时实际列宽%g未遵守下限/恢复规则", width, allocated)
+		}
 	}
 }
