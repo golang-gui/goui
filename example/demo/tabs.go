@@ -173,6 +173,7 @@ func (d *tabsDemo) tabWindowView(w *tabWindow) ui.WindowView {
 		content.after = func() { d.prepareDetach(w) }
 	}
 	return ui.Window(w.id).Title(resource.TabWindowTitle()).Size(w.size.Width, w.size.Height).Chrome(ui.WindowChromeIntegrated).
+		Appearance(d.host.mode).
 		OnDestroy(func() {
 			w.closing = ""
 			d.tabWindows = slices.DeleteFunc(d.tabWindows, func(item *tabWindow) bool { return item == w })

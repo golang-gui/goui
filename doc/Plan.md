@@ -1,5 +1,28 @@
 # Plan
 
+## 原生窗口亮暗外观（2026-11-30）
+
+- [x] 在原生 Window 上提供可选 `WindowAppearance`，由 GUI 和声明式窗口转发。
+  首次显示前可设置，同 ID 更新保留窗口，撤下声明恢复 System。Demo 的主窗口、
+  标签窗口和辅助窗口与内容共用亮暗选择。契约见
+  [原生窗口外观](DesignWindowChrome.md#native-window-appearance)。
+- [x] Linux amd64／Go 1.25.8 在独立 X11 会话执行
+  `go test -p 6 -json ./... -count=1`，85 个测试包、6,562 项测试与子测试通过，
+  无失败或测试跳过。专项 race 和 vet 通过，Linux amd64、Windows amd64、
+  macOS arm64／amd64 的 Demo 构建通过。
+- [x] macOS 15.7.7 arm64／应用 1× 在系统亮色下核对 AppKit 的实际外观。
+  Native 与 Integrated 窗口在首显前及显示后可分别设置亮暗，同一应用的两个窗口
+  可呈现不同外观，恢复 System 后回到原生继承，系统设置读取保持不变。Demo 的
+  Integrated 主窗口与已打开 Native 辅助窗口同步切暗并恢复，观察到标题栏随之改变。
+- [x] Linux X11／xfwm4（关闭合成）／96 DPI、Windows 10 22H2／96 DPI 的 Demo
+  验证原生外观能力缺失时，内容仍可切换浅色、深色和跟随系统。三端窗口均已关闭。
+- [ ] Windows 11 支持路径已编译，待核对 DWM 在系统亮／暗下的窗口外框、标题和
+  装饰按钮，区分原生请求成功与实际外观。macOS 本轮未切换系统设置至暗色。
+
+额外的 `GOOS=android`／`GOOS=ios`（arm64，`CGO_ENABLED=0`）直接构建
+`./gui ./ui` 在当前源码与改动前基线同样受 purego 限制，分别缺动态加载符号和
+要求 cgo。见 [移动端复核](PlanMobileAPI.md)，本轮未运行正式移动构建链或移动端桌面验收。
+
 <a id="v082-release"></a>
 
 ## v0.8.2 正式发布（2026-11-28）

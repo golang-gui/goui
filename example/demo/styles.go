@@ -10,7 +10,7 @@ import (
 )
 
 func (d *demo) styleRules(settings ui.Settings) []style.Rule {
-	dark := d.mode == 2 || d.mode == 0 && settings.ColorScheme() == ui.ColorSchemeDark
+	dark := d.mode == ui.WindowAppearanceDark || d.mode == ui.WindowAppearanceSystem && settings.ColorScheme() == ui.ColorSchemeDark
 	accents := []color.Color{settings.AccentColor(), color.NRGBA{R: 118, G: 74, B: 213, A: 255}, color.NRGBA{R: 30, G: 151, B: 99, A: 255}, color.NRGBA{R: 217, G: 115, B: 36, A: 255}}
 	rules := modern.Rules(modern.Options{Dark: dark, AccentColor: accents[d.accent], FontFamily: settings.FontFamily(), FontSize: settings.FontSize()})
 	// Copy complete rules for custom names, including input selection, caret
