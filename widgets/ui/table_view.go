@@ -94,6 +94,8 @@ type TableViewView[T any] struct {
 	onContextMenuError    func(error)
 	hScrollBar            baseui.ScrollBarOptions
 	vScrollBar            baseui.ScrollBarOptions
+	autoLoad              bool
+	prefetchDistance      float32
 }
 
 const (
@@ -105,7 +107,7 @@ const (
 // TableView declares a self-scrolling table. Reuse a non-nil model pointer to
 // retain state. Value models reinstall on every update; typed nil is unsupported.
 func TableView[T any](model widgets.TableData[T], columns ...*TableColumnView[T]) *TableViewView[T] {
-	v := &TableViewView[T]{model: model, columns: slices.Clone(columns)}
+	v := &TableViewView[T]{model: model, columns: slices.Clone(columns), autoLoad: true}
 	v.Self = v
 	return v
 }
@@ -115,6 +117,19 @@ func (v *TableViewView[T]) Model(model widgets.TableData[T]) *TableViewView[T] {
 }
 func (v *TableViewView[T]) Columns(columns ...*TableColumnView[T]) *TableViewView[T] {
 	v.columns = slices.Clone(columns)
+	return v
+}
+
+// AutoLoad enables model requests from body viewport demand. Omission restores true.
+func (v *TableViewView[T]) AutoLoad(enabled bool) *TableViewView[T] {
+	v.autoLoad = enabled
+	return v
+}
+
+// PrefetchDistance declares the body's vertical prefetch distance in DIP.
+// Omission restores zero.
+func (v *TableViewView[T]) PrefetchDistance(distance float32) *TableViewView[T] {
+	v.prefetchDistance = distance
 	return v
 }
 
@@ -249,6 +264,8 @@ func (v *TableViewView[T]) Update(ctx baseui.BuildContext, widget gui.Widget) {
 	defer s.handles.Unblock()
 	table.SetHScrollBarOptions(v.hScrollBar)
 	table.SetVScrollBarOptions(v.vScrollBar)
+	table.SetAutoLoad(v.autoLoad)
+	table.SetPrefetchDistance(v.prefetchDistance)
 	var next []*widgets.TableColumn
 	var blocked signal.Handles
 	defer func() { blocked.Unblock() }()
@@ -304,7 +321,8 @@ func (v *TableViewView[T]) Update(ctx baseui.BuildContext, widget gui.Widget) {
 	}
 	table.Refresh()
 }
-func (*TableViewView[T]) Unmount(ctx baseui.BuildContext, _ gui.Widget) {
+func (*TableViewView[T]) Unmount(ctx baseui.BuildContext, widget gui.Widget) {
+	widget.(*widgets.TableView).SetAutoLoad(false)
 	s := ctx.State().(*tableState[T])
 	s.handles.Disconnect()
 	for _, c := range s.columns {

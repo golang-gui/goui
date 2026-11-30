@@ -511,3 +511,27 @@ func TestTableViewShrinkBindingPreservesUserWidth(t *testing.T) {
 		}
 	}
 }
+
+func TestTableViewLoadingOptionsReconcileWithoutReinstall(t *testing.T) {
+	model, ctx := newTableBindingModel(), new(treeBindingContext)
+	build := func() *TableViewView[string] {
+		return TableView(model, TableColumn[string]("value", "Value", nil))
+	}
+	v := build().AutoLoad(false).PrefetchDistance(120)
+	table := v.Mount(ctx).(*widgets.TableView)
+	defer table.SetModel(nil)
+	defer v.Unmount(ctx, table)
+	v.Update(ctx, table)
+	column := table.Columns()[0]
+	if table.AutoLoad() || table.PrefetchDistance() != 120 {
+		t.Fatal("声明没有转发表体加载配置")
+	}
+	build().Update(ctx, table)
+	if !table.AutoLoad() || table.PrefetchDistance() != 0 || table.Columns()[0] != column || model.connections != 1 {
+		t.Fatal("省略加载配置未恢复默认，或改变列与模型身份")
+	}
+	v.Unmount(ctx, table)
+	if table.AutoLoad() {
+		t.Fatal("声明式会话卸载后仍允许表格取数")
+	}
+}

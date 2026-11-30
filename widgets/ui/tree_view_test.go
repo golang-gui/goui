@@ -493,3 +493,26 @@ func TestTreeSelectionAdjacencyReachesDeclarativeCallbacks(t *testing.T) {
 		t.Fatal("样式回调改变了真实行语义", info)
 	}
 }
+
+func TestTreeViewLoadingOptionsReconcileWithoutReinstall(t *testing.T) {
+	model, ctx := newTreeBindingModel(), new(treeBindingContext)
+	build := func() *TreeViewView[string] { return TreeView[string](model, nil) }
+	v := build().Expanded([]string{"root"}).AutoLoad(false).PrefetchDistance(120)
+	tree := v.Mount(ctx).(*widgets.TreeView)
+	defer tree.SetModel(nil)
+	defer v.Unmount(ctx, tree)
+	v.Update(ctx, tree)
+	delegate := tree.Delegate()
+	if tree.AutoLoad() || tree.PrefetchDistance() != 120 {
+		t.Fatal("声明没有转发树加载配置")
+	}
+	build().Update(ctx, tree)
+	if !tree.AutoLoad() || tree.PrefetchDistance() != 0 || !tree.Expanded("root") ||
+		tree.Delegate() != delegate || model.connections != 1 {
+		t.Fatal("省略加载配置未恢复默认，或重置展开、委托与模型")
+	}
+	v.Unmount(ctx, tree)
+	if tree.AutoLoad() {
+		t.Fatal("声明式会话卸载后仍允许树取数")
+	}
+}
