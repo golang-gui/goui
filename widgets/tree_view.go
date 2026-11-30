@@ -50,6 +50,17 @@ type flatTreeRow struct {
 	depth, position, siblings int
 }
 
+type treeLoadBranch struct {
+	id  string
+	end int // last flattened descendant; the parent row for an empty branch
+}
+
+type treeLoadState struct {
+	initial bool // first readiness check of this expansion activation
+	near    bool // loaded branch end is in the viewport or its prefetch area
+	checked bool // checked for this demand; model changes allow another check
+}
+
 // TreeView displays a virtualized data tree inside a ScrollView. State uses
 // model-local node IDs and is independent for each view sharing the model.
 // All methods and callbacks execute on the GUI thread.
@@ -69,7 +80,14 @@ type TreeView struct {
 	rowStyle                      func(TreeRow) string
 	rowContentDepth               func(TreeRow) (int, bool)
 	realized                      map[string]*treeRow
-	loads                         map[string]bool
+	loads                         map[string]treeLoadState
+	loadBranches                  []treeLoadBranch
+	loadEpoch                     uint64
+	loadQueued                    bool
+	autoLoad                      bool
+	prefetchDistance              float32
+	loadViewport                  geometry.Size
+	loadOffset                    geometry.Point
 	revision                      uint64 // lifecycle/model/row-binding generation
 	modelRevision                 uint64 // lifecycle/model generation, independent of view state
 	synchronizing, syncPending    bool
@@ -88,7 +106,7 @@ type TreeView struct {
 func NewTreeView() *TreeView {
 	v := &TreeView{
 		indices: make(map[string]int), expanded: make(map[string]bool), selected: make(map[string]bool),
-		realized: make(map[string]*treeRow), loads: make(map[string]bool), indentation: 16,
+		realized: make(map[string]*treeRow), loads: make(map[string]treeLoadState), indentation: 16, autoLoad: true,
 	}
 	v.SetFocusable(true)
 	v.SetMainWeight(1)
@@ -118,7 +136,6 @@ func NewTreeView() *TreeView {
 			})
 			v.modelChanged()
 		}
-		v.requestChildren()
 	})
 	v.ConnectUnmount(func() {
 		v.revision++
@@ -128,6 +145,8 @@ func NewTreeView() *TreeView {
 			v.modelHandle = nil
 		}
 		clear(v.loads)
+		v.resetChildrenRequests()
+		v.loadViewport = geometry.Size{}
 		v.revealID, v.menuPending = "", ""
 		v.closeMenu()
 	})
@@ -152,6 +171,39 @@ func (m *treeListModel) ItemsCount() int                      { return len(m.vie
 func (m *treeListModel) ConnectItems(fn func()) signal.Handle { return m.view.items.Connect(fn) }
 
 func (v *TreeView) Model() TreeModel { return v.model }
+
+// AutoLoad reports whether expanded branches can request more model children.
+func (v *TreeView) AutoLoad() bool { return v.autoLoad }
+
+// SetAutoLoad enables viewport-driven loading. The default is true. In-flight
+// work belongs to the model and is not canceled by this view setting.
+func (v *TreeView) SetAutoLoad(enabled bool) {
+	if v.Destroyed() || v.autoLoad == enabled {
+		return
+	}
+	v.autoLoad = enabled
+	v.resetChildrenRequests()
+	v.RequestLayout()
+}
+
+// PrefetchDistance returns the distance beyond the viewport in DIP used for
+// each expanded branch's loaded end, including its expanded descendants.
+func (v *TreeView) PrefetchDistance() float32 { return v.prefetchDistance }
+
+// SetPrefetchDistance sets vertical prefetching. The default is zero.
+// Negative and non-finite values become zero.
+func (v *TreeView) SetPrefetchDistance(distance float32) {
+	if math.IsNaN(float64(distance)) || math.IsInf(float64(distance), 0) {
+		distance = 0
+	}
+	distance = max(0, distance)
+	if v.Destroyed() || v.prefetchDistance == distance {
+		return
+	}
+	v.prefetchDistance = distance
+	v.resetChildrenRequests()
+	v.RequestLayout()
+}
 
 // SetModel installs the model and reconnects its Items subscription, even for
 // the same instance. It resets expansion, selection, Current and pending Reveal,
@@ -455,6 +507,9 @@ func (v *TreeView) ConnectScrollIntoView(fn func(geometry.Rectangle)) signal.Han
 
 func (v *TreeView) flatten() {
 	v.rows = nil
+	v.loadBranches = nil
+	v.loadEpoch++
+	v.loadQueued = false
 	clear(v.indices)
 	if v.model == nil {
 		return
@@ -476,8 +531,18 @@ func (v *TreeView) flatten() {
 				visit(id, depth+1)
 			}
 		}
+		v.loadBranches = append(v.loadBranches, treeLoadBranch{parent, len(v.rows) - 1})
 	}
 	visit("", 0)
+	active := make(map[string]treeLoadState, len(v.loadBranches))
+	for _, branch := range v.loadBranches {
+		state, exists := v.loads[branch.id]
+		if !exists {
+			state.initial = branch.id != "" || len(v.rows) == 0
+		}
+		active[branch.id] = state
+	}
+	v.loads = active
 }
 func (v *TreeView) normalize(oldRows []flatTreeRow, oldCurrent string) {
 	wasSelected := v.selected[oldCurrent]
@@ -531,6 +596,7 @@ func (v *TreeView) normalize(oldRows []flatTreeRow, oldCurrent string) {
 	}
 }
 func (v *TreeView) modelChanged() {
+	v.resetChildrenRequests()
 	// Invalidate in-flight notifications immediately, even when the next
 	// synchronization must wait for a model callback to return.
 	v.revision++
@@ -610,43 +676,93 @@ func (v *TreeView) notify(oldExpanded, oldSelection []string, oldCurrent string)
 	if oldCurrent != current && current == v.current {
 		v.currentSignal.Emit(current, version)
 	}
-	if v.validModel(version) {
-		v.requestChildren()
-	}
 }
 func (v *TreeView) valid(version uint64) bool { return !v.Destroyed() && v.revision == version }
 func (v *TreeView) validModel(version uint64) bool {
 	return !v.Destroyed() && v.modelRevision == version
 }
+func (v *TreeView) resetChildrenRequests() {
+	v.loadEpoch++
+	v.loadQueued = false
+	for id, state := range v.loads {
+		state.checked = false
+		v.loads[id] = state
+	}
+}
+
 func (v *TreeView) requestChildren() {
-	if v.Destroyed() || v.Root() == nil {
-		return
-	}
 	requester, ok := v.model.(TreeChildrenRequester)
-	if !ok {
+	if !ok || v.Destroyed() || !v.autoLoad || v.Root() == nil || gui.App == nil ||
+		v.loadViewport.Width <= 0 || v.loadViewport.Height <= 0 {
 		return
 	}
-	active := make(map[string]bool)
-	for _, row := range v.rows {
-		if v.expanded[row.id] {
-			active[row.id] = true
-		}
+	first := 0
+	if indexes := v.list.VisibleIndexes(); len(indexes) > 0 {
+		first = indexes[0]
 	}
-	for id := range v.loads {
-		if !active[id] {
-			delete(v.loads, id)
+	limit := v.loadOffset.Y + v.loadViewport.Height + v.prefetchDistance
+	// Flatten records branch ends in postorder. End indices are nondecreasing,
+	// so a boundary beyond the prefetch area excludes all later boundaries.
+	beyond, needed := false, false
+	previous := -2
+	var bounds geometry.Rectangle
+	for _, branch := range v.loadBranches {
+		state := v.loads[branch.id]
+		near := branch.end < 0
+		if branch.end >= first && !beyond {
+			if branch.end != previous {
+				bounds, _ = v.list.ItemBounds(branch.end)
+				previous = branch.end
+			}
+			end := bounds.Y + bounds.Height
+			near = end >= v.loadOffset.Y && end <= limit
+			beyond = end > limit
 		}
+		if state.near && !near {
+			state.checked = false
+		}
+		state.near = near
+		v.loads[branch.id] = state
+		needed = needed || (!state.checked && (state.initial || near))
 	}
-	version := v.revision
-	for _, row := range slices.Clone(v.rows) {
-		if active[row.id] && !v.loads[row.id] {
-			v.loads[row.id] = true
-			requester.RequestChildren(row.id)
-			if !v.valid(version) {
+	if !needed || v.loadQueued {
+		return
+	}
+	epoch, root := v.loadEpoch, v.Root()
+	v.loadQueued = true
+	gui.App.Post(func() {
+		if v.Destroyed() || v.loadEpoch != epoch || v.Root() != root {
+			return
+		}
+		v.loadQueued = false
+		if host, ok := root.(interface{ Visible() bool }); ok && !host.Visible() {
+			return
+		}
+		for widget := gui.Widget(v); widget != nil; widget = widget.Parent() {
+			if !widget.Visible() {
 				return
 			}
 		}
-	}
+		for _, branch := range slices.Clone(v.loadBranches) {
+			state := v.loads[branch.id]
+			if state.checked || (!state.initial && !state.near) {
+				continue
+			}
+			state.checked = true
+			state.initial = false
+			v.loads[branch.id] = state
+			ready := requester.CanRequestChildren(branch.id)
+			if v.Destroyed() || v.loadEpoch != epoch || v.Root() != root {
+				return
+			}
+			if ready {
+				requester.RequestChildren(branch.id)
+				if v.Destroyed() || v.loadEpoch != epoch || v.Root() != root {
+					return
+				}
+			}
+		}
+	})
 }
 func (v *TreeView) ConnectSelection(fn func([]string)) signal.Handle {
 	return v.selection.Connect(func(ids []string, version uint64) {
@@ -718,6 +834,10 @@ func (v *TreeView) LayoutVisible(viewport geometry.Size, offset geometry.Point) 
 	if v.Destroyed() {
 		return
 	}
+	if v.loadViewport != viewport {
+		v.resetChildrenRequests()
+	}
+	v.loadViewport, v.loadOffset = viewport, offset
 	version := v.revision
 	for _, index := range v.list.VisibleIndexes() {
 		if index >= len(v.rows) {
@@ -734,6 +854,7 @@ func (v *TreeView) LayoutVisible(viewport geometry.Size, offset geometry.Point) 
 	if v.Destroyed() {
 		return
 	}
+	v.requestChildren()
 	if v.menuID != "" && v.realized[v.menuID] == nil {
 		v.closeMenu()
 	}

@@ -471,6 +471,9 @@ func (m *lazyTreeModel) Children(id string) []string {
 	m.queried = append(m.queried, id)
 	return m.TreeStore.Children(id)
 }
+func (m *lazyTreeModel) CanRequestChildren(id string) bool {
+	return id == "lazy" && len(m.TreeStore.Children(id)) == 0
+}
 func (m *lazyTreeModel) RequestChildren(id string) {
 	m.requests = append(m.requests, id)
 	if len(m.Children(id)) == 0 {
@@ -478,42 +481,57 @@ func (m *lazyTreeModel) RequestChildren(id string) {
 	}
 }
 func TestTreeViewLazyLoadMountCyclesAndCollapsedQueries(t *testing.T) {
+	app := newPagingTestApp(t)
 	m := &lazyTreeModel{TreeStore: NewTreeStore[string]()}
 	m.Append("", "lazy", "Lazy")
 	m.SetExpandable("lazy", true)
 	v := NewTreeView()
 	v.SetModel(m)
+	v.SetDelegate(&treeTestDelegate{view: v})
 	v.SetExpanded("lazy", true)
+	treeLayout(v, 100, 0)
 	if len(m.requests) != 0 {
-		t.Fatal("detached view loaded")
+		t.Fatal("未挂载的树启动了加载")
 	}
-	owner := gui.NewPopover(nil, nil)
-	owner.SetWidget(v)
+	host := newProgressTestHost()
+	host.AddChild(host, v)
+	treeLayout(v, 100, 0)
+	if len(m.requests) != 0 {
+		t.Fatal("加载应在布局完成后调度")
+	}
+	app.dispatch()
 	if !slices.Equal(m.requests, []string{"lazy"}) || len(v.rows) != 2 {
-		t.Fatal("initial expanded branch not loaded")
+		t.Fatal("初始受控展开没有加载子项")
 	}
 	treeLayout(v, 100, 0)
-	treeLayout(v, 100, 0)
+	app.dispatch()
 	m.Set("lazy", "updated")
+	treeLayout(v, 100, 0)
+	app.dispatch()
 	if len(m.requests) != 1 {
-		t.Fatal("layout or data refresh repeated load")
+		t.Fatal("布局或普通刷新重复加载已完成分支")
 	}
 	v.SetExpanded("lazy", false)
 	m.queried = nil
 	m.Set("lazy", "changed")
 	if !slices.Equal(m.queried, []string{""}) {
-		t.Fatalf("queried collapsed descendants: %v", m.queried)
+		t.Fatalf("折叠分支仍被查询：%v", m.queried)
 	}
 	v.SetExpanded("lazy", true)
+	treeLayout(v, 100, 0)
+	app.dispatch()
+	if len(m.requests) != 1 {
+		t.Fatal("再次展开忽略了模型的完成状态")
+	}
+	host.RemoveChild(v)
+	m.Remove("lazy/child")
+	host.AddChild(host, v)
+	treeLayout(v, 100, 0)
+	app.dispatch()
 	if len(m.requests) != 2 {
-		t.Fatal("reactivation did not request")
+		t.Fatal("重新挂载没有评估新数据")
 	}
-	owner.SetWidget(nil)
-	owner.SetWidget(v)
-	if len(m.requests) != 3 {
-		t.Fatal("remount request cycle")
-	}
-	owner.Destroy()
+	host.RemoveChild(v)
 }
 
 type treeContentDelegate struct{ setup func() gui.Widget }
@@ -1336,5 +1354,220 @@ func TestTreeSelectionFractionalHeightHasNoAlphaSeam(t *testing.T) {
 			}
 		}
 		v.SetModel(nil)
+	}
+}
+
+// 请求任务只在测试显式派发时执行，复用已有无排版应用与挂载替身。
+type pagingTestApp struct {
+	separatorApp
+	tasks []func()
+}
+
+func newPagingTestApp(t *testing.T) *pagingTestApp {
+	t.Helper()
+	previous := gui.App
+	app := new(pagingTestApp)
+	gui.App = app
+	t.Cleanup(func() { gui.App = previous })
+	return app
+}
+func (a *pagingTestApp) Post(fn func()) { a.tasks = append(a.tasks, fn) }
+func (a *pagingTestApp) dispatch() {
+	tasks := a.tasks
+	a.tasks = nil
+	for _, fn := range tasks {
+		fn()
+	}
+}
+
+type pagingTreeModel struct {
+	*TreeStore[string]
+	ready, pending map[string]bool
+	requests       []string
+	onQuery        func()
+	onRequest      func(string)
+}
+
+func (m *pagingTreeModel) CanRequestChildren(id string) bool {
+	if fn := m.onQuery; fn != nil {
+		m.onQuery = nil
+		fn()
+	}
+	return m.ready[id] && !m.pending[id]
+}
+func (m *pagingTreeModel) RequestChildren(id string) {
+	if !m.CanRequestChildren(id) {
+		return
+	}
+	m.pending[id] = true
+	m.requests = append(m.requests, id)
+	if m.onRequest != nil {
+		m.onRequest(id)
+	}
+}
+func (m *pagingTreeModel) complete(id string, children []string, ready bool) {
+	m.pending[id], m.ready[id] = false, ready
+	m.Modify(func(store *TreeStore[string]) {
+		for _, child := range children {
+			store.Append(id, child, child)
+		}
+		// 空批次和失败重试同样发布已提交的模型状态。
+		store.notify()
+	})
+}
+
+func pagingTreeFixture(t *testing.T) (*TreeView, *pagingTreeModel, *pagingTestApp, *progressTestHost) {
+	t.Helper()
+	app := newPagingTestApp(t)
+	m := &pagingTreeModel{TreeStore: NewTreeStore[string](), ready: map[string]bool{}, pending: map[string]bool{}}
+	v := NewTreeView()
+	v.SetModel(m)
+	v.SetDelegate(&treeTestDelegate{view: v})
+	host := newProgressTestHost()
+	host.AddChild(host, v)
+	t.Cleanup(func() { host.RemoveChild(v) })
+	return v, m, app, host
+}
+
+func TestTreeViewPagingRootAndNestedBranchEnd(t *testing.T) {
+	v, m, app, _ := pagingTreeFixture(t)
+	m.ready[""] = true
+	treeLayout(v, 56, 0)
+	app.dispatch()
+	if !slices.Equal(m.requests, []string{""}) {
+		t.Fatal("虚拟根没有加载首批", m.requests)
+	}
+	m.complete("", []string{"a", "sibling"}, false)
+	m.Append("a", "nested", "Nested")
+	m.Append("nested", "deep-1", "Deep 1")
+	m.Append("nested", "deep-2", "Deep 2")
+	m.SetExpandable("a", true)
+	v.SetExpandedIDs([]string{"a", "nested"})
+	treeLayout(v, 56, 0)
+	app.dispatch()
+	// 重新就绪后，a 的分页边界应在 deep-2 下方，不能在 nested 行处请求。
+	m.ready["a"] = true
+	m.complete("a", nil, true)
+	treeLayout(v, 56, 0)
+	app.dispatch()
+	if len(m.requests) != 1 {
+		t.Fatal("展开后代未计入父分支末尾", m.requests)
+	}
+	v.SetPrefetchDistance(55)
+	treeLayout(v, 56, 0)
+	app.dispatch()
+	if len(m.requests) != 1 {
+		t.Fatal("进入预取区之前已请求父分支")
+	}
+	v.SetPrefetchDistance(56)
+	treeLayout(v, 56, 0)
+	app.dispatch()
+	if !slices.Equal(m.requests, []string{"", "a"}) {
+		t.Fatal("树中段分支的预取边界没有独立触发", m.requests)
+	}
+	m.complete("a", []string{"a-next"}, true)
+	treeLayout(v, 56, 0)
+	app.dispatch()
+	if len(m.requests) != 2 || v.rows[len(v.rows)-1].id != "sibling" {
+		t.Fatal("追加后仍在旧边界重复请求或丢失后续兄弟")
+	}
+	treeLayout(v, 56, 28)
+	app.dispatch()
+	if len(m.requests) != 3 || m.requests[2] != "a" {
+		t.Fatal("新分支末尾进入预取区后没有继续请求", m.requests)
+	}
+}
+
+func TestTreeViewPagingSharedEmptyPauseAndRetry(t *testing.T) {
+	a, m, app, _ := pagingTreeFixture(t)
+	m.ready[""] = true
+	b := NewTreeView()
+	b.SetModel(m)
+	b.SetDelegate(&treeTestDelegate{view: b})
+	host := newProgressTestHost()
+	host.AddChild(host, b)
+	defer host.RemoveChild(b)
+	treeLayout(a, 56, 0)
+	treeLayout(b, 56, 0)
+	app.dispatch()
+	if len(m.requests) != 1 {
+		t.Fatal("共享根模型产生重复请求")
+	}
+	m.complete("", nil, true)
+	treeLayout(a, 56, 0)
+	treeLayout(b, 56, 0)
+	app.dispatch()
+	if len(m.requests) != 2 {
+		t.Fatal("空批次未继续或共享去重失效")
+	}
+	m.complete("", []string{"branch"}, false)
+	m.SetExpandable("branch", true)
+	m.ready["branch"] = true
+	a.SetAutoLoad(false)
+	b.SetAutoLoad(false)
+	a.SetExpanded("branch", true)
+	b.SetExpanded("branch", true)
+	treeLayout(a, 56, 0)
+	treeLayout(b, 56, 0)
+	app.dispatch()
+	if len(m.requests) != 2 {
+		t.Fatal("暂停自动加载时仍请求展开分支")
+	}
+	a.SetAutoLoad(true)
+	treeLayout(a, 56, 0)
+	app.dispatch()
+	if len(m.requests) != 3 || !m.pending["branch"] {
+		t.Fatal("重新启用未激活展开分支")
+	}
+	m.complete("branch", nil, false)
+	treeLayout(a, 56, 0)
+	app.dispatch()
+	for range 3 {
+		a.Refresh()
+		treeLayout(a, 56, 0)
+		app.dispatch()
+	}
+	if len(m.requests) != 3 {
+		t.Fatal("失败或结束后反复请求")
+	}
+	m.complete("branch", nil, true)
+	treeLayout(a, 56, 0)
+	app.dispatch()
+	if len(m.requests) != 4 {
+		t.Fatal("仅状态改变的通知没有唤醒重试")
+	}
+}
+
+func TestTreeViewPagingQueuedRequestsStopAfterChanges(t *testing.T) {
+	for _, change := range []string{"collapse", "ancestor-collapse", "pause", "unmount", "hidden", "model", "query-unmount"} {
+		t.Run(change, func(t *testing.T) {
+			v, m, app, host := pagingTreeFixture(t)
+			m.Append("", "ancestor", "Ancestor")
+			m.Append("ancestor", "branch", "Branch")
+			m.SetExpandable("branch", true)
+			v.SetExpandedIDs([]string{"ancestor", "branch"})
+			m.ready["branch"] = true
+			treeLayout(v, 56, 0)
+			switch change {
+			case "collapse":
+				v.SetExpanded("branch", false)
+			case "ancestor-collapse":
+				v.SetExpanded("ancestor", false)
+			case "pause":
+				v.SetAutoLoad(false)
+			case "unmount":
+				host.RemoveChild(v)
+			case "hidden":
+				host.SetVisible(false)
+			case "model":
+				v.SetModel(NewTreeStore[string]())
+			case "query-unmount":
+				m.onQuery = func() { host.RemoveChild(v) }
+			}
+			app.dispatch()
+			if len(m.requests) != 0 {
+				t.Fatal("过期请求越过生命周期或展开边界", m.requests)
+			}
+		})
 	}
 }

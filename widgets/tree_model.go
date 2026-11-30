@@ -22,10 +22,19 @@ type TreeData[T any] interface {
 	Item(id string) T
 }
 
-// TreeChildrenRequester optionally starts an idempotent, nonblocking load.
-// The model owns loading, cancellation, errors and stale-response validation.
-// Results must be committed and notified on the GUI thread.
-type TreeChildrenRequester interface{ RequestChildren(id string) }
+// TreeChildrenRequester optionally loads another batch of children. An empty
+// parent ID is the virtual root. CanRequestChildren is synchronous and read-only,
+// returning false while loading, exhausted, paused, or awaiting an explicit retry.
+// RequestChildren must recheck readiness and register pending work before
+// returning promptly, including when several views share this model.
+//
+// The model owns cancellation, errors, retries, empty-page limits, and stale-result
+// validation. Commit data and readiness changes on the GUI thread and emit Items,
+// including when an empty batch only advances a cursor.
+type TreeChildrenRequester interface {
+	CanRequestChildren(parentID string) bool
+	RequestChildren(parentID string)
+}
 
 type treeRecord[T any] struct {
 	parent     string
