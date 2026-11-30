@@ -76,6 +76,104 @@ TreeView 用于按父节点确定分页边界，行布局委托可另行调整�
 [Qt 契约](https://doc.qt.io/qt-6.8/qabstractitemmodel.html#canFetchMore)、
 [Qt 6.8.3 源码](https://github.com/qt/qtbase/blob/v6.8.3/src/widgets/itemviews/qabstractitemview.cpp#L4363-L4378)。
 
+## 滚动范围预估与 Requester 取舍（暂缓）
+
+本节记录两种候选设计，尚未选型，也不作为已支持的 API。当前仍采用上节的无参
+ListItemsRequester；ItemsCount 对分页模型仍表示已加载、可访问的条数。暂不修改
+列表、表格、树及声明式接口。
+
+### 需求与边界
+
+连续追加会增加 ItemsCount，滚动范围和滑块比例随之变化。ListView 对未测量行的
+高度估计只能覆盖模型已声明的位置，不能据此推算尚未声明的数据总量。
+
+已知总量且支持按目标区间取数时，可以提前声明完整逻辑位置，按需补齐其中的数据。
+总量固定、行高已知且视口不变时，滚动范围不必随数据到达而变化；可变行高仍需要
+估算、测量修正和视口锚点维护。未知总量不能承诺稳定的完整范围；已知总量也不等于
+后端支持随机访问，只有顺序游标的模型不能仅凭总量承诺任意位置加载。
+
+### 方案 A：追加与范围请求保持独立
+
+保留现有 ListItemsRequester，另以可选能力表达逻辑位置的就绪状态和范围请求。
+连续分页的 ItemsCount 仍只含已加载记录，接近末尾时请求下一批；范围模型则暴露
+完整逻辑条数，以占位位置表达尚未加载的数据，按视口请求缺失区间。
+
+新增能力的名称和具体方法尚未确定。若同一模型实现两种能力，范围方法必须使用
+区别于无参 CanRequestItems / RequestItems 的名称，Go 不支持同名方法重载；同时
+需要明确两种需求的触发边界、去重和协作规则。
+
+优点是保持连续分页简单，不要求已有模型增加尾部占位，并明确区分“扩展列表”和
+“补齐已有逻辑位置”。代价是增加可选接口及能力组合，GUI 需要分别判断两类需求。
+调度、预取配置、生命周期检查和模型通知仍应复用，不能另建两套加载状态机。
+
+### 方案 B：统一为逻辑区间请求
+
+重新定义 ListItemsRequester，以下仅为候选签名：
+
+```go
+type ListItemsRequester interface {
+    ItemReady(index int) bool
+    CanRequestItems(start, end int) bool
+    RequestItems(start, end int)
+}
+```
+
+ItemsCount 始终表示可寻址的逻辑位置数量，包含未加载位置。请求统一使用位于
+`[0, ItemsCount())` 内的非空半开区间 `[start, end)`；不通过越界请求隐式扩展列表。
+ItemReady 只回答该位置是否可读取真实数据，不混入请求中、失败或重试等业务状态。
+CanRequestItems 表示区间内至少有一部分缺失数据当前允许请求；RequestItems 提交
+需求，模型可以按自己的批次扩大、合并请求，不承诺恰好加载该区间。
+
+已知总量的范围模型可以声明 10,000 个位置，视口到达中部时请求 `[5000, 5020)`。
+未知总量的连续分页模型则需要尾部占位：已加载 100 条且还有后续时声明 101 个位置，
+第 100 个位置未就绪；请求 `[100, 101)` 后，用下一批数据替换占位，并按需要保留
+新的尾部占位。初始空数据但可加载时声明一个占位，确定结束后不再保留该位置。
+占位不要求在内存中分配完整数据数组。
+
+优点是只有一种请求语义，不必增加加载模式枚举，两类模型可共用范围需求处理。
+代价是所有分页模型需要适配；ItemsCount 不再等于真实记录条数，尾部占位会影响
+布局、计数、选择、语义快照及结束时的结构通知。这是模型契约变更，不能只修改
+Requester 的参数便视为实现完成。
+
+### 取舍与后续条件
+
+| 比较项 | 方案 A | 方案 B |
+| --- | --- | --- |
+| 连续分页 | 保留现有契约，无须尾部占位 | 通过尾部占位形成范围需求 |
+| 范围加载 | 新增独立可选能力 | 与连续分页共用 Requester |
+| 复杂度所在 | 能力组合与两类需求判断 | 统一位置模型及占位生命周期 |
+| 迁移影响 | 连续分页模型可保持原样 | 所有 Requester 模型需要适配 |
+| 滚动范围预估 | 依赖总量及行高信息 | 同样依赖总量及行高信息 |
+
+讨论倾向是在接受逻辑位置及尾部占位契约的前提下考虑方案 B，但尚未决定采用。
+若需要保留“分页 Count 只含真实记录”的用法，应选择方案 A；选择依据是应用需求
+和契约成本，不只是接口数量或兼容旧代码。
+
+两种方案均需在实施前补齐：未就绪位置的展示入口，不调用正常数据绑定、编辑或
+激活动作；TableView 占位位置与真实 RowID、选择及焦点的关系；TreeView 按父节点
+表达逻辑子项总量及就绪状态，而非直接给现有请求方法增加区间参数。请求中、失败、
+重试、取消、共享模型去重及旧结果校验仍归模型管理，变化经已有模型通知发布。
+
+实现还需复核 ListView 逐项累计高度和 TableView 全量 RowID 索引路径，采用适合
+大逻辑总量的稀疏缓存与定位方式。后续验证应覆盖远距离定位、重叠及部分就绪区间、
+尾部占位替换与移除、可变行高锚定、共享模型、重试、重置、卸载和语义边界。
+
+### 参考依据
+
+- [Qt 6.8 Fetch More](https://doc.qt.io/qt-6.8/qtwidgets-itemviews-fetchmore-example.html)：
+  官方示例通过 canFetchMore / fetchMore 逐批增加行数，支持保留独立追加契约的取舍。
+- [WinUI 数据虚拟化](https://learn.microsoft.com/en-us/windows/apps/develop/performance/listview-and-gridview-data-optimization)：
+  Windows App SDK 官方文档区分增量与随机访问；前者 Count 为本地数量，后者暴露
+  完整数量，可通过 IItemsRangeInfo 获取使用范围。这里参考职责划分，不直接复制其
+  单视图范围跟踪和缓存协议。
+- [Flutter ListView.builder](https://api.flutter.dev/flutter/widgets/ListView/ListView.builder.html)
+  与 [RenderSliverList](https://api.flutter.dev/flutter/rendering/RenderSliverList-class.html)：
+  官方契约分别说明 itemCount 对滚动范围估计的帮助及未实现行的高度未知限制；
+  控件按需构建本身不定义异步数据加载协议。
+
+以上是官方 API 契约及示例；统一 Requester、尾部占位和两方案取舍是 GOUI 的候选
+设计，尚无实现或运行验证结论，也不宣称是这些框架共有的接口。
+
 ## TableView 与 UI
 
 TableView 已拥有稳定模型内 RowID。比较更新前后的 ID 序列，保留相同前缀和后缀，
