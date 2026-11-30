@@ -18,7 +18,7 @@ type TableColumnView[T any] struct {
 	cell                      func(widgets.TableRow, T) baseui.View
 	width, minWidth, maxWidth float32
 	resizable, sortable       bool
-	visible, expand           bool
+	visible, expand, shrink   bool
 	fields                    bits.Bitmap[uint8]
 	onResize                  func(float32)
 }
@@ -26,7 +26,7 @@ type TableColumnView[T any] struct {
 const tableColumnWidth = 0
 
 func TableColumn[T any](id, title string, cell func(widgets.TableRow, T) baseui.View) *TableColumnView[T] {
-	return &TableColumnView[T]{id: id, title: title, cell: cell, minWidth: 40, resizable: true, visible: true}
+	return &TableColumnView[T]{id: id, title: title, cell: cell, minWidth: 40, resizable: true, visible: true, shrink: true}
 }
 
 // Visible keeps the column declared while omitting its header and cells.
@@ -38,6 +38,13 @@ func (c *TableColumnView[T]) Visible(visible bool) *TableColumnView[T] {
 // Expand shares unused viewport width without changing the configured Width.
 func (c *TableColumnView[T]) Expand(expand bool) *TableColumnView[T] {
 	c.expand = expand
+	return c
+}
+
+// Shrink allows allocation below Width, down to MinWidth. Omission restores
+// the default of true. The user can still resize the column directly.
+func (c *TableColumnView[T]) Shrink(shrink bool) *TableColumnView[T] {
+	c.shrink = shrink
 	return c
 }
 
@@ -267,6 +274,7 @@ func (v *TableViewView[T]) Update(ctx baseui.BuildContext, widget gui.Widget) {
 		c.column.SetSortable(declaration.sortable)
 		c.column.SetVisible(declaration.visible)
 		c.column.SetExpand(declaration.expand)
+		c.column.SetShrink(declaration.shrink)
 		if declaration.fields.Check(tableColumnWidth) {
 			c.column.SetWidth(declaration.width)
 		}
