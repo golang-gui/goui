@@ -75,6 +75,10 @@
 //     或列宽配置后才恢复自动分配。只点击调整手柄不应改写基础宽度或输出resize。
 //     伸展后按 F6：无界测量前后的 Snapshot 必须完全一致，列宽、调整手柄范围与
 //     单元格编辑内容均保留；反复悬停、移出和重建也不能把伸展宽度重置为基础宽度。
+//     关闭 Expand last 后，在 880 DIP 基础窗口按 F7，Description shrink 显示 off。F6
+//     确认 Description 恢复基础宽度，其余列承担缺口；缩至 400 DIP 时允许横滚，Description
+//     仍守住基础宽度。放大后直接拖窄 Description，F6 应显示新的基础宽度。再次按 F7
+//     恢复自动收缩。切换不输出 resize，直接拖动才输出。
 //  12. 用 -rows=3 -appearance=grid 启动，放大窗口至显示全部列。末行下边线和
 //     末列右边线应完整收口，表头末列同步有右边线；空白视口不延伸虚构网格。
 //     切换thick、亮暗、隐藏／恢复Notes列、横向滚动及Refresh/Rebuild后重复。
@@ -184,14 +188,18 @@ func (m *model) remove(id string) {
 
 var appearances = []string{"plain", "zebra", "rows", "grid", "thick", "inner", "outline", "outline-scroll", "grid-scroll", "all"}
 
-func appearanceStatus(dark, fallback bool, appearance int) string {
+func appearanceStatus(dark, fallback bool, appearance int, shrinkDescription bool) string {
 	theme := "Modern light"
 	if fallback {
 		theme = "Basic (fixed light)"
 	} else if dark {
 		theme = "Modern dark"
 	}
-	return fmt.Sprintf("%s · %s (example styles) · F6 verify", theme, appearances[appearance])
+	shrink := "off"
+	if shrinkDescription {
+		shrink = "on"
+	}
+	return fmt.Sprintf("%s · %s · F6 verify · F7 Description shrink: %s", theme, appearances[appearance], shrink)
 }
 
 func sheet(dark, fallback bool, appearance int) style.StyleSheet {
@@ -387,11 +395,12 @@ func assertTable(table *widgets.TableView, m *model) {
 	checkContent(table)
 	for i, column := range columns {
 		width := info.Children[i].Bounds.Width
-		if width < column.MinWidth() || !column.Expand() && width > column.Width() || column.MaxWidth() > 0 && width > max(column.MinWidth(), column.MaxWidth()) {
+		if width < column.MinWidth() || (!column.Shrink() && width < column.Width()) ||
+			(!column.Expand() && width > column.Width()) || (column.MaxWidth() > 0 && width > max(column.MinWidth(), column.MaxWidth())) {
 			panic("column base/allocation contract")
 		}
 		bounds := info.Children[i].Bounds
-		fmt.Printf("column=%s base=%g allocated=%g header=(%g,%g,%g,%g)\n", column.ID(), column.Width(), width, bounds.X, bounds.Y, bounds.Width, bounds.Height)
+		fmt.Printf("column=%s base=%g allocated=%g header=(%g,%g,%g,%g) shrink=%t\n", column.ID(), column.Width(), width, bounds.X, bounds.Y, bounds.Width, bounds.Height, column.Shrink())
 	}
 	start, end := 0, 0
 	if len(info.Children) > count {
@@ -455,7 +464,7 @@ func runUI(fallback bool, appearance, rows int) error {
 	m := newModel(rows)
 	dark, version := false, 0
 	notesVisible := true
-	expandLast := false
+	expandLast, shrinkDescription := false, true
 	widths := map[string]float32{"name": 240, "note": 200, "action": 100, "size": 140, "description": 420}
 	return ui.Run("org.golang-gui.TableViewProbe", func(app ui.App) ui.RootView {
 		column := func(id, title string, cell func(widgets.TableRow, record) ui.View) *wui.TableColumnView[record] {
@@ -486,7 +495,7 @@ func runUI(fallback bool, appearance, rows int) error {
 		}).Sortable(true)
 		description := column("description", "Description", func(_ widgets.TableRow, row record) ui.View {
 			return textCellUI(row.description, true)
-		}).Expand(expandLast)
+		}).Expand(expandLast).Shrink(shrinkDescription)
 		table := wui.TableView(m, name, note, action, size, description).ID("table").SelectionMode(widgets.SelectionMultiple).
 			OnSelection(func(ids []string) { fmt.Printf("selection=%v\n", ids) }).OnCurrent(func(id string) { fmt.Printf("current=%s\n", id) }).
 			OnActivate(func(id string) { fmt.Printf("activate=%s\n", id) }).
@@ -498,7 +507,8 @@ func runUI(fallback bool, appearance, rows int) error {
 			OnContextMenuError(func(err error) { fmt.Printf("menu-error=%v\n", err) })
 		verify := func() { assertTable(app.FindWidget("table-window", "table").(*widgets.TableView), m) }
 		return ui.Root().StyleSheet(sheet(dark, fallback, appearance)).Windows(ui.Window("table-window").Title("GOUI TableView UI").Size(880, 620).MinSize(400, 240).
-			Shortcuts(ui.Shortcut(ui.KeyF6).OnActivate(verify)).Content(
+			Shortcuts(ui.Shortcut(ui.KeyF6).OnActivate(verify),
+				ui.Shortcut(ui.KeyF7).OnActivate(func() { shrinkDescription = !shrinkDescription; app.RequestUpdate() })).Content(
 			ui.VBox(ui.HBox(
 				ui.Button("Rebuild").OnClick(func() { version++; app.RequestUpdate() }),
 				ui.Button("Toggle dark").OnClick(func() { dark = !dark; app.RequestUpdate() }),
@@ -515,7 +525,7 @@ func runUI(fallback bool, appearance, rows int) error {
 				}),
 				ui.Button("Notes").OnClick(func() { notesVisible = !notesVisible; app.RequestUpdate() }),
 				ui.Button("Expand last").OnClick(func() { expandLast = !expandLast; app.RequestUpdate() }),
-			).Spacing(8), ui.Label(appearanceStatus(dark, fallback, appearance)), table).CrossAlign(layout.CrossStretch).Padding(12).Spacing(8),
+			).Spacing(8), ui.Label(appearanceStatus(dark, fallback, appearance, shrinkDescription)), table).CrossAlign(layout.CrossStretch).Padding(12).Spacing(8),
 		))
 	})
 }
@@ -710,11 +720,17 @@ func runGUI(fallback bool, appearance, rows int) error {
 		b.ConnectClicked(fn)
 		toolbar.AddChild(b)
 	}
-	status := gui.NewLabel(appearanceStatus(dark, fallback, appearance))
+	status := gui.NewLabel(appearanceStatus(dark, fallback, appearance, columns[4].Shrink()))
 	updateAppearance := func() {
 		app.SetStyleSheet(sheet(dark, fallback, appearance))
-		status.SetText(appearanceStatus(dark, fallback, appearance))
+		status.SetText(appearanceStatus(dark, fallback, appearance, columns[4].Shrink()))
 	}
+	shrinkShortcut := gui.NewShortcut(gui.KeyGesture{Key: gui.KeyF7})
+	shrinkShortcut.ConnectActivate(func() {
+		columns[4].SetShrink(!columns[4].Shrink())
+		status.SetText(appearanceStatus(dark, fallback, appearance, columns[4].Shrink()))
+	})
+	window.Shortcuts().AddShortcut(shrinkShortcut)
 	button("Refresh", func() { version++; table.Refresh() })
 	button("Toggle dark", func() { dark = !dark; updateAppearance() })
 	button("Reveal last", func() {
