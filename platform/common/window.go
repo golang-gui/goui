@@ -23,6 +23,40 @@ type Window interface {
 	Destroy()
 }
 
+// WindowAppearanceMode is a request for the native appearance of one window.
+type WindowAppearanceMode uint8
+
+const (
+	WindowAppearanceSystem WindowAppearanceMode = iota
+	WindowAppearanceLight
+	WindowAppearanceDark
+)
+
+// Validate rejects modes outside the native appearance request contract.
+func (mode WindowAppearanceMode) Validate() error {
+	switch mode {
+	case WindowAppearanceSystem, WindowAppearanceLight, WindowAppearanceDark:
+		return nil
+	default:
+		return fmt.Errorf("invalid window appearance mode %d", mode)
+	}
+}
+
+// WindowAppearance is an optional capability of the same native Window.
+// SetAppearance requests the appearance of its native elements, including
+// its decorations. System restores system-derived appearance. The backend
+// and OS determine the result: for example, Windows DWM can allow dark
+// decorations while leaving the actual dark mode subject to system settings.
+// The call may be used before Show and on a visible window. It is thread-affine
+// and does not change the window's identity, content, or presentation state.
+// ErrUnsupported means the facility is unavailable on this backend or OS.
+// A destroyed window returns ErrUnavailable. Success means a native request
+// was accepted, not an observation of what the system drew.
+type WindowAppearance interface {
+	Window
+	SetAppearance(WindowAppearanceMode) error
+}
+
 // WindowManagement is the optional window-management capability of a Window.
 // It is implemented by the same object, obtained with a type assertion, and
 // has no separate lifetime or event stream. Support depends on the host, not

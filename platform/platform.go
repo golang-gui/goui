@@ -61,6 +61,11 @@ type (
 	MenuShortcut       = common.MenuShortcut
 )
 
+type (
+	WindowAppearance     = common.WindowAppearance
+	WindowAppearanceMode = common.WindowAppearanceMode
+)
+
 const (
 	FileFilterUnknown   = common.FileFilterUnknown
 	FileFilterGlob      = common.FileFilterGlob
@@ -71,6 +76,10 @@ const (
 	WindowChromeNative     = common.WindowChromeNative
 	WindowChromeIntegrated = common.WindowChromeIntegrated
 	WindowChromeNone       = common.WindowChromeNone
+
+	WindowAppearanceSystem = common.WindowAppearanceSystem
+	WindowAppearanceLight  = common.WindowAppearanceLight
+	WindowAppearanceDark   = common.WindowAppearanceDark
 
 	WindowStateUnknown    = common.WindowStateUnknown
 	WindowStateNormal     = common.WindowStateNormal

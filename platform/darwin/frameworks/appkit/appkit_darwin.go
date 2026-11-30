@@ -284,13 +284,15 @@ func (i NSMenuItem) SetKeyEquivalentModifierMask(value NSEventModifierFlags) {
 
 func initNSAppearance() {
 	NSAppearanceClassId.Class = objc.GetClass("NSAppearance")
+	NSAppearanceSel.AppearanceNamed = objc.RegisterName("appearanceNamed:")
 	NSAppearanceSel.Name = objc.RegisterName("name")
 }
 
 var (
 	NSAppearanceClassId NSAppearanceClass
 	NSAppearanceSel     struct {
-		Name objc.SEL
+		AppearanceNamed objc.SEL
+		Name            objc.SEL
 	}
 )
 
@@ -298,6 +300,15 @@ type (
 	NSAppearance      struct{ NSObject }
 	NSAppearanceClass struct{ NSObjectClass }
 )
+
+const (
+	NSAppearanceNameAqua     = "NSAppearanceNameAqua"
+	NSAppearanceNameDarkAqua = "NSAppearanceNameDarkAqua"
+)
+
+func (a NSAppearanceClass) AppearanceNamed(name string) NSAppearance {
+	return Cast[NSAppearance](a.Send(NSAppearanceSel.AppearanceNamed, ToNSString(name)))
+}
 
 func (a NSAppearance) Name() string {
 	return Cast[NSString](a.Send(NSAppearanceSel.Name)).UTF8String()
@@ -1593,6 +1604,7 @@ func initNSWindow() {
 	NSWindowSel.Center = objc.RegisterName("center")
 	NSWindowSel.Title = objc.RegisterName("title")
 	NSWindowSel.SetTitle = objc.RegisterName("setTitle:")
+	NSWindowSel.SetAppearance = objc.RegisterName("setAppearance:")
 	NSWindowSel.TitleVisibility = objc.RegisterName("titleVisibility")
 	NSWindowSel.SetTitleVisibility = objc.RegisterName("setTitleVisibility:")
 	NSWindowSel.TitlebarAppearsTransparent = objc.RegisterName("titlebarAppearsTransparent")
@@ -1648,6 +1660,7 @@ var (
 		Center                            objc.SEL
 		Title                             objc.SEL
 		SetTitle                          objc.SEL
+		SetAppearance                     objc.SEL
 		TitleVisibility                   objc.SEL
 		SetTitleVisibility                objc.SEL
 		TitlebarAppearsTransparent        objc.SEL
@@ -1761,6 +1774,10 @@ func (w NSWindow) Title() string {
 
 func (w NSWindow) SetTitle(title string) {
 	w.Send(NSWindowSel.SetTitle, ToNSString(title))
+}
+
+func (w NSWindow) SetAppearance(appearance NSAppearance) {
+	w.Send(NSWindowSel.SetAppearance, appearance)
 }
 
 func (w NSWindow) TitleVisibility() NSWindowTitleVisibility {
