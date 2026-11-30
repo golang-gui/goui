@@ -54,6 +54,8 @@
 | 预乘颜色、渐变、文字 alpha、透明 Clear | [graphics/alpha](graphics/alpha/main.go) | Linux / Windows / macOS；Software / OpenGL / Direct2D；可选透明模式 |
 | TextView 共享模型、独立视图、Cluster 选择与滚动 | [gui/textview](gui/textview/main.go) | 三平台；1/10 MiB；含 IME、闪烁、拖选自动滚动步骤，实际平台覆盖见 DesignTextEditing |
 | UI 文本编辑、单行复用、重建与 modern 主题 | [ui/textediting](ui/textediting/main.go) | 三平台；TextInput/TextView、只读、Submit、主题切换、1/10 MiB |
+| 命令式多格式剪贴板 | [gui/clipboard](gui/clipboard/main.go) | 三平台；窗口按钮验证文本、HTML 和私有字节往返及纯文本覆盖；Write 会覆盖系统剪贴板 |
+| 声明式多格式剪贴板 | [ui/clipboard](ui/clipboard/main.go) | 三平台；独立窗口通过 UI 剪贴板读写并显示逐步结果；Write 会覆盖系统剪贴板 |
 | 原生文件拖入/拖出、Copy/取消/拒绝及一次性终态 | [platform/dragdrop](platform/dragdrop/main.go) | 三平台桌面；源/目标独立启动，明确 -result 预期，不用 GUI 控件 |
 | 原生拖放结束、取消/释放/拒绝及位置 | [platform/drag_end](platform/drag_end/main.go) | 三平台公开事件断言；受控目标、准确 payload、Begin/End 次数、结束结果及最终本地注册窗口命中；`-min-duration 35s` 验证长拖动，Linux 另验无应答目标；不依赖私有 trace，位置需结合实际输入核对 |
 | 五种独立 DnD 数据源/接收区、预览、跨窗口/Popover 与文件互操作 | [gui/dragdrop](gui/dragdrop/main.go) | 三平台；默认自建临时文件，可重复 -file，支持 -large-text/-preview/-actions |

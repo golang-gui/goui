@@ -18,6 +18,10 @@
   Windows amd64、macOS arm64／amd64 编译通过。三个目标的全仓 `go build ./...`
   仍受 `tests/window/platform/mobile_surface`、`mobile_start` 缺桌面 main 阻塞，
   改动前基线同样复现。
+- [x] GUI、UI 各新增独立剪贴板窗口用例。本机独立 Linux/X11／xfwm4／Software／1×
+  逐一实际点击，三种格式逐字节回读及纯文本覆盖均通过，并由独立剪贴板客户端复核。
+  两个入口 Windows amd64、macOS arm64／amd64 编译通过。Linux 全仓非缓存测试
+  6,567 项通过。Windows、macOS 的新增窗口用例本轮仅编译。
 - [ ] 后续完成原生位图和文件列表互通、MarkDoc 的富文本命令接入及应用间编辑体验验收。
 
 ## 原生窗口亮暗外观（2026-11-30）

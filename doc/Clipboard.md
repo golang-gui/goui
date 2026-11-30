@@ -81,6 +81,10 @@ X11 未接入 clipboard manager 的退出交接和 `PRIMARY`，源进程退出�
 
 ## 验证与范围
 
+[GUI 窗口用例](../tests/window/gui/clipboard/main.go) 与
+[UI 窗口用例](../tests/window/ui/clipboard/main.go) 可分别启动。各自通过本层的
+公开 API 验证文本、HTML 和私有字节往返，以及纯文本覆盖后旧格式消失。
+
 `tests/window/platform/clipboard` 支持纯文本和分进程多格式读写。X11 的独立所有者
 验证旧 target、错误属性、超时、循环退出和同一所有者重新复制。真实剪贴板验证使用
 可丢弃的 X11 会话、Windows 隔离会话或对全部 pasteboard 项和格式进行备份与恢复。
