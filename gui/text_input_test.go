@@ -1816,6 +1816,7 @@ func editorKey(t *testing.T, win *window, key events.Key, modifiers events.Modif
 }
 
 type editorClipboard struct {
+	Clipboard
 	text    string
 	pending func(string, error)
 }

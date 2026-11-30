@@ -10,6 +10,16 @@ import (
 // ErrClipboardTimeout means the system clipboard owner did not answer in time.
 var ErrClipboardTimeout = common.ErrClipboardTimeout
 
+// ErrClipboardChanged means the clipboard contents changed during a read.
+var ErrClipboardChanged = common.ErrClipboardChanged
+
+type ClipboardData = platform.ClipboardData
+
+const (
+	ClipboardText = common.ClipboardText
+	ClipboardHTML = common.ClipboardHTML
+)
+
 type Clipboard interface {
 	// SetText replaces the clipboard contents with UTF-8 text.
 	SetText(text string) error
@@ -18,6 +28,15 @@ type Clipboard interface {
 	// once on the platform thread, callers must not assume it is deferred.
 	// Empty or absent text is ("", nil); errors describe read failures.
 	RequestText(callback func(text string, err error))
+
+	// SetData publishes all representations of one clipboard item.
+	SetData(data ClipboardData) error
+
+	// RequestData reads the requested MIME formats from the same clipboard
+	// offer. Missing formats are omitted. Legacy owners may supply only the
+	// first available format. The callback runs once on the UI thread, possibly
+	// synchronously. If the content changes during reading, it receives an error.
+	RequestData(formats []string, callback func(ClipboardData, error))
 }
 
 type clipboard struct {
@@ -41,4 +60,19 @@ func (c clipboard) RequestText(callback func(text string, err error)) {
 	} else {
 		callback("", errors.New("clipboard: unavailable"))
 	}
+}
+
+func (c clipboard) SetData(data ClipboardData) error {
+	if c.clipboard == nil {
+		return errors.New("clipboard: unavailable")
+	}
+	return c.clipboard.SetData(data)
+}
+
+func (c clipboard) RequestData(formats []string, callback func(ClipboardData, error)) {
+	if c.clipboard == nil {
+		callback(ClipboardData{}, errors.New("clipboard: unavailable"))
+		return
+	}
+	c.clipboard.RequestData(formats, callback)
 }

@@ -2,16 +2,17 @@ package gui
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
-	"github.com/golang-gui/goui/platform"
 	"github.com/golang-gui/goui/platform/events"
 )
 
 type clipboardResultStub struct {
-	platform.Clipboard
-	err  error
-	text string
+	err     error
+	text    string
+	data    ClipboardData
+	formats []string
 }
 
 func TestClipboardFailedCutPreservesDocumentAndHistory(t *testing.T) {
@@ -48,6 +49,24 @@ func (c *clipboardResultStub) SetText(text string) error {
 	return nil
 }
 func (c *clipboardResultStub) RequestText(fn func(string, error)) { fn(c.text, c.err) }
+
+func (c *clipboardResultStub) SetData(data ClipboardData) error {
+	if c.err != nil {
+		return c.err
+	}
+	c.data = data
+	return nil
+}
+
+func (c *clipboardResultStub) RequestData(formats []string, fn func(ClipboardData, error)) {
+	c.formats = slices.Clone(formats)
+	if c.err != nil {
+		fn(ClipboardData{}, c.err)
+		return
+	}
+	fn(c.data, nil)
+}
+
 func TestClipboardPreservesResults(t *testing.T) {
 	native := &clipboardResultStub{}
 	adapter := newClipboard(native)
@@ -90,4 +109,67 @@ func TestClipboardPreservesResults(t *testing.T) {
 			t.Fatal("nil clipboard hid unavailability")
 		}
 	})
+}
+
+func TestClipboardDataForwardsFormatsAndResults(t *testing.T) {
+	const plain = "中文"
+	const html = "<b>中文</b>"
+	const private = "application/vnd.goui.test"
+	const missing = "application/vnd.goui.missing"
+	var offer ClipboardData
+	offer.SetText(plain)
+	offer.SetBytes(ClipboardHTML, []byte(html))
+	offer.SetBytes(private, []byte{0xff, 0})
+	formats := []string{private, ClipboardHTML, ClipboardText, missing}
+
+	native := &clipboardResultStub{}
+	clip := newClipboard(native)
+	if err := clip.SetData(offer); err != nil {
+		t.Fatal(err)
+	}
+	if got, present := native.data.Bytes(private); !present || !slices.Equal(got, []byte{0xff, 0}) {
+		t.Fatalf("私有数据写入错误：%v，存在 %t", got, present)
+	}
+
+	calls := 0
+	clip.RequestData(formats, func(data ClipboardData, err error) {
+		calls++
+		text, hasText := data.Text()
+		markup, hasHTML := data.Bytes(ClipboardHTML)
+		raw, hasPrivate := data.Bytes(private)
+		_, hasMissing := data.Bytes(missing)
+		if err != nil || !hasText || text != plain || !hasHTML || string(markup) != html ||
+			!hasPrivate || !slices.Equal(raw, []byte{0xff, 0}) || hasMissing {
+			t.Fatalf("多格式读取结果错误：%v, %v", data.Formats(), err)
+		}
+	})
+	if !slices.Equal(native.formats, formats) {
+		t.Fatalf("请求格式被改变：%v", native.formats)
+	}
+
+	native.err = errors.New("native write failed")
+	if err := clip.SetData(offer); !errors.Is(err, native.err) {
+		t.Fatalf("写入错误丢失：%v", err)
+	}
+	native.err = ErrClipboardChanged
+	clip.RequestData(formats, func(data ClipboardData, err error) {
+		calls++
+		if !errors.Is(err, ErrClipboardChanged) || len(data.Formats()) != 0 {
+			t.Fatalf("读取错误或数据转发错误：%v, %v", data.Formats(), err)
+		}
+	})
+
+	unavailable := newClipboard(nil)
+	if err := unavailable.SetData(offer); err == nil {
+		t.Fatal("剪贴板不可用时写入返回成功")
+	}
+	unavailable.RequestData(formats, func(data ClipboardData, err error) {
+		calls++
+		if err == nil || len(data.Formats()) != 0 {
+			t.Fatalf("剪贴板不可用时读取未返回空结果和错误：%v, %v", data.Formats(), err)
+		}
+	})
+	if calls != 3 {
+		t.Fatalf("回调次数：%d", calls)
+	}
 }

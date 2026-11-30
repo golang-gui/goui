@@ -621,6 +621,7 @@ func (p *labelSelectionPainter) DrawTextLayout(o geometry.Point, l typography.Te
 }
 
 type labelFailClipboard struct {
+	Clipboard
 	err   error
 	calls int
 }
