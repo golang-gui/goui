@@ -4,10 +4,12 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/golang-gui/goui/platform"
 	"github.com/golang-gui/goui/platform/events"
 )
 
 type clipboardResultStub struct {
+	platform.Clipboard
 	err  error
 	text string
 }
