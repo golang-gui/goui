@@ -27,7 +27,7 @@ func (m *music) view() ui.View {
 	content := ui.VBox(
 		// An empty header row is the window's drag region and keeps clear of
 		// the window controls.
-		ui.HeaderBar(ui.HBox()).Style(styleClear).Padding(0).MinHeight(44),
+		ui.HeaderBar(ui.HBox()).Style(styleClear).Padding(0).MinHeight(28),
 		ui.HBox(
 			ui.VBox(m.nowPlaying()).MainAlign(layout.MainCenter).CrossAlign(layout.CrossCenter).MainWeight(1),
 			m.queue().MinWidth(queueWidth).MaxWidth(queueWidth),
