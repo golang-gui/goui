@@ -145,6 +145,19 @@ func (v *TableView) HScrollBarOptions() gui.ScrollBarOptions {
 	return v.scroll.HScrollBarOptions()
 }
 
+// AutoLoad reports whether the body can request more items from its model.
+func (v *TableView) AutoLoad() bool { return v.list.AutoLoad() }
+
+// SetAutoLoad enables viewport-driven loading without canceling model-owned work.
+func (v *TableView) SetAutoLoad(enabled bool) { v.list.SetAutoLoad(enabled) }
+
+// PrefetchDistance returns the body's vertical prefetch distance in DIP.
+func (v *TableView) PrefetchDistance() float32 { return v.list.PrefetchDistance() }
+
+// SetPrefetchDistance uses the actual body viewport, excluding the header and
+// scrollbar slots. The default is zero; negative and non-finite values become zero.
+func (v *TableView) SetPrefetchDistance(distance float32) { v.list.SetPrefetchDistance(distance) }
+
 // SetHScrollBarOptions configures horizontal bar layout without changing column
 // base widths or emitting user resize notifications.
 func (v *TableView) SetHScrollBarOptions(options gui.ScrollBarOptions) {
@@ -208,6 +221,15 @@ func (m *tableListModel) ItemsCount() int {
 		return 0
 	}
 	return len(m.view.rowIDs)
+}
+func (m *tableListModel) CanRequestItems() bool {
+	requester, ok := m.view.model.(gui.ListItemsRequester)
+	return !m.view.Destroyed() && len(m.view.visibleColumns) > 0 && ok && requester.CanRequestItems()
+}
+func (m *tableListModel) RequestItems() {
+	if requester, ok := m.view.model.(gui.ListItemsRequester); ok && !m.view.Destroyed() && len(m.view.visibleColumns) > 0 {
+		requester.RequestItems()
+	}
 }
 func (m *tableListModel) ConnectItems(fn func()) signal.Handle {
 	return m.view.items.Connect(func(gui.ListChange) { fn() })
@@ -335,7 +357,7 @@ func (v *TableView) modelChanged() {
 		v.closeMenu()
 		version := v.revision
 		if slices.Equal(oldIDs, v.rowIDs) {
-			v.Refresh()
+			v.items.Emit(gui.ListChange{})
 		} else {
 			v.items.Emit(tableRowChange(oldIDs, v.rowIDs))
 		}
