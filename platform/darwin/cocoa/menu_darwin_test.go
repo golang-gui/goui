@@ -1,6 +1,7 @@
 package cocoa
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/ebitengine/purego/objc"
@@ -8,6 +9,79 @@ import (
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/appkit"
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/foundation"
 )
+
+func TestNativeApplicationMenuProjection(t *testing.T) {
+	items := []common.MenuItem{{ID: 1, Enabled: false, Submenu: true, Children: []common.MenuItem{
+		{ID: 2, Enabled: true, AppMenuOrder: 2},
+		{ID: 3, Separator: true},
+		{ID: 4, Enabled: true, Submenu: true, AppMenuOrder: 1, Children: []common.MenuItem{{ID: 5, Enabled: true}}},
+	}}}
+	before := cloneMenuItems(items)
+	regular, app, err := projectMenuItems(items)
+	if err != nil || len(regular) != 0 || len(app) != 2 || app[0].ID != 4 || app[1].ID != 2 || len(app[0].Children) != 1 || app[0].Children[0].ID != 5 {
+		t.Fatalf("迁移结果错误：regular=%+v app=%+v err=%v", regular, app, err)
+	}
+	if app[0].Enabled || app[1].Enabled || app[0].Children[0].Enabled || !reflect.DeepEqual(before, items) {
+		t.Fatal("迁移丢失禁用祖先或改写了来源模型")
+	}
+	app[0].Children[0].Title = "changed"
+	if !reflect.DeepEqual(before, items) {
+		t.Fatal("迁移子树与输入共享可变切片")
+	}
+	items[0].Enabled = true
+	items[0].Children = append(items[0].Children, common.MenuItem{ID: 6, Title: "Keep", Enabled: true})
+	regular, app, err = projectMenuItems(items)
+	if err != nil || len(regular) != 1 || len(regular[0].Children) != 1 || regular[0].Children[0].ID != 6 || !app[0].Children[0].Enabled {
+		t.Fatalf("原位置分隔线或可用性错误：%+v %+v %v", regular, app, err)
+	}
+	for _, mutate := range []struct {
+		name string
+		f    func([]common.MenuItem)
+	}{
+		{"重复顺序", func(v []common.MenuItem) { v[0].Children[0].AppMenuOrder = 1 }},
+		{"负数", func(v []common.MenuItem) { v[0].Children[0].AppMenuOrder = -1 }},
+		{"分隔线", func(v []common.MenuItem) { v[0].Children[1].AppMenuOrder = 3 }},
+		{"重叠子树", func(v []common.MenuItem) { v[0].Children[2].Children[0].AppMenuOrder = 3 }},
+		{"重复身份", func(v []common.MenuItem) { v[0].Children[0].ID = 1 }},
+	} {
+		t.Run(mutate.name, func(t *testing.T) {
+			v := cloneMenuItems(items)
+			mutate.f(v)
+			if _, _, err := projectMenuItems(v); err == nil {
+				t.Fatal("接受了无效描述")
+			}
+		})
+	}
+	copy := cloneMenuItems(items)
+	copy[0].Children[0].AppMenuOrder = 3
+	if sameMenuStructure(items, copy) {
+		t.Fatal("迁移顺序变化未视为结构变化")
+	}
+}
+
+func TestNativeApplicationMenuShortcuts(t *testing.T) {
+	leaf := common.MenuItem{ID: 2, Enabled: true, AppMenuOrder: 1, Shortcut: common.MenuShortcut{Key: common.KeyS, Modifiers: common.ModifierCommand}}
+	items := []common.MenuItem{{ID: 1, Enabled: true, Submenu: true, Children: []common.MenuItem{leaf}}}
+	_, app, err := projectMenuItems(items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := nativeMenu{menuSnapshot: menuSnapshot{items: items, appMenu: 12, appItems: app, parents: map[objc.ID]uint64{11: 1}}}
+	if !m.shortcutInMenu(Cast[NSMenu](12), common.KeyS, common.ModifierCommand) || m.shortcutInMenu(Cast[NSMenu](11), common.KeyS, common.ModifierCommand) {
+		t.Fatal("迁移项未使用实际原生菜单位置")
+	}
+	if !menuItemEnabled(items, 2, true) || menuItemEnabled(items, 0, true) || menuItemEnabled(items, 99, true) {
+		t.Fatal("业务项校验错误")
+	}
+	items[0].Enabled = false
+	if menuItemEnabled(items, 2, true) {
+		t.Fatal("业务项校验绕过了禁用祖先")
+	}
+	m.update(items)
+	if m.shortcutInMenu(Cast[NSMenu](12), common.KeyS, common.ModifierCommand) {
+		t.Fatal("状态更新后仍使用旧的应用菜单快捷键可用性")
+	}
+}
 
 func TestNativeMenuSnapshotStructure(t *testing.T) {
 	a := []common.MenuItem{{ID: 1, Submenu: true, Children: []common.MenuItem{{ID: 2, Title: "Old"}}}}

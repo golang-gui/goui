@@ -18,6 +18,12 @@ type MenuItem struct {
 	Enabled, Separator, Checked, Submenu bool
 	Shortcut                             MenuShortcut
 	Children                             []MenuItem
+	// AppMenuOrder requests native application-menu placement, ordered from one.
+	// Zero retains normal placement. A selected submenu moves with its children;
+	// selected subtrees must not overlap. Backends without an application menu
+	// retain the original tree. This is presentation data, not an action role.
+	// Positive orders must be unique and cannot select separator entries.
+	AppMenuOrder int
 }
 
 // WindowMenuBar is an optional capability of the same native Window, with no
