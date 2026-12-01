@@ -30,8 +30,11 @@ type Settings interface {
 	// window or painter supports transparency.
 	Composited() (bool, error)
 	// Language returns the user's first preferred UI language as a BCP 47 tag,
-	// not regional formatting preferences. A neutral locale is "und".
+	// including an OS per-app language preference, not regional formatting
+	// preferences or GOUI application language. A neutral locale is "und".
 	Language() (string, error)
+	// ColorScheme reports the system appearance preference, independent of the
+	// application stylesheet. An unavailable or unspecified value is an error.
 	ColorScheme() (ColorScheme, error)
 	AccentColor() (color.Color, error)
 	FontFamily() (string, error)

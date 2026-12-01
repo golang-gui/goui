@@ -134,7 +134,9 @@ It is not the alpha configuration of a particular surface or a guarantee that
 transparent resource creation will succeed. X11 reads the compositor selection
 owner on each call; Windows queries DWM with its documented manifest compatibility
 handling. Supported Cocoa, UIKit and Android environments use system compositors.
-Android/iOS currently expose only this setting; other fields report unsupported.
+Android/iOS also expose Language and ColorScheme. FontFamily, FontSize and
+AccentColor still report unsupported. Their native sources, per-app language
+semantics and ownership are described in [Mobile Settings](DesignMobileSettings.md).
 
 The GUI caches this fact in its normal settings snapshot, falls back to false,
 and uses the existing shared polling and notification cycle. Native transparent

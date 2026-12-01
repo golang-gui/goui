@@ -11,7 +11,8 @@
 | 自适应菜单栏、来源与动态更新 | [gui/menu_bar](gui/menu_bar/main.go) | 三平台；-auto 窗口内回归，macOS Auto 需系统菜单真实操作；两窗口、空来源、模式／语言切换 |
 | 原生窗口创建、绘制、状态和装饰 | [platform/window](platform/window/main.go) | `-scenario=basic/states/integrated/native`；平台差异及自动断言见入口 |
 | 基础 Window owner 与 Popup Painter | [platform/popup](platform/popup/main.go) | 三平台；直接 Draw 和原生 Painter 各一帧，五秒超时 |
-| 原生设置查询 | [platform/settings](platform/settings/main.go) | 三平台；明暗、主题色、字体、字号；明确区分不支持与读取失败 |
+| 原生设置查询 | [platform/settings](platform/settings/README.md) | 桌面及移动；语言、明暗、合成；字体等字段独立处理不支持与读取失败 |
+| Settings 与应用选择 | [gui/settings](gui/settings/README.md)、[ui/settings](ui/settings/README.md) | 桌面窗口／移动 Surface；系统偏好更新、固定主题/语言、输入与身份保留 |
 | 透明 Surface 创建/两帧呈现及原生断言 | [platform/transparency](platform/transparency/main.go) | Software/OpenGL；Windows 另有 Direct2D；Linux ARGB visual/framebuffer，Windows 扩展样式 |
 | 透明 Window/Popup 交互清除 | [platform/transparent_window](platform/transparent_window/main.go) | 三平台合成桌面；点击切换半透明内容和清除，需人工检查残留 |
 | GLX 重复绑定与最大化绘制 | [platform/glx](platform/glx/main_linux.go) | Linux/X11；16 轮上下文绑定、12 轮最大化/恢复，每状态至少三帧 |

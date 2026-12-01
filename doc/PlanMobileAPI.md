@@ -466,3 +466,11 @@ Context.Destroy 不关闭已有 Layout 的字体设施。只更新所需 Android
 参考的过期VM测试符号、消费工具的format2日志断言已修正并保留覆盖。具体命令、
 取证、耗时范围与首轮失败见 DesignAndroidTypography。API29/31+、真机、16KiB、
 长期内存、WrapChar及既有全NULL EGL查询缺口仍保留；本三批不扩为完整移动支持。
+
+## 12. 系统语言与明暗设置（2026-12-01）
+
+沿用 Settings.Language/ColorScheme，接入 Android 系统 Resources、API33+ 应用语言
+服务与 iOS Foundation/Screen traits。GUI/UI 沿用激活时首份快照、两秒轮询、单一
+Changed 和自动重建；没有增加设置事件、通知接口或协调层特例。设计与资源归属见
+[移动 Settings](DesignMobileSettings.md)，实际结果与缺口见[Plan](Plan.md#mobile-settings)。
+字体、字号、强调色及系统版本、网络、方向查询继续暂缓；不据此宣称完整移动支持。
