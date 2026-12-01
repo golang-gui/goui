@@ -1,7 +1,8 @@
 // Package sdk binds the Java framework classes used by the Android adapters.
-// Init and InitText retain their class references for the process. Text, font
-// and drawing bindings require InitText. Methods take the caller's
-// current JNIEnv explicitly; returned objects are local references unless noted.
+// Initialization groups retain their class references for the process. Text,
+// font and drawing bindings require InitText; settings bindings are optional.
+// Methods take the caller's current JNIEnv explicitly; returned objects are
+// local references unless noted.
 package sdk
 
 import (
@@ -19,6 +20,7 @@ type classBindings struct {
 
 var initialization classBindings
 var textInitialization classBindings
+var settingsInitialization, localeManagerInitialization classBindings
 
 func Init(env jni.Env) error {
 	return initialization.init(env, initActivity, initWindow, initView, initFile, initClassLoader)
@@ -35,6 +37,21 @@ func InitText(env jni.Env) error {
 		initTypeface, initFont, initFontStyle, initFontBuilder,
 		initFontFamily, initFontFamilyBuilder, initTypefaceCustomFallbackBuilder,
 		initBitmap, initBitmapConfig, initCanvas)
+}
+
+// InitSettings loads only the settings APIs available on the minimum Android API.
+// Optional service failures do not affect Init or typography initialization.
+func InitSettings(env jni.Env) error {
+	return settingsInitialization.init(env, initResources, initConfiguration, initLocaleList, initLocale)
+}
+
+// InitLocaleManager loads the per-app language service. The caller must first
+// establish that the running Android API level is at least 33.
+func InitLocaleManager(env jni.Env) error {
+	if err := InitSettings(env); err != nil {
+		return err
+	}
+	return localeManagerInitialization.init(env, initContext, initLocaleManager)
 }
 
 func (b *classBindings) init(env jni.Env, classes ...func(jni.Env) (jni.Object, error)) error {
