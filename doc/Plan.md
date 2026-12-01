@@ -7849,3 +7849,35 @@ error，原样全仓命令报编译失败；恢复其既有尽力而为调用后
 
 原始日志、截图和控制脚本保留在仓库外；本次自建窗口、模拟器及应用验收后清理。
 不将合成文本提交、设备构建或截图单独视为完整原生交互通过。
+
+### 普通文本字体与字号（2026-12-01）
+
+- [x] 沿用 FontFamily/FontSize：Android 查询当前 Activity 的原生普通文本样式，
+  按 TextView 优先级解析；iOS 查询推荐 Body 字体。保持 GUI 逐字段兜底、两秒检查
+  与 UI 自动更新，不新增字号角色、设置事件或协调特例。来源和单位见
+  [移动 Settings 设计](DesignMobileSettings.md#普通文本字体与字号)。
+- [x] Android ARM64 API29/33 模拟器原生查询及 CheckJNI 通过。API33 的
+  0.85/1/1.3/2 字体缩放、旋转、后台改字号后恢复、最终释放通过；API29 在
+  240/320dpi（1.5x/2x）下验证像素到 DIP/pt 的换算及 1/1.3 字体缩放。
+  GetFloatField 的负 jfloat 参考断言通过，未发现 JNI error/warning。
+- [x] iOS ARM64 Simulator 18.3/26.3、3x：推荐正文在系统字号变化后更新；普通
+  档位与辅助功能档位的 15/17/21/23/53pt 往返按各版本实际覆盖记录，恢复和
+  销毁后不可用断言通过。UIKit 字体常量、对象/CGFloat ABI 与既有宿主清理检查通过。
+- [x] Android API33（1x）和 iOS18.3（3x）的 GUI/UI 独立程序验证通过：Software
+  跟随系统字号、固定样式的 GLES 版本保留明确字号，均更新可见系统值，保留输入、
+  Widget 身份及应用语言。验收等待字号快照之后的实际绘制/布局条件，不把快照更新
+  当作当帧布局已完成。较长字体名换行，字号独立显示。
+- [x] GUI 回归覆盖字体/字号单独变化、分别失败/恢复及重复快照不通知；UI 覆盖
+  自动重建、固定样式、选区和编辑状态保留。Linux/X11、Xfwm4、Software、1x 的
+  GUI/UI 独立窗口检查通过；同一独立会话中 Go1.25.8 的
+  `go test -json -count=1 ./...` 为6653项通过、0失败、0跳过。`go test ./...`、
+  `go test -race ./gui ./ui -run TestSettings -count=1` 及相关包/窗口入口 vet 通过。
+  Windows amd64/macOS arm64 共享包与窗口入口仅交叉编译；正式 APK、Simulator App
+  和未签名 iOS device IPA 构建通过。
+- [ ] Android API34+ 非线性文字缩放、原生自定义字体资源主题的运行期注入、
+  iOS15 最低运行时及真机未执行。字体资源不能用族名表达时，FontFamily 明确不支持，
+  FontSize 独立可用；不将未测路径算作通过，不扩大原生触摸/IME 或完整移动支持承诺。
+- 交付复查的 `go test ./...` 曾在未改动的 `tests/window/ui/overlay` 进程启动时
+  报 `signal: segmentation fault`；单包复跑、修改前/当前版本各150次独立启动均通过，
+  全仓复跑通过。原因未确认，不将其归为已知既有问题或声称已修复；原始失败日志
+  保留在仓库外。

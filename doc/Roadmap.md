@@ -833,8 +833,9 @@ Label 已修正等价样式及测量查询导致的资源失效，TextView／Tab
 
 ### 移动 Settings（2026-12-01，模拟器阶段完成）
 
-Android/iOS 已支持系统语言与明暗，GUI/UI 复用完整快照和自动更新；OS 应用语言与
-应用 mlang/样式选择分开。字体、字号、强调色和运行环境扩展继续按具体需求推进。
+Android/iOS 已支持系统语言、明暗和原生普通文本字体/字号，GUI/UI 复用完整快照和
+自动更新；OS 应用语言、原生宿主默认字体与 GOUI 应用 mlang/样式选择分开。
+强调色和运行环境扩展继续按具体需求推进。
 API29 夜间模式锁定、最低 iOS/真机及原生输入等缺口保留，不扩大移动支持承诺。
 见[设计](DesignMobileSettings.md)与[验收](Plan.md#mobile-settings)。
 
