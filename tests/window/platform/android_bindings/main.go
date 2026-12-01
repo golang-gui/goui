@@ -164,6 +164,8 @@ func verifyJNI(){
     must(e.Exception())
     f:=e.CallFloatMethodA(obj,e.GetMethodID(floats,"floatValue","()F"));must(e.Exception())
     expect(f==-1.25,"jfloat return")
+    field:=e.GetFieldID(floats,"value","F");must(e.Exception())
+    expect(field!=0 && e.GetFloatField(obj,field)==-1.25,"jfloat field return");must(e.Exception())
     builder:=e.FindClass("java/lang/StringBuilder")
     obj=e.NewObjectA(builder,e.GetMethodID(builder,"<init>","()V"))
     must(e.Exception())

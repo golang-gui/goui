@@ -1,8 +1,10 @@
 package android
 
 import (
+	"errors"
 	"fmt"
 	"image/color"
+	"math"
 
 	"github.com/golang-gui/goui/platform/android/libs/jni"
 	"github.com/golang-gui/goui/platform/android/sdk"
@@ -217,5 +219,165 @@ func (s *Settings) destroy() {
 }
 
 func (Settings) AccentColor() (color.Color, error) { return nil, common.ErrSettingUnsupported }
-func (Settings) FontFamily() (string, error)       { return "", common.ErrSettingUnsupported }
-func (Settings) FontSize() (float32, error)        { return 0, common.ErrSettingUnsupported }
+
+// textAttributes follows TextView's ordinary text defaults: textAppearance is
+// read first, then the current Context's textViewStyle overrides it. References
+// belong to the caller's local frame. No Activity or theme is cached.
+func textAttributes(env jni.Env) (attributes, appearance sdk.TypedArray, err error) {
+	if androidApplication.activity == nil {
+		return 0, 0, common.ErrUnavailable
+	}
+	context := sdk.Context(androidApplication.activity.native.Object)
+	attrs := []int32{sdk.AttrTextAppearance, sdk.AttrTextSize, sdk.AttrTypeface, sdk.AttrFontFamily}
+	attributes, err = context.ObtainStyledAttributes(env, attrs, sdk.AttrTextViewStyle, 0)
+	if err != nil {
+		return 0, 0, err
+	}
+	if attributes == 0 {
+		return 0, 0, fmt.Errorf("android: text attributes unavailable")
+	}
+	resource, err := attributes.GetResourceID(env, 0, 0)
+	if err == nil && resource != 0 {
+		appearance, err = context.ObtainResourceAttributes(env, resource, attrs)
+		if err == nil && appearance == 0 {
+			err = fmt.Errorf("android: text appearance unavailable")
+		}
+	}
+	if err != nil {
+		return 0, 0, errors.Join(err, attributes.Recycle(env))
+	}
+	return attributes, appearance, nil
+}
+
+func recycleTextAttributes(env jni.Env, attributes, appearance sdk.TypedArray) error {
+	var err error
+	if appearance != 0 {
+		err = appearance.Recycle(env)
+	}
+	return errors.Join(err, attributes.Recycle(env))
+}
+
+func (s *Settings) FontFamily() (family string, err error) {
+	env, err := s.environment()
+	if err != nil {
+		return "", err
+	}
+	if err = sdk.InitFontSettings(env); err != nil {
+		return "", err
+	}
+	if env.PushLocalFrame(16) != jni.OK {
+		return "", errors.Join(fmt.Errorf("android: create font settings local frame"), env.Exception())
+	}
+	defer env.PopLocalFrame(0)
+	attributes, appearance, err := textAttributes(env)
+	if err != nil {
+		return "", err
+	}
+	defer func() { err = errors.Join(err, recycleTextAttributes(env, attributes, appearance)) }()
+	for _, values := range []sdk.TypedArray{attributes, appearance} {
+		if values == 0 {
+			continue
+		}
+		resource, e := values.GetResourceID(env, 3, 0)
+		if e != nil {
+			return "", e
+		}
+		if resource != 0 {
+			resources, e := sdk.Context(androidApplication.activity.native.Object).GetResources(env)
+			if e != nil {
+				return "", e
+			}
+			if resources == 0 {
+				return "", fmt.Errorf("android: context resources unavailable")
+			}
+			kind, e := resources.GetResourceTypeName(env, resource)
+			if e != nil {
+				return "", e
+			}
+			// A font resource is a Typeface, not a family name that GOUI's
+			// typography API can resolve. Do not return its resource path.
+			if kind == "font" {
+				return "", common.ErrSettingUnsupported
+			}
+		}
+		family, err = values.GetString(env, 3)
+		if err != nil || family != "" {
+			return family, err
+		}
+		face, e := values.GetInt(env, 2, -1)
+		if e != nil {
+			return "", e
+		}
+		switch face {
+		case -1:
+			continue
+		case 0, 1:
+			return "sans-serif", nil
+		case 2:
+			return "serif", nil
+		case 3:
+			return "monospace", nil
+		default:
+			return "", fmt.Errorf("android: invalid text typeface %d", face)
+		}
+	}
+	// With neither fontFamily nor typeface specified, TextView uses Android's
+	// default sans-serif family. This is a native logical family, not a face name.
+	return "sans-serif", nil
+}
+
+func (s *Settings) FontSize() (size float32, err error) {
+	env, err := s.environment()
+	if err != nil {
+		return 0, err
+	}
+	if err = sdk.InitFontSettings(env); err != nil {
+		return 0, err
+	}
+	if env.PushLocalFrame(16) != jni.OK {
+		return 0, errors.Join(fmt.Errorf("android: create font settings local frame"), env.Exception())
+	}
+	defer env.PopLocalFrame(0)
+	attributes, appearance, err := textAttributes(env)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { err = errors.Join(err, recycleTextAttributes(env, attributes, appearance)) }()
+	pixels, err := attributes.GetDimensionPixelSize(env, 1, -1)
+	if err != nil {
+		return 0, err
+	}
+	if pixels == -1 && appearance != 0 {
+		pixels, err = appearance.GetDimensionPixelSize(env, 1, -1)
+		if err != nil {
+			return 0, err
+		}
+	}
+	if pixels <= 0 {
+		return 0, fmt.Errorf("android: ordinary text size unavailable")
+	}
+	resources, err := sdk.Context(androidApplication.activity.native.Object).GetResources(env)
+	if err != nil {
+		return 0, err
+	}
+	if resources == 0 {
+		return 0, fmt.Errorf("android: context resources unavailable")
+	}
+	metrics, err := resources.GetDisplayMetrics(env)
+	if err != nil {
+		return 0, err
+	}
+	if metrics == 0 {
+		return 0, fmt.Errorf("android: display metrics unavailable")
+	}
+	density, err := metrics.Density(env)
+	if err != nil {
+		return 0, err
+	}
+	if density <= 0 || math.IsNaN(float64(density)) || math.IsInf(float64(density), 0) {
+		return 0, fmt.Errorf("android: invalid font settings density %v", density)
+	}
+	// TypedArray already applied the native SP conversion (including nonlinear
+	// font scaling). Android text renders GOUI points at 96/72 DIP per point.
+	return float32(pixels) / density * 72 / 96, nil
+}

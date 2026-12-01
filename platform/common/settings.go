@@ -37,7 +37,13 @@ type Settings interface {
 	// application stylesheet. An unavailable or unspecified value is an error.
 	ColorScheme() (ColorScheme, error)
 	AccentColor() (color.Color, error)
+	// FontFamily returns the native environment's default ordinary text family,
+	// including a native host theme where that determines the default. It does
+	// not read the GOUI stylesheet or promise the same font for every control.
 	FontFamily() (string, error)
+	// FontSize returns the ordinary text size in points accepted by the platform's
+	// typography backend. Native sizing adjustments reflected in that default
+	// are already included.
 	FontSize() (float32, error)
 }
 
