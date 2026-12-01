@@ -156,6 +156,27 @@ UI 仅把 NoKeepRunning 值交给 GUI，复用已有窗口身份与创建期选�
 不通过撤销应用关联改变资源或命令范围，也不引入 Qt 的可见窗口计数规则。
 这些是设计参考；GOUI 实测范围与剩余缺口见 Plan。
 
+### 3.6 UI 宿主绘制回调的退出边界
+
+`ui.App.Quit()` 立即进入停止状态，停止接收更新及应用任务；经 Sync 执行的
+FindWindow／FindSurface／FindWidget 等查询也随之失效。原生事件循环随后在
+GUI 线程发出 Shutdown 并销毁宿主，两者之间可能仍有已经排队的原生绘制。
+
+WindowView 和 SurfaceView 的 OnAfterPaint 由 UI 公共宿主适配器管理。适配器在
+每次调用用户回调前检查所属 UI 应用与宿主：应用已经停止，或宿主开始销毁时，
+不再开始新的 OnAfterPaint 回调。这个检查与查询接口使用同一个退出状态，
+避免回调进入时 App 已无法查询仍在清理中的界面。
+
+已经进入的回调正常执行到返回，不被 Quit 同步中断；在该回调中调用 Quit 后，
+后续 App 操作仍遵守停止后的契约，不承诺继续查询成功。Shutdown、对象 Release、
+宿主 OnDestroy 和资源清理不受绘制回调检查影响，仍按原有归属与顺序完成。
+GUI 继续负责帧的 End 与原生资源释放，不改变平台任务队列或引入新的退出状态机。
+
+包内回归覆盖 Window／Surface 的绘制前退出、回调内退出、原生退出，以及宿主
+释放声明式内容时到达的旧绘制通知，核对已进入回调完整返回、停止后不再通知和
+清理恰好一次。桌面退出回归沿用 `tests/window/ui/fixed`，保留其严格子树断言。
+实际验证范围见 [Plan](Plan.md#ui-宿主绘制回调退出边界)。
+
 ## 4. 声明式状态:StyleSheet 进树,不进签名
 
 StyleSheet 是**产品状态**(运行期真会换主题),归声明式树,由 reconcile 落到 `gui.Application.SetStyleSheet`。运行期换肤 = 改 state → `RequestUpdate` → rebuild → reconciler 发现 sheet 变了 → 调一次 `gui.SetStyleSheet` → 全窗口 relayout,与窗口标题/内容走**同一条差异下发管线**,零特例。
