@@ -48,7 +48,8 @@ type inputMethod struct {
 	ic             xlib.XIC
 	handler        common.InputMethodHandler
 	enabled        bool
-	spotX          int16 // last pushed candidate spot (physical px), deduped
+	revision       uint64 // Reset, enable changes and destruction invalidate pending text
+	spotX          int16  // last pushed candidate spot (physical px), deduped
 	spotY          int16
 	spotSet        bool
 	preedit        []rune // XIM change/caret indexes count characters, not UTF-8 bytes
@@ -61,6 +62,7 @@ func (im *inputMethod) SetEnabled(enabled bool) {
 	if im.ic == 0 || im.enabled == enabled {
 		return
 	}
+	im.revision++
 	im.enabled = enabled
 	im.spotSet = false
 	if enabled {
@@ -85,6 +87,7 @@ func (im *inputMethod) SetCaretRect(rect geometry.Rectangle) {
 }
 
 func (im *inputMethod) Reset() {
+	im.revision++
 	im.ic.ResetIC()
 	// Reset discards composition, including callbacks made during Xutf8ResetIC.
 	im.preedit = nil
@@ -94,6 +97,7 @@ func (im *inputMethod) Reset() {
 }
 
 func (im *inputMethod) Destroy() {
+	im.revision++
 	if im.ic != 0 {
 		delete(inputContexts, im.ic)
 		im.ic.Destroy()
@@ -108,31 +112,44 @@ func (im *inputMethod) Destroy() {
 	}
 }
 
-// handleKey feeds a key-down to the IC: committed text goes to the handler; a key
-// the IM did not turn into text becomes an ordinary KeyEvent.
+// handleKey preserves native composition priority. Ordinary lookup text is a
+// default action of the physical key, so GUI can consume it before insertion.
 func (im *inputMethod) handleKey(event *xlib.KeyEvent, repeat bool) {
+	revision := im.revision
 	text, _, status := im.ic.Utf8LookupString(event)
 	flushPreedit()
-	if im.ic == 0 || !im.enabled || im.window == nil {
+	if im.ic == 0 || !im.enabled || im.window == nil || im.revision != revision {
 		return
 	}
-	if hasCommittableText(text, status) {
+	if !hasCommittableText(text, status) {
+		text = ""
+	}
+	if text != "" && composedLookup(event.KeyCode, status) {
 		im.handler(common.InputMethodResult{Kind: common.InputMethodCommit, Text: text,
-			Composed: composedLookup(event.KeyCode, status)})
+			Composed: true})
 		return
 	}
 
 	key, location := keyFromNativeEvent(event)
-	var handled bool
-	im.window.emitEvent(events.KeyEvent{
-		EventType: events.KeyDown,
-		Key:       key,
-		Code:      events.KeyCodeUnknown,
-		Location:  location,
+	im.dispatchKeyText(events.KeyEvent{
+		EventType: events.KeyDown, Key: key, Code: events.KeyCodeUnknown, Location: location,
 		Modifiers: im.window.keyModifiers(events.KeyDown, key, event.KeyCode, event.State),
 		Repeat:    repeat,
-		Handled:   &handled,
-	})
+	}, text)
+}
+
+// dispatchKeyText completes one ordinary native key dispatch. A callback can
+// consume the default, reset composition, change focus, or destroy the host.
+func (im *inputMethod) dispatchKeyText(event events.KeyEvent, text string) {
+	window, revision := im.window, im.revision
+	var handled bool
+	event.Handled = &handled
+	window.emitEvent(event)
+	if handled || text == "" || im.revision != revision || im.window != window ||
+		im.ic == 0 || !im.enabled || window.wid == 0 || window.im != im {
+		return
+	}
+	im.handler(common.InputMethodResult{Kind: common.InputMethodCommit, Text: text})
 }
 
 // libX11's XIM_COMMIT receive path queues a KeyPress with keycode 0, including
@@ -172,6 +189,7 @@ func inputMethodDestroyed(native xlib.XIM, _, _ uintptr) {
 	platform.im = 0
 	for ic, im := range inputContexts {
 		delete(inputContexts, ic)
+		im.revision++
 		im.ic = 0 // Xlib owns destruction; never call DestroyIC on this handle.
 		im.spotSet = false
 		im.preedit = nil
