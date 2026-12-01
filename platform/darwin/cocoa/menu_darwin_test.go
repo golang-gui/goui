@@ -5,10 +5,32 @@ import (
 	"testing"
 
 	"github.com/ebitengine/purego/objc"
+	"github.com/golang-gui/goui/mlang"
 	"github.com/golang-gui/goui/platform/common"
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/appkit"
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/foundation"
 )
+
+func TestNativeApplicationMenuTitles(t *testing.T) {
+	previous := mlang.Language()
+	t.Cleanup(func() { _ = mlang.SetLanguage(previous) })
+	for _, tc := range []struct {
+		language string
+		want     [4]string
+	}{
+		{"en", [4]string{"Hide App 50%", "Hide Others", "Show All", "Quit App 50%"}},
+		{"zh-Hans-CN", [4]string{"隐藏 App 50%", "隐藏其他", "全部显示", "退出 App 50%"}},
+		{"ja-JP", [4]string{"App 50%を非表示", "ほかを非表示", "すべてを表示", "App 50%を終了"}},
+		{"es", [4]string{"Hide App 50%", "Hide Others", "Show All", "Quit App 50%"}},
+	} {
+		if err := mlang.SetLanguage(tc.language); err != nil {
+			t.Fatal(err)
+		}
+		if got := defaultMenuTitles("App 50%"); got != tc.want {
+			t.Fatalf("%s: 默认项=%q，期望 %q", tc.language, got, tc.want)
+		}
+	}
+}
 
 func TestNativeApplicationMenuProjection(t *testing.T) {
 	items := []common.MenuItem{{ID: 1, Enabled: false, Submenu: true, Children: []common.MenuItem{

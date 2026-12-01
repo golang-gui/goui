@@ -8,6 +8,9 @@ import (
 	"sort"
 
 	"github.com/ebitengine/purego/objc"
+	"github.com/golang-gui/goui/core/signal"
+	"github.com/golang-gui/goui/internal/resource"
+	"github.com/golang-gui/goui/mlang"
 	"github.com/golang-gui/goui/platform/common"
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/appkit"
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/foundation"
@@ -31,6 +34,7 @@ type menuBar struct {
 	handlingKey         bool // defer structural changes during native key delivery
 	quitting            bool // finish native menu tracking before ending the event loop
 	appName             string
+	languageHandle      signal.Handle
 }
 type menuSelection struct {
 	menu        *nativeMenu
@@ -46,6 +50,7 @@ type menuSnapshot struct {
 	parents   map[objc.ID]uint64 // native business submenu to its parent item; root is zero
 	appMenu   objc.ID
 	appItems  []common.MenuItem
+	defaults  [4]NSMenuItem // borrowed from root: Hide, Hide Others, Show All, Quit
 }
 type nativeMenu struct {
 	bar   *menuBar
@@ -137,7 +142,39 @@ func newMenuBar(p *Platform) (*menuBar, error) {
 	}
 	b.current = windowMap[NSApp.MainWindow()]
 	b.install()
+	b.languageHandle = mlang.ConnectChanged(b.translate)
 	return b, nil
+}
+
+func defaultMenuTitles(appName string) [4]string {
+	return [4]string{fmt.Sprintf(resource.HideApp(), appName), resource.HideOthers(), resource.ShowAll(), fmt.Sprintf(resource.QuitApp(), appName)}
+}
+
+// translate follows mlang's UI-thread contract. Updating titles leaves native
+// tracking, action identities and pending structural commits intact.
+func (b *menuBar) translate() {
+	if b.destroyed {
+		return
+	}
+	titles := defaultMenuTitles(b.appName)
+	AutoReleasePool(func() {
+		update := func(snapshot *menuSnapshot) {
+			for i, item := range snapshot.defaults {
+				if item.ID != 0 {
+					item.SetTitle(menuString(titles[i]))
+				}
+			}
+		}
+		update(&b.base)
+		for menu := range b.menus {
+			if !menu.destroyed {
+				update(&menu.menuSnapshot)
+				if menu.pending != nil {
+					update(menu.pending)
+				}
+			}
+		}
+	})
 }
 
 // SetMenu copies a window's menu description. Clearing it cannot allocate and
@@ -268,6 +305,10 @@ func (b *menuBar) activate(sender objc.ID) {
 func (b *menuBar) destroy() {
 	if b.destroyed {
 		return
+	}
+	if b.languageHandle != nil {
+		b.languageHandle.Disconnect()
+		b.languageHandle = nil
 	}
 	b.cancelTracking()
 	b.destroyed = true
@@ -597,6 +638,7 @@ func (b *menuBar) build(items []common.MenuItem) (snapshot menuSnapshot, err err
 	var targets []NSMenuItem
 	var actions map[objc.ID]uint64
 	var objects map[uint64]NSMenuItem
+	var defaults [4]NSMenuItem
 	parents := map[objc.ID]uint64{}
 	actions = map[objc.ID]uint64{}
 	objects = map[uint64]NSMenuItem{}
@@ -678,20 +720,19 @@ func (b *menuBar) build(items []common.MenuItem) (snapshot menuSnapshot, err err
 			app.AddItem(NSMenuItemClassId.SeparatorItem())
 		}
 
-		for _, entry := range []struct {
+		titles := defaultMenuTitles(b.appName)
+		for index, entry := range []struct {
 			title, key string
 			selector   objc.SEL
 			flags      NSEventModifierFlags
 		}{
-			{"Hide " + b.appName, "h", NSApplicationSel.Hide, NSEventModifierFlagCommand},
-			{"Hide Others", "h", NSApplicationSel.HideOtherApplications, NSEventModifierFlagCommand | NSEventModifierFlagOption},
-			{"Show All", "", NSApplicationSel.UnhideAllApplications, 0},
-			{"", "", 0, 0},
-			{"Quit " + b.appName, "q", NSApplicationSel.Terminate, NSEventModifierFlagCommand},
+			{titles[0], "h", NSApplicationSel.Hide, NSEventModifierFlagCommand},
+			{titles[1], "h", NSApplicationSel.HideOtherApplications, NSEventModifierFlagCommand | NSEventModifierFlagOption},
+			{titles[2], "", NSApplicationSel.UnhideAllApplications, 0},
+			{titles[3], "q", NSApplicationSel.Terminate, NSEventModifierFlagCommand},
 		} {
-			if entry.title == "" {
+			if index == 3 {
 				app.AddItem(NSMenuItemClassId.SeparatorItem())
-				continue
 			}
 			i := NSMenuItemClassId.Alloc().InitWithTitle(menuString(entry.title), entry.selector, menuString(entry.key))
 			if i.ID == 0 {
@@ -702,11 +743,12 @@ func (b *menuBar) build(items []common.MenuItem) (snapshot menuSnapshot, err err
 			i.SetTarget(NSApp.NSObject)
 			i.SetKeyEquivalentModifierMask(entry.flags)
 			app.AddItem(i)
+			defaults[index] = i
 			i.Release()
 		}
 		appendItems(root, regular, 0)
 	})
-	snapshot = menuSnapshot{root: root, delegates: delegates, actions: actions, objects: objects, items: cloneMenuItems(items), targets: targets, parents: parents, appMenu: applicationMenu, appItems: application}
+	snapshot = menuSnapshot{root: root, delegates: delegates, actions: actions, objects: objects, items: cloneMenuItems(items), targets: targets, parents: parents, appMenu: applicationMenu, appItems: application, defaults: defaults}
 	if err != nil {
 		snapshot.release()
 	}
