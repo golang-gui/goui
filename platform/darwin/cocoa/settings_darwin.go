@@ -22,7 +22,7 @@ func newSettings() (common.Settings, error) {
 func (Settings) Composited() (bool, error) { return true, nil }
 
 func (Settings) Language() (string, error) {
-	languages := NSArray{NSObject: NSObject{ID: NSLocaleClassId.PreferredLanguages()}}
+	languages := NSLocaleClassId.PreferredLanguages()
 	if languages.IsNil() || languages.Count() == 0 {
 		return "", common.ErrSettingUnsupported
 	}
