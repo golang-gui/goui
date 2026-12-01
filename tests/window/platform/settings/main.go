@@ -1,3 +1,5 @@
+//go:build !android && !ios
+
 // 原生设置读取验证。
 // 环境：Linux/X11、Windows 或 macOS 平台会话；不创建可见窗口，绘制/缩放不适用。
 // 启动：go run ./tests/window/platform/settings
