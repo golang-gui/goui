@@ -21,6 +21,7 @@ type Platform struct {
 	appID         string
 	loop          *EventLoop
 	window        *Window
+	settings      *Settings
 	destroyed     bool
 	systemHosted  bool
 	windowHandler func(common.Window) events.EventHandler
@@ -53,6 +54,9 @@ func (*Platform) Name() string { return "android" }
 func (p *Platform) Destroy() {
 	if p.destroyed {
 		return
+	}
+	if p.settings != nil {
+		p.settings.destroy()
 	}
 	p.destroyed = true
 	p.windowHandler = nil

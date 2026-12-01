@@ -28,6 +28,8 @@ const (
 	slotCallIntMethodA            = 51
 	slotCallFloatMethodA          = 57
 	slotCallVoidMethodA           = 63
+	slotGetFieldID                = 94
+	slotGetIntField               = 100
 	slotGetStaticMethodID         = 113
 	slotCallStaticObjectMethodA   = 116
 	slotCallStaticIntMethodA      = 131
@@ -86,6 +88,12 @@ func (e Env) GetMethodID(class Object, name, signature string) Method {
 }
 func (e Env) GetStaticMethodID(class Object, name, signature string) Method {
 	return cgo.CallRet[Method](function(uintptr(e), slotGetStaticMethodID), e, class, cgo.CStringTemp(name), cgo.CStringTemp(signature))
+}
+func (e Env) GetFieldID(class Object, name, signature string) Field {
+	return cgo.CallRet[Field](function(uintptr(e), slotGetFieldID), e, class, cgo.CStringTemp(name), cgo.CStringTemp(signature))
+}
+func (e Env) GetIntField(obj Object, field Field) int32 {
+	return cgo.CallRet[int32](function(uintptr(e), slotGetIntField), e, obj, field)
 }
 func (e Env) GetStaticFieldID(class Object, name, signature string) Field {
 	return cgo.CallRet[Field](function(uintptr(e), slotGetStaticFieldID), e, class, cgo.CStringTemp(name), cgo.CStringTemp(signature))

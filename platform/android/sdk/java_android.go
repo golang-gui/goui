@@ -63,3 +63,25 @@ func NewFile(env jni.Env, path string) (File, error) {
 	value := env.NewObjectA(fileClass, fileMethods.constructor, jni.Ref(text))
 	return File(value), env.Exception()
 }
+
+type Locale jni.Object
+
+var localeMethods struct{ toLanguageTag jni.Method }
+
+func initLocale(env jni.Env) (jni.Object, error) {
+	return bindClass(env, "java/util/Locale", []methodBinding{
+		{"toLanguageTag", "()Ljava/lang/String;", &localeMethods.toLanguageTag},
+	})
+}
+func (l Locale) ToLanguageTag(env jni.Env) (string, error) {
+	text := env.CallObjectMethodA(jni.Object(l), localeMethods.toLanguageTag)
+	if err := env.Exception(); err != nil {
+		return "", err
+	}
+	if text == 0 {
+		return "", fmt.Errorf("android sdk: Locale.toLanguageTag returned null")
+	}
+	defer env.DeleteLocalRef(text)
+	value := env.String(text)
+	return value, env.Exception()
+}
