@@ -1,5 +1,25 @@
 # Plan
 
+## X11 普通字符与快捷键消费
+
+- [x] XIM 普通查询结果在 KeyDown 的默认动作响应后提交，真正的组合提交仍保持
+  原生优先；Reset／启用变化及上下文失效阻止旧文字提交，不增加公共事件字段。
+- [x] Linux 文本编辑器取消未绑定 Ctrl／Alt 命令组合的普通字符，仍允许命令冒泡；
+  AltGraph 同时贡献的 Alt／Control 保留文本优先。契约见 [快捷键](DesignShortcuts.md#原生默认动作与文字输入)。
+- [x] 扩展既有平台、GUI 及窗口主题：平台 keydefault 提供 X11 入口，UI shortcuts
+  同时显示单／多行内容和四个命令计数，支持开关、重建、焦点切换与独立 Check。
+- [x] Linux amd64 / Go 1.25.8 的 `go test -json -count=1 ./...` 通过：85 个测试包、
+  6,650 项测试与子测试通过，零失败、零测试跳过；输入法／快捷键定向 race 与相关包 vet 通过。
+- [x] Linux 独立 X11 / xfwm4 的原生平台探针及 UI Software、OpenGL / 1× 窗口回归通过：
+  Ctrl+,、Ctrl+1、Alt+1、Alt+2 的消费、未绑定与禁用、重建、焦点切换、重复抑制、
+  普通／Shift 字符、German AltGr、US International 死键与 Compose、Reset 和启用周期。
+  相同原生场景在旧实现上确认插入 `,112` 且命令计数不增加，修正后文字及计数符合独立预期。
+- [x] Fcitx 4.2.9.8 / Software / 1× 通过英文命令、TextInput 的“你好”、TextView 的“你”
+  和恢复英文后的命令；实际画面与提交文本均核对，正常退出。两种输入法场景均使用独立会话。
+- [x] UI 快捷键入口及 GUI 测试目标的 Windows amd64、macOS arm64 编译通过；平台
+  keydefault 入口的两目标编译通过，Android 构建确认为不适用入口。本轮未执行
+  Windows／macOS 原生输入，也不将其编译结果算作 IME 操作验收。
+
 ## UI 宿主绘制回调退出边界
 
 - [x] Window／Surface 共用的绘制回调入口检查应用停止及宿主销毁状态，

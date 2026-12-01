@@ -249,12 +249,27 @@ KeyEvent 的按键事实保持只读；可选 `Handled *bool` 是仅在本次同
   派发，但无法撤销该循环已执行的 TranslateMessage。本实现不通过 ToUnicodeEx 猜测字符。
 - macOS 优先交给 input context，insertText/setMarkedText/doCommandBySelector 记录该键已派发；
   context 拒绝且尚未产生文本或命令时，再发一次 KeyEvent，避免 Cmd+S 等非编辑命令丢失。
-  X11 继续让 XIM 优先消费；GUI 捕获阶段不能截获平台输入法已经消费的键。
+- X11 保留 XFilterEvent 的优先消费。原生查询返回普通字符时，在提交前派发 KeyDown，
+  复用 Handled 取消该次默认文字；XLookupChars 或服务端 keycode=0 的组合提交直接
+  走输入法结果，不伪造一次普通快捷键。GUI 捕获阶段不能截获输入法已消费的键。
+- Linux 编辑器对单独 Ctrl 或 Alt（可加 Shift）的普通按键取消文字默认动作，仍允许
+  按键冒泡给局部及窗口快捷键；未绑定或禁用时也不插入逗号、数字等查询结果。
+  AltGraph 及其原生同时贡献的 Alt／Control 保留文本优先，Ctrl+Alt 沿用保守输入策略。
+  不把该项策略扩展为 Windows Alt 数字输入或 macOS Option 的规则。
+- X11 原生查询及 KeyDown 回调后均检查上下文有效期。Reset、启用状态变化、销毁或
+  替换上下文会使查询结果失效；即使回调最终恢复了相同窗口／XIC，也不提交旧文字。
 - 模态目标打开时重置并暂停 owner 的输入法，关闭后按当前文本焦点恢复；模态期间不把
   迟到的 owner commit 插入背景编辑器。原生按键被路由给模态目标后取消 owner 默认动作。
 
 快捷键不是 Widget，不新增 Snapshot 节点，也不把任意回调伪装成语义 Action；
 模拟操作仍须派发输入，不能直接调用快捷键信号作为自动化捷径。
+
+参考 Xlib 的 [Xutf8LookupString 契约](https://xorg.freedesktop.org/releases/X11R6.9.0/doc/html/XwcLookupString.3.html)：
+XLookupBoth 表示同时返回 keysym 和字符串，不表示应用必须立即插入。
+[GTK 4.20.3 IMContextSimple](https://github.com/GNOME/gtk/blob/4.20.3/gtk/gtkimcontextsimple.c)
+在 gtk_im_context_simple_filter_keypress 中分别处理命令修饰键、Compose 和字符生成，
+参考其区分方向；GOUI 使用已有 KeyEvent 默认动作响应，不引入 GTK 的输入法接口。
+这是契约与源码依据，GOUI 原生操作验证范围见 [Plan](Plan.md#x11-普通字符与快捷键消费)。
 
 剩余步骤（保持完整目标，不以当前切片代替完成）：
 

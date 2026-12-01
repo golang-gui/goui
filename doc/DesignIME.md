@@ -168,6 +168,12 @@ false 表示普通字符或来源不可辨别，不承诺排除组合。Windows 
 IMContext 不管理撤销；TextInput/TextView 将组合提交作为独立撤销步骤，并继续
 识别 preedit-end 后才收到 commit 的原生顺序。上述最小示例未展示历史管理。
 
+X11 的普通字符查询结果在提交前报告一次可消费的 KeyDown；只有该次默认动作未被
+取消，且查询所属上下文仍有效时，才发送 Commit。XIM 明确的组合提交继续直接发送，
+不按字符串是否可打印、是否包含 ASCII 或中文决定它是否属于快捷键。Reset、
+启用状态变化或原生上下文失效会作废本次待提交结果，避免回调切换焦点后的文字泄漏。
+具体边界及验证入口见 [快捷键默认动作](DesignShortcuts.md#原生默认动作与文字输入)。
+
 ## 7. caret 单位与坐标
 
 - **单位:字节。** 与排版层同一索引空间(x11 走 Pango,用 UTF-8 字节索引)。已提交文本 caret 与 preedit 内 caret 都是字节偏移;渲染 `display = text[:caret] + preedit + text[caret:]`,可见光标落 `caret + preeditCaret` 字节处,提交/组合/命中测试共用一套索引。
