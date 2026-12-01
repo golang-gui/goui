@@ -26,7 +26,7 @@ xcrun simctl get_app_container UDID org.golanggui.IOSBindings data
 
 初始可能短暂显示浅色背景和绿色块；程序自动完成，无需点击。检查应用数据容器中
 `Documents/IOSBindings/bindings.json`，最终 `completed=true`、`phase=complete`、
-`deliveries=3`、`destroyed=2`、`frames>=2`、checks 共九项；任一断言不满足即 panic。
+`deliveries=3`、`destroyed=2`、`frames>=2`、checks 共十项；任一断言不满足即 panic。
 控制台应有最终 `IOSBindings completed=true`，无 Objective-C 异常或主线程违规。
 
 1. 第一轮 WindowSource 交付立即销毁 Window；返回的事件处理函数不得被安装。
@@ -58,3 +58,10 @@ Objective-C 动态类由运行时持有到进程退出；自动结束 Go 调度�
 复测前 terminate 后再 launch，确认 JSON 的 completed 字段来自本次进程；可以仅删除
 本例 JSON 或卸载重装。不要复用仍在运行的进程注册同名类。验证后关闭并删除本轮
 创建的 Simulator，保留用户既有设备。截图只作辅助，不能替代 JSON 断言。
+
+## Settings 外观来源回归
+
+在系统亮色和暗色下分别启动本例。首次有效宿主检查时，把原生 UIWindow 覆盖为相反
+外观，确认 Window traits 已改变，同时 Settings.ColorScheme 保持原系统值，再恢复
+原生覆盖。报告 checks 包含 settings-independent-of-window-override。此检查需要
+真实 UIKit UI 线程；它只改变本测试窗口，不修改系统设置，也不替代系统明暗往返验收。

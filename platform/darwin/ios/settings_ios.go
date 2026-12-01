@@ -1,13 +1,16 @@
 package ios
 
 import (
+	"fmt"
 	"image/color"
 
 	"github.com/golang-gui/goui/platform/common"
+	. "github.com/golang-gui/goui/platform/darwin/frameworks/foundation"
+	. "github.com/golang-gui/goui/platform/darwin/frameworks/uikit"
 )
 
-// Settings currently exposes only composition. Unintegrated system settings
-// report unsupported so the GUI layer owns their fallback.
+// Settings queries system preferences on the native UI thread. Unsupported
+// fields leave fallback policy to the GUI layer.
 type Settings struct {
 	platform *Platform
 }
@@ -28,8 +31,52 @@ func (s Settings) Composited() (bool, error) {
 	return true, nil
 }
 
-func (Settings) Language() (string, error)                { return "", common.ErrSettingUnsupported }
-func (Settings) ColorScheme() (common.ColorScheme, error) { return 0, common.ErrSettingUnsupported }
-func (Settings) AccentColor() (color.Color, error)        { return nil, common.ErrSettingUnsupported }
-func (Settings) FontFamily() (string, error)              { return "", common.ErrSettingUnsupported }
-func (Settings) FontSize() (float32, error)               { return 0, common.ErrSettingUnsupported }
+func (s Settings) Language() (string, error) {
+	if s.platform == nil || s.platform.destroyed {
+		return "", common.ErrUnavailable
+	}
+	languages := NSLocaleClassId.PreferredLanguages()
+	if languages.IsNil() || languages.Count() == 0 {
+		return "", fmt.Errorf("ios: preferred languages unavailable")
+	}
+	first := Cast[NSString](languages.ObjectAtIndex(0))
+	if first.IsNil() {
+		return "", fmt.Errorf("ios: preferred language unavailable")
+	}
+	value := first.UTF8String()
+	if value == "" {
+		return "", fmt.Errorf("ios: preferred language is empty")
+	}
+	return value, nil
+}
+
+func (s Settings) ColorScheme() (common.ColorScheme, error) {
+	if s.platform == nil || s.platform.destroyed {
+		return 0, common.ErrUnavailable
+	}
+	// Before the Scene connects, use the startup screen. Do not retain a screen
+	// across host replacement or read a window's application-controlled override.
+	var screen UIScreen
+	if !iosHost.window.IsNil() {
+		screen = iosHost.window.Screen()
+	} else {
+		screen = UIScreenClassId.MainScreen()
+	}
+	if screen.IsNil() {
+		return 0, fmt.Errorf("ios: system screen unavailable")
+	}
+	traits := screen.TraitCollection()
+	if !traits.IsNil() {
+		switch traits.UserInterfaceStyle() {
+		case UIUserInterfaceStyleLight:
+			return common.ColorSchemeLight, nil
+		case UIUserInterfaceStyleDark:
+			return common.ColorSchemeDark, nil
+		}
+	}
+	return 0, fmt.Errorf("ios: system interface style unspecified")
+}
+
+func (Settings) AccentColor() (color.Color, error) { return nil, common.ErrSettingUnsupported }
+func (Settings) FontFamily() (string, error)       { return "", common.ErrSettingUnsupported }
+func (Settings) FontSize() (float32, error)        { return 0, common.ErrSettingUnsupported }

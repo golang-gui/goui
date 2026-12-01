@@ -125,6 +125,29 @@ func (a *application) check() {
 	scene := nativeWindow.Send(objc.RegisterName("windowScene"))
 	delegate := scene.Send(objc.RegisterName("delegate"))
 	require(view != 0 && scene != 0 && delegate != 0, "缺少原生 Scene 或 delegate")
+	if a.deliveries == 2 {
+		settings, err := a.backend.NewSettings()
+		must(err)
+		before, err := settings.ColorScheme()
+		must(err)
+		opposite := ui.UIUserInterfaceStyleLight
+		if before == platform.ColorSchemeLight {
+			opposite = ui.UIUserInterfaceStyleDark
+		}
+		override := objc.RegisterName("overrideUserInterfaceStyle")
+		setOverride := objc.RegisterName("setOverrideUserInterfaceStyle:")
+		saved := objc.Send[ui.UIUserInterfaceStyle](nativeWindow, override)
+		func() {
+			defer nativeWindow.Send(setOverride, saved)
+			nativeWindow.Send(setOverride, opposite)
+			traits := Cast[ui.UITraitCollection](nativeWindow.Send(objc.RegisterName("traitCollection")))
+			require(traits.UserInterfaceStyle() == opposite, "测试 Window 外观覆盖未生效")
+			actual, err := settings.ColorScheme()
+			must(err)
+			require(actual == before, "Window 外观覆盖污染了系统明暗设置")
+		}()
+		a.checks = append(a.checks, "settings-independent-of-window-override")
+	}
 
 	if a.deliveries == 2 {
 		a.checks = append(a.checks, checkBindings()...)
