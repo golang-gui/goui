@@ -8,6 +8,7 @@ import (
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/platform/common"
+	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/linux/libs/xlib"
 )
 
@@ -38,6 +39,86 @@ func TestComposedLookup(t *testing.T) {
 		if got := composedLookup(tc.keycode, tc.status); got != tc.want {
 			t.Fatalf("keycode=%d status=%d composed=%t want %t", tc.keycode, tc.status, got, tc.want)
 		}
+	}
+}
+
+// 仅隔离已完成的原生查询，按真实 Window 事件回调核对默认动作响应和提交顺序。
+func TestInputMethodKeyTextDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		key  events.Key
+		mods events.Modifiers
+		text string
+	}{
+		{"CtrlComma", events.KeyComma, events.ModifierControl, ","},
+		{"Ctrl1", events.Key1, events.ModifierControl, "1"},
+		{"Alt2", events.Key2, events.ModifierAlt, "2"},
+		{"plain", events.KeyA, 0, "a"},
+		{"AltGraph", events.KeyQ, events.ModifierAltGraph, "@"},
+	} {
+		for _, consume := range []bool{false, true} {
+			for _, repeat := range []bool{false, true} {
+				var order []string
+				im := &inputMethod{ic: 1, enabled: true}
+				im.window = &Window{wid: 1, im: im, onEvent: func(event events.Event) {
+					key := event.(events.KeyEvent)
+					if key.Key != tc.key || key.Modifiers != tc.mods || key.Repeat != repeat || key.Handled == nil {
+						t.Fatalf("%s：按键事实或同步响应通道丢失：%+v", tc.name, key)
+					}
+					order = append(order, "key")
+					if consume {
+						key.PreventDefault()
+					}
+				}}
+				im.handler = func(result common.InputMethodResult) {
+					if result != (common.InputMethodResult{Kind: common.InputMethodCommit, Text: tc.text}) {
+						t.Fatalf("普通字符被错误分类：%+v", result)
+					}
+					order = append(order, "commit")
+				}
+				im.dispatchKeyText(events.KeyEvent{EventType: events.KeyDown, Key: tc.key, Modifiers: tc.mods, Repeat: repeat}, tc.text)
+				want := []string{"key"}
+				if !consume {
+					want = append(want, "commit")
+				}
+				if !reflect.DeepEqual(order, want) {
+					t.Fatalf("%s consume=%t repeat=%t：分发顺序 %v，期望 %v", tc.name, consume, repeat, order, want)
+				}
+			}
+		}
+	}
+}
+
+func TestInputMethodKeyCallbackInvalidatesText(t *testing.T) {
+	for _, action := range []string{"reset", "disabled", "destroyed window", "new context", "no text"} {
+		t.Run(action, func(t *testing.T) {
+			commits, keys := 0, 0
+			im := &inputMethod{ic: 1, enabled: true, handler: func(common.InputMethodResult) { commits++ }}
+			im.window = &Window{wid: 1, im: im, onEvent: func(events.Event) {
+				keys++
+				switch action {
+				case "reset":
+					// 假 XIC 不交给 Xlib；Reset 后恢复同一句柄，必须由版本拒绝旧结果。
+					im.ic = 0
+					im.Reset()
+					im.ic = 1
+				case "disabled":
+					im.enabled = false
+				case "destroyed window":
+					im.window.wid = 0
+				case "new context":
+					im.window.im = new(inputMethod)
+				}
+			}}
+			text := "stale"
+			if action == "no text" {
+				text = ""
+			}
+			im.dispatchKeyText(events.KeyEvent{EventType: events.KeyDown, Key: events.KeyA}, text)
+			if keys != 1 || commits != 0 {
+				t.Fatalf("回调后仍提交旧字符：keys=%d commits=%d", keys, commits)
+			}
+		})
 	}
 }
 
