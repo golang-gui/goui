@@ -473,4 +473,6 @@ Context.Destroy 不关闭已有 Layout 的字体设施。只更新所需 Android
 服务与 iOS Foundation/Screen traits。GUI/UI 沿用激活时首份快照、两秒轮询、单一
 Changed 和自动重建；没有增加设置事件、通知接口或协调层特例。设计与资源归属见
 [移动 Settings](DesignMobileSettings.md)，实际结果与缺口见[Plan](Plan.md#mobile-settings)。
-字体、字号、强调色及系统版本、网络、方向查询继续暂缓；不据此宣称完整移动支持。
+后续同批补充 Android 当前 Activity 原生普通文本字体/字号与 iOS 推荐正文字体/字号，
+仍复用同一快照和更新契约。强调色及系统版本、网络、方向查询继续暂缓；不据此宣称
+完整移动支持。

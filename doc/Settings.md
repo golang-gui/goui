@@ -91,7 +91,8 @@ getter 只读快照，变化复用既有两秒检查、单一 ConnectChanged 与
 
 X11 的 Settings 借用平台 display/atom；原生透明创建复用私有实时查询，不能依赖
 GUI 快照通过创建前检查。Android/iOS 已接入 Composited、Language 与 ColorScheme；
-字体、字号与强调色仍分别返回 ErrSettingUnsupported，由 GUI 兜底。Language 包含
+字体与字号查询当前原生环境的普通文本默认值，强调色仍返回 ErrSettingUnsupported，
+由 GUI 兜底。Android 字体来源包含当前宿主原生主题，区别于 GOUI 应用样式；Language 包含
 OS 管理的应用语言偏好，不改写 mlang；ColorScheme 独立于应用样式表。来源、原生
 资源归属及验收边界见[移动 Settings](DesignMobileSettings.md)。
 服务在 Activate 初始化前使用 false；UI 停止后 getter 返回零值，GUI 已取得的 Settings 仍是最后快照，停止后不再访问原生资源。
