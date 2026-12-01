@@ -9,11 +9,13 @@ go run ./cmd/goui build -config tests/window/gui/settings/goui.toml -target andr
 go run ./cmd/goui build -config tests/window/gui/settings/goui.toml -target ios/arm64 -variant simulator -package app -unsigned -o /tmp/GUISettings.app
 ```
 
-初始：显示系统语言/明暗、固定为 fr 的应用语言、输入框和 Quit。默认主题跟随系统；
+初始：显示系统语言/明暗/普通文本字体与字号、固定为 fr 的应用语言、输入框和 Quit。默认主题跟随系统；
 以 `-ldflags '-X main.fixedTheme=true'` 构建固定亮色版本。程序在布局和焦点就绪后经
 Surface.CommitText 提交一次 ` edited`，输入变为 `kept edited`；这不是原生触摸/IME。
 
-1. 首帧值与系统实际偏好一致，字体等未接入字段使用GUI默认。系统亮暗往返后，
+1. 首帧值与原生环境一致。Android 字号包含原生主题与系统文字大小，iOS 为推荐正文。
+   系统文字大小往返后，标签数值和跟随样式更新，输入/控件身份保留；固定亮色版本的
+   标签更新，样式字号保持固定。系统亮暗往返后，
    等待既有两秒轮询，标签和跟随主题更新；固定亮色版本只更新标签，保持亮色外观。
 2. 调整系统/OS应用语言偏好，标签反映首项；`App language: fr` 始终不变。
    系统可能重启应用，此时重新验证首值，不要求跨进程保留未保存输入。
