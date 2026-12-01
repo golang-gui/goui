@@ -7811,3 +7811,41 @@ error，原样全仓命令报编译失败；恢复其既有尽力而为调用后
 - [x] Windows amd64、macOS arm64 的 GUI／widgets 测试目标与新窗口入口交叉编译通过。
 - [ ] 本轮仅修改共享 GUI 契约，Windows／macOS 原生右键菜单操作未执行；
   交叉编译不代替原生运行，多屏混合 DPI 和合成器专项缺口仍保留。
+
+
+<a id="mobile-settings"></a>
+
+## 移动系统语言与明暗设置（2026-12-01）
+
+- [x] Android/iOS 接入既有 Language、ColorScheme；保留 Composited，字体、字号、
+  强调色逐字段不支持。API33+ 优先 OS 应用语言，其他来源、错误与资源归属见
+  [设计](DesignMobileSettings.md)。不增加 Settings 公共接口、设置事件或 UI 协调特例。
+- [x] Foundation 统一 NSArray；macOS ARM64 原生数组/语言单测、Cocoa Settings
+  单测及 platform/settings 查询通过。Android JNI/SDK 可选初始化与 Application
+  Context 最终释放、iOS 当前 Screen 查询及销毁后不可用有原生回归。
+- [x] Android ARM64 模拟器：API33 AOSP ATD、API29 AOSP，480×800/160dpi（1x）。
+  API33 原生及 GUI/UI 的亮暗往返、应用语言 fr-CA/de-DE 顺序与清空恢复、后台
+  改设置后恢复、旋转及最终释放通过。API29 原生 en-US→fr-CA 系统语言启动查询、
+  GUI 竖横竖尺寸、同进程输入/控件身份保留和清理通过。ART 日志确认启用
+  -Xcheck:jni，未观察到 JNI error/warning。Software 为主，固定亮色 UI 另用 GLES。
+- [x] iOS ARM64 Simulator 18.3/26.3、3x：原生首值（先于 Window 交付）、亮暗
+  往返与 GUI/UI 自动更新通过；语言偏好参数分别验证 fr-CA、de-DE、ja-JP、ar-SA。
+  18.3 另验后台改外观后恢复、固定亮色 GLES UI；输入及应用 fr 语言均保留。
+  原生探针两版本均确认系统 Dark 与 Window Light 可同时成立；ios_bindings 在
+  26.3 的系统亮/暗下分别将 Window 覆盖为相反外观，Settings 保持系统值，十项
+  绑定/生命周期检查与 completed 通过。没有把偏好参数当作系统语言选择器操作。
+- [x] platform/settings、gui/settings、ui/settings 均有独立入口、可见反馈和停止
+  清理断言；共享包补充部分来源兜底及重建保留应用选择/输入的回归。
+  Linux/X11、Xfwm4、Software、1x 的 GUI/UI 独立窗口检查通过。
+- [x] Go1.25.8：独立 X11 中 `go test -json -count=1 ./...`，6652 项通过、0 失败、
+  0 跳过；交付前 `go test ./...` 再次通过。`go test -race ./gui ./ui -run
+  TestSettings -count=1`、相关包/窗口用例 go vet 通过。Windows amd64/macOS arm64
+  受影响包和窗口入口仅编译验证；正式 APK、iOS Simulator App 与未签名 device IPA
+  构建通过。既有用例的测试产物处理不变，未清理无关未跟踪文件。
+- [ ] API29 镜像报告 mNightModeLocked=true，拒绝改变系统夜间模式，故仅验证其真实
+  Light 查询，不把请求成功当作 Dark 验收。API30–32、其他 Android/iOS 版本、iOS15
+  最低运行时、真机及系统语言选择器流程未运行；OS 可能重启语言变更后的应用。
+  原生触摸/IME、真实 Scene disconnect/reconnect、字体/字号/强调色仍不在本批范围。
+
+原始日志、截图和控制脚本保留在仓库外；本次自建窗口、模拟器及应用验收后清理。
+不将合成文本提交、设备构建或截图单独视为完整原生交互通过。

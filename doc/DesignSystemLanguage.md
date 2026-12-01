@@ -99,3 +99,11 @@ Xfwm4 4.16.1 桌面 `:89`，未在用户桌面进行输入操作。
 
 待后续：母语人工校对、Windows/macOS demo 真实桌面、原生 IME 与混合 DPI。
 不承诺 RTL 镜像、复数/区域格式化或自动持久化语言偏好。
+
+## 移动来源（2026-12-01）
+
+Android API33+ 优先 LocaleManager 的应用语言列表，为空才读取系统列表；API29–32
+读取系统 Resources 配置的语言列表。iOS 读取 NSLocale.preferredLanguages，Foundation
+拥有共享的 NSArray 绑定。OS 管理的应用语言偏好属于 Settings；应用 mlang 状态保持
+独立，不过滤原生偏好，也不隐式调用 SetLanguage。系统可能重启应用，不承诺阻止该
+原生行为。具体资源、更新与验收边界见[移动设置](DesignMobileSettings.md)。

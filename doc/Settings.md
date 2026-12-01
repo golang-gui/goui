@@ -90,9 +90,11 @@ getter 只读快照，变化复用既有两秒检查、单一 ConnectChanged 与
 要等到下一次检查才反映在 GUI/UI。失败使用 false，其他字段仍独立解析。
 
 X11 的 Settings 借用平台 display/atom；原生透明创建复用私有实时查询，不能依赖
-GUI 快照通过创建前检查。Android/iOS 当前只接入 Composited，其他设置继续返回
-ErrSettingUnsupported，由 GUI 兜底。服务在 Activate 初始化前使用 false；UI 停止
-后 getter 返回零值，GUI 已取得的 Settings 仍是最后快照，停止后不再访问原生资源。
+GUI 快照通过创建前检查。Android/iOS 已接入 Composited、Language 与 ColorScheme；
+字体、字号与强调色仍分别返回 ErrSettingUnsupported，由 GUI 兜底。Language 包含
+OS 管理的应用语言偏好，不改写 mlang；ColorScheme 独立于应用样式表。来源、原生
+资源归属及验收边界见[移动 Settings](DesignMobileSettings.md)。
+服务在 Activate 初始化前使用 false；UI 停止后 getter 返回零值，GUI 已取得的 Settings 仍是最后快照，停止后不再访问原生资源。
 变化通知不承诺重建已经创建的 Window/Popup，详见[透明绘制设计](DesignTransparency.md)。
 
 ## 6. 验证
@@ -136,7 +138,7 @@ DPI变化不调整窗口几何。平台来源、资源归属和参考证据见
 | Windows 版本 | Win32 的私有 windowsBuild 读取并缓存 CurrentBuildNumber；Integrated 窗口样式与顶部非客户区、原生明暗支持判断、合成能力兼容查询复用它。它只是构建号查询，不是完整系统版本模型。 | 内部需求已满足，暂不增加公共版本 getter。 |
 | Linux 桌面环境 | X11 的 detectDialogHelper 读取 XDG_CURRENT_DESKTOP／DESKTOP_SESSION，选择可用的 kdialog／zenity 等辅助程序。 | 保留在文件对话框适配内部，尚无必须公开的应用需求。 |
 | macOS 版本 | 已检查的外观与光标实现直接探测原生方法是否存在，不要求应用判断版本。 | 等出现明确的版本展示或版本相关行为需求。 |
-| Android／iOS 版本 | 移动接入尚未形成需要应用按具体系统版本选择行为的已确认场景；NativeActivity 的 SDKVersion 绑定字段不等于已有公共查询。 | 随具体移动能力与应用流程再评估。 |
+| Android／iOS 版本 | Android 语言接入在后端使用 NativeActivity.SDKVersion 选择 API33+ 来源；尚无必须公开版本查询的应用消费流程。 | 随具体移动能力与应用流程再评估。 |
 | 设备方向 | 横竖布局可响应当前宿主尺寸；尚未提供设备物理方向查询。 | 需要物理方向或界面方向时再确定契约与归属。 |
 | 网络状态 | 当前未确认控件或应用流程必须依赖框架提供的系统网络状态。 | 暂不增加连接监视或网络状态 getter。 |
 
