@@ -40,6 +40,8 @@ type MenuBarInfo struct {
 type MenuBar struct {
 	WidgetBase
 	model                               MenuModel
+	appMenuItems                        []*MenuItem
+	appMenuError                        string
 	mode                                MenuBarMode
 	group                               *MenuButtonGroup
 	buttons                             map[*MenuItem][]*menuBarButton
@@ -81,6 +83,35 @@ func NewMenuBar() *MenuBar {
 	return b
 }
 func (b *MenuBar) Menu() MenuModel { return b.model }
+
+// AppMenuItems returns a detached list of preferred application-menu items.
+// References not currently in the visible source tree are dormant.
+func (b *MenuBar) AppMenuItems() []*MenuItem { return slices.Clone(b.appMenuItems) }
+
+// SetAppMenuItems prefers native application-menu placement in argument order.
+// Items and complete submenus are borrowed from Menu; ordinary presenters and
+// the source model remain unchanged. nil and repeated references are ignored.
+// Overlapping subtrees, separators, or ambiguous source occurrences report a
+// configuration error and retain normal placement. No arguments clears the list.
+func (b *MenuBar) SetAppMenuItems(items ...*MenuItem) {
+	if b.Destroyed() {
+		return
+	}
+	var next []*MenuItem
+	seen := map[*MenuItem]bool{}
+	for _, item := range items {
+		if item != nil && !seen[item] {
+			next = append(next, item)
+			seen[item] = true
+		}
+	}
+	if slices.Equal(next, b.appMenuItems) {
+		return
+	}
+	b.appMenuItems = next
+	b.appMenuError = ""
+	b.invalidateMenu()
+}
 
 // SetMenu installs a borrowed model. Reinstall to notify changes from a model
 // that does not publish item notifications. nil clears the business menus.
@@ -323,7 +354,59 @@ func (b *MenuBar) refreshMenu() ([]platform.MenuItem, error) {
 	}
 	b.syncButtons(err == nil)
 	b.RequestLayout()
+	if err == nil {
+		placementError := b.applyAppMenuItems(items)
+		message := ""
+		if placementError != nil {
+			message = placementError.Error()
+		}
+		previous := b.appMenuError
+		b.appMenuError = message
+		if message != "" && message != previous {
+			b.reportMenuError(placementError)
+		}
+	}
 	return items, err
+}
+
+func (b *MenuBar) applyAppMenuItems(items []platform.MenuItem) error {
+	wanted := map[*MenuItem]int{}
+	for i, item := range b.appMenuItems {
+		wanted[item] = i + 1
+	}
+	orders := map[uint64]int{}
+	sources := map[*MenuItem][]uint64{}
+	for id, path := range b.records {
+		item := path[len(path)-1].item
+		if wanted[item] != 0 {
+			sources[item] = append(sources[item], id)
+		}
+	}
+	for _, item := range b.appMenuItems {
+		ids := sources[item]
+		if len(ids) == 0 {
+			continue
+		}
+		if item.Separator() || len(ids) > 1 {
+			return errors.New("application-menu item must have an unambiguous non-separator source")
+		}
+		path := b.records[ids[0]]
+		for _, ancestor := range path[:len(path)-1] {
+			if wanted[ancestor.item] != 0 {
+				return errors.New("application-menu subtrees must not overlap")
+			}
+		}
+		orders[ids[0]] = wanted[item]
+	}
+	var apply func([]platform.MenuItem)
+	apply = func(items []platform.MenuItem) {
+		for i := range items {
+			items[i].AppMenuOrder = orders[items[i].ID]
+			apply(items[i].Children)
+		}
+	}
+	apply(items)
+	return nil
 }
 func (b *MenuBar) syncButtons(valid bool) {
 	old := b.buttons

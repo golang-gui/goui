@@ -2810,6 +2810,118 @@ func menuBarEvent(bar *MenuBar) events.MenuEvent {
 	return events.MenuEvent{Item: m.items[0].Children[0].ID}
 }
 
+func TestMenuBarApplicationItemsKeepSourceAndDispatch(t *testing.T) {
+	_, host, native, bar, leaf := menuBarNativeFixture(t)
+	calls := 0
+	leaf.SetAction(func() { calls++ })
+	branch := bar.Menu().ItemAt(0)
+	bar.SetAppMenuItems(nil, leaf, leaf)
+	host.syncMenuBars()
+	if len(bar.AppMenuItems()) != 1 || native.items[0].Children[0].AppMenuOrder != 1 || branch.Submenu().ItemAt(0) != leaf {
+		t.Fatal("迁移配置未按引用归一化或修改了原模型")
+	}
+	copy := bar.AppMenuItems()
+	copy[0] = nil
+	if bar.AppMenuItems()[0] != leaf {
+		t.Fatal("getter 泄漏了可变切片")
+	}
+	old := menuBarEvent(bar)
+	_ = host.DispatchEvent(old)
+	if calls != 1 {
+		t.Fatal("迁移项没有经过窗口事件分发")
+	}
+	bar.SetAppMenuItems(branch)
+	host.syncMenuBars()
+	if native.items[0].AppMenuOrder != 1 || native.items[0].Children[0].AppMenuOrder != 0 {
+		t.Fatal("未支持完整子菜单迁移")
+	}
+	branch.SetEnabled(false)
+	host.syncMenuBars()
+	_ = host.DispatchEvent(old)
+	if calls != 1 || native.items[0].Children[0].Enabled {
+		t.Fatal("迁移绕过了禁用祖先")
+	}
+	branch.SetEnabled(true)
+	branch.SetVisible(false)
+	host.syncMenuBars()
+	if len(native.items) != 0 {
+		t.Fatal("隐藏分支仍被投影")
+	}
+	branch.SetVisible(true)
+	host.syncMenuBars()
+	if native.items[0].AppMenuOrder != 1 {
+		t.Fatal("重新显示未恢复配置")
+	}
+	bar.SetAppMenuItems(leaf)
+	branch.Submenu().(*Menu).Remove(0)
+	host.syncMenuBars()
+	_ = host.DispatchEvent(old)
+	if calls != 1 {
+		t.Fatal("来源移除后仍可执行旧动作")
+	}
+	branch.Submenu().(*Menu).appendItem(leaf)
+	host.syncMenuBars()
+	if native.items[0].Children[0].AppMenuOrder != 1 {
+		t.Fatal("暂时缺失的引用未恢复")
+	}
+	bar.SetMode(MenuBarInWindow)
+	host.syncMenuBars()
+	if bar.Snapshot().Role != RoleMenuBar || bar.Menu().ItemAt(0) != branch || branch.Submenu().ItemAt(0) != leaf {
+		t.Fatal("窗口内回退改变了原结构或语义")
+	}
+}
+
+func TestMenuBarApplicationItemsRejectAmbiguousAndOverlappingSources(t *testing.T) {
+	_, host, native, bar, leaf := menuBarNativeFixture(t)
+	errors := 0
+	bar.ConnectError(func(error) { errors++ })
+	branch := bar.Menu().ItemAt(0)
+	bar.SetAppMenuItems(branch, leaf)
+	host.syncMenuBars()
+	if errors != 1 || native.items[0].AppMenuOrder != 0 || native.items[0].Children[0].AppMenuOrder != 0 {
+		t.Fatal("重叠配置未回到原位")
+	}
+	bar.invalidateMenu()
+	host.syncMenuBars()
+	if errors != 1 {
+		t.Fatal("普通刷新重复报告相同错误")
+	}
+	bar.SetAppMenuItems(leaf)
+	host.syncMenuBars()
+	branch.Submenu().(*Menu).appendItem(leaf)
+	host.syncMenuBars()
+	if errors != 2 || native.items[0].Children[0].AppMenuOrder != 0 {
+		t.Fatal("重复来源被静默选择")
+	}
+	branch.Submenu().(*Menu).Remove(1)
+	host.syncMenuBars()
+	if native.items[0].Children[0].AppMenuOrder != 1 {
+		t.Fatal("有效配置未恢复")
+	}
+	separator := branch.Submenu().(*Menu).AppendSeparator()
+	bar.SetAppMenuItems(separator)
+	host.syncMenuBars()
+	if errors != 3 {
+		t.Fatal("单独迁移分隔线未报告")
+	}
+	bar.SetAppMenuItems()
+	host.syncMenuBars()
+	if len(bar.AppMenuItems()) != 0 || native.items[0].Children[0].AppMenuOrder != 0 {
+		t.Fatal("清空未恢复默认位置")
+	}
+}
+
+func TestMenuBarApplicationItemErrorMayDestroyHost(t *testing.T) {
+	_, host, _, bar, leaf := menuBarNativeFixture(t)
+	count := 0
+	bar.ConnectError(func(error) { count++; host.Destroy() })
+	bar.SetAppMenuItems(bar.Menu().ItemAt(0), leaf)
+	host.syncMenuBars()
+	if count != 1 || !host.destroyed || !bar.Destroyed() || len(bar.records) != 0 {
+		t.Fatal("配置错误回调销毁宿主后仍保留旧动作或重复报告")
+	}
+}
+
 func TestMenuBarNativePresentationAndWindowOwnership(t *testing.T) {
 	app, host, native, bar, _ := menuBarNativeFixture(t)
 	// 直接作为窗口根时也不能被宿主 Arrange 分配整个内容矩形。
