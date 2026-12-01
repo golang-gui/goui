@@ -1,5 +1,21 @@
 # Plan
 
+## Fixed 固定位置容器
+
+- [x] gui.Fixed 使用 AddChild 与按子项配置的位置，容器尺寸不依赖子项；
+  子项无界测量、保持自然尺寸，叠放、命中、裁剪、焦点及语义使用普通 Widget 树。
+- [x] ui.Fixed／FixedItem／Position／Items 通过既有协调更新位置，保持有 ID 子项
+  的身份，省略位置恢复原点；不增加平台或 Root 特例。契约见 [Fixed](DesignFixed.md)。
+- [x] 包内回归及 GUI／UI 窗口例程覆盖独立测量、越界、叠放、隐藏、动态文字、
+  尺寸恢复、输入内容、滚动范围和坐标／语义边界。
+- [x] Linux amd64 / Go 1.25.8 的 `go test ./... -count=1`、GUI/UI 的 Fixed
+  定向 race 及相关包 vet 通过；GUI/UI 窗口入口的 Windows amd64、macOS arm64
+  编译通过，两平台本轮仅编译，未执行原生窗口操作。
+- [x] Linux 独立 X11 / xfwm4 的 GUI Software / 1×、UI OpenGL / 1× 与 2×
+  窗口输入通过：重叠命中、顺序、隐藏恢复、移动、文本编辑及重建保持、换行、
+  容器变窄与恢复、裁剪内外点击、相邻控件独立响应和正常退出均通过；
+  绘制后断言核对尺寸、坐标、身份、层次和计数，并检查实际画面。
+
 ## 默认应用菜单本地化
 
 - [x] Hide／Hide Others／Show All／Quit 纳入框架八语言资源，按完整句子格式化

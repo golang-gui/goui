@@ -8,7 +8,9 @@
 > 具体约束和 ScrollView 组合限制见 [WrapBox 设计](DesignWrapBox.md)。
 
 > 状态:尺寸真相源、布局约束流向、以及**具体机制(§8–§14)**的设计。本文写思路 / 哲学 / 约定 + 关键类型形态,不写实现细节。
-> 已落地：创建尺寸、Constraint／Measure／Arrange、基线、默认对齐、测量缓存和 WrapBox。§14 是已完成切片的背景；后续缺口见 [未来路线](Roadmap.md#future-layout)。
+> 已落地：创建尺寸、Constraint／Measure／Arrange、基线、默认对齐、测量缓存和 WrapBox。
+> 固定位置、尺寸与子项独立的容器见 [Fixed](DesignFixed.md)。§14 是已完成切片的背景；
+> 后续缺口见 [未来路线](Roadmap.md#future-layout)。
 > 默认值升级（2026-09-07）：`CrossDefault`、Button/MenuButton 内容居中及 GUI
 > 布局参数归一化已实现，详见 §16。字体/主题度量和二维布局仍为后续工作。
 > 相关:`doc/DesignPopup.md`、`doc/HiDPI.md`(逻辑/物理坐标)、`doc/DesignConventions.md`(facts-vs-policy)。
