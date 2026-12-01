@@ -21,6 +21,7 @@ type testSettings struct {
 	changed                signal.Signal0
 	scheme                 gui.ColorScheme
 	family                 string
+	size                   float32
 	language               string
 	connections, listeners int
 }
@@ -29,8 +30,13 @@ func (s *testSettings) Composited() bool             { return s.composited }
 func (s *testSettings) ColorScheme() gui.ColorScheme { return s.scheme }
 func (s *testSettings) AccentColor() color.Color     { return color.Black }
 func (s *testSettings) FontFamily() string           { return s.family }
-func (s *testSettings) FontSize() float32            { return 14 }
-func (s *testSettings) Language() string             { return s.language }
+func (s *testSettings) FontSize() float32 {
+	if s.size == 0 {
+		return 14
+	}
+	return s.size
+}
+func (s *testSettings) Language() string { return s.language }
 func (s *testSettings) ConnectChanged(fn func()) signal.Handle {
 	s.connections++
 	s.listeners++
@@ -251,6 +257,7 @@ func TestSettingsRebuildPreservesApplicationChoicesAndInput(t *testing.T) {
 	}
 	a := &settingsTestApplication{windowTestApplication: newWindowTestApplication()}
 	text := MakeState("initial")
+	a.settings.family, a.settings.size = "Native Body", 17
 	builds := 0
 	sheet := style.Sheet(style.Name("window").BackgroundColor(color.White))
 	var rt *app
@@ -258,6 +265,7 @@ func TestSettingsRebuildPreservesApplicationChoicesAndInput(t *testing.T) {
 		builds++
 		return Root().StyleSheet(sheet).Windows(Window("main").Content(VBox(
 			Label(rt.Settings().Language()).ID("language"),
+			Label(fmt.Sprintf("%s/%.2f", rt.Settings().FontFamily(), rt.Settings().FontSize())).ID("font"),
 			TextInput().ID("input").BindText(&text),
 		)))
 	})
@@ -267,12 +275,24 @@ func TestSettingsRebuildPreservesApplicationChoicesAndInput(t *testing.T) {
 		input.SetText("edited")
 		input.SetSelection(gui.TextSelection{Anchor: 1, Caret: 4})
 		a.runPosted()
-		before := builds
-		a.settings.language, a.settings.scheme = "de-DE", gui.ColorSchemeDark
-		a.settings.changed.Emit()
-		a.runPosted()
-		if builds != before+1 || len(a.sheets) != 1 || gui.FindWidget(host, "input") != input || input.Text() != "edited" || text.Get() != "edited" || input.Selection() != (gui.TextSelection{Anchor: 1, Caret: 4}) || mlang.Language() != "fr" || gui.FindWidget(host, "language").(*gui.Label).Text() != "de-DE" {
-			t.Fatal("系统偏好重建覆盖了应用选择或编辑状态")
+		for _, update := range []func(){
+			func() { a.settings.size = 23 },
+			func() { a.settings.family = "Other Native Body" },
+			func() { a.settings.language, a.settings.scheme = "de-DE", gui.ColorSchemeDark },
+		} {
+			before := builds
+			update()
+			a.settings.changed.Emit()
+			a.runPosted()
+			if builds != before+1 || len(a.sheets) != 1 || gui.FindWidget(host, "input") != input || input.Text() != "edited" || text.Get() != "edited" || input.Selection() != (gui.TextSelection{Anchor: 1, Caret: 4}) || mlang.Language() != "fr" {
+				t.Fatal("系统偏好重建覆盖了应用选择或编辑状态")
+			}
+			if got := gui.FindWidget(host, "font").(*gui.Label).Text(); got != fmt.Sprintf("%s/%.2f", a.settings.family, a.settings.size) {
+				t.Fatal("字体或字号单独变化未自动重建")
+			}
+		}
+		if gui.FindWidget(host, "language").(*gui.Label).Text() != "de-DE" {
+			t.Fatal("语言显示未更新")
 		}
 	}
 	if err := rt.run(); err != nil {
