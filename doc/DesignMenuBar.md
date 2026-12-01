@@ -32,6 +32,8 @@ const (
 func NewMenuBar() *MenuBar
 func (*MenuBar) Menu() MenuModel
 func (*MenuBar) SetMenu(MenuModel)
+func (*MenuBar) AppMenuItems() []*MenuItem
+func (*MenuBar) SetAppMenuItems(items ...*MenuItem)
 func (*MenuBar) Mode() MenuBarMode
 func (*MenuBar) SetMode(MenuBarMode)
 func (*MenuBar) ConnectError(func(error)) signal.Handle
@@ -42,6 +44,7 @@ func (*MenuBar) ConnectError(func(error)) signal.Handle
 ```go
 func MenuBar(items ...*MenuItemView) *MenuBarView
 func (*MenuBarView) Mode(gui.MenuBarMode) *MenuBarView
+func (*MenuBarView) AppMenuItems(items ...*MenuItemView) *MenuBarView
 func (*MenuBarView) OnError(func(error)) *MenuBarView
 ```
 
@@ -181,7 +184,8 @@ Hide Others、Show All 和 Quit；.app 使用 bundle 显示名，裸程序使用
 基本应用菜单保留 AppKit 自动可用性校验，业务项才由 GUI 提供 Enabled。
 标准应用动作和菜单委托 selector 在 frameworks/appkit 初始化，Cocoa 只实现适配行为。
 InWindow 只选择业务菜单的呈现位置，不删除基本应用菜单。About／Settings 等角色
-及系统应用菜单本地化暂不增加，不按业务标题猜测角色。
+的自动识别及默认系统项目本地化仍待独立推进，不按业务标题猜测角色。
+应用自定义内容通过下节的 MenuBar 引用配置加入。
 
 正常应用退出直接复用既有事件循环和 GUI 收尾，不新增 QuitEvent、ConnectQuitRequest
 或生命周期服务。Platform.NewEventLoop 保持无参数，其他平台和普通调用点不承载
@@ -197,6 +201,69 @@ Shutdown 通知前停止定时器与设置监听，之后清理窗口、控件�
 没有窗口或业务 MenuBar 时也按相同流程退出。窗口 CloseRequest 保留独立含义。
 
 本轮不改变 OpenURL／OpenPath 的接口与归属。
+
+### 6.1 MenuBar 的应用菜单项目
+
+AppMenuItems 是 MenuBar 的呈现配置，普通 MenuItem、MenuItemView、Command 和语义
+Role 不增加属性；Application、Root 不增加菜单体系。原菜单树是所有平台的默认位置。
+
+```go
+about := ui.MenuItem("About", showAbout)
+settings := ui.MenuItem("Settings").Submenu(
+    ui.MenuItem("Appearance", showAppearance),
+    ui.MenuItem("Shortcuts", showShortcuts),
+)
+bar := ui.MenuBar(
+    ui.MenuItem("Tools").Submenu(settings),
+    ui.MenuItem("Help").Submenu(about),
+).AppMenuItems(about, settings)
+```
+
+macOS Auto 成功接入原生菜单栏时，About、Settings 按参数顺序进入默认应用菜单开头
+的自定义分组；Settings 保留完整子树。Windows／当前 Linux、macOS InWindow 及原生
+失败回退时保留原位置。相同模型用于 MenuButton／右键菜单时不读取此配置。
+空 label 只表示文本，不表示隐藏、分组或原生菜单角色。
+
+SetAppMenuItems 替换整个候选引用列表，复制切片；getter 返回副本。nil 忽略，重复
+引用保留第一次；无参数或声明式省略清空配置。引用暂时不在可见模型树中时休眠，
+重新加入同一对象后恢复。它不产生独立于来源的新菜单项目。
+
+叶子及完整子菜单均可选择。选择分隔线、同一项目在可见树中有多个来源，或同时
+选择一个子菜单及其后代，属于配置错误：报告一次 ConnectError／OnError，保持原位。
+普通刷新不重复报告同一错误，有效配置可恢复。未被选中的共享模型用法保持原契约。
+
+迁移不改写模型、Visible、Command 或动作来源，仍受原路径上所有祖先的显隐、启用
+和模态边界约束。仅整理迁移造成的空入口与首尾／重复分隔线，不改变普通菜单布局。
+后台选择仍经所属 Window.DispatchEvent 和现有来源代次校验；移除、替换、隐藏、
+禁用或销毁立即阻止过期动作。只改变位置及顺序不更换动作身份。
+
+平台 WindowMenuBar.SetMenu([]MenuItem) 签名保持不变。平台值描述增加 AppMenuOrder：
+0 表示原位，正数从 1 起表达应用菜单顺序；允许不连续，不能为负、重复、用于分隔线
+或出现选中子树重叠。整个原始结构仍提交给平台，无原生应用菜单的后端保留原位。
+平台拒绝非法描述时不替换已登记结果；不增加 WindowMenu、Revision、原生对象指针
+或另一套事件来源。新字段仅属于平台菜单描述，不属于通用 GUI 菜单记录。
+
+Cocoa 在私有投影中拆分菜单、继承来源可用性并保留业务 ID。迁移偏好、顺序、子树
+变化属于结构更新，沿用原生跟踪／按键回调结束后的安全提交；文字、勾选、启用状态
+原位更新。混合应用菜单保持 AppKit 自动校验：默认项由 NSApplication 校验，自定义
+target 按已登记的业务状态及所属窗口有效性校验，不能被 AppKit 重新启用禁用项。
+等价键按实际原生菜单成员匹配，默认系统项继续交给 AppKit，业务项保留正常窗口键路由。
+
+默认菜单归平台所有，窗口贡献归窗口。切换主窗口替换自定义区域，不累积；撤销、
+卸载或销毁来源后回到默认菜单，即使应用没有窗口仍能退出。默认项目不因标题相同
+而被业务项覆盖，也不自动赋予 About／Settings／Quit 行为。
+
+UI 在每次 MenuBarView.Update 中，将本次声明引用映射到现有 GUI 项目，结构未变时
+保留模型与动作身份；引用解析不按标题、回调或旧索引猜测，也不保留跨次声明指针。
+同一个被选声明在当前树中出现多次时拒绝迁移。仅在 MenuBar 更新路径追加处理，
+复用菜单协调，不扩展 Root、BuildContext 或普通菜单项属性。
+
+语义快照保持原角色与边界；原生菜单沿用已有 Native 表达，不伪造窗口内的菜单项
+几何或自动化执行入口。验证扩展已有菜单主题测试与窗口例程，支持 -app-menu。
+参考 Qt 6.8 的菜单合并契约及 6.8.3 Cocoa 实现，采用明确迁移位置和保留动作来源，
+GOUI 将偏好放在 MenuBar，且支持整棵子菜单，不采用 QAction 角色或标题启发式：
+[Qt 文档](https://doc.qt.io/qt-6.8/qmenubar.html#qmenubar-as-a-global-menu-bar)、
+[Qt 源码](https://github.com/qt/qtbase/blob/v6.8.3/src/plugins/platforms/cocoa/qcocoamenuloader.mm)。
 
 ## 7. 错误、语义与实现边界
 
