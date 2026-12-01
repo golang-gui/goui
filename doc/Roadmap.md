@@ -831,6 +831,19 @@ Label 已修正等价样式及测量查询导致的资源失效，TextView／Tab
 [DesignPaint](DesignPaint.md)、[文本编辑预算](DesignTextEditing.md)、
 [DemoFrameworkNotes](DemoFrameworkNotes.md)、[DesignAnimation](DesignAnimation.md)。
 
+<a id="future-settings-environment"></a>
+
+### 系统版本与运行环境查询：需求触发（2026-12-01）
+
+Settings 是系统配置与运行环境信息的只读入口，既可容纳稳定事实，也可容纳动态
+状态；不以是否变化或是否属于用户偏好划界。当前暂不增加公开系统版本、桌面环境、
+设备方向或网络状态查询，不另建 SystemInfo 服务。
+
+Windows 构建号与 Linux 对话框辅助程序的桌面识别继续留在后端内部。后续按诊断、
+产品界面、离线提示或移动交互的具体需求逐项确定语义、宿主范围、错误、更新及验证，
+不因已经有内部查询而提前公开；不重复 runtime.GOOS、不扩大统一轮询或 UI 协调。
+当前用途与取舍见 [Settings](Settings.md#runtime-environment)。
+
 <a id="future-settings-hidpi"></a>
 
 ### 设置通知与动态 HiDPI：待评估
