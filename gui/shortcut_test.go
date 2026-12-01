@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"fmt"
 	"runtime"
 	"testing"
 
@@ -49,7 +50,7 @@ func (p *shortcutIMEProbe) Reset()                          { p.resets++ }
 func (p *shortcutIMEProbe) Destroy()                        {}
 
 func TestShortcutNativeDefaultAndTextPriority(t *testing.T) {
-	for _, mods := range []events.Modifiers{0, events.ModifierOption, events.ModifierAltGraph, events.ModifierControl | events.ModifierAlt} {
+	for _, mods := range []events.Modifiers{0, events.ModifierOption, events.ModifierAltGraph, events.ModifierAltGraph | events.ModifierAlt, events.ModifierAltGraph | events.ModifierControl, events.ModifierControl | events.ModifierAlt} {
 		editor, win, _ := newEditorFixture(t, "")
 		gestureMods := KeyModifiers(0)
 		if mods == events.ModifierOption {
@@ -57,6 +58,12 @@ func TestShortcutNativeDefaultAndTextPriority(t *testing.T) {
 		}
 		if mods == events.ModifierAltGraph {
 			gestureMods = ModAltGraph
+		}
+		if mods == events.ModifierAltGraph|events.ModifierAlt {
+			gestureMods = ModAltGraph | ModAlt
+		}
+		if mods == events.ModifierAltGraph|events.ModifierControl {
+			gestureMods = ModAltGraph | ModControl
 		}
 		if mods == events.ModifierControl|events.ModifierAlt {
 			gestureMods = ModControl | ModAlt
@@ -100,6 +107,80 @@ func TestShortcutNativeDefaultAndTextPriority(t *testing.T) {
 	_ = win.DispatchEvent(e)
 	if !handled || count != 1 {
 		t.Fatal("suppressed repeat leaked to native text default")
+	}
+}
+
+// 普通 Ctrl/Alt 组合继续冒泡给窗口命令；Linux 编辑目标取消其普通字符默认动作。
+func TestShortcutCommandTextDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		key  events.Key
+		mods events.Modifiers
+		text string
+	}{
+		{"CtrlComma", events.KeyComma, events.ModifierControl, ","},
+		{"Ctrl1", events.Key1, events.ModifierControl, "1"},
+		{"Alt1", events.Key1, events.ModifierAlt, "1"},
+		{"Alt2", events.Key2, events.ModifierAlt, "2"},
+	} {
+		for _, singleLine := range []bool{false, true} {
+			for _, bound := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/singleLine=%t/bound=%t", tc.name, singleLine, bound), func(t *testing.T) {
+					view, win, _ := newEditorFixture(t, "")
+					editor := view.textEditor
+					if singleLine {
+						input := NewTextInput()
+						win.SetWidget(input)
+						input.Arrange(geometry.Rect(0, 0, 200, 32))
+						win.SetFocusedWidget(input)
+						editor = input.textEditor
+					}
+					calls := 0
+					if bound {
+						mods := ModControl
+						if tc.mods == events.ModifierAlt {
+							mods = ModAlt
+						}
+						shortcut := NewShortcut(KeyGesture{Key: Key(tc.key), Modifiers: mods})
+						shortcut.ConnectActivate(func() { calls++ })
+						win.Shortcuts().AddShortcut(shortcut)
+					}
+					handled := false
+					key := events.KeyEvent{EventType: events.KeyDown, Key: tc.key, Modifiers: tc.mods, Handled: &handled}
+					if err := win.DispatchEvent(key); err != nil {
+						t.Fatal(err)
+					}
+					bindingMatches := bound && (runtime.GOOS != "darwin" || tc.mods == events.ModifierControl)
+					wantHandled := runtime.GOOS == "linux" || bindingMatches
+					if !handled {
+						win.onInputMethod(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: tc.text})
+					}
+					wantCalls := 0
+					if bindingMatches {
+						wantCalls = 1
+					}
+					wantText := ""
+					if !wantHandled {
+						wantText = tc.text
+					}
+					if handled != wantHandled || calls != wantCalls || editor.model.Text() != wantText {
+						t.Fatalf("命令与字符消费错误：handled=%t calls=%d text=%q；期望 %t/%d/%q", handled, calls, editor.model.Text(), wantHandled, wantCalls, wantText)
+					}
+					if bound && wantCalls == 1 {
+						handled, key.Repeat = false, true
+						_ = win.DispatchEvent(key)
+						if !handled || calls != 1 {
+							t.Fatal("被抑制的快捷键重复没有消费默认字符")
+						}
+					}
+					// 真正的组合提交不根据此前修饰键状态过滤。
+					win.onInputMethod(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "中", Composed: true})
+					if editor.model.Text() != wantText+"中" {
+						t.Fatal("命令默认动作取消污染了后续组合提交")
+					}
+				})
+			}
+		}
 	}
 }
 

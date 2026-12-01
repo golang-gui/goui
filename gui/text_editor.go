@@ -2391,6 +2391,14 @@ func (c *textEditController) HandleEvent(ctx EventContext) {
 			// path to commit it. Capture handlers can explicitly override this.
 			ctx.StopPropagation()
 		} else {
+			// X11 lookup can return printable text for Ctrl/Alt commands. Cancel
+			// that default without stopping propagation to ancestor shortcuts.
+			// Other platforms retain their native text-service behavior.
+			mods := event.Modifiers & (events.ModifierControl | events.ModifierAlt)
+			if event.EventType == events.KeyDown && runtime.GOOS == "linux" &&
+				mods != 0 && mods != events.ModifierControl|events.ModifierAlt && event.Modifiers&events.ModifierAltGraph == 0 {
+				event.PreventDefault()
+			}
 			return
 		}
 		if !t.owner.base().destroyed && !t.suspended {
@@ -2444,6 +2452,10 @@ func textInputKey(event events.KeyEvent) bool {
 		return false
 	}
 	mods := event.Modifiers &^ events.ModifierShift
+	// An X11 Level3 key may also contribute Alt or Control in its layout group.
+	if mods&events.ModifierAltGraph != 0 {
+		return mods&^(events.ModifierAltGraph|events.ModifierAlt|events.ModifierControl) == 0
+	}
 	// Ctrl+Alt can be native AltGr text. Preserve it at the text target rather
 	// than guessing a keyboard layout or manufacturing a platform AltGr flag.
 	return mods == 0 || mods == events.ModifierOption || mods == events.ModifierAltGraph || mods == events.ModifierControl|events.ModifierAlt
