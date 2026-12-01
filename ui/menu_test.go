@@ -7,6 +7,66 @@ import (
 	"github.com/golang-gui/goui/gui"
 )
 
+func TestMenuBarApplicationItemsResolveCurrentBuild(t *testing.T) {
+	r := newRoot()
+	value, calls := 1, 0
+	var latest *MenuItemView
+	build := func(selectBranch bool) *MenuBarView {
+		latest = MenuItem("About", func() { calls = value })
+		branch := MenuItem("Help").Submenu(nil, latest)
+		v := MenuBar(branch).Mode(gui.MenuBarInWindow)
+		if selectBranch {
+			return v.AppMenuItems(branch)
+		}
+		return v.AppMenuItems(nil, latest, latest)
+	}
+	bar := r.update(build(false)).(*gui.MenuBar)
+	model := bar.Menu()
+	leaf := model.ItemAt(0).Submenu().ItemAt(0)
+	if len(bar.AppMenuItems()) != 1 || bar.AppMenuItems()[0] != leaf {
+		t.Fatal("未解析当次声明引用")
+	}
+	value = 2
+	r.update(build(true))
+	if bar.Menu() != model || model.ItemAt(0).Submenu().ItemAt(0) != leaf || bar.AppMenuItems()[0] != model.ItemAt(0) {
+		t.Fatal("仅改变迁移引用重建了菜单或保留了旧引用")
+	}
+	leaf.Action()() // 此处仅核对协调后的最新闭包，不作为输入验收。
+	if calls != 2 {
+		t.Fatal("迁移引用影响了最新动作协调")
+	}
+	r.update(MenuBar(MenuItem("Help").Submenu(MenuItem("About"))))
+	if len(bar.AppMenuItems()) != 0 {
+		t.Fatal("省略时没有恢复默认配置")
+	}
+}
+
+func TestMenuBarApplicationItemsRejectAmbiguousDeclaration(t *testing.T) {
+	r := newRoot()
+	errors := 0
+	build := func(duplicate bool) *MenuBarView {
+		item := MenuItem("About")
+		children := []*MenuItemView{item}
+		if duplicate {
+			children = append(children, item)
+		}
+		return MenuBar(MenuItem("Help").Submenu(children...)).AppMenuItems(item).OnError(func(error) { errors++ })
+	}
+	bar := r.update(build(true)).(*gui.MenuBar)
+	r.update(build(true))
+	if errors != 1 || len(bar.AppMenuItems()) != 0 {
+		t.Fatal("歧义引用未拒绝或重复报告")
+	}
+	r.update(build(false))
+	if len(bar.AppMenuItems()) != 1 {
+		t.Fatal("有效引用未恢复")
+	}
+	r.update(build(true))
+	if errors != 2 {
+		t.Fatal("恢复后再次错误未报告")
+	}
+}
+
 func TestMenuConvertsDeclarationsWithoutExecutingActions(t *testing.T) {
 	called := 0
 	item := MenuItem("Open", func() { called++ }).Enabled(false)
