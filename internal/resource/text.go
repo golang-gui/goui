@@ -61,4 +61,20 @@ var (
 		mlang.ZhCN("向右滚动标签页"), mlang.Ja("タブを右にスクロール"), mlang.Ko("탭을 오른쪽으로 스크롤"),
 		mlang.De("Tabs nach rechts scrollen"), mlang.Fr("Faire défiler les onglets vers la droite"),
 		mlang.Ru("Прокрутить вкладки вправо"), mlang.Ar("تمرير علامات التبويب إلى اليمين"))
+	HideApp = mlang.String(mlang.En("Hide %s"),
+		mlang.ZhCN("隐藏 %s"), mlang.Ja("%sを非表示"), mlang.Ko("%s 가리기"),
+		mlang.De("%s ausblenden"), mlang.Fr("Masquer %s"),
+		mlang.Ru("Скрыть %s"), mlang.Ar("إخفاء %s"))
+	HideOthers = mlang.String(mlang.En("Hide Others"),
+		mlang.ZhCN("隐藏其他"), mlang.Ja("ほかを非表示"), mlang.Ko("기타 가리기"),
+		mlang.De("Andere ausblenden"), mlang.Fr("Masquer les autres"),
+		mlang.Ru("Скрыть остальные"), mlang.Ar("إخفاء الآخرين"))
+	ShowAll = mlang.String(mlang.En("Show All"),
+		mlang.ZhCN("全部显示"), mlang.Ja("すべてを表示"), mlang.Ko("모두 보기"),
+		mlang.De("Alle einblenden"), mlang.Fr("Tout afficher"),
+		mlang.Ru("Показать все"), mlang.Ar("إظهار الكل"))
+	QuitApp = mlang.String(mlang.En("Quit %s"),
+		mlang.ZhCN("退出 %s"), mlang.Ja("%sを終了"), mlang.Ko("%s 종료"),
+		mlang.De("%s beenden"), mlang.Fr("Quitter %s"),
+		mlang.Ru("Завершить %s"), mlang.Ar("إنهاء %s"))
 )

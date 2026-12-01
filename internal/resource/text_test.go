@@ -1,6 +1,7 @@
 package resource
 
 import (
+	"fmt"
 	"testing"
 	"unicode/utf8"
 
@@ -11,7 +12,8 @@ func TestFrameworkTranslations(t *testing.T) {
 	previous := mlang.Language()
 	t.Cleanup(func() { _ = mlang.SetLanguage(previous) })
 	getters := []mlang.Getter{Undo, Redo, Cut, Copy, Paste, Delete, SelectAll,
-		Minimize, Maximize, Close, Restore, CloseTab, ScrollTabsLeft, ScrollTabsRight}
+		Minimize, Maximize, Close, Restore, CloseTab, ScrollTabsLeft, ScrollTabsRight,
+		HideApp, HideOthers, ShowAll, QuitApp}
 	if err := mlang.SetLanguage("en"); err != nil {
 		t.Fatal(err)
 	}
@@ -40,6 +42,32 @@ func TestFrameworkTranslations(t *testing.T) {
 	for i, getter := range getters {
 		if got := getter(); got != english[i] {
 			t.Fatalf("unsupported language fallback: got %q, want %q", got, english[i])
+		}
+	}
+}
+
+func TestApplicationMenuNameFormatting(t *testing.T) {
+	previous := mlang.Language()
+	t.Cleanup(func() { _ = mlang.SetLanguage(previous) })
+	const name = "ApiBox 50% %s 中文"
+	for _, tc := range []struct {
+		language, hide, quit string
+	}{
+		{"en", "Hide " + name, "Quit " + name},
+		{"zh-CN", "隐藏 " + name, "退出 " + name},
+		{"ja", name + "を非表示", name + "を終了"},
+		{"ko", name + " 가리기", name + " 종료"},
+		{"de", name + " ausblenden", name + " beenden"},
+		{"fr", "Masquer " + name, "Quitter " + name},
+		{"ru", "Скрыть " + name, "Завершить " + name},
+		{"ar", "إخفاء " + name, "إنهاء " + name},
+		{"und", "Hide " + name, "Quit " + name},
+	} {
+		if err := mlang.SetLanguage(tc.language); err != nil {
+			t.Fatal(err)
+		}
+		if hide, quit := fmt.Sprintf(HideApp(), name), fmt.Sprintf(QuitApp(), name); hide != tc.hide || quit != tc.quit {
+			t.Fatalf("%s: 应用名未保留或词序错误：%q / %q", tc.language, hide, quit)
 		}
 	}
 }
