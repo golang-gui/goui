@@ -40,7 +40,8 @@ type Settings interface {
 	// Like the other getters, it does not query native state itself.
 	Composited() bool
 	// Language is the system's preferred UI language (BCP 47), or "en" when
-	// unavailable/neutral. It does not change mlang's application language.
+	// unavailable/neutral. OS per-app language preferences are included.
+	// It does not change mlang's application language.
 	Language() string
 	ColorScheme() ColorScheme
 	AccentColor() color.Color

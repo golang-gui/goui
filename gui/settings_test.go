@@ -258,3 +258,32 @@ func TestSettingsWatchBelongsToApplicationRun(t *testing.T) {
 	stop := newSettings(nil).watch(nil)
 	stop()
 }
+
+// 移动来源可以只提供语言、明暗和合成，其他字段失败不得遮蔽这些值。
+type partialSettingsSource struct{ settingsTestSource }
+
+func (*partialSettingsSource) FontFamily() (string, error) { return "", errors.New("font unavailable") }
+func (*partialSettingsSource) FontSize() (float32, error)  { return 0, errors.New("font unavailable") }
+func (*partialSettingsSource) AccentColor() (color.Color, error) {
+	return nil, errors.New("accent unavailable")
+}
+
+func TestSettingsPartialSourceKeepsLanguageAndAppearance(t *testing.T) {
+	source := &partialSettingsSource{settingsTestSource: settingsTestSource{language: "fr-CA", scheme: ColorSchemeDark, composited: true}}
+	s := newSettings(source)
+	check := func(language string, scheme ColorScheme) {
+		t.Helper()
+		if s.Language() != language || s.ColorScheme() != scheme || !s.Composited() || s.FontFamily() != "" || s.FontSize() != 14 || s.AccentColor() != color.RGBA64Model.Convert(defaultAccentColor) {
+			t.Fatal("部分来源失败污染了语言/外观或没有按字段兜底")
+		}
+	}
+	check("fr-CA", ColorSchemeDark)
+	notifications := 0
+	s.ConnectChanged(func() { notifications++; check("de-DE", ColorSchemeLight) })
+	source.language, source.scheme = "de-DE", ColorSchemeLight
+	s.checkChanged()
+	s.checkChanged()
+	if notifications != 1 {
+		t.Fatal("完整快照应只发一次变化通知")
+	}
+}
