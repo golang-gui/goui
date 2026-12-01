@@ -22,6 +22,7 @@ func InitFoundation() (err error) {
 	initNSObject()
 	initNSDate()
 	initNSString()
+	initNSArray()
 	initNSNotification()
 	initNSBundle()
 	initNSLocale()
@@ -60,6 +61,43 @@ func (e NSError) LocalizedDescription() string {
 	return Cast[NSString](e.Send(NSErrorSel.LocalizedDescription)).UTF8String()
 }
 
+// NSArray
+
+func initNSArray() {
+	NSArrayClassId.Class = objc.GetClass("NSArray")
+	NSArraySel.ArrayWithObjects = objc.RegisterName("arrayWithObjects:count:")
+	NSArraySel.Count = objc.RegisterName("count")
+	NSArraySel.ObjectAtIndex = objc.RegisterName("objectAtIndex:")
+}
+
+var (
+	NSArrayClassId NSArrayClass
+	NSArraySel     struct {
+		ArrayWithObjects objc.SEL
+		Count            objc.SEL
+		ObjectAtIndex    objc.SEL
+	}
+)
+
+type (
+	NSArray      struct{ NSObject }
+	NSArrayClass struct{ NSObjectClass }
+)
+
+// ArrayWithObjects returns an autoreleased array. The objects are retained by
+// the array; the input slice is borrowed only for this call.
+func (c NSArrayClass) ArrayWithObjects(objects []objc.ID) NSArray {
+	return Cast[NSArray](c.Send(NSArraySel.ArrayWithObjects, cgo.CSlice(objects), uintptr(len(objects))))
+}
+
+func (a NSArray) Count() uintptr {
+	return objc.Send[uintptr](a.ID, NSArraySel.Count)
+}
+
+func (a NSArray) ObjectAtIndex(index uintptr) objc.ID {
+	return objc.Send[objc.ID](a.ID, NSArraySel.ObjectAtIndex, index)
+}
+
 // NSLocale
 
 func initNSLocale() {
@@ -74,11 +112,10 @@ var (
 
 type NSLocaleClass struct{ NSObjectClass }
 
-// PreferredLanguages returns the borrowed NSArray handle. NSArray's existing
-// binding lives in appkit; the caller wraps it and copies strings before the
-// current autorelease pool ends. No preferred-language selection happens here.
-func (c NSLocaleClass) PreferredLanguages() ID {
-	return objc.Send[ID](ID(c.Class), NSLocaleSel.PreferredLanguages)
+// PreferredLanguages returns a borrowed array in preference order. Copy its
+// strings before the current autorelease pool ends.
+func (c NSLocaleClass) PreferredLanguages() NSArray {
+	return Cast[NSArray](c.Send(NSLocaleSel.PreferredLanguages))
 }
 
 type (

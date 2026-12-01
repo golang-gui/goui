@@ -145,7 +145,7 @@ func (d *dragService) SetFormats(formats []dragdrop.Format) (err error) {
 		}
 		d.window.view.UnregisterDraggedTypes()
 		if len(types) != 0 {
-			d.window.view.RegisterDraggedTypes(Cast[NSArray](NSArray_arrayWithObjects(types)))
+			d.window.view.RegisterDraggedTypes(NSArrayClassId.ArrayWithObjects(types))
 		}
 	})
 	d.formats = unique
@@ -252,7 +252,7 @@ func (d *dragService) beginNative(id uint64, data *dragdrop.Data, actions dragdr
 		started: w.dragDown.Timestamp()}
 	activeMacSource = s
 	d.source = s
-	s.session = w.view.BeginDraggingSession(Cast[NSArray](NSArray_arrayWithObjects(ids)), w.dragDown)
+	s.session = w.view.BeginDraggingSession(NSArrayClassId.ArrayWithObjects(ids), w.dragDown)
 	if s.ended {
 		// AppKit may synchronously finish a failed drag inside Begin.
 		return nil

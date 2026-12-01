@@ -45,7 +45,7 @@ func (c *clipboard) SetData(data common.ClipboardData) (err error) {
 		}
 		pb := NSPasteboardClassId.GeneralPasteboard()
 		pb.ClearContents()
-		if !pb.WriteObjects(Cast[NSArray](NSArray_arrayWithObjects([]objc.ID{item.ID}))) {
+		if !pb.WriteObjects(NSArrayClassId.ArrayWithObjects([]objc.ID{item.ID})) {
 			err = errors.New("clipboard: pasteboard rejected item")
 		}
 	})

@@ -53,7 +53,6 @@ func InitAppKit() (err error) {
 	initNSOpenPanel()
 	initNSURL()
 	initNSWorkspace()
-	initNSArray()
 	initNSScreen()
 	return
 }
@@ -2440,7 +2439,7 @@ func (p NSSavePanel) SetAllowedFileTypes(types []string) {
 		for _, t := range types {
 			arr = append(arr, ToNSString(t).ID)
 		}
-		nsArray = NSArray_arrayWithObjects(arr)
+		nsArray = NSArrayClassId.ArrayWithObjects(arr).ID
 	}
 	p.Send(NSSavePanelSel.SetAllowedFileTypes, nsArray)
 }
@@ -2629,44 +2628,6 @@ const (
 	NSModalResponseCancel NSModalResponse = 0
 	NSModalResponseOK     NSModalResponse = 1
 )
-
-// NSArray helper
-
-func initNSArray() {
-	NSArrayClassId.Class = objc.GetClass("NSArray")
-	NSArraySel.ArrayWithObjects = objc.RegisterName("arrayWithObjects:count:")
-	NSArraySel.Count = objc.RegisterName("count")
-	NSArraySel.ObjectAtIndex = objc.RegisterName("objectAtIndex:")
-}
-
-var (
-	NSArrayClassId NSArrayClass
-	NSArraySel     struct {
-		ArrayWithObjects objc.SEL
-		Count            objc.SEL
-		ObjectAtIndex    objc.SEL
-	}
-)
-
-type (
-	NSArray      struct{ NSObject }
-	NSArrayClass struct{ NSObjectClass }
-)
-
-func NSArray_arrayWithObjects(objects []objc.ID) objc.ID {
-	if len(objects) == 0 {
-		return objc.ID(0)
-	}
-	return objc.Send[objc.ID](objc.ID(NSArrayClassId.Class), NSArraySel.ArrayWithObjects, cgo.CSlice(objects), uintptr(len(objects)))
-}
-
-func (a NSArray) Count() uintptr {
-	return objc.Send[uintptr](a.ID, NSArraySel.Count)
-}
-
-func (a NSArray) ObjectAtIndex(index uintptr) objc.ID {
-	return objc.Send[objc.ID](a.ID, NSArraySel.ObjectAtIndex, index)
-}
 
 // NSScreen
 

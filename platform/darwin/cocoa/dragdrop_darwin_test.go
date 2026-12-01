@@ -181,7 +181,7 @@ func TestMacDragMultiFilePasteboardHeadless(t *testing.T) {
 			ids = append(ids, item.ID)
 		}
 		pb.ClearContents()
-		if !pb.WriteObjects(Cast[NSArray](NSArray_arrayWithObjects(ids))) {
+		if !pb.WriteObjects(NSArrayClassId.ArrayWithObjects(ids)) {
 			t.Fatal("WriteObjects failed")
 		}
 		format := dragdrop.MIMEFormat("application/x-goui-test")
