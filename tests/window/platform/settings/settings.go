@@ -25,6 +25,19 @@ func checkSettings(plat platform.Platform) {
 	}
 
 	supported := 0
+	language, err := settings.Language()
+	if settingSupported("Language", err) {
+		if language == "" {
+			panic("首选语言为空")
+		}
+		fmt.Printf("Language: %s\n", language)
+		supported++
+	}
+	composited, err := settings.Composited()
+	if settingSupported("Composited", err) {
+		fmt.Printf("Composited: %t\n", composited)
+		supported++
+	}
 
 	func() {
 		fmt.Println("CHECK", "ColorScheme")
@@ -110,5 +123,4 @@ func settingSupported(name string, err error) bool {
 		return false
 	}
 	panic(fmt.Errorf("%s failed: %v", name, err))
-	return false
 }

@@ -1,0 +1,10 @@
+id = "org.golanggui.MobileSettings"
+name = "GOUI Native Settings"
+executable = "settings"
+main = "."
+version = "0.0.1"
+build = 1
+icon = "../../../../doc/logo/goui-mark.svg"
+
+[android]
+debuggable = true
