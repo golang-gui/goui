@@ -1,5 +1,24 @@
 # Plan
 
+## MenuBar 应用菜单项目
+
+- [x] MenuBar.AppMenuItems／SetAppMenuItems 与声明式引用，支持叶子及完整子菜单；
+  原菜单保持跨平台默认位置，无通用 MenuItem Role 或 Root／Application 菜单配置。
+- [x] 保持 WindowMenuBar.SetMenu 签名，平台 MenuItem.AppMenuOrder 表达顺序；
+  Cocoa 拆分投影、混合原生可用性校验、等价键实际位置及默认菜单兜底。
+- [x] macOS 15.7.7 arm64 原生平台菜单逻辑测试通过；GUI/UI 定向回归通过。
+- [x] Linux amd64 / Go 1.25.8 的 `go test ./...`、MenuBar 的 GUI/UI 定向 race
+  与相关包 vet 通过；菜单窗口入口的 Windows amd64、macOS arm64 编译通过。
+  Windows 本轮仅编译，未执行原生窗口操作。
+- [x] Linux 独立 X11 / xfwm4 / OpenGL / 1× 的 `-auto -app-menu` 场景通过，
+  覆盖原位置回退、动作计数、最新回调、语义边界及退出清理。
+- [x] macOS 15.7.7 arm64 的 `.app` 原生平台菜单操作通过；GUI/UI 的 OpenGL / 1×
+  窗口通过叶子及完整子菜单迁移、禁用项、鼠标与 Command+1、最新回调、中英文字
+  更新、跟踪期结构更新、多窗口切换、InWindow 恢复及撤下菜单后的默认项兜底。
+  无窗口时 Command+Q 仍完成一次 Shutdown 和资源清理。
+- [ ] 默认应用菜单项目的本地化独立推进，本批迁移 API 不改变其语言配置。
+  契约与参考见 [MenuBar 设计](DesignMenuBar.md#61-menubar-的应用菜单项目)。
+
 ## 列表、表格与树按需加载
 
 - [x] ListItemsRequester 提供首批及连续分页，三个控件的 AutoLoad 默认 true，
