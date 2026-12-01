@@ -7,6 +7,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 
@@ -190,6 +191,13 @@ func (a *application) check() {
 
 func checkBindings() []string {
 	require(dispatch.IsMainThread(), "UIKit 绑定调用不在主线程")
+	require(!ui.UIFontTextStyleBody.IsNil(), "缺少 UIFontTextStyleBody 原生常量")
+	font := ui.UIFontClassId.PreferredFontForTextStyle(ui.UIFontTextStyleBody)
+	require(!font.IsNil(), "缺少系统推荐正文字体")
+	family := font.FamilyName()
+	require(!family.IsNil() && family.UTF8String() != "", "字体族消息返回错误")
+	size := font.PointSize()
+	require(size > 0 && !math.IsInf(size, 0) && !math.IsNaN(size), "CGFloat 字号返回错误")
 	application := ui.UIApplicationClassId.SharedApplication()
 	dictionary := Cast[NSDictionary](objc.ID(objc.GetClass("NSDictionary")).Send(objc.RegisterName("dictionary")))
 	launches := 0

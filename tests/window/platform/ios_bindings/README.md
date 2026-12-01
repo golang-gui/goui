@@ -35,6 +35,7 @@ xcrun simctl get_app_container UDID org.golanggui.IOSBindings data
      正确返回，应用、receiver、Scene/session/options 的身份保持。
    - 未提供的可选方法不安装；UIViewController override 及其显式 super 调用只执行一次。
    - 同名 Objective-C 类重复注册返回错误。
+   - UIFontTextStyleBody 导出常量、推荐字体/字体族对象和 CGFloat 字号返回值有效。
 3. 向实际 Scene delegate 发送来源为 nil 的生命周期消息，以及向独立旧 controller
    发送 layout 消息，当前目标代次、就绪状态及销毁计数不变。旧实现丢弃来源参数，
    这些消息会错误改变当前目标。此项是延迟/无关来源的注入回归，**不是系统实际
