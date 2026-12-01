@@ -1,5 +1,22 @@
 # Plan
 
+## UI 宿主绘制回调退出边界
+
+- [x] Window／Surface 共用的绘制回调入口检查应用停止及宿主销毁状态，
+  保留已经进入的回调与原有清理顺序；契约见 [应用生命周期](DesignApp.md#36-ui-宿主绘制回调的退出边界)。
+- [x] 扩展既有宿主测试，覆盖绘制前 Quit、回调内 Quit、原生退出和内容释放期间
+  到达的绘制通知，核对正常绘制、查询失效边界、回调完成及清理恰好一次。
+- [x] 新增 8 个子场景在旧实现上均失败，修正后全部通过；相关宿主／查询／Sync
+  定向 race 和 UI、Fixed 窗口入口的 vet 通过。
+- [x] Linux amd64 / Go 1.25.8 的 `go test -json -count=1 ./...` 通过：
+  85 个测试包、6,626 项测试与子测试通过，零失败、零测试跳过。
+- [x] Linux 独立 X11 / xfwm4 下，Fixed 的 Software / 1×、OpenGL / 1× 各完成
+  16 次真实窗口退出操作，覆盖直接 Quit、更新后 Quit、Check 后立即 Quit 与原生
+  关闭按钮，32 次全部退出码为 0；保持原有严格子树断言。OpenGL / 1× 的
+  `tests/window/ui/window_lifetime -auto` 通过四窗口归属及退出清理检查。
+- [x] UI Fixed 入口的 Windows amd64、macOS arm64 交叉编译通过；两平台本轮
+  未执行原生窗口操作，系统 Surface 的退出边界由共享层包内回归覆盖。
+
 ## Fixed 固定位置容器
 
 - [x] gui.Fixed 使用 AddChild 与按子项配置的位置，容器尺寸不依赖子项；
