@@ -231,9 +231,11 @@ var NSMenuClassId NSMenuClass
 var NSMenuItemClassId NSMenuItemClass
 var NSMenuSel struct{ InitWithTitle, AddItem, SetAutoenablesItems, SetDelegate, CancelTracking objc.SEL }
 var NSMenuDelegateSel struct{ MenuWillOpen, MenuDidClose, MenuHasKeyEquivalent objc.SEL }
+var NSMenuItemValidationSel struct{ ValidateMenuItem objc.SEL }
 var NSMenuItemSel struct{ InitWithTitle, SeparatorItem, SetSubmenu, SetTarget, SetEnabled, SetState, SetTitle, SetKeyEquivalent, SetKeyEquivalentModifierMask objc.SEL }
 
 func initNSMenu() {
+	NSMenuItemValidationSel.ValidateMenuItem = objc.RegisterName("validateMenuItem:")
 	NSMenuDelegateSel.MenuWillOpen = objc.RegisterName("menuWillOpen:")
 	NSMenuDelegateSel.MenuDidClose = objc.RegisterName("menuDidClose:")
 	NSMenuDelegateSel.MenuHasKeyEquivalent = objc.RegisterName("menuHasKeyEquivalent:forEvent:target:action:")

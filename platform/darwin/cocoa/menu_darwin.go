@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 
 	"github.com/ebitengine/purego/objc"
 	"github.com/golang-gui/goui/platform/common"
@@ -43,6 +44,8 @@ type menuSnapshot struct {
 	objects   map[uint64]NSMenuItem
 	targets   []NSMenuItem
 	parents   map[objc.ID]uint64 // native business submenu to its parent item; root is zero
+	appMenu   objc.ID
+	appItems  []common.MenuItem
 }
 type nativeMenu struct {
 	bar   *menuBar
@@ -74,6 +77,15 @@ func newMenuBar(p *Platform) (*menuBar, error) {
 		menuActionSel = objc.RegisterName("gouiMenuAction:")
 		var err error
 		menuTargetClass, err = objc.RegisterClass("GouiMenuTarget", NSObjectClassId.Class, nil, nil, []objc.MethodDef{
+			{Cmd: NSMenuItemValidationSel.ValidateMenuItem, Fn: func(self objc.ID, _ objc.SEL, sender objc.ID) bool {
+				if b := menuTargets[self]; b != nil && !b.destroyed && b.installed != nil {
+					m := b.installed
+					if !m.destroyed && m.owner == b.current && !m.owner.closed {
+						return menuItemEnabled(m.items, m.actions[sender], true)
+					}
+				}
+				return false
+			}},
 			{Cmd: menuActionSel, Fn: func(self objc.ID, _ objc.SEL, sender objc.ID) {
 				if b := menuTargets[self]; b != nil {
 					b.activate(sender)
@@ -284,31 +296,95 @@ func sameMenuStructure(a, b []common.MenuItem) bool {
 		return false
 	}
 	for i := range a {
-		if a[i].ID != b[i].ID || a[i].Separator != b[i].Separator || a[i].Submenu != b[i].Submenu || !sameMenuStructure(a[i].Children, b[i].Children) {
+		if a[i].ID != b[i].ID || a[i].Separator != b[i].Separator || a[i].Submenu != b[i].Submenu || a[i].AppMenuOrder != b[i].AppMenuOrder || !sameMenuStructure(a[i].Children, b[i].Children) {
 			return false
 		}
 	}
 	return true
 }
-func (m *nativeMenu) setItems(items []common.MenuItem) error {
-	seen := map[uint64]bool{}
-	var validate func([]common.MenuItem) error
-	validate = func(items []common.MenuItem) error {
+
+// projectMenuItems preserves source data and inherited availability while moving
+// disjoint selected subtrees. Only removal-affected levels normalize separators.
+func projectMenuItems(items []common.MenuItem) (regular, application []common.MenuItem, err error) {
+	seen, orders := map[uint64]bool{}, map[int]bool{}
+	var walk func([]common.MenuItem, bool, bool) ([]common.MenuItem, bool)
+	walk = func(items []common.MenuItem, enabled, selected bool) ([]common.MenuItem, bool) {
+		var result []common.MenuItem
+		removed := false
 		for _, item := range items {
 			if item.ID == 0 || seen[item.ID] {
-				return errors.New("menu: duplicate or zero item ID")
-			}
-			if !item.Submenu && len(item.Children) > 0 || item.Separator && (item.Submenu || len(item.Children) > 0) {
-				return errors.New("menu: invalid child or separator description")
+				err = errors.New("menu: duplicate or zero item ID")
+				return nil, false
 			}
 			seen[item.ID] = true
-			if err := validate(item.Children); err != nil {
-				return err
+			if !item.Submenu && len(item.Children) > 0 || item.Separator && (item.Submenu || len(item.Children) > 0) {
+				err = errors.New("menu: invalid child or separator description")
+				return nil, false
+			}
+			chosen := item.AppMenuOrder != 0
+			if chosen && (item.AppMenuOrder < 0 || item.Separator || selected || orders[item.AppMenuOrder]) {
+				err = errors.New("menu: invalid or overlapping application-menu placement")
+				return nil, false
+			}
+			if chosen {
+				orders[item.AppMenuOrder] = true
+			}
+			item.Enabled = enabled && item.Enabled
+			children, changed := walk(item.Children, item.Enabled, selected || chosen)
+			if err != nil {
+				return nil, false
+			}
+			item.Children = children
+			if chosen {
+				application = append(application, item)
+				removed = true
+			} else if changed && item.Submenu && len(children) == 0 {
+				removed = true
+			} else {
+				result = append(result, item)
+				removed = removed || changed
 			}
 		}
-		return nil
+		if removed {
+			clean := result[:0]
+			for _, item := range result {
+				if item.Separator && (len(clean) == 0 || clean[len(clean)-1].Separator) {
+					continue
+				}
+				clean = append(clean, item)
+			}
+			if len(clean) > 0 && clean[len(clean)-1].Separator {
+				clean = clean[:len(clean)-1]
+			}
+			result = clean
+		}
+		return result, removed
 	}
-	if err := validate(items); err != nil {
+	regular, _ = walk(items, true, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	sort.Slice(application, func(i, j int) bool { return application[i].AppMenuOrder < application[j].AppMenuOrder })
+	return regular, application, nil
+}
+
+func menuItemEnabled(items []common.MenuItem, id uint64, enabled bool) bool {
+	if id == 0 {
+		return false
+	}
+	for _, item := range items {
+		if item.ID == id {
+			return enabled && item.Enabled && !item.Separator
+		}
+		if menuItemEnabled(item.Children, id, enabled && item.Enabled) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *nativeMenu) setItems(items []common.MenuItem) error {
+	if _, _, err := projectMenuItems(items); err != nil {
 		return err
 	}
 	if sameMenuStructure(m.items, items) && m.root.ID != 0 {
@@ -334,13 +410,19 @@ func (m *nativeMenu) setItems(items []common.MenuItem) error {
 	return nil
 }
 func (m *nativeMenu) update(items []common.MenuItem) {
-	for _, item := range items {
-		i := m.objects[item.ID]
-		if !item.Separator {
-			setNativeMenuItem(i, item)
+	regular, application, _ := projectMenuItems(items)
+	m.appItems = application
+	var update func([]common.MenuItem)
+	update = func(items []common.MenuItem) {
+		for _, item := range items {
+			if i := m.objects[item.ID]; i.ID != 0 && !item.Separator {
+				setNativeMenuItem(i, item)
+			}
+			update(item.Children)
 		}
-		m.update(item.Children)
 	}
+	update(regular)
+	update(application)
 }
 func (m *nativeMenu) commit() {
 	if m.pending == nil {
@@ -438,9 +520,9 @@ func (b *menuBar) busy() bool { return len(b.tracking) > 0 || b.handlingKey }
 
 func (m *nativeMenu) shortcutInMenu(menu NSMenu, key common.Key, modifiers common.Modifiers) bool {
 	parent, ok := m.parents[menu.ID]
-	if !ok {
+	if !ok && menu.ID != m.appMenu {
 		return false
-	} // the standard application menu keeps AppKit handling
+	}
 	var find func([]common.MenuItem, uint64, bool) ([]common.MenuItem, bool)
 	find = func(items []common.MenuItem, id uint64, enabled bool) ([]common.MenuItem, bool) {
 		for _, item := range items {
@@ -454,14 +536,16 @@ func (m *nativeMenu) shortcutInMenu(menu NSMenu, key common.Key, modifiers commo
 		return nil, false
 	}
 	items, enabled := m.items, true
-	if parent != 0 {
+	if menu.ID == m.appMenu {
+		items = m.appItems
+	} else if parent != 0 {
 		items, enabled = find(m.items, parent, true)
 	}
 	if !enabled {
 		return false
 	}
 	for _, item := range items {
-		if item.Enabled && !item.Submenu && !item.Separator && item.Shortcut.Key == key && item.Shortcut.Modifiers == modifiers {
+		if (menu.ID == m.appMenu || item.AppMenuOrder == 0) && item.Enabled && !item.Submenu && !item.Separator && item.Shortcut.Key == key && item.Shortcut.Modifiers == modifiers {
 			equivalent, _ := nativeMenuShortcut(item.Shortcut)
 			if equivalent != "" {
 				return true
@@ -503,6 +587,11 @@ func (b *menuBar) deliverKeyEquivalent(m *nativeMenu, event NSEvent) {
 }
 
 func (b *menuBar) build(items []common.MenuItem) (snapshot menuSnapshot, err error) {
+	regular, application, projectErr := projectMenuItems(items)
+	if projectErr != nil {
+		return menuSnapshot{}, projectErr
+	}
+	var applicationMenu objc.ID
 	var root NSMenu
 	var delegates []NSMenu
 	var targets []NSMenuItem
@@ -545,6 +634,50 @@ func (b *menuBar) build(items []common.MenuItem) (snapshot menuSnapshot, err err
 		appItem.Release()
 		app.Release()
 
+		var appendItems func(NSMenu, []common.MenuItem, uint64)
+		appendItems = func(parent NSMenu, items []common.MenuItem, parentID uint64) {
+			parents[parent.ID] = parentID
+			for _, item := range items {
+				if err != nil {
+					return
+				}
+				if item.Separator {
+					i := NSMenuItemClassId.SeparatorItem()
+					parent.AddItem(i)
+					objects[item.ID] = i
+					continue
+				}
+				i := NSMenuItemClassId.Alloc().InitWithTitle(menuString(item.Title), menuActionSel, menuString(""))
+				if i.ID == 0 {
+					err = fmt.Errorf("menu: create item %d failed", item.ID)
+					return
+				}
+				i.SetTarget(b.target)
+				targets = append(targets, i)
+				actions[i.ID] = item.ID
+				setNativeMenuItem(i, item)
+				parent.AddItem(i)
+				objects[item.ID] = i
+				i.Release()
+				if item.Submenu {
+					child := newMenu(item.Title)
+					if child.ID == 0 {
+						err = errors.New("menu: create child failed")
+						return
+					}
+					i.SetSubmenu(child)
+					appendItems(child, item.Children, item.ID)
+					child.Release()
+				}
+			}
+		}
+
+		applicationMenu = app.ID
+		appendItems(app, application, 0)
+		if len(application) > 0 {
+			app.AddItem(NSMenuItemClassId.SeparatorItem())
+		}
+
 		for _, entry := range []struct {
 			title, key string
 			selector   objc.SEL
@@ -571,47 +704,9 @@ func (b *menuBar) build(items []common.MenuItem) (snapshot menuSnapshot, err err
 			app.AddItem(i)
 			i.Release()
 		}
-		var appendItems func(NSMenu, []common.MenuItem, uint64)
-		appendItems = func(parent NSMenu, items []common.MenuItem, parentID uint64) {
-			parents[parent.ID] = parentID
-			for _, item := range items {
-				if err != nil {
-					return
-				}
-				if item.Separator {
-					i := NSMenuItemClassId.SeparatorItem()
-					parent.AddItem(i)
-					objects[item.ID] = i
-					continue
-				}
-				i := NSMenuItemClassId.Alloc().InitWithTitle(menuString(item.Title), menuActionSel, menuString(""))
-				if i.ID == 0 {
-					err = fmt.Errorf("menu: create item %d failed", item.ID)
-					return
-				}
-				i.SetTarget(b.target)
-				targets = append(targets, i)
-				setNativeMenuItem(i, item)
-				parent.AddItem(i)
-				objects[item.ID] = i
-				i.Release()
-				if item.Submenu {
-					child := newMenu(item.Title)
-					if child.ID == 0 {
-						err = errors.New("menu: create child failed")
-						return
-					}
-					i.SetSubmenu(child)
-					appendItems(child, item.Children, item.ID)
-					child.Release()
-				} else {
-					actions[i.ID] = item.ID
-				}
-			}
-		}
-		appendItems(root, items, 0)
+		appendItems(root, regular, 0)
 	})
-	snapshot = menuSnapshot{root: root, delegates: delegates, actions: actions, objects: objects, items: cloneMenuItems(items), targets: targets, parents: parents}
+	snapshot = menuSnapshot{root: root, delegates: delegates, actions: actions, objects: objects, items: cloneMenuItems(items), targets: targets, parents: parents, appMenu: applicationMenu, appItems: application}
 	if err != nil {
 		snapshot.release()
 	}
