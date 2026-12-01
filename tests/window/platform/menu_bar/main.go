@@ -8,8 +8,10 @@
 // 也可用 Quit／Command+Q 完成；原生循环返回后检查计数并继续执行清理。
 // -no-menu 不创建窗口和业务菜单：一次 Quit 后原生循环须正常返回并输出 PASS。
 // 展开菜单时任务仍应执行；窗口关闭、提前退出、重复动作、超时均失败。
-// 副作用：仅本进程的原生窗口、菜单和 stdout；三分钟超时。重启复位。
+// 副作用：仅本进程的原生窗口、菜单和 stdout；默认三分钟超时，-timeout 可指定操作期限。重启复位。
 // 不支持的宿主明确失败，不算原生验收通过。不改业务文件、剪贴板或系统配置。
+// -app-menu 将 Clone、禁用项及含 Next window/Finish 的完整子菜单迁入应用菜单，
+// Native 原入口应消失，禁用项保持灰色；鼠标、Command+1 和计数预期与默认模式相同。
 package main
 
 import (
@@ -29,6 +31,8 @@ func must(err error) {
 }
 func main() {
 	noMenu := flag.Bool("no-menu", false, "不创建窗口，验证原生退出后正常返回")
+	appMenu := flag.Bool("app-menu", false, "验证应用菜单项目和完整子菜单迁移")
+	timeout := flag.Duration("timeout", 3*time.Minute, "原生操作验收期限")
 	flag.Parse()
 	p, err := platform.NewPlatform(platform.DefaultName(), "org.golang-gui.NativeMenuVerification")
 	must(err)
@@ -44,12 +48,18 @@ func main() {
 		if counts[i] > 0 {
 			title = "Clone completed"
 		}
-		return []platform.MenuItem{{ID: 1, Title: "Native", Enabled: true, Submenu: true, Children: []platform.MenuItem{
+		result := []platform.MenuItem{{ID: 1, Title: "Native", Enabled: true, Submenu: true, Children: []platform.MenuItem{
 			{ID: 2, Title: title, Enabled: true, Checked: counts[i] > 0, Shortcut: platform.MenuShortcut{Key: events.Key1, Modifiers: events.ModifierCommand}},
 			{ID: 3, Title: "Disabled", Enabled: false},
 			{ID: 5, Title: "Next window", Enabled: true},
 			{ID: 4, Title: "Finish", Enabled: true},
 		}}}
+		if *appMenu {
+			children := result[0].Children
+			children[0].AppMenuOrder, children[1].AppMenuOrder = 1, 2
+			result[0].Children = append(children[:2:2], platform.MenuItem{ID: 6, Title: "Window actions", Enabled: true, Submenu: true, AppMenuOrder: 3, Children: children[2:]})
+		}
+		return result
 	}
 	if !*noMenu {
 		for i := range windows {
@@ -103,7 +113,10 @@ func main() {
 		must(windows[1].(platform.WindowManagement).Show())
 		must(windows[0].(platform.WindowManagement).Show())
 	}
-	timer := time.AfterFunc(3*time.Minute, func() { loop.Post(func() { panic("native verification timed out") }) })
+	if *timeout <= 0 {
+		panic("timeout must be positive")
+	}
+	timer := time.AfterFunc(*timeout, func() { loop.Post(func() { panic("native verification timed out") }) })
 	defer timer.Stop()
 	fmt.Println("READY native menu")
 	loop.Run()

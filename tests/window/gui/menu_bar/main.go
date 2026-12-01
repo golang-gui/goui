@@ -14,6 +14,9 @@
 // macOS Auto 的系统菜单必须通过原生键鼠另验，裸可执行文件与 .app 分别记录。
 // -deny-close 拒绝普通窗口关闭；macOS 菜单 Quit／Command+Q／Dock Quit 仍须完成退出。
 // -no-window 不创建窗口；macOS 基本应用菜单的一次 Quit 仍须完成退出。
+// -app-menu 将 Run、禁用项及完整 Recent 子菜单放入 AppMenuItems。macOS Auto 下
+// 它们进入应用菜单；File 仍保留 Checked，其他平台及 InWindow 保持原位置。
+// 迁移前后动作计数、Latest、Language、跟踪期更新及 A/B 切换的预期相同。
 // 所有退出路径都要求 Shutdown 恰好一次，通知前定时器失活，Run 返回后无剩余宿主，
 // 并输出 PASS application cleanup；不能只按进程消失判定通过。
 // 副作用：本进程窗口、菜单和 stdout，不改文件/剪贴板/系统设置。关闭所有窗口或
@@ -52,6 +55,7 @@ func main() {
 	noWindow := flag.Bool("no-window", false, "不创建窗口，验证原生退出清理")
 	keys := flag.Bool("keys", false, "逐项验证菜单等价键与正常输入的一致性")
 	denyClose := flag.Bool("deny-close", false, "拒绝窗口关闭，验证应用退出仍完成清理")
+	appMenu := flag.Bool("app-menu", false, "验证应用菜单迁移及窗口内回退")
 	flag.Parse()
 	if *keys {
 		verifyMenuKeys()
@@ -218,8 +222,12 @@ func main() {
 			if extra[i] {
 				entries = append(entries, ui.MenuItem(label("Added during tracking", "跟踪期间新增"), func() { fmt.Println("ADDED", id) }))
 			}
+			menuBar := ui.MenuBar(ui.MenuItem(label("File "+id, "文件 "+id)).Submenu(entries...), ui.MenuItem(label("View", "视图")).Submenu(ui.MenuItem("Dark", func() { dark = !dark; app.RequestUpdate() }))).ID("bar").Mode(modes[i]).OnError(func(err error) { errors++; fmt.Println("ERROR", err) })
+			if *appMenu {
+				menuBar.AppMenuItems(entries[0], entries[2], entries[4])
+			}
 			content := ui.VBox(
-				ui.VBox(ui.MenuBar(ui.MenuItem(label("File "+id, "文件 "+id)).Submenu(entries...), ui.MenuItem(label("View", "视图")).Submenu(ui.MenuItem("Dark", func() { dark = !dark; app.RequestUpdate() }))).ID("bar").Mode(modes[i]).OnError(func(err error) { errors++; fmt.Println("ERROR", err) })).ID("ancestor").Visible(!hidden[i]),
+				ui.VBox(menuBar).ID("ancestor").Visible(!hidden[i]),
 				ui.Label(fmt.Sprintf("Window %s · actions %d · latest %d/%d", id, actions[i], last[i], generation[i])),
 				ui.HBox(ui.Button("Latest").OnClick(func() { generation[i]++; app.RequestUpdate() }), ui.Button("Mode").OnClick(func() {
 					if modes[i] == gui.MenuBarAuto {
