@@ -12,6 +12,7 @@ import (
 
 	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/gui"
+	"github.com/golang-gui/goui/mlang"
 	"github.com/golang-gui/goui/style"
 )
 
@@ -237,4 +238,45 @@ func TestSettingsCompositedUsesUIThread(t *testing.T) {
 	if settings.Composited() || g.settings.calls != 2 || (Settings{}).Composited() {
 		t.Fatal("停止后或零值仍读取设置")
 	}
+}
+
+// 系统偏好更新只重建视图，不覆盖应用固定主题、语言或已有输入。
+func TestSettingsRebuildPreservesApplicationChoicesAndInput(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	previous := mlang.Language()
+	t.Cleanup(func() { _ = mlang.SetLanguage(previous) })
+	if err := mlang.SetLanguage("fr"); err != nil {
+		t.Fatal(err)
+	}
+	a := &settingsTestApplication{windowTestApplication: newWindowTestApplication()}
+	text := MakeState("initial")
+	builds := 0
+	sheet := style.Sheet(style.Name("window").BackgroundColor(color.White))
+	var rt *app
+	rt = newApp(a, func() RootView {
+		builds++
+		return Root().StyleSheet(sheet).Windows(Window("main").Content(VBox(
+			Label(rt.Settings().Language()).ID("language"),
+			TextInput().ID("input").BindText(&text),
+		)))
+	})
+	a.run = func() {
+		host := a.windows[0]
+		input := gui.FindWidget(host, "input").(*gui.TextInput)
+		input.SetText("edited")
+		input.SetSelection(gui.TextSelection{Anchor: 1, Caret: 4})
+		a.runPosted()
+		before := builds
+		a.settings.language, a.settings.scheme = "de-DE", gui.ColorSchemeDark
+		a.settings.changed.Emit()
+		a.runPosted()
+		if builds != before+1 || len(a.sheets) != 1 || gui.FindWidget(host, "input") != input || input.Text() != "edited" || text.Get() != "edited" || input.Selection() != (gui.TextSelection{Anchor: 1, Caret: 4}) || mlang.Language() != "fr" || gui.FindWidget(host, "language").(*gui.Label).Text() != "de-DE" {
+			t.Fatal("系统偏好重建覆盖了应用选择或编辑状态")
+		}
+	}
+	if err := rt.run(); err != nil {
+		t.Fatal(err)
+	}
+	rt.destroyAll()
 }
