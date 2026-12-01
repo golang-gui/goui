@@ -4,21 +4,31 @@
 > 适用范围：`platform/`(只读事实)、`gui/`、`ui/`
 > 相关文档：`doc/DesignPlatformSettings.md`(平台边界)、`doc/PlatformDev.md`
 
+Settings 面向 GOUI 使用者提供只读的系统配置与运行环境信息，不限于用户偏好或
+外观。信息可以在一次运行期间保持稳定，也可以随系统变化；是否变化不决定其
+是否适合由 Settings 暴露。当前轮询机制是已接入字段的实现，不是新增字段的准入条件。
+系统版本、桌面环境等候选查询的范围与暂缓决定见[运行环境扩展](#runtime-environment)。
+
 ---
 
 ## 1. 三层职责
 
-| 层 | 职责 | 可变? | 形态 |
+| 层 | 职责 | 访问方式 | 形态 |
 |---|---|---|---|
-| **platform** | 严格返回**系统值**;拿不到返回 `error`(`ErrSettingUnsupported`)。**不发明默认值**(那是策略) | 只读 | `(value, error)` |
-| **gui** | 把系统事实变成**可直接用的具体值**:系统值,拿不到用 **gui 自有默认常量**兜底。**抹平平台差异** | 只读 | 具体值(无 error/nil)+ 单一变化信号 |
+| **platform** | 返回系统事实；不支持用 `ErrSettingUnsupported`，查询失败保留实际 `error`；不发明默认值 | 只读 | `(value, error)` |
+| **gui** | 集中适配有共同语义的事实；现有字段按明确契约使用 **gui 自有默认值**兜底 | 只读 | 当前 getter 返回具体值 + 单一变化信号 |
 | **ui** | **线程安全**地读取(自动上 UI 线程),值同 gui；内部监听变化、合并声明式更新 | 只读 | 具体值 |
 
-**核心原则**:GUI 层的天职是**抹平平台差异、给自然够用的对外 API**。若把"这项系统有没有、有没有效"原样上抛,等于又暴露了平台差异,每个上层消费者都得重复判断——所以 fallback **必须落在 gui 层**(平台层不能擅自发明默认;这正是 `DesignPlatformSettings.md` 中 "the gui/style layer owns fallback policy" 的含义:兜底归 gui-或-以上,不归 platform)。
+**核心原则**：GUI 集中有明确共同语义的适配与 fallback，平台层不擅自发明默认值。
+当前主题、字体等查询已有可用默认值，上层不必重复处理其原生差异。未来字段应
+分别确定未知、不可用和失败的语义；不能从当前 getter 的具体值形态推导出所有
+系统信息都必须伪造一个默认值。错误反馈遵循[跨层约定](DesignConventions.md#错误反馈规则)。
 
 ## 2. 为什么只读(不可 set)
 
-Settings 是**通用系统设置**,不是"样式的东西"。让它可变(app 覆盖 + 偏好枚举 + 解析)会:①把**策略**塞进本应是"系统事实暴露"的层;②与正在独立开发的**样式系统**职责重叠、出现两个外观覆盖机制;③产生"到底设没设到系统"的歧义。**可变外观/主题是样式系统的话题**,与 Settings 的暴露正交。故 Settings 三层皆**只读**。
+只读表示应用通过 Settings 观察事实，不通过它修改系统配置或覆写查询结果；不表示
+系统值不会变化。应用自己的主题选择与业务配置由应用及样式表持有，不写回 Settings，
+避免混淆系统观察、应用策略和系统配置修改三种职责。
 
 ## 3. 为什么删掉 `UnsupportedSettings`
 
@@ -109,3 +119,48 @@ family可用时FontSize独立兜底。GTK settings.ini及GTK_THEME不属于新�
 DPI变化不调整窗口几何。平台来源、资源归属和参考证据见
 [平台设置设计](DesignPlatformSettings.md#x11-desktop-settings-without-a-gtk-event-loop)，
 实际验收范围见[Plan](Plan.md#x11运行期系统主题读取2026-11-13)。
+
+<a id="runtime-environment"></a>
+
+## 7. 系统版本与运行环境扩展：暂缓（2026-12-01）
+
+当前不新增公开查询或固定其签名。后续若应用确有需要，沿用三层 Settings 入口，
+不另建 SystemInfo 服务，也不重复 Go 已提供的 Windows／macOS／Linux／Android／iOS
+系统分类。公开字段由实际消费流程决定；后端内部已经读取某项事实，不构成必须
+公开该事实的理由。
+
+源码复核与当前取舍：
+
+| 候选信息 | 当前用途与边界 | 公开决定 |
+| --- | --- | --- |
+| Windows 版本 | Win32 的私有 windowsBuild 读取并缓存 CurrentBuildNumber；Integrated 窗口样式与顶部非客户区、原生明暗支持判断、合成能力兼容查询复用它。它只是构建号查询，不是完整系统版本模型。 | 内部需求已满足，暂不增加公共版本 getter。 |
+| Linux 桌面环境 | X11 的 detectDialogHelper 读取 XDG_CURRENT_DESKTOP／DESKTOP_SESSION，选择可用的 kdialog／zenity 等辅助程序。 | 保留在文件对话框适配内部，尚无必须公开的应用需求。 |
+| macOS 版本 | 已检查的外观与光标实现直接探测原生方法是否存在，不要求应用判断版本。 | 等出现明确的版本展示或版本相关行为需求。 |
+| Android／iOS 版本 | 移动接入尚未形成需要应用按具体系统版本选择行为的已确认场景；NativeActivity 的 SDKVersion 绑定字段不等于已有公共查询。 | 随具体移动能力与应用流程再评估。 |
+| 设备方向 | 横竖布局可响应当前宿主尺寸；尚未提供设备物理方向查询。 | 需要物理方向或界面方向时再确定契约与归属。 |
+| 网络状态 | 当前未确认控件或应用流程必须依赖框架提供的系统网络状态。 | 暂不增加连接监视或网络状态 getter。 |
+
+重新启动设计时，先明确消费流程、适用平台和更新需求，再定义 getter、值类型、
+失败与未知语义及验证场景。候选流程包括系统诊断展示、确有版本差异的产品界面、
+离线状态提示或移动方向交互；这些是评估入口，不是已排期功能。
+
+- 系统展示版本与原生可比较版本分开，保留需要的构建号或 Android API level；
+  不把 Windows 11 的原生版本伪造成 11.0，也不把 Linux 内核版本当作发行版版本。
+- Linux 桌面标识允许多个值和未知结果，分别看待桌面环境、窗口管理器与实际
+  窗口后端；不能由 GNOME／KDE 名称推断某项原生能力一定可用。
+- 设备物理方向与窗口界面方向分别定义。与特定窗口／Surface 相关的方向、可用
+  空间及安全区域保留宿主上下文，不压成全应用唯一值。
+- 网络连接状态与互联网可达性分别定义，未知不冒充断网，也不以网络状态取代
+  实际请求结果；不因本次讨论预建互联网探测服务。
+- 稳定字段可在合适的生命周期阶段读取并缓存，动态字段再按需求选择原生通知
+  或现有检查机制；统一 Settings 入口不要求所有字段都每两秒查询。
+  变化继续优先复用 ConnectChanged 与既有 UI 更新，不提前增加逐字段信号或新的协调设施。
+
+布局按当前可用空间决定，功能是否可用按对应原生能力或操作结果判断；确需遵循
+平台惯例时，应用仍可显式选择不同界面。参考公开契约：
+[Qt 6.12 QOperatingSystemVersion](https://doc.qt.io/qt-6.12/qoperatingsystemversion.html)
+区分版本与系统类别，[Desktop Entry 1.5](https://specifications.freedesktop.org/desktop-entry/latest/recognized-keys.html)
+规定 XDG_CURRENT_DESKTOP 为标识列表，
+[Flutter 自适应方法](https://docs.flutter.dev/ui/adaptive-responsive/general)
+先测量再选择布局。以上文档核对于 2026-12-01，用于界定语义，不据此预建 GOUI 接口。
+后续进度见[路线图](Roadmap.md#future-settings-environment)。

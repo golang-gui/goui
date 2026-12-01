@@ -1,8 +1,10 @@
 # GOUI Platform Settings Design
 
-This document records the platform boundary for system settings used by the GUI and style.
-It is intentionally narrow. Platform settings are platform facts, not GUI
-policy.
+This document records the platform boundary for system configuration and runtime
+environment queries exposed to GOUI consumers. Settings can describe stable facts
+as well as changing values; it is not restricted to user preferences or styling.
+Its public scope follows actual consumers. Platform settings are platform facts,
+not GUI policy.
 
 ## Core Thesis
 
@@ -12,6 +14,22 @@ the GUI should use light or dark styling when a system value is unavailable.
 
 If a platform setting cannot be queried, the platform method returns an error.
 The gui/style layer owns fallback policy.
+
+## Runtime environment queries: deferred
+
+No public OS-version, desktop-environment, device-orientation or network-state
+queries are added by the 2026-12-01 design decision. If an application needs such
+facts, use the existing platform -> gui -> ui Settings path and define each
+field's scope, availability and lifetime first. A stable field need not be polled.
+Go's existing OS classification does not need another GOUI wrapper.
+
+Keep the Win32 build-number observation and X11 dialog-helper desktop detection
+inside their backends while they have only backend consumers. Reuse does not
+require publishing an incomplete generic version or environment model. Queries
+about a specific presentation host must retain that host's context. Unknown or
+unavailable facts must not be replaced with invented versions or connectivity.
+See the [Settings extension decision](Settings.md#runtime-environment) and
+[roadmap](Roadmap.md#future-settings-environment) for current uses and revisit criteria.
 
 ## Interface
 
