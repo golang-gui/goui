@@ -64,7 +64,7 @@ func main() {
 		}
 		content := ui.VBox(
 			ui.Label("UI / System preferences"),
-			ui.Label(fmt.Sprintf("System: %s / %s\nApp language: %s\nFixed light: %s | Builds: %d", s.Language(), s.ColorScheme(), mlang.Language(), fixedTheme, builds)),
+			ui.Label(fmt.Sprintf("System: %s / %s\nFont size: %.2f pt\nFamily: %s\nApp language: %s\nFixed light: %s | Builds: %d", s.Language(), s.ColorScheme(), s.FontSize(), s.FontFamily(), mlang.Language(), fixedTheme, builds)).WrapMode(ui.WrapWordChar),
 			ui.TextInput().ID("editor").BindText(&text).MinSize(240, 36),
 			ui.Button("Quit").OnClick(app.Quit),
 		).Spacing(12).Paddings(geometry.Insets{Left: 20, Top: 70, Right: 20, Bottom: 20})
@@ -99,7 +99,7 @@ func main() {
 					panic("重建破坏应用语言/输入状态/控件身份")
 				}
 				snapshot := app.Settings()
-				write("settings.json", map[string]any{"language": snapshot.Language(), "scheme": snapshot.ColorScheme().String(), "appLanguage": mlang.Language(), "fixed": fixedTheme, "builds": builds, "frames": frames, "text": text.Get(), "exercised": exercised, "visible": host.Visible(), "width": host.Snapshot().Bounds.Width, "height": host.Snapshot().Bounds.Height})
+				write("settings.json", map[string]any{"language": snapshot.Language(), "scheme": snapshot.ColorScheme().String(), "family": snapshot.FontFamily(), "fontSize": snapshot.FontSize(), "inputHeight": input.Snapshot().Bounds.Height, "appLanguage": mlang.Language(), "fixed": fixedTheme, "builds": builds, "frames": frames, "text": text.Get(), "exercised": exercised, "visible": host.Visible(), "width": host.Snapshot().Bounds.Width, "height": host.Snapshot().Bounds.Height})
 			})
 			must(timer.Start(100 * time.Millisecond))
 			gui.App.ConnectShutdown(func() { shutdowns++; timer.Stop() })
