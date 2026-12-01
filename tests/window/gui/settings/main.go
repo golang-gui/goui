@@ -73,6 +73,7 @@ func main() {
 		}
 		must(err)
 		label := gui.NewLabel("")
+		label.SetWrapMode(gui.WrapWordChar)
 		input = gui.NewTextInput()
 		input.SetID("editor")
 		input.SetText("kept")
@@ -95,7 +96,7 @@ func main() {
 			} else {
 				app.SetStyleSheet(modern.FromSettings(s))
 			}
-			label.SetText(fmt.Sprintf("System: %s / %s\nApp language: %s\nFixed light: %s | Changes: %d", s.Language(), s.ColorScheme(), mlang.Language(), fixedTheme, changes))
+			label.SetText(fmt.Sprintf("System: %s / %s\nFont size: %.2f pt\nFamily: %s\nApp language: %s\nFixed light: %s | Changes: %d", s.Language(), s.ColorScheme(), s.FontSize(), s.FontFamily(), mlang.Language(), fixedTheme, changes))
 			if mlang.Language() != "fr" {
 				panic("系统设置改写应用语言")
 			}
@@ -125,7 +126,7 @@ func main() {
 				panic("设置变化破坏输入状态/控件身份")
 			}
 			s := app.Settings()
-			write(filepath.Join(dir, "settings.json"), map[string]any{"language": s.Language(), "scheme": s.ColorScheme().String(), "appLanguage": mlang.Language(), "fixed": fixedTheme, "changes": changes, "frames": frames, "text": input.Text(), "exercised": exercised, "visible": host.Visible(), "width": host.Snapshot().Bounds.Width, "height": host.Snapshot().Bounds.Height})
+			write(filepath.Join(dir, "settings.json"), map[string]any{"language": s.Language(), "scheme": s.ColorScheme().String(), "family": s.FontFamily(), "fontSize": s.FontSize(), "inputHeight": input.Snapshot().Bounds.Height, "appLanguage": mlang.Language(), "fixed": fixedTheme, "changes": changes, "frames": frames, "text": input.Text(), "exercised": exercised, "visible": host.Visible(), "width": host.Snapshot().Bounds.Width, "height": host.Snapshot().Bounds.Height})
 		})
 		must(timer.Start(100 * time.Millisecond))
 	})

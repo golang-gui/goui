@@ -10,6 +10,7 @@ import (
 
 	"github.com/golang-gui/goui/mlang"
 	"github.com/golang-gui/goui/platform"
+	"github.com/golang-gui/goui/platform/common"
 )
 
 type settingsTestSource struct {
@@ -21,6 +22,8 @@ type settingsTestSource struct {
 	language       string
 	size           float32
 	err            error
+	familyErr      error
+	sizeErr        error
 	reads          int
 }
 
@@ -127,11 +130,41 @@ func (s *settingsTestSource) AccentColor() (color.Color, error) {
 }
 func (s *settingsTestSource) FontFamily() (string, error) {
 	s.reads++
-	return s.family, s.err
+	return s.family, errors.Join(s.err, s.familyErr)
 }
 func (s *settingsTestSource) FontSize() (float32, error) {
 	s.reads++
-	return s.size, s.err
+	return s.size, errors.Join(s.err, s.sizeErr)
+}
+
+func TestSettingsFontChangesAndIndependentFallback(t *testing.T) {
+	source := &settingsTestSource{family: "Native Body", size: 17}
+	s := newSettings(source)
+	changes := 0
+	s.ConnectChanged(func() { changes++ })
+	for i, tc := range []struct {
+		family, wantFamily string
+		size, wantSize     float32
+		familyErr, sizeErr error
+	}{
+		{"Native Body", "Native Body", 23, 23, nil, nil},
+		{"Other Native Body", "Other Native Body", 23, 23, nil, nil},
+		{"Other Native Body", "", 23, 23, common.ErrSettingUnsupported, nil},
+		{"Native Body", "Native Body", 0, 14, nil, errors.New("size unavailable")},
+		{"Native Body", "Native Body", 17, 17, nil, nil},
+	} {
+		source.family, source.size = tc.family, tc.size
+		source.familyErr, source.sizeErr = tc.familyErr, tc.sizeErr
+		reads := source.reads
+		s.checkChanged()
+		if s.FontFamily() != tc.wantFamily || s.FontSize() != tc.wantSize || changes != i+1 || source.reads != reads+6 {
+			t.Fatalf("字体快照/独立兜底错误：%+v，通知 %d", s.current, changes)
+		}
+		s.checkChanged()
+		if changes != i+1 {
+			t.Fatal("相同字体快照重复通知")
+		}
+	}
 }
 
 func TestSettingsInitialSnapshotAndFirstChange(t *testing.T) {
