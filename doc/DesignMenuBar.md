@@ -184,7 +184,7 @@ Hide Others、Show All 和 Quit；.app 使用 bundle 显示名，裸程序使用
 基本应用菜单保留 AppKit 自动可用性校验，业务项才由 GUI 提供 Enabled。
 标准应用动作和菜单委托 selector 在 frameworks/appkit 初始化，Cocoa 只实现适配行为。
 InWindow 只选择业务菜单的呈现位置，不删除基本应用菜单。About／Settings 等角色
-的自动识别及默认系统项目本地化仍待独立推进，不按业务标题猜测角色。
+的自动识别不在范围内，不按业务标题猜测角色。默认项目的本地化见 6.2。
 应用自定义内容通过下节的 MenuBar 引用配置加入。
 
 正常应用退出直接复用既有事件循环和 GUI 收尾，不新增 QuitEvent、ConnectQuitRequest
@@ -264,6 +264,31 @@ UI 在每次 MenuBarView.Update 中，将本次声明引用映射到现有 GUI �
 GOUI 将偏好放在 MenuBar，且支持整棵子菜单，不采用 QAction 角色或标题启发式：
 [Qt 文档](https://doc.qt.io/qt-6.8/qmenubar.html#qmenubar-as-a-global-menu-bar)、
 [Qt 源码](https://github.com/qt/qtbase/blob/v6.8.3/src/plugins/platforms/cocoa/qcocoamenuloader.mm)。
+
+### 6.2 默认应用菜单项的本地化
+
+Hide、Hide Others、Show All 和 Quit 是 GOUI 创建的项目，文案纳入
+`internal/resource`，复用 `mlang` 的八语言资源、BCP 47 匹配和英文回退。
+Hide／Quit 翻译完整格式句子，再传入应用名，支持不同语言的词序；应用名沿用
+当前 bundle 显示名／进程名来源，不按窗口标题或翻译后的业务标题猜测。
+
+Cocoa 的菜单适配器在初始化时读取当前资源，持有一个 `mlang.ConnectChanged`
+连接，在销毁原生对象前断开。语言变化时按既有 UI 线程契约重新设置标题，覆盖
+无窗口的默认兜底、各窗口当前快照及待提交快照；后续新建菜单读取最新翻译。
+仅更新原生项目的文字，不替换菜单、不取消跟踪、不更换动作 ID／代次，也不修改
+系统 selector、target、可用性校验和快捷键。快照只借用所属菜单持有的项目引用。
+
+语言仍由应用通过 `mlang.SetLanguage` 选择，系统 Settings 查询不自动改写应用
+语言。InWindow、无业务 MenuBar 或所有窗口已关闭时，默认项目仍使用当前语言。
+`AppMenuItems` 的自定义项继续使用应用提供的文字，不对任意字符串自动翻译。
+通过既有菜单和语言机制完成更新，`WindowMenuBar.SetMenu` 及 GUI/UI 接口保持
+不变；原生系统自行创建的其他界面文字保持系统管理。
+
+参考 Qt 6.8.3 Cocoa 的 `qtTranslateApplicationMenu` 原位设置标题，以及 GTK
+4.18.6 的默认应用菜单翻译资源；采用框架自己的具名资源与参数化完整句子，
+不读取 AppKit 私有翻译表，也不为本地化重建菜单体系：
+[Qt 源码](https://github.com/qt/qtbase/blob/v6.8.3/src/plugins/platforms/cocoa/qcocoamenuloader.mm#L250)、
+[GTK 源码](https://github.com/GNOME/gtk/blob/4.18.6/gtk/ui/gtkapplication-quartz.ui)。
 
 ## 7. 错误、语义与实现边界
 

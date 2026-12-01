@@ -1,5 +1,26 @@
 # Plan
 
+## 默认应用菜单本地化
+
+- [x] Hide／Hide Others／Show All／Quit 纳入框架八语言资源，按完整句子格式化
+  应用名；语言选择与回退沿用 mlang，不增加平台、GUI 或 UI 能力接口。
+- [x] Cocoa 菜单适配器统一监听语言变化并在销毁前断开；默认兜底、窗口与待提交
+  快照原位更新标题，保持原生跟踪、动作身份和快捷键。
+- [x] 扩展既有资源与菜单主题测试，平台窗口例程提供原生标题及对象身份断言，
+  GUI/UI 窗口例程提供初始语言与跟踪期间切换入口。
+- [x] Linux amd64 / Go 1.25.8 的 `go test ./... -count=1` 通过，资源／mlang
+  和 GUI/UI MenuBar 定向 race、相关包 vet 通过。平台与 GUI/UI 窗口入口的
+  Windows amd64、macOS arm64 编译及平台入口的 macOS amd64 编译通过。
+- [x] Linux 独立 X11 / xfwm4 / OpenGL / 1× 的中文 `-auto -app-menu` 场景通过。
+- [x] macOS 15.7.7 arm64 的原生菜单测试通过；裸程序与 `.app` 的
+  `-localization` 均通过初始日文、无窗口刷新、后台窗口、新建菜单、撤下兜底和
+  对象身份断言；同一回归检查旧实现因初始日文仍为英文而失败。
+- [x] macOS `.app` / OpenGL / 1× 实际操作通过中英互切、菜单跟踪期间保留高亮
+  并在切换后执行一次动作，以及 InWindow、无菜单窗口和一次 Shutdown 清理。
+- [x] macOS 无窗口日文默认菜单显示正确，真实 Command+Q 完成一次 Shutdown
+  和宿主清理。Windows 本轮仅编译；系统应用菜单本地化适用于 Cocoa。
+  契约见 [MenuBar](DesignMenuBar.md#62-默认应用菜单项的本地化)。
+
 ## MenuBar 应用菜单项目
 
 - [x] MenuBar.AppMenuItems／SetAppMenuItems 与声明式引用，支持叶子及完整子菜单；
@@ -16,7 +37,7 @@
   窗口通过叶子及完整子菜单迁移、禁用项、鼠标与 Command+1、最新回调、中英文字
   更新、跟踪期结构更新、多窗口切换、InWindow 恢复及撤下菜单后的默认项兜底。
   无窗口时 Command+Q 仍完成一次 Shutdown 和资源清理。
-- [ ] 默认应用菜单项目的本地化独立推进，本批迁移 API 不改变其语言配置。
+- [x] 默认应用菜单项目的本地化沿用 mlang，完成情况见上节。
   契约与参考见 [MenuBar 设计](DesignMenuBar.md#61-menubar-的应用菜单项目)。
 
 ## 列表、表格与树按需加载
