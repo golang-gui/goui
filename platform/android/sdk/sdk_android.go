@@ -20,7 +20,7 @@ type classBindings struct {
 
 var initialization classBindings
 var textInitialization classBindings
-var settingsInitialization, localeManagerInitialization classBindings
+var settingsInitialization, fontSettingsInitialization, localeManagerInitialization classBindings
 
 func Init(env jni.Env) error {
 	return initialization.init(env, initActivity, initWindow, initView, initFile, initClassLoader)
@@ -42,7 +42,16 @@ func InitText(env jni.Env) error {
 // InitSettings loads only the settings APIs available on the minimum Android API.
 // Optional service failures do not affect Init or typography initialization.
 func InitSettings(env jni.Env) error {
-	return settingsInitialization.init(env, initResources, initConfiguration, initLocaleList, initLocale)
+	return settingsInitialization.init(env, initContext, initResources, initConfiguration, initLocaleList, initLocale)
+}
+
+// InitFontSettings loads the native text-style resource queries independently
+// of the text renderer. It requires the minimum supported Android API only.
+func InitFontSettings(env jni.Env) error {
+	if err := InitSettings(env); err != nil {
+		return err
+	}
+	return fontSettingsInitialization.init(env, initTypedArray, initDisplayMetrics)
 }
 
 // InitLocaleManager loads the per-app language service. The caller must first
@@ -51,7 +60,7 @@ func InitLocaleManager(env jni.Env) error {
 	if err := InitSettings(env); err != nil {
 		return err
 	}
-	return localeManagerInitialization.init(env, initContext, initLocaleManager)
+	return localeManagerInitialization.init(env, initLocaleManager)
 }
 
 func (b *classBindings) init(env jni.Env, classes ...func(jni.Env) (jni.Object, error)) error {

@@ -42,7 +42,7 @@ adb shell run-as org.golanggui.AndroidBindings cat cache/bindings.json
 
 1. 检查发生在真实 Android UI 主线程，而不是 Go 启动 goroutine 所绑定的其他线程。
 2. JNI 正确往返中文、NUL、非 BMP 字符及空串；整型和对象数组、负 `jint`、
-   `jfloat` 和 `void` 方法返回值正确。global 引用跨 local frame 和 GC 有效。
+   `jfloat` 和 `void` 方法返回值、jfloat 字段读取正确。global 引用跨 local frame 和 GC 有效。
 3. SDK ClassLoader 加载不存在的类、JNI 查询不存在的方法产生异常，格式化并消费
    异常后仍能继续正常调用；SDK File 正确往返包含中文的绝对路径。
    循环创建 local frame 并触发 GC，引用和参数存储保持有效。
