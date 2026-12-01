@@ -26,6 +26,11 @@ func InitUIKit() (err error) {
 	if err = framework.LoadFunctions([]utils.Function{{Name: "UIApplicationMain", PFunc: &fnUIApplicationMain}}); err != nil {
 		return
 	}
+	if err = framework.LoadConstants([]utils.Constant{
+		utils.Const[NSString]{Name: "UIFontTextStyleBody", PVar: &UIFontTextStyleBody},
+	}); err != nil {
+		return
+	}
 	initUIResponder()
 	initUIApplication()
 	initUIApplicationDelegate()
@@ -36,6 +41,7 @@ func InitUIKit() (err error) {
 	initUIScreen()
 	initUITraitCollection()
 	initUIColor()
+	initUIFont()
 	return
 }
 
@@ -385,3 +391,29 @@ func initUIColor() {
 }
 
 func (c UIColorClass) BlackColor() UIColor { return Cast[UIColor](c.Send(UIColorSel.BlackColor)) }
+
+// UIFont
+
+var UIFontClassId UIFontClass
+var UIFontTextStyleBody NSString
+var UIFontSel struct{ PreferredFontForTextStyle, FamilyName, PointSize objc.SEL }
+
+type UIFontClass struct{ NSObjectClass }
+type UIFont struct{ NSObject }
+
+func initUIFont() {
+	UIFontClassId.Class = objc.GetClass("UIFont")
+	UIFontSel.PreferredFontForTextStyle = objc.RegisterName("preferredFontForTextStyle:")
+	UIFontSel.FamilyName = objc.RegisterName("familyName")
+	UIFontSel.PointSize = objc.RegisterName("pointSize")
+}
+
+// PreferredFontForTextStyle returns a borrowed font reflecting the preferred
+// content size category at the time of the query.
+func (c UIFontClass) PreferredFontForTextStyle(style NSString) UIFont {
+	return Cast[UIFont](c.Send(UIFontSel.PreferredFontForTextStyle, style.ID))
+}
+func (f UIFont) FamilyName() NSString { return Cast[NSString](f.Send(UIFontSel.FamilyName)) }
+func (f UIFont) PointSize() cg.CGFloat {
+	return cgo.CallRet[cg.CGFloat](message, f.ID, UIFontSel.PointSize)
+}

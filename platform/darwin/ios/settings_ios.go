@@ -3,6 +3,7 @@ package ios
 import (
 	"fmt"
 	"image/color"
+	"math"
 
 	"github.com/golang-gui/goui/platform/common"
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/foundation"
@@ -78,5 +79,43 @@ func (s Settings) ColorScheme() (common.ColorScheme, error) {
 }
 
 func (Settings) AccentColor() (color.Color, error) { return nil, common.ErrSettingUnsupported }
-func (Settings) FontFamily() (string, error)       { return "", common.ErrSettingUnsupported }
-func (Settings) FontSize() (float32, error)        { return 0, common.ErrSettingUnsupported }
+
+func (s Settings) bodyFont() (UIFont, error) {
+	if s.platform == nil || s.platform.destroyed {
+		return UIFont{}, common.ErrUnavailable
+	}
+	font := UIFontClassId.PreferredFontForTextStyle(UIFontTextStyleBody)
+	if font.IsNil() {
+		return UIFont{}, fmt.Errorf("ios: preferred body font unavailable")
+	}
+	return font, nil
+}
+
+func (s Settings) FontFamily() (string, error) {
+	font, err := s.bodyFont()
+	if err != nil {
+		return "", err
+	}
+	family := font.FamilyName()
+	if family.IsNil() {
+		return "", fmt.Errorf("ios: preferred body font family unavailable")
+	}
+	value := family.UTF8String()
+	if value == "" {
+		return "", fmt.Errorf("ios: preferred body font family empty")
+	}
+	return value, nil
+}
+
+func (s Settings) FontSize() (float32, error) {
+	font, err := s.bodyFont()
+	if err != nil {
+		return 0, err
+	}
+	size := float32(font.PointSize())
+	if size <= 0 || math.IsNaN(float64(size)) || math.IsInf(float64(size), 0) {
+		return 0, fmt.Errorf("ios: invalid preferred body font size %v", size)
+	}
+	// CoreText consumes GOUI font sizes as native points, matching UIFont.
+	return size, nil
+}
