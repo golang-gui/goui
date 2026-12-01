@@ -118,6 +118,8 @@ func (w WindowView) Transparent(transparent bool) WindowView {
 // OnAfterPaint draws after the window content and decorations, before presentation.
 // Painter is borrowed synchronously; see gui.Root.ConnectAfterPaint. Rebuilds
 // replace the callback without reconnecting it or retaining previous captures.
+// No new callback starts after Quit or window destruction begins. A callback
+// already running may finish; destruction callbacks and resource cleanup still run.
 func (w WindowView) OnAfterPaint(fn func(gui.Painter, geometry.Rectangle)) WindowView {
 	w.onAfterPaint = fn
 	return w

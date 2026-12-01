@@ -45,6 +45,8 @@ func (v SurfaceView) OnDestroy(fn func()) SurfaceView { v.onDestroy = fn; return
 
 // OnAfterPaint draws after content and before presentation. The Painter is borrowed
 // synchronously. Rebuilds replace the callback without adding another connection.
+// No new callback starts after Quit or host destruction begins. A callback already
+// running may finish; destruction callbacks and resource cleanup still run.
 func (v SurfaceView) OnAfterPaint(fn func(gui.Painter, geometry.Rectangle)) SurfaceView {
 	v.onAfterPaint = fn
 	return v
@@ -83,6 +85,11 @@ func (m *hostMount) contentView() View {
 
 func (m *hostMount) connect(onDestroy func()) {
 	m.afterPaintHandle = m.host.ConnectAfterPaint(func(p gui.Painter, bounds geometry.Rectangle) {
+		// Quit invalidates App lookups before native shutdown destroys the host.
+		// A pending frame must not enter user code past that lifetime boundary.
+		if m.destroying || m.runtime.isStopping() {
+			return
+		}
 		if fn := m.view.onAfterPaint; fn != nil {
 			fn(p, bounds)
 		}
