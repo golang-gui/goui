@@ -10,7 +10,7 @@ go run ./cmd/goui build -config tests/window/platform/settings/goui.toml -target
 go run ./cmd/goui build -config tests/window/platform/settings/goui.toml -target ios/arm64 -variant simulator -package app -unsigned -o /tmp/NativeSettings.app
 ```
 
-初始显示语言、外观、查询次数。首次原生查询先于 Window 交付，后续每250ms在UI线程
+初始显示语言、外观、字体/字号、查询次数，并使用查询到的字体绘制。首次原生查询先于 Window 交付，后续每250ms在UI线程
 查询并更新可见文本及沙箱 `settings.json`。此频率仅用于原生验证，不改变GUI两秒轮询。
 
 1. 在专用测试设备/模拟器中切换系统亮色→暗色→亮色；每次等待显示值吻合实际设置。
@@ -20,8 +20,12 @@ go run ./cmd/goui build -config tests/window/platform/settings/goui.toml -target
    API29–32 只检查系统语言。iOS 检查 OS 应用语言偏好，不能拿 GOUI 的 mlang 替代。
 3. 进入后台并改变外观，再回前台；值应恢复更新。旋转、配置重建后继续查询无崩溃。
    Android 启用 CheckJNI，检查日志无无效引用、未处理异常或线程调用错误。
-4. 在本应用沙箱创建 `stop`，应释放原生服务后退出并生成 `completed`，内容 PASS。
-   销毁后的语言/外观查询必须报告不可用。Android 文件在 cache；iOS 在 Documents。
+4. 往返调整系统文字大小。Android 检查当前原生主题普通文本字号，数值为
+   `原生 TextView px / density * 72/96`；不得重复乘文字缩放。iOS Dynamic Type
+   默认 Large 的正文为17pt，Extra Extra Large 为21pt，恢复后回到17pt。实际支持
+   范围按运行系统核实；不是把所有设备的默认值都断言为17。
+5. 在本应用沙箱创建 `stop`，应释放原生服务后退出并生成 `completed`，内容 PASS。
+   销毁后的语言/外观/字体/字号查询必须报告不可用。Android 文件在 cache；iOS 在 Documents。
 
 无原生触摸/IME 验收。iOS 系统外观独立于 Window override 的探针结论见
 [移动 Settings 设计](../../../../doc/DesignMobileSettings.md)，不能以应用主题切换冒充系统切换。

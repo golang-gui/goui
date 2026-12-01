@@ -8,13 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
 	"time"
 
 	"github.com/golang-gui/goui/platform"
-	"github.com/golang-gui/goui/platform/common"
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/typography"
@@ -45,6 +45,7 @@ func main() {
 	stopped := false
 	reads, frames := 0, 0
 	language, scheme := "", platform.ColorSchemeLight
+	family, fontSize := "", float32(0)
 	done := make(chan struct{})
 	read := func() {
 		language, err = settings.Language()
@@ -62,8 +63,12 @@ func main() {
 		if !composited {
 			panic("移动合成能力丢失")
 		}
-		if _, e = settings.FontFamily(); !errors.Is(e, common.ErrSettingUnsupported) {
-			panic("字体字段契约变化")
+		family, err = settings.FontFamily()
+		must(err)
+		fontSize, err = settings.FontSize()
+		must(err)
+		if family == "" || fontSize <= 0 || math.IsNaN(float64(fontSize)) || math.IsInf(float64(fontSize), 0) {
+			panic("普通文本字体或字号无效")
 		}
 		reads++
 	}
@@ -89,7 +94,7 @@ func main() {
 					must(err)
 				}
 				label.Destroy()
-				label, err = text.NewTextLayout(fmt.Sprintf("Native Settings\nLanguage: %s\nAppearance: %s\nQueries: %d", language, scheme, reads), typography.TextFormat{Font: typography.FontInfo{Size: 18}, TextColor: graphics.RGB(20, 30, 40)}, max(1, size.Width-32), 220)
+				label, err = text.NewTextLayout(fmt.Sprintf("Native Settings\nLanguage: %s\nAppearance: %s\nFont size: %.2f pt\nFamily: %s\nQueries: %d", language, scheme, fontSize, family, reads), typography.TextFormat{Font: typography.FontInfo{Family: family, Size: fontSize}, WrapMode: typography.WrapWordChar, TextColor: graphics.RGB(20, 30, 40)}, max(1, size.Width-32), max(1, size.Height-86))
 				must(err)
 				painter.Begin(size.PixelWidth, size.PixelHeight, size.PixelWidth/size.Width)
 				painter.Clear(graphics.RGB(240, 244, 248))
@@ -126,6 +131,12 @@ func main() {
 						if _, e = settings.ColorScheme(); !errors.Is(e, platform.ErrUnavailable) {
 							panic("销毁后仍查询外观")
 						}
+						if _, e = settings.FontFamily(); !errors.Is(e, platform.ErrUnavailable) {
+							panic("销毁后仍查询字体")
+						}
+						if _, e = settings.FontSize(); !errors.Is(e, platform.ErrUnavailable) {
+							panic("销毁后仍查询字号")
+						}
 						loop.Quit()
 						return
 					}
@@ -133,7 +144,7 @@ func main() {
 					if window != nil {
 						must(window.RequestPaint())
 					}
-					data, e := json.Marshal(map[string]any{"language": language, "scheme": scheme.String(), "reads": reads, "frames": frames})
+					data, e := json.Marshal(map[string]any{"language": language, "scheme": scheme.String(), "family": family, "fontSize": fontSize, "reads": reads, "frames": frames})
 					must(e)
 					path := filepath.Join(dir, "settings.json")
 					must(os.WriteFile(path+".tmp", data, 0600))
