@@ -208,6 +208,100 @@ func TestSurfaceSharesCommandsCallbacksAndBatchCompletion(t *testing.T) {
 	a.destroyAll()
 }
 
+// 退出请求、宿主销毁与绘制通知共享失效边界，已进入的回调完成后仍须正常清理。
+func TestHostAfterPaintLifecycle(t *testing.T) {
+	for _, kind := range []string{"Window", "Surface"} {
+		for _, boundary := range []string{"绘制前退出", "回调内退出", "销毁宿主", "原生退出"} {
+			t.Run(kind+"/"+boundary, func(t *testing.T) {
+				var a *app
+				var state *testWindow
+				painted, released, destroyed, shutdowns := 0, 0, 0, 0
+				quitInPaint, returned := false, false
+				content := objectScope("resource", Label("content").ID("content"), func() any { return struct{}{} })
+				content.released = &released
+				// Release 发生在断开宿主信号前，覆盖清理期间到达的旧绘制通知。
+				content.release = func(any) { state.afterPaint.Emit(nil, geometry.Rectangle{}) }
+				paint := func(gui.Painter, geometry.Rectangle) {
+					painted++
+					if a.FindSurface("main") == nil || a.FindWidget("main", "content") == nil {
+						t.Fatal("框架在宿主查询失效后开始了绘制回调")
+					}
+					if quitInPaint {
+						a.Quit()
+						select {
+						case <-a.finished:
+							t.Fatal("Quit 在当前回调完成前结束了运行期")
+						default:
+						}
+					}
+					returned = true
+				}
+				var fake *surfaceTestApplication
+				a, fake = surfaceApp(t, func() RootView {
+					if kind == "Window" {
+						return Window("main").Content(content).OnAfterPaint(paint).OnDestroy(func() { destroyed++ })
+					}
+					return Surface("main").Content(content).OnAfterPaint(paint).OnDestroy(func() { destroyed++ })
+				})
+				if kind == "Window" {
+					state = fake.windows[0]
+				} else {
+					state = fake.hosts[0].state
+				}
+				host := a.FindSurface("main")
+				handle := fake.ConnectShutdown(func() { shutdowns++; a.release() })
+				t.Cleanup(handle.Disconnect)
+				state.afterPaint.Emit(nil, geometry.Rectangle{})
+				if painted != 1 || !returned {
+					t.Fatal("正常绘制回调未完整执行")
+				}
+
+				want := 1
+				switch boundary {
+				case "绘制前退出":
+					a.Quit()
+				case "回调内退出":
+					quitInPaint, returned = true, false
+					state.afterPaint.Emit(nil, geometry.Rectangle{})
+					want = 2
+					if !returned {
+						t.Fatal("退出中断了已经进入的回调")
+					}
+				case "销毁宿主":
+					host.Destroy()
+				case "原生退出":
+					fake.shutdown.Emit()
+				}
+				if boundary == "绘制前退出" || boundary == "回调内退出" {
+					if state.destroyed || released != 0 || fake.quits != 1 {
+						t.Fatal("未覆盖退出请求至实际清理之间的区间")
+					}
+				}
+				if a.FindSurface("main") != nil || a.FindWidget("main", "content") != nil {
+					t.Fatal("失效的宿主仍可查询")
+				}
+				for range 3 {
+					state.afterPaint.Emit(nil, geometry.Rectangle{})
+				}
+				if painted != want {
+					t.Fatalf("失效后又开始了绘制回调：实际 %d，期望 %d", painted, want)
+				}
+
+				if shutdowns == 0 {
+					fake.shutdown.Emit()
+				}
+				a.destroyAll()
+				a.release()
+				a.destroyAll()
+				state.afterPaint.Emit(nil, geometry.Rectangle{})
+				if painted != want || shutdowns != 1 || released != 1 || destroyed != 1 || !state.destroyed {
+					t.Fatalf("回调或清理次数错误：paint=%d shutdown=%d release=%d destroy=%d", painted, shutdowns, released, destroyed)
+				}
+			})
+		}
+	}
+}
+
 func TestSurfaceDestroyDuringCompletion(t *testing.T) {
 	var a *app
 	probe := &afterUpdateProbe{callback: func(gui.Widget) {}}
