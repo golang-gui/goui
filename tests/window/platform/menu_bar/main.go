@@ -12,6 +12,9 @@
 // 不支持的宿主明确失败，不算原生验收通过。不改业务文件、剪贴板或系统配置。
 // -app-menu 将 Clone、禁用项及含 Next window/Finish 的完整子菜单迁入应用菜单，
 // Native 原入口应消失，禁用项保持灰色；鼠标、Command+1 和计数预期与默认模式相同。
+// -localization 仅 macOS：自动检查默认菜单的初始语言、无窗口刷新、跨窗口快照、
+// 新建菜单、撤下后的兜底和原位对象身份；显式读取 AppKit 标题，不以截图或日志代替断言。
+// 该模式自行显示 A/B 再退出，不模拟业务动作；跟踪期间切换另用 GUI 入口实际操作。
 package main
 
 import (
@@ -24,6 +27,8 @@ import (
 	"github.com/golang-gui/goui/platform/events"
 )
 
+var verifyLocalization func(time.Duration)
+
 func must(err error) {
 	if err != nil {
 		panic(err)
@@ -33,7 +38,18 @@ func main() {
 	noMenu := flag.Bool("no-menu", false, "不创建窗口，验证原生退出后正常返回")
 	appMenu := flag.Bool("app-menu", false, "验证应用菜单项目和完整子菜单迁移")
 	timeout := flag.Duration("timeout", 3*time.Minute, "原生操作验收期限")
+	localization := flag.Bool("localization", false, "验证 macOS 默认应用菜单本地化")
 	flag.Parse()
+	if *timeout <= 0 {
+		panic("timeout must be positive")
+	}
+	if *localization {
+		if verifyLocalization == nil {
+			panic("native application menu localization unsupported")
+		}
+		verifyLocalization(*timeout)
+		return
+	}
 	p, err := platform.NewPlatform(platform.DefaultName(), "org.golang-gui.NativeMenuVerification")
 	must(err)
 	defer p.Destroy()
@@ -112,9 +128,6 @@ func main() {
 		}
 		must(windows[1].(platform.WindowManagement).Show())
 		must(windows[0].(platform.WindowManagement).Show())
-	}
-	if *timeout <= 0 {
-		panic("timeout must be positive")
 	}
 	timer := time.AfterFunc(*timeout, func() { loop.Post(func() { panic("native verification timed out") }) })
 	defer timer.Stop()

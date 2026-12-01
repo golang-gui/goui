@@ -74,6 +74,7 @@ func initNSApplication() {
 	NSApplicationSel.Run = objc.RegisterName("run")
 	NSApplicationSel.Stop = objc.RegisterName("stop:")
 	NSApplicationSel.SetMainMenu = objc.RegisterName("setMainMenu:")
+	NSApplicationSel.MainMenu = objc.RegisterName("mainMenu")
 	NSApplicationSel.SetDelegate = objc.RegisterName("setDelegate:")
 	NSApplicationSel.MainWindow = objc.RegisterName("mainWindow")
 	NSApplicationSel.Hide = objc.RegisterName("hide:")
@@ -97,6 +98,7 @@ var (
 		Run                       objc.SEL
 		Stop                      objc.SEL
 		SetMainMenu               objc.SEL
+		MainMenu                  objc.SEL
 		SetDelegate               objc.SEL
 		MainWindow                objc.SEL
 		Hide                      objc.SEL
@@ -171,6 +173,7 @@ func (a NSApplication) Stop() {
 }
 
 func (a NSApplication) SetMainMenu(menu NSMenu) { a.Send(NSApplicationSel.SetMainMenu, menu) }
+func (a NSApplication) MainMenu() NSMenu        { return Cast[NSMenu](a.Send(NSApplicationSel.MainMenu)) }
 
 func (a NSApplication) SetDelegate(delegate NSApplicationDelegate) {
 	a.Send(NSApplicationSel.SetDelegate, delegate)
@@ -229,10 +232,10 @@ type NSMenuItemClass struct{ NSObjectClass }
 
 var NSMenuClassId NSMenuClass
 var NSMenuItemClassId NSMenuItemClass
-var NSMenuSel struct{ InitWithTitle, AddItem, SetAutoenablesItems, SetDelegate, CancelTracking objc.SEL }
+var NSMenuSel struct{ InitWithTitle, AddItem, ItemArray, SetAutoenablesItems, SetDelegate, CancelTracking objc.SEL }
 var NSMenuDelegateSel struct{ MenuWillOpen, MenuDidClose, MenuHasKeyEquivalent objc.SEL }
 var NSMenuItemValidationSel struct{ ValidateMenuItem objc.SEL }
-var NSMenuItemSel struct{ InitWithTitle, SeparatorItem, SetSubmenu, SetTarget, SetEnabled, SetState, SetTitle, SetKeyEquivalent, SetKeyEquivalentModifierMask objc.SEL }
+var NSMenuItemSel struct{ InitWithTitle, SeparatorItem, Submenu, SetSubmenu, SetTarget, SetEnabled, SetState, Title, SetTitle, SetKeyEquivalent, SetKeyEquivalentModifierMask objc.SEL }
 
 func initNSMenu() {
 	NSMenuItemValidationSel.ValidateMenuItem = objc.RegisterName("validateMenuItem:")
@@ -243,16 +246,19 @@ func initNSMenu() {
 	NSMenuItemClassId.Class = objc.GetClass("NSMenuItem")
 	NSMenuSel.InitWithTitle = objc.RegisterName("initWithTitle:")
 	NSMenuSel.AddItem = objc.RegisterName("addItem:")
+	NSMenuSel.ItemArray = objc.RegisterName("itemArray")
 	NSMenuSel.SetAutoenablesItems = objc.RegisterName("setAutoenablesItems:")
 	NSMenuSel.SetDelegate = objc.RegisterName("setDelegate:")
 	NSMenuSel.CancelTracking = objc.RegisterName("cancelTracking")
 	NSMenuItemSel.InitWithTitle = objc.RegisterName("initWithTitle:action:keyEquivalent:")
 	NSMenuItemSel.SeparatorItem = objc.RegisterName("separatorItem")
 	NSMenuItemSel.SetSubmenu = objc.RegisterName("setSubmenu:")
+	NSMenuItemSel.Submenu = objc.RegisterName("submenu")
 	NSMenuItemSel.SetTarget = objc.RegisterName("setTarget:")
 	NSMenuItemSel.SetEnabled = objc.RegisterName("setEnabled:")
 	NSMenuItemSel.SetState = objc.RegisterName("setState:")
 	NSMenuItemSel.SetTitle = objc.RegisterName("setTitle:")
+	NSMenuItemSel.Title = objc.RegisterName("title")
 	NSMenuItemSel.SetKeyEquivalent = objc.RegisterName("setKeyEquivalent:")
 	NSMenuItemSel.SetKeyEquivalentModifierMask = objc.RegisterName("setKeyEquivalentModifierMask:")
 }
@@ -262,6 +268,7 @@ func (m NSMenu) InitWithTitle(title NSString) NSMenu {
 	return Cast[NSMenu](m.Send(NSMenuSel.InitWithTitle, title))
 }
 func (m NSMenu) AddItem(item NSMenuItem)        { m.Send(NSMenuSel.AddItem, item) }
+func (m NSMenu) ItemArray() NSArray             { return Cast[NSArray](m.Send(NSMenuSel.ItemArray)) }
 func (m NSMenu) SetAutoenablesItems(value bool) { m.Send(NSMenuSel.SetAutoenablesItems, value) }
 func (m NSMenu) SetDelegate(value NSObject)     { m.Send(NSMenuSel.SetDelegate, value) }
 func (m NSMenu) CancelTracking()                { m.Send(NSMenuSel.CancelTracking) }
@@ -273,10 +280,12 @@ func (i NSMenuItem) InitWithTitle(title NSString, action objc.SEL, key NSString)
 	return Cast[NSMenuItem](i.Send(NSMenuItemSel.InitWithTitle, title, action, key))
 }
 func (i NSMenuItem) SetSubmenu(menu NSMenu)          { i.Send(NSMenuItemSel.SetSubmenu, menu) }
+func (i NSMenuItem) Submenu() NSMenu                 { return Cast[NSMenu](i.Send(NSMenuItemSel.Submenu)) }
 func (i NSMenuItem) SetTarget(target NSObject)       { i.Send(NSMenuItemSel.SetTarget, target) }
 func (i NSMenuItem) SetEnabled(value bool)           { i.Send(NSMenuItemSel.SetEnabled, value) }
 func (i NSMenuItem) SetState(value NSInteger)        { i.Send(NSMenuItemSel.SetState, value) }
 func (i NSMenuItem) SetTitle(value NSString)         { i.Send(NSMenuItemSel.SetTitle, value) }
+func (i NSMenuItem) Title() string                   { return StringFromObject(i.Send(NSMenuItemSel.Title)) }
 func (i NSMenuItem) SetKeyEquivalent(value NSString) { i.Send(NSMenuItemSel.SetKeyEquivalent, value) }
 func (i NSMenuItem) SetKeyEquivalentModifierMask(value NSEventModifierFlags) {
 	i.Send(NSMenuItemSel.SetKeyEquivalentModifierMask, value)
