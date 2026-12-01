@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"errors"
+
 	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/gui"
 )
@@ -108,14 +110,15 @@ type menuModelTarget interface {
 }
 
 type menuState struct {
-	lastSig     string // structural fingerprint of the last-applied menu items
-	target      menuModelTarget
-	items       []*MenuItemView
-	onClosed    func()
-	onOpenError func(error)
-	handles     signal.Handles
-	commands    []commandReference
-	definitions commandDefinitions
+	lastSig      string // structural fingerprint of the last-applied menu items
+	appMenuError string
+	target       menuModelTarget
+	items        []*MenuItemView
+	onClosed     func()
+	onOpenError  func(error)
+	handles      signal.Handles
+	commands     []commandReference
+	definitions  commandDefinitions
 }
 
 // MenuButton creates a menu button. Like ui.Button, pass an optional label
@@ -296,9 +299,10 @@ func clearMenuState(ctx BuildContext) {
 // Submenu. Native presentation does not unmount this view or its commands.
 type MenuBarView struct {
 	ViewBase[MenuBarView]
-	items   []*MenuItemView
-	mode    gui.MenuBarMode
-	onError func(error)
+	items        []*MenuItemView
+	appMenuItems []*MenuItemView
+	mode         gui.MenuBarMode
+	onError      func(error)
 }
 
 // MenuBar declares an adaptive menu bar from top-level submenu entries.
@@ -308,7 +312,14 @@ func MenuBar(items ...*MenuItemView) *MenuBarView {
 	return v
 }
 func (v *MenuBarView) Mode(mode gui.MenuBarMode) *MenuBarView { v.mode = mode; return v }
-func (v *MenuBarView) OnError(fn func(error)) *MenuBarView    { v.onError = fn; return v }
+
+// AppMenuItems prefers application-menu placement for references in this build.
+// A selected submenu moves as a whole. Other presenters retain the source tree.
+func (v *MenuBarView) AppMenuItems(items ...*MenuItemView) *MenuBarView {
+	v.appMenuItems = items
+	return v
+}
+func (v *MenuBarView) OnError(fn func(error)) *MenuBarView { v.onError = fn; return v }
 func (v *MenuBarView) Mount(ctx BuildContext) gui.Widget {
 	bar := gui.NewMenuBar()
 	s := &menuState{target: bar}
@@ -326,6 +337,55 @@ func (v *MenuBarView) Update(ctx BuildContext, widget gui.Widget) {
 	s.items = append(s.items[:0], v.items...)
 	widget.(*gui.MenuBar).SetMode(v.mode)
 	s.updateMenu(ctx)
+	bar := widget.(*gui.MenuBar)
+	if ctx.State() != s || bar.Destroyed() {
+		return
+	}
+	items, err := resolveAppMenuItems(bar.Menu(), s.items, v.appMenuItems)
+	bar.SetAppMenuItems(items...)
+	if ctx.State() != s || bar.Destroyed() {
+		return
+	}
+	message := ""
+	if err != nil {
+		message = err.Error()
+	}
+	previous := s.appMenuError
+	s.appMenuError = message
+	if message != "" && message != previous && s.onOpenError != nil {
+		s.onOpenError(err)
+	}
+}
+
+func resolveAppMenuItems(model gui.MenuModel, declarations, references []*MenuItemView) ([]*gui.MenuItem, error) {
+	wanted := map[*MenuItemView]bool{}
+	for _, ref := range references {
+		if ref != nil {
+			wanted[ref] = true
+		}
+	}
+	found := map[*MenuItemView]*gui.MenuItem{}
+	var err error
+	syncMenuRefs(model, declarations, func(item *gui.MenuItem, declaration *MenuItemView) {
+		if !wanted[declaration] {
+			return
+		}
+		if found[declaration] != nil {
+			err = errors.New("menu-bar: ambiguous application-menu declaration")
+		}
+		found[declaration] = item
+	})
+	if err != nil {
+		return nil, err
+	}
+	var items []*gui.MenuItem
+	for _, ref := range references {
+		if item := found[ref]; item != nil {
+			items = append(items, item)
+			delete(found, ref)
+		}
+	}
+	return items, nil
 }
 func (v *MenuBarView) Unmount(ctx BuildContext, widget gui.Widget) { clearMenuState(ctx) }
 func (v *MenuBarView) Reparented(ctx BuildContext)                 { reparentMenuState(ctx) }
