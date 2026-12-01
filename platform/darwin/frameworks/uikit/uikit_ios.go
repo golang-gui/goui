@@ -34,6 +34,7 @@ func InitUIKit() (err error) {
 	initUIWindow()
 	initUIViewController()
 	initUIScreen()
+	initUITraitCollection()
 	initUIColor()
 	return
 }
@@ -328,7 +329,7 @@ func (v UIViewController) SetView(view UIView) { v.Send(UIViewControllerSel.SetV
 // UIScreen
 
 var UIScreenClassId UIScreenClass
-var UIScreenSel struct{ MainScreen, Scale objc.SEL }
+var UIScreenSel struct{ MainScreen, Scale, TraitCollection objc.SEL }
 
 type UIScreenClass struct{ NSObjectClass }
 type UIScreen struct{ NSObject }
@@ -337,10 +338,38 @@ func initUIScreen() {
 	UIScreenClassId.Class = objc.GetClass("UIScreen")
 	UIScreenSel.MainScreen = objc.RegisterName("mainScreen")
 	UIScreenSel.Scale = objc.RegisterName("scale")
+	UIScreenSel.TraitCollection = objc.RegisterName("traitCollection")
 }
 
 func (c UIScreenClass) MainScreen() UIScreen { return Cast[UIScreen](c.Send(UIScreenSel.MainScreen)) }
 func (s UIScreen) Scale() float64            { return cgo.CallRet[float64](message, s.ID, UIScreenSel.Scale) }
+
+// TraitCollection returns borrowed traits of the screen, independent of a
+// window or view's overrideUserInterfaceStyle.
+func (s UIScreen) TraitCollection() UITraitCollection {
+	return Cast[UITraitCollection](s.Send(UIScreenSel.TraitCollection))
+}
+
+// UITraitCollection
+
+type UIUserInterfaceStyle NSInteger
+
+const (
+	UIUserInterfaceStyleUnspecified UIUserInterfaceStyle = 0
+	UIUserInterfaceStyleLight       UIUserInterfaceStyle = 1
+	UIUserInterfaceStyleDark        UIUserInterfaceStyle = 2
+)
+
+type UITraitCollection struct{ NSObject }
+
+var UITraitCollectionSel struct{ UserInterfaceStyle objc.SEL }
+
+func initUITraitCollection() {
+	UITraitCollectionSel.UserInterfaceStyle = objc.RegisterName("userInterfaceStyle")
+}
+func (t UITraitCollection) UserInterfaceStyle() UIUserInterfaceStyle {
+	return objc.Send[UIUserInterfaceStyle](t.ID, UITraitCollectionSel.UserInterfaceStyle)
+}
 
 // UIColor
 
