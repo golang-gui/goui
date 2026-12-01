@@ -17,6 +17,9 @@
 // -app-menu 将 Run、禁用项及完整 Recent 子菜单放入 AppMenuItems。macOS Auto 下
 // 它们进入应用菜单；File 仍保留 Checked，其他平台及 InWindow 保持原位置。
 // 迁移前后动作计数、Latest、Language、跟踪期更新及 A/B 切换的预期相同。
+// -language 指定初始 mlang 语言；macOS 默认应用菜单应使用对应翻译，InWindow 也相同。
+// Language 切换中英；Arm language 后立即展开应用菜单，保持展开至 LANGUAGE 日志出现，
+// 默认项须原位翻译，菜单不关闭且高亮/动作不丢失。Show empty 后默认项仍保留当前语言。
 // 所有退出路径都要求 Shutdown 恰好一次，通知前定时器失活，Run 返回后无剩余宿主，
 // 并输出 PASS application cleanup；不能只按进程消失判定通过。
 // 副作用：本进程窗口、菜单和 stdout，不改文件/剪贴板/系统设置。关闭所有窗口或
@@ -32,6 +35,7 @@ import (
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/gui"
+	"github.com/golang-gui/goui/mlang"
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/theme/basic"
 	"github.com/golang-gui/goui/theme/modern"
@@ -56,7 +60,9 @@ func main() {
 	keys := flag.Bool("keys", false, "逐项验证菜单等价键与正常输入的一致性")
 	denyClose := flag.Bool("deny-close", false, "拒绝窗口关闭，验证应用退出仍完成清理")
 	appMenu := flag.Bool("app-menu", false, "验证应用菜单迁移及窗口内回退")
+	language := flag.String("language", "en", "初始应用语言 BCP 47 标签")
 	flag.Parse()
+	must(mlang.SetLanguage(*language))
 	if *keys {
 		verifyMenuKeys()
 		return
@@ -75,7 +81,7 @@ func main() {
 	checked := [2]bool{}
 	hidden := [2]bool{}
 	extra := [2]bool{}
-	dark, chinese, showEmpty, started, complete := *darkFlag, false, false, false, false
+	dark, chinese, showEmpty, started, complete := *darkFlag, mlang.Language() == "zh-CN", false, false, false
 	opened := [2]bool{true, true}
 	rendered := [2]bool{}
 	errors := 0
@@ -83,6 +89,16 @@ func main() {
 	step := 0
 	deadline := time.Now().Add(30 * time.Second)
 	var app ui.App
+	changeLanguage := func() {
+		chinese = !chinese
+		next := "en"
+		if chinese {
+			next = "zh-CN"
+		}
+		must(mlang.SetLanguage(next))
+		fmt.Println("LANGUAGE", next)
+		app.RequestUpdate()
+	}
 	label := func(en, zh string) string {
 		if chinese {
 			return zh
@@ -237,11 +253,11 @@ func main() {
 					}
 					app.RequestUpdate()
 				}), ui.Button("Hidden").OnClick(func() { hidden[i] = !hidden[i]; app.RequestUpdate() })),
-				ui.HBox(ui.Button("Language").OnClick(func() { chinese = !chinese; app.RequestUpdate() }), ui.Button("Dark").OnClick(func() { dark = !dark; app.RequestUpdate() }), ui.Button("Show empty").OnClick(func() { showEmpty = true; app.RequestUpdate() })),
+				ui.HBox(ui.Button("Language").OnClick(changeLanguage), ui.Button("Dark").OnClick(func() { dark = !dark; app.RequestUpdate() }), ui.Button("Show empty").OnClick(func() { showEmpty = true; app.RequestUpdate() })),
 				ui.HBox(ui.Button("Arm update").OnClick(func() {
 					fmt.Println("ARM", id)
 					app.TimeoutFunc(1500*time.Millisecond, func() { extra[i] = !extra[i]; fmt.Println("TRACKING UPDATE", id); app.RequestUpdate() })
-				}), ui.Button("Check").OnClick(check)),
+				}), ui.Button("Arm language").OnClick(func() { app.TimeoutFunc(1500*time.Millisecond, changeLanguage) }), ui.Button("Check").OnClick(check)),
 				ui.TextInput().Placeholder("Typing / shortcuts / menu focus"),
 				ui.Label("Primary+1: Run; close all windows or use application Quit."),
 			).Spacing(8).Padding(12)
