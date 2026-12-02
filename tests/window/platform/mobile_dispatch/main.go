@@ -4,7 +4,7 @@
 // 环境：Android API29+ ARM64；iOS ARM64 Simulator/device。启动、操作、逐项预期、
 // 差异和复位见 README.md。通过 cmd/goui 构建，默认 Software；可切换 OpenGL ES。
 // 初始：多语言文字、绿色块和蓝色图片。线程错误或资源创建失败立即 panic。
-// 周期投递仅为验收负载，不作为生产帧调度。输入、IME、Popup 不属于本例范围。
+// 周期投递仅为验收负载，不作为生产帧调度。触摸显示标记并记录序列；IME、Popup 不属于本例范围。
 package main
 
 import (
@@ -30,28 +30,31 @@ import (
 var painterName = "software"
 
 type application struct {
-	backend    platform.Platform
-	loop       platform.EventLoop
-	window     platform.Window
-	text       typography.Context
-	layout     typography.TextLayout
-	painter    graphics.Painter
-	image      graphics.Image
-	dir        string
-	nonce      int64
-	startup    uint64
-	ui         uint64
-	size       events.SizeEvent
-	frames     int
-	posts      int
-	lost       int
-	visible    bool
-	focused    bool
-	stopped    bool
-	gc         bool
-	deliveries int
-	done       chan struct{}
-	exited     atomic.Bool
+	backend                                               platform.Platform
+	loop                                                  platform.EventLoop
+	window                                                platform.Window
+	text                                                  typography.Context
+	layout                                                typography.TextLayout
+	painter                                               graphics.Painter
+	image                                                 graphics.Image
+	dir                                                   string
+	nonce                                                 int64
+	startup                                               uint64
+	ui                                                    uint64
+	size                                                  events.SizeEvent
+	frames                                                int
+	posts                                                 int
+	lost                                                  int
+	visible                                               bool
+	focused                                               bool
+	stopped                                               bool
+	gc                                                    bool
+	deliveries                                            int
+	touches                                               map[events.PointerID]geometry.Point
+	touchTrace                                            []events.PointerEvent
+	touchDown, touchMove, touchUp, touchCancel, touchPeak int
+	done                                                  chan struct{}
+	exited                                                atomic.Bool
 }
 
 func must(err error) {
@@ -142,6 +145,46 @@ func (a *application) event(event platform.Event) {
 		return
 	}
 	switch e := event.(type) {
+	case events.PointerEvent:
+		if e.PointerType != events.PointerTypeTouch || e.ID == 0 || e.Button != events.PointerButtonNone || e.Buttons != 0 {
+			panic("原生触摸来源或按钮错误")
+		}
+		if a.touches == nil {
+			a.touches = make(map[events.PointerID]geometry.Point)
+		}
+		_, active := a.touches[e.ID]
+		switch e.EventType {
+		case events.PointerDown:
+			if active {
+				panic("触摸重复 Down")
+			}
+			a.touchDown++
+			a.touches[e.ID] = e.Position
+		case events.PointerMove:
+			if !active {
+				panic("触摸 Move 缺少 Down")
+			}
+			a.touchMove++
+			a.touches[e.ID] = e.Position
+		case events.PointerUp, events.PointerCancel:
+			if !active {
+				panic("触摸重复结束或缺少 Down")
+			}
+			if e.EventType == events.PointerUp {
+				a.touchUp++
+			} else {
+				a.touchCancel++
+			}
+			delete(a.touches, e.ID)
+		default:
+			panic("触摸产生鼠标 Enter/Leave")
+		}
+		a.touchPeak = max(a.touchPeak, len(a.touches))
+		a.touchTrace = append(a.touchTrace, e)
+		if len(a.touchTrace) > 40 {
+			a.touchTrace = a.touchTrace[len(a.touchTrace)-40:]
+		}
+		must(a.window.RequestPaint())
 	case events.SizeEvent:
 		a.size = e
 		a.layout.SetSize(max(1, e.Width-32), 100)
@@ -188,6 +231,9 @@ func (a *application) paint() {
 	a.painter.DrawTextLayout(graphics.Point{X: 16, Y: 40}, a.layout)
 	a.painter.FillRect(graphics.Rect(16, 150, 100, 60), graphics.RGB(32, 144, 96))
 	a.painter.DrawImage(graphics.Rect(136, 150, 60, 60), a.image)
+	for _, p := range a.touches {
+		a.painter.FillRect(graphics.Rect(p.X-8, p.Y-8, 16, 16), graphics.RGB(240, 64, 96))
+	}
 	a.painter.End()
 	a.frames++
 }
@@ -232,6 +278,7 @@ func (a *application) save() {
 		"nonce": a.nonce, "startupThread": a.startup, "uiThread": a.ui, "mainThread": mainThread(),
 		"frames": a.frames, "posts": a.posts, "lost": a.lost, "visible": a.visible, "stopped": a.stopped,
 		"surface": a.window.SurfaceState(), "size": a.size, "painter": painterName,
+		"touchDown": a.touchDown, "touchMove": a.touchMove, "touchUp": a.touchUp, "touchCancel": a.touchCancel, "touchPeak": a.touchPeak, "touchActive": len(a.touches), "touchTrace": a.touchTrace,
 		"gc": a.gc, "deliveries": a.deliveries, "focused": a.focused,
 	})
 }
