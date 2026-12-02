@@ -30,7 +30,7 @@ func plist(c *config) []byte {
 		xml.EscapeText(&b, []byte(item[1]))
 		b.WriteString("</string>\n")
 	}
-	b.WriteString("  <key>NSHighResolutionCapable</key><true/>\n</dict></plist>\n")
+	b.WriteString("  <key>NSHighResolutionCapable</key><true/>\n  <key>NSIsTouchNative</key><true/>\n</dict></plist>\n")
 	return b.Bytes()
 }
 
