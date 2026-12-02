@@ -1,5 +1,46 @@
 # Plan
 
+## 桌面触摸与组合变换（2026-12-02）
+
+- [x] PointerFrameEvent 保留原生采样集合；NativeGestureEvent 表达系统已识别的
+  操作、来源、锚点和阶段。移动输入同步保留其已有采样集合，复用共享接触追踪器。
+- [x] Windows WM_POINTER 多点输入、FrameID 去重、捕获丢失、取消与隐藏/销毁
+  清理；WM_GESTURE 平移/缩放/旋转按实际交付接入，不猜测 Ctrl+Wheel 来源。
+- [x] X11 XI 2.2 直接触摸设备选择与身份，XI 2.4 Pinch 事实、Cookie 释放、
+  设备热插拔与 attachment 撤销。间接设备保留指针路径，未新增 Wayland 后端。
+- [x] AppKit 直接触摸识别器、原生 magnify/rotate 会话与取消；打包声明
+  NSIsTouchNative。绑定归入既有 AppKit 文件，平台适配归 Cocoa 输入与窗口。
+- [x] 显式多接触参与、整组认领、同步 PointerFrameFinished 通知与重入隔离；
+  原有 Click/Drag 保持单接触，组合控制器不抢夺其他控制器已获胜的序列。
+- [x] TransformEventController 支持平移/倍率/连续角度、操作分量、最少手指数、
+  增减手指基准、退化几何和正常/取消终止；声明式 TransformGesture 保留同一
+  控制器，回调更新不取消，移除/卸载正确释放；类型化结果不自动改变控件布局。
+- [x] 既有 GUI/UI 输入测试扩展采样包、联合认领、回调重入和选项变更；
+  touch 窗口程序增加可见变换画布、GUI/UI 模式及 Windows 系统触摸注入。
+- [x] Linux amd64 / Go 1.25.8：`go test -json -count=1 ./...` 通过，
+  88 个有测试包、6,721 项测试与子测试，零失败、零测试跳过；GUI/UI/共享接触
+  追踪与移动内核 race、相关 vet 通过；Windows amd64 受影响包目标编译通过。
+- [x] Linux/X11/Xfwm4、Software/OpenGL / 1×：GUI/UI 合成双指组合变换、
+  最终绘制帧与生命周期断言通过。XInput2 LP64 ABI 对照本机原生头文件通过。
+- [x] Windows 10 amd64 / Direct2D / 1×：交互桌面的系统触摸注入通过，
+  GUI/UI 两种入口的两指按下/抬起独立配对，Scale=2、Rotation=π/2、
+  Begin/End 各一次；Win32 新增三个输入结构的原生 ABI 测试通过。
+- [x] macOS 15 arm64：AppKit/Cocoa/GUI/UI 相关测试通过；Software GUI 与
+  OpenGL UI 的窗口采样包操作通过；自定义识别器的位置回调结构体返回 ABI
+  在真实主线程验证通过。此项不表示物理触控板或直接触屏已验收。
+- [x] Android ARM64 APK 与 iOS ARM64 Simulator App 构建通过；本轮未重跑
+  移动端原生交互，不将构建结果算作新的移动端操作验收。
+- [ ] 一次 `go test ./...` 的 gui/dev 进程在 Go 运行时启动阶段 SIGSEGV，
+  转储停在 runtime.schedinit → internal/cpu.Initialize，尚未进入项目初始化。
+  单包复跑、原/新程序各 500 次独立启动及最终全仓复跑均通过，未稳定复现，
+  原因未确认，不归类为已确认的既有失败；未修改测试或添加规避代码。
+- [ ] Linux 虚拟 evdev 接入返回 Permission denied，未取得原生多点触摸实测
+  结果；X11 直接触屏、XI 2.4 物理触控板仍待验收。不能将 XTest 鼠标算作通过。
+- [ ] macOS 物理触控板、macOS 27 直接触摸/Sidecar、Windows 物理触屏与
+  不同驱动触控板仍待验收。Windows 11 预览触控板专用输入 API 未接入。
+
+完整契约、参考来源及平台边界见 [触摸输入第 9 节](DesignTouchInput.md#9-桌面触摸与组合变换2026-12-02)。
+
 ## 基础触摸与单接触手势（2026-12-02）
 
 - [x] PointerEvent 增加 PointerType/ID 和 PointerCancel；移动端映射不透明接触 ID，
@@ -30,8 +71,8 @@
 - [x] iOS 18.3 ARM64 模拟器 / 2×：Software GUI 与 GLES UI 原生轻点/滑动通过，
   Switch 水平拖动、轻点定位光标、按住时系统切换应用产生 Cancel 且不执行动作通过。
 - [ ] 真机、iOS 多指、更多系统版本、移动端旋转中持续触摸及真实 Scene 断开/重连
-  仍待验收；不以构建或单指模拟器操作代替。桌面原生触屏尚未接入。
-- [ ] 长按、原生 IME、惯性/采样时间、笔及联合缩放/旋转按独立专题推进。
+  仍待验收；不以构建或单指模拟器操作代替。桌面原生接入与组合变换进度见上节。
+- [ ] 长按、原生 IME、惯性/采样时间和笔按独立专题推进。
 
 契约与参考来源见 [触摸输入](DesignTouchInput.md)。
 

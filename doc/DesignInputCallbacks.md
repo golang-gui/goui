@@ -122,6 +122,19 @@ Click.Count 在 Down 确定，触摸接触 ID 改变不打断连续轻点，鼠�
 Pressed 仍即时，Clicked 只在有效释放和竞争成功后执行；取消不伪造 Released。
 
 鼠标聚焦时机保持。触摸确认轻点后才聚焦/定位；普通 Drag 的阈值 0 仍立即生效。
-Touch 不改变鼠标 hover/cursor；观察者可按 ID 处理多接触，现有手势控制器每实例
-只接纳一条。EventContext 仍借用，不能为长按 Timer 保存；原生采样时间与延时
+Touch 不改变鼠标 hover/cursor；观察者可按 ID 处理多接触，Click/Drag 等单接触
+控制器每实例只接纳一条。EventContext 仍借用，不能为长按 Timer 保存；原生采样时间与延时
 认领尚未接入。详见 [触摸输入](DesignTouchInput.md)。
+
+## 组合变换
+
+TransformEventController 使用 ConnectBegin/Update/End/Canceled 与 TransformInfo。
+Position 是控件局部中心，Translation 是从起点累计的宿主 DIP，Scale 从 1 开始，
+Rotation 是累计顺时针弧度；Touches=0 表示原生手势未报告指数量。Source 保留
+Touch/Touchpad/System，不将来源未知的原生手势标作触控板。选择 Operations
+决定哪些分量可以识别和更新；不相关的原生分量不应触发认领。
+
+PointerFrameFinished 仍属于本次同步输入交付，允许在全部触点更新后联合申请；
+Context 不能保存到后续帧。End 前应用原生结束消息中的最后变化，End 与 Canceled
+互斥；回调重入、更改选项或解绑后不继续过期信号。完整规则见
+[触摸输入第 9 节](DesignTouchInput.md#9-桌面触摸与组合变换2026-12-02)。

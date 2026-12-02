@@ -1,8 +1,9 @@
 # 触摸输入与 GUI 手势
 
-状态（2026-12-02）：实现基础直接触摸、逐触点路由和单接触手势。Android/iOS
-接入原生输入；桌面继续原有鼠标路径，可通过正常 DispatchEvent 验证合成触摸。
-桌面原生触屏、笔、长按、惯性和联合多指识别不属于本切片。
+状态（2026-12-02）：基础直接触摸和组合变换已实现。Android/iOS、Windows
+和 X11 接入原生触点；AppKit 接入直接触摸识别器和原生缩放/旋转。桌面支持
+取决于系统、服务器和设备实际能力，不将声明式重建、鼠标模拟或目标编译视作
+原生触摸验收。各平台实测范围见 Plan；笔、长按、惯性和原生 IME 仍另行推进。
 
 关联：[手势竞争](DesignGesture.md)、[输入回调](DesignInputCallbacks.md)、
 [呈现宿主](DesignPresentationHosts.md)、[移动平台复核](PlanMobileAPI.md)、
@@ -78,7 +79,7 @@ Touch Down 命中一次并保留初始 Widget 路径。Move/Up/Cancel 不重新�
 回调，不公开 Arena、手势依赖图或新的 Group。Join 仅限当前 Down；Claim
 在当前事件所有参与者处理后同步裁决：深层 Widget 优先，同 Widget 按注册顺序。
 
-每个现有 GestureController 实例同时只处理一条接触：
+Click、Drag 等单接触控制器实例同时只处理一条接触：
 
 - 两根手指可分别操作不同按钮；同一控制器忙时忽略第二触点。
 - 鼠标与触摸同时使用同一控制器也隔离，空闲鼠标 Move/Up 不能污染触摸状态。
@@ -149,7 +150,8 @@ Snapshot 继续使用现有焦点、按压、选区、边界、动作及滚动�
 
 Android AInputQueue 和 UIKit 回调都归属原生 UI 主线程。先提取原生消息中的
 普通 Go 值，再同步进入现有调度；不额外建立 GUI goroutine、事件总线或同步桥。
-同一消息可逐点交付，不承诺联合手势所需的多点原子采样快照。
+同一原生消息的变化集合通过 PointerFrameEvent 交付；单点原生协议仍逐事件交付。
+框架不跨消息等待或合并采样。详见第 9 节。
 
 ### Android
 
@@ -184,10 +186,9 @@ Android AInputQueue 和 UIKit 回调都归属原生 UI 主线程。先提取原�
 `tests/window/gui/touch`，包含实际控件、可见反馈及可断言报告。桌面自动场景
 注入 Touch 走正常 DispatchEvent，只验证 GUI，不冒充原生触摸验收。
 
-后续独立推进：原生 IME、长按/文字选择、惯性/采样时间、Pen、联合缩放/旋转、
-桌面触屏。当前 Claim 只在输入交付期生效；长按不能仅添加 Timer，须先明确
-超时认领与回调值的生命周期，不能保存借用的 EventContext。联合手势也需要
-另行明确多个接触的认领和合作，不能覆盖单接触控制器的当前 ID。
+后续独立推进：原生 IME、长按/文字选择、惯性/采样时间和 Pen。Claim 只在
+输入交付期生效，包括同步采样完成通知；长按不能仅添加 Timer，须先明确
+超时认领与回调值的生命周期，不能保存借用的 EventContext。
 
 ## 8. 参考依据
 
@@ -203,3 +204,85 @@ Android AInputQueue 和 UIKit 回调都归属原生 UI 主线程。先提取原�
   原生动作、身份/index、取消标记、坐标和队列借用依据。
 - [UIKit touches](https://developer.apple.com/documentation/uikit/handling-touches-in-your-view)：
   原生阶段、多点开启与取消依据；不以绑定编译通过替代运行结果。
+
+## 9. 桌面触摸与组合变换（2026-12-02）
+
+### 原生事实
+
+- Windows：消费完整 PT_TOUCH 的 WM_POINTER 流，以 GetPointerFrameInfo 复制同一
+  frame 的触点，按 FrameID 去重。取消标记和捕获丢失产生 Cancel；隐藏、失焦、
+  销毁撤销所属接触。物理屏幕坐标先换到客户区，再换 DIP；修饰键查询消息关联
+  GetKeyState。消费直接触摸后不再让 DefWindowProc 生成相同输入的鼠标/手势。
+  另接入系统实际交付的 WM_GESTURE 平移、缩放和旋转，释放借用句柄后才回调；
+  GID_BEGIN/GID_END 仍交给 DefWindowProc。这里不承诺所有 Precision Touchpad
+  驱动都交付 WM_GESTURE，不把 Ctrl+Wheel 猜测成触控板捏合。新的 Windows 11
+  触控板专用 API 仍在官方预览契约中，当前未接入，不将 WM_POINTER 的触屏能力
+  外推为该扩展已支持。
+- X11：探测 XI 2.2，多点触摸只订阅直接触摸的 slave device；不抢占间接设备的
+  原有指针路径。服务器按触摸选择优先于鼠标模拟的规则交付。XI 2.4 可额外
+  交付 Pinch 的位移、累计倍率及增量角度；在边界转换成 DIP、倍率增量和顺时针
+  弧度。设备撤销、禁用或 attachment 变化取消相应流；重新选择后不复活旧 ID。
+  Cookie 内存复制完成并释放后才执行应用回调。当前不包含 Wayland 后端。
+- AppKit：直接触摸通过内容 View 上的自定义 NSGestureRecognizer 接入，使用
+  NSTouch.identity 与直接触摸的 locationInView；不将 normalizedPosition 的
+  触控板设备坐标映射为窗口位置。原生 magnify/rotate 接入独立 NativeGestureEvent，
+  begin/end 期间保留同一会话；失焦、隐藏和销毁撤销。macOS 27 的直接触摸与
+  Sidecar 须使用识别器，不能只覆写 NSResponder.touchesBegan。打包器声明
+  NSIsTouchNative，关闭该系统的额外鼠标模拟；自行打包的应用也须设置此键。
+  旧系统忽略该声明，保留原有鼠标/滚轮行为。
+
+NativeGestureEvent 保留来源：Touch、Touchpad 或 System（系统未说明设备）。
+Scale 为增量倍率，Rotation 为顺时针增量弧度，Delta 为宿主局部 DIP；未知手指
+数为 0，Position 是系统给出的窗口锚点，不是伪造的触控板接触位置。支持原生
+识别不等于支持读取该设备的全部原始触点。原生输入仍由 Window/Surface.DispatchEvent
+进入控制器，不直接执行业务动作。
+
+原生依据：[WM_POINTERDOWN](https://learn.microsoft.com/en-us/windows/win32/inputmsg/wm-pointerdown)、
+[GetPointerFrameInfo](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getpointerframeinfo)、
+[WM_GESTURE](https://learn.microsoft.com/en-us/windows/win32/wintouch/windows-touch-gestures-overview)、
+[XInput2](https://www.x.org/releases/current/doc/inputproto/XI2proto.txt)、
+[AppKit TN3212（2026-06-08）](https://developer.apple.com/documentation/technotes/tn3212-adopting-gesture-recognizers-for-sidecar-touch-support)。
+以上是文档契约，运行结果单独记录在 Plan。
+
+### 采样与联合认领
+
+PointerFrameEvent.Points 是一次原生采样的变化集合，同步借用到回调返回。
+Android、UIKit 和 Windows 已有集合的输入保留这一边界；X11 不伪造原生没有
+提供的多点原子采样。普通控制器仍逐点即时接收 PointerEvent，绘制调度不变。
+
+实现 PointerFrameController 的控制器，在已观察的全部变化更新后收到一次
+PointerFrameFinished(EventContext)，随后进行手势裁决。通知仍在当前同步分发内，
+不允许保留 Context；回调中重入的输入属于独立分发，不追加到已处理的旧采样。
+该入口适用于第三方组合控制器，Dispatcher 不依赖某个具体变换控制器类型。
+
+MultiGestureController.MultiTouch 明确允许一个控制器加入多个直接触点。
+GestureParticipation.ClaimTogether 请求整组认领：同一控制器、同一宿主、全部
+参与者有效且没有其他赢家；所有相关接触均通过优先级检查才一起获胜。先公布
+整组赢家，再通知输家；外部回调使任何必要成员失效时，不继续发过期 Begin。
+原有 Click/Drag 继续单接触；组合控制器不抢夺其他控制器已获胜的接触。
+
+### 公共控制器与声明式
+
+TransformEventController 统一识别平移、缩放和旋转，避免同一次捏合的缩放与
+旋转互相竞争。默认 Operations=TransformAll、MinTouches=2；MinTouches(1)
+适用于画布的一指平移，并允许第二指加入同一识别器已拥有的接触。
+
+ConnectBegin/Update/End/Canceled 沿用现有信号模式。TransformInfo 的 Position
+为当前局部中心；Translation 为从手势起点累计的宿主 DIP，Scale 从 1 开始，
+Rotation 为累计顺时针弧度。识别器不替应用修改 Widget、布局或 Painter 状态。
+
+以全部参与触点拟合相似变换；增减手指时重新建立几何基准，保留累计结果；
+角度跨越 ±π 连续展开。重合点的退化几何不产生 NaN/Inf，保留最近有效的
+倍率和角度，几何恢复后重新建立基准。必要接触取消、控件失效或选项改变会
+取消整个识别；正常减少到 MinTouches 以下产生一次 End，其余旧接触不变成点击。
+
+声明式使用任意 View 的 .TransformGesture(ui.TransformGesture()...)，支持
+Operations、MinTouches 和四种生命周期回调。只替换回调保留同一控制器与活动
+手势；移除修饰、替换控件或卸载时释放连接并取消。状态机全部复用 GUI。
+
+参考 Flutter **3.29.0** 的
+[ScaleGestureRecognizer](https://github.com/flutter/flutter/blob/3.29.0/packages/flutter/lib/src/gestures/scale.dart)
+统一报告焦点、倍率与旋转；GTK **4.24.1** 的
+[GtkGesture](https://github.com/GNOME/gtk/blob/4.24.1/gtk/gtkgesture.c)
+使用多接触集合与手势分组。GOUI 采用统一的变换识别器和小的联合认领协议，
+不要求应用为常见的缩放+旋转额外创建公开 GestureGroup。
