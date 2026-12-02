@@ -16,7 +16,7 @@ func InitQuartzCore() error {
 	}
 	CALayerSel.SetNeedsDisplay = objc.RegisterName("setNeedsDisplay")
 	CALayerSel.DisplayIfNeeded = objc.RegisterName("displayIfNeeded")
-	return nil
+	return initCADisplayLink()
 }
 
 type CALayer struct{ NSObject }

@@ -335,13 +335,14 @@ func (v UIViewController) SetView(view UIView) { v.Send(UIViewControllerSel.SetV
 // UIScreen
 
 var UIScreenClassId UIScreenClass
-var UIScreenSel struct{ MainScreen, Scale, TraitCollection objc.SEL }
+var UIScreenSel struct{ MainScreen, Scale, TraitCollection, MaximumFramesPerSecond objc.SEL }
 
 type UIScreenClass struct{ NSObjectClass }
 type UIScreen struct{ NSObject }
 
 func initUIScreen() {
 	UIScreenClassId.Class = objc.GetClass("UIScreen")
+	UIScreenSel.MaximumFramesPerSecond = objc.RegisterName("maximumFramesPerSecond")
 	UIScreenSel.MainScreen = objc.RegisterName("mainScreen")
 	UIScreenSel.Scale = objc.RegisterName("scale")
 	UIScreenSel.TraitCollection = objc.RegisterName("traitCollection")
@@ -349,6 +350,9 @@ func initUIScreen() {
 
 func (c UIScreenClass) MainScreen() UIScreen { return Cast[UIScreen](c.Send(UIScreenSel.MainScreen)) }
 func (s UIScreen) Scale() float64            { return cgo.CallRet[float64](message, s.ID, UIScreenSel.Scale) }
+func (s UIScreen) MaximumFramesPerSecond() int {
+	return objc.Send[int](s.ID, UIScreenSel.MaximumFramesPerSecond)
+}
 
 // TraitCollection returns borrowed traits of the screen, independent of a
 // window or view's overrideUserInterfaceStyle.

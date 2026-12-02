@@ -8,7 +8,6 @@ import (
 	"github.com/golang-gui/goui/platform/darwin/frameworks/utils"
 )
 
-var message uintptr
 var CAEAGLLayerClassId CAEAGLLayerClass
 var CATransactionClassId CATransactionClass
 var CALayerSel struct{ SetFrame, SetContents, SetContentsScale, SetOpaque, SetHidden, AddSublayer, RemoveFromSuperlayer objc.SEL }
@@ -16,10 +15,6 @@ var CATransactionSel struct{ Begin, Commit, SetDisableActions objc.SEL }
 
 func InitQuartzCore() (err error) {
 	_, err = utils.LoadSystemFramework("QuartzCore")
-	if err != nil {
-		return
-	}
-	message, err = cgo.Dlsym(cgo.RTLD_DEFAULT, "objc_msgSend")
 	if err != nil {
 		return
 	}
@@ -35,7 +30,7 @@ func InitQuartzCore() (err error) {
 	CATransactionSel.Begin = objc.RegisterName("begin")
 	CATransactionSel.Commit = objc.RegisterName("commit")
 	CATransactionSel.SetDisableActions = objc.RegisterName("setDisableActions:")
-	return
+	return initCADisplayLink()
 }
 
 type CALayer struct{ NSObject }

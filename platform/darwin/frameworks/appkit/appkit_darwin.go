@@ -1612,6 +1612,7 @@ type (
 // NSWindow
 
 func initNSWindow() {
+	NSWindowSel.DisplayLinkWithTarget = objc.RegisterName("displayLinkWithTarget:selector:")
 	NSWindowSel.SetOpaque = objc.RegisterName("setOpaque:")
 	NSWindowSel.SetHasShadow = objc.RegisterName("setHasShadow:")
 	NSWindowSel.SetBackgroundColor = objc.RegisterName("setBackgroundColor:")
@@ -1672,6 +1673,7 @@ func initNSWindow() {
 var (
 	NSWindowClassId NSWindowClass
 	NSWindowSel     struct {
+		DisplayLinkWithTarget             objc.SEL
 		InitWith                          objc.SEL
 		Center                            objc.SEL
 		Title                             objc.SEL
@@ -1926,6 +1928,12 @@ func (w NSWindow) SetStyleMask(mask NSWindowStyleMask) { w.Send(NSWindowSel.SetS
 func (w NSWindow) Screen() (screen NSScreen) {
 	screen.ID = w.Send(NSWindowSel.Screen)
 	return
+}
+
+// DisplayLinkWithTarget is available on macOS 14 and later and returns an
+// autoreleased link associated with this window's current screen.
+func (w NSWindow) DisplayLinkWithTarget(target NSObject, selector objc.SEL) quartzcore.CADisplayLink {
+	return Cast[quartzcore.CADisplayLink](w.Send(NSWindowSel.DisplayLinkWithTarget, target.ID, selector))
 }
 
 func (w NSWindow) IsVisible() bool {
@@ -2635,13 +2643,14 @@ type NSScreen struct{ NSObject }
 type NSScreenClass struct{ NSObjectClass }
 
 var NSScreenClassId NSScreenClass
-var NSScreenSel struct{ Screens, Frame, VisibleFrame objc.SEL }
+var NSScreenSel struct{ Screens, Frame, VisibleFrame, MaximumFramesPerSecond objc.SEL }
 
 func initNSScreen() {
 	NSScreenClassId.Class = objc.GetClass("NSScreen")
 	NSScreenSel.Screens = objc.RegisterName("screens")
 	NSScreenSel.Frame = objc.RegisterName("frame")
 	NSScreenSel.VisibleFrame = objc.RegisterName("visibleFrame")
+	NSScreenSel.MaximumFramesPerSecond = objc.RegisterName("maximumFramesPerSecond")
 }
 
 func (c NSScreenClass) Screens() (screens NSArray) {
@@ -2651,3 +2660,6 @@ func (c NSScreenClass) Screens() (screens NSArray) {
 
 func (s NSScreen) Frame() NSRect        { return objc.Send[NSRect](s.ID, NSScreenSel.Frame) }
 func (s NSScreen) VisibleFrame() NSRect { return objc.Send[NSRect](s.ID, NSScreenSel.VisibleFrame) }
+func (s NSScreen) MaximumFramesPerSecond() int {
+	return objc.Send[int](s.ID, NSScreenSel.MaximumFramesPerSecond)
+}
