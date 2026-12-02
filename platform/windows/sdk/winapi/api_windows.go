@@ -61,6 +61,7 @@ var (
 	procSetWindowLongW           = user32Dll.NewProc("SetWindowLongW")
 	procMonitorFromWindow        = user32Dll.NewProc("MonitorFromWindow")
 	procMonitorFromPoint         = user32Dll.NewProc("MonitorFromPoint")
+	procEnumDisplaySettingsW     = user32Dll.NewProc("EnumDisplaySettingsW")
 	procGetMonitorInfoW          = user32Dll.NewProc("GetMonitorInfoW")
 	procGetKeyState              = user32Dll.NewProc("GetKeyState")
 	procGetSystemMenu            = user32Dll.NewProc("GetSystemMenu")
@@ -940,4 +941,16 @@ func GlobalLock(mem HGLOBAL) unsafe.Pointer {
 func GlobalUnlock(mem HGLOBAL) bool {
 	ret, _, _ := syscall.SyscallN(procGlobalUnlock.Addr(), uintptr(mem))
 	return ret != 0
+}
+
+func GetMonitorInfoEx(monitor HMONITOR, info *MONITORINFOEXW) error {
+	ret, _, err := syscall.SyscallN(procGetMonitorInfoW.Addr(), uintptr(monitor), uintptr(unsafe.Pointer(info)))
+	if ret == FALSE {
+		return err
+	}
+	return nil
+}
+func EnumDisplaySettings(device *uint16, mode DWORD, settings *DEVMODEW) bool {
+	ret, _, _ := syscall.SyscallN(procEnumDisplaySettingsW.Addr(), uintptr(unsafe.Pointer(device)), uintptr(mode), uintptr(unsafe.Pointer(settings)))
+	return ret != FALSE
 }

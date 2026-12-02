@@ -63,3 +63,11 @@ func TestWindowPlacementReportsInvalidHandle(t *testing.T) {
 		t.Fatal("SetWindowPlacement 必须保留无效 HWND 错误")
 	}
 }
+
+func TestDisplayModeABI(t *testing.T) {
+	var monitor MONITORINFOEXW
+	var mode DEVMODEW
+	if unsafe.Sizeof(monitor) != 104 || unsafe.Offsetof(monitor.Device) != 40 || unsafe.Sizeof(mode) != 220 || unsafe.Offsetof(mode.Display) != 76 || unsafe.Offsetof(mode.DisplayFrequency) != 184 {
+		t.Fatalf("显示模式 ABI 不符：monitor=%d device=%d mode=%d union=%d frequency=%d", unsafe.Sizeof(monitor), unsafe.Offsetof(monitor.Device), unsafe.Sizeof(mode), unsafe.Offsetof(mode.Display), unsafe.Offsetof(mode.DisplayFrequency))
+	}
+}

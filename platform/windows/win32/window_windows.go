@@ -7,6 +7,7 @@ import (
 	"math"
 	"runtime"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/golang-gui/goui/core/geometry"
@@ -14,6 +15,7 @@ import (
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/graphics/direct2d"
+	"github.com/golang-gui/goui/platform/internal/frame"
 	"github.com/golang-gui/goui/platform/internal/workarea"
 	"github.com/golang-gui/goui/platform/windows/sdk/dcomp"
 	"github.com/golang-gui/goui/platform/windows/sdk/winapi"
@@ -23,6 +25,9 @@ import (
 
 type Window struct {
 	transparent       bool
+	paintPacer        frame.Pacer
+	paintMonitor      winapi.HMONITOR
+	paintPeriod       time.Duration
 	uploadPainter     graphics.Painter
 	uploadImage       graphics.Image
 	style             winapi.DWORD
@@ -175,6 +180,7 @@ func (w *Window) NativeHandle() uintptr {
 }
 
 func (w *Window) Destroy() {
+	w.paintPacer.Reset()
 	if w.destroying {
 		return
 	}
@@ -283,6 +289,7 @@ func (w *Window) Show() error {
 }
 
 func (w *Window) Hide() error {
+	w.paintPacer.Reset()
 	if w.closed || w.hwnd == 0 {
 		return nil
 	}
@@ -301,7 +308,15 @@ func (w *Window) RequestPaint() error {
 	if w.closed || w.hwnd == 0 {
 		return nil
 	}
-	return winapi.InvalidateRect(w.hwnd, nil, winapi.FALSE)
+	if platform.eventLoop == nil {
+		return winapi.InvalidateRect(w.hwnd, nil, winapi.FALSE)
+	}
+	w.paintPacer.Request(w.framePeriod(), platform.eventLoop.Post, func() {
+		if !w.closed && w.hwnd != 0 {
+			_ = winapi.InvalidateRect(w.hwnd, nil, winapi.FALSE)
+		}
+	})
+	return nil
 }
 
 func (w *Window) SetMinSize(width, height float32) {
@@ -420,6 +435,7 @@ func windowProc(hwnd winapi.HWND, message winapi.UINT, wParam winapi.WPARAM, lPa
 			return 0
 		}
 		window.closed = true
+		window.paintPacer.Reset()
 		cancelFileDialogs(window)
 		window.releaseUpload()
 		window.hitTest = nil
@@ -523,6 +539,10 @@ func windowProc(hwnd winapi.HWND, message winapi.UINT, wParam winapi.WPARAM, lPa
 		}
 		return 0
 
+	case winapi.WM_SHOWWINDOW:
+		if wParam == 0 {
+			window.paintPacer.Reset()
+		}
 	case winapi.WM_ERASEBKGND:
 		// Every painter presents a complete client-area frame. Letting GDI erase
 		// the window first exposes a white intermediate surface during resize.
@@ -531,6 +551,7 @@ func windowProc(hwnd winapi.HWND, message winapi.UINT, wParam winapi.WPARAM, lPa
 	case winapi.WM_PAINT:
 		var ps winapi.PAINTSTRUCT
 		winapi.BeginPaint(hwnd, &ps)
+		window.paintPacer.Painted(window.framePeriod())
 		window.onEvent(events.PaintEvent{})
 		winapi.EndPaint(hwnd, &ps)
 		return 0
@@ -626,6 +647,7 @@ func windowProc(hwnd winapi.HWND, message winapi.UINT, wParam winapi.WPARAM, lPa
 		}
 
 	case winapi.WM_DISPLAYCHANGE:
+		window.paintPeriod = 0
 		if window.fullscreen != nil && winapi.IsWindowVisible(hwnd) != winapi.FALSE && winapi.IsIconic(hwnd) == winapi.FALSE {
 			_ = window.fitFullscreen()
 		}
@@ -1678,4 +1700,23 @@ func (w *Window) WorkAreaAt(point geometry.Point) (geometry.Rectangle, error) {
 
 func (w *Window) SurfaceState() common.SurfaceState {
 	return common.SurfaceState{Ready: w.NativeHandle() != 0, Generation: 1}
+}
+
+// Mode frequency is a compatibility reference, not a presentation or VRR clock.
+// Query the window's monitor, never the fastest monitor of the process.
+func (w *Window) framePeriod() time.Duration {
+	monitor := winapi.MonitorFromWindow(w.hwnd, winapi.MONITOR_DEFAULTTONEAREST)
+	if w.paintPeriod != 0 && w.paintMonitor == monitor {
+		return w.paintPeriod
+	}
+	w.paintMonitor, w.paintPeriod = monitor, frame.Interval(0)
+	info := winapi.MONITORINFOEXW{}
+	info.Size = winapi.DWORD(unsafe.Sizeof(info))
+	if monitor != 0 && winapi.GetMonitorInfoEx(monitor, &info) == nil {
+		mode := winapi.DEVMODEW{Size: uint16(unsafe.Sizeof(winapi.DEVMODEW{}))}
+		if winapi.EnumDisplaySettings(&info.Device[0], winapi.ENUM_CURRENT_SETTINGS, &mode) && mode.DisplayFrequency > 1 {
+			w.paintPeriod = frame.Interval(float64(mode.DisplayFrequency))
+		}
+	}
+	return w.paintPeriod
 }

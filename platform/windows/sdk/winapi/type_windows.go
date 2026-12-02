@@ -1059,3 +1059,22 @@ const (
 	WM_APP  = 0x8000
 	WM_USER = 0x0400
 )
+
+// MONITORINFOEXW and DEVMODEW retain the native display-query ABI.
+type MONITORINFOEXW struct {
+	MONITORINFO
+	Device [32]uint16
+}
+type DEVMODEW struct {
+	DeviceName                                                                                     [32]uint16
+	SpecVersion, DriverVersion, Size, DriverExtra                                                  uint16
+	Fields                                                                                         uint32
+	Display                                                                                        [4]int32
+	Color, Duplex, YResolution, TTOption, Collate                                                  int16
+	FormName                                                                                       [32]uint16
+	LogPixels                                                                                      uint16
+	BitsPerPel, PelsWidth, PelsHeight, DisplayFlags, DisplayFrequency                              uint32
+	ICMMethod, ICMIntent, MediaType, DitherType, Reserved1, Reserved2, PanningWidth, PanningHeight uint32
+}
+
+const ENUM_CURRENT_SETTINGS = ^DWORD(0)
