@@ -7,6 +7,7 @@ import (
 	"math"
 	"runtime"
 	"slices"
+	"time"
 	"unsafe"
 
 	"github.com/golang-gui/goui/core/geometry"
@@ -14,6 +15,7 @@ import (
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/graphics/opengl"
+	"github.com/golang-gui/goui/platform/internal/frame"
 	"github.com/golang-gui/goui/platform/internal/workarea"
 	"github.com/golang-gui/goui/platform/internal/xerrors"
 	"github.com/golang-gui/goui/platform/linux/libs/xrandr"
@@ -50,6 +52,8 @@ type Window struct {
 	resizeSync       resizeSync
 	dnd              *dragService
 	paintPending     bool
+	paintPacer       frame.Pacer
+	paintPeriod      time.Duration
 	moveResize       bool // a WM interaction was requested; a raced release must cancel it
 	dragPress        bool // an original left press may start moving on native motion
 	state            common.WindowState
@@ -223,6 +227,7 @@ func (w *Window) destroyNative(external bool) {
 	w.wid = 0
 	cancelFileDialogs(w)
 	w.paintPending = false
+	w.paintPacer.Reset()
 	w.dragPress = false
 	delete(windowMap, id)
 	if w.dnd != nil {
@@ -330,6 +335,7 @@ func (w *Window) mapWindow() error {
 }
 
 func (w *Window) Hide() error {
+	w.paintPacer.Reset()
 	if w.wid == 0 {
 		return common.ErrUnavailable
 	}
@@ -356,10 +362,14 @@ func (w *Window) RequestClose() error {
 }
 
 func (w *Window) RequestPaint() error {
-	if w.wid == 0 {
+	if w.wid == 0 || w.state == common.WindowStateHidden || w.state == common.WindowStateMinimized {
 		return nil
 	}
-	w.schedulePaint()
+	if platform.eventLoop == nil {
+		w.schedulePaint()
+		return nil
+	}
+	w.paintPacer.Request(w.framePeriod(), platform.eventLoop.Post, w.schedulePaint)
 	return nil
 }
 
@@ -373,6 +383,7 @@ func (w *Window) schedulePaint() {
 		if w.wid == 0 {
 			return
 		}
+		w.paintPacer.Painted(w.framePeriod())
 		w.emitEvent(events.PaintEvent{})
 		// Paint callbacks are synchronous. OpenGL has swapped its buffers and the
 		// software painter has presented before the callback returns, so this is
@@ -470,6 +481,16 @@ func handleEvent(event xlib.Event) {
 			return
 		}
 	}
+	if platform != nil && platform.randrEvent != 0 && (event.Type == xlib.EventType(platform.randrEvent)+xrandr.ScreenChangeNotify || event.Type == xlib.EventType(platform.randrEvent)+xrandr.Notify) {
+		if event.Type == xlib.EventType(platform.randrEvent)+xrandr.ScreenChangeNotify {
+			xrandr.UpdateConfiguration(&event)
+		}
+		platform.refreshKnown = false
+		for _, w := range windowMap {
+			w.paintPeriod = 0
+		}
+		return
+	}
 	if event.Type == xlib.MappingNotify {
 		xlib.RefreshKeyboardMapping(event.MappingEvent())
 		if platform != nil {
@@ -551,6 +572,7 @@ func handleEvent(event xlib.Event) {
 			if window.geometrySerial != 0 && ev.Serial < window.geometrySerial && ev.SendEvent == 0 {
 				return
 			}
+			window.paintPeriod = 0 // moving between native outputs can change the cadence
 			sizeChanged := ev.Width != window.width || ev.Height != window.height
 			if sizeChanged {
 				window.width, window.height = ev.Width, ev.Height
@@ -1031,6 +1053,9 @@ func (w *Window) sendWMState(add bool, first, second xlib.Atom) error {
 
 func (w *Window) notifyState() {
 	state := w.State()
+	if state == common.WindowStateHidden || state == common.WindowStateMinimized {
+		w.paintPacer.Reset()
+	}
 	if state != w.state {
 		w.state = state
 		w.emitEvent(events.StateEvent{State: state})
@@ -1278,4 +1303,66 @@ var _ common.WindowManagement = (*Window)(nil)
 
 func (w *Window) SurfaceState() common.SurfaceState {
 	return common.SurfaceState{Ready: w.NativeHandle() != 0, Generation: 1}
+}
+
+// X11 has no mandatory per-window frame callback. Pace explicit requests using
+// the intersecting output's current mode, without claiming compositor/VRR sync.
+type refreshMonitor struct {
+	x, y, width, height int32
+	hz                  float64
+}
+
+func (w *Window) framePeriod() time.Duration {
+	if w.paintPeriod != 0 {
+		return w.paintPeriod
+	}
+	w.paintPeriod = frame.Interval(0)
+	p := platform
+	if p == nil || p.randrEvent == 0 || w.wid == 0 {
+		return w.paintPeriod
+	}
+	if !p.refreshKnown {
+		p.refreshKnown = true
+		p.refreshMonitors = nil
+		r := xrandr.GetScreenResourcesCurrent(p.display, p.defScreen.Root)
+		if r != nil {
+			defer xrandr.FreeScreenResources(r)
+			if r.NCrtc >= 0 && r.NCrtc < 1024 && r.NMode >= 0 && r.NMode < 65536 {
+				for _, id := range unsafe.Slice(r.Crtcs, int(r.NCrtc)) {
+					c := xrandr.GetCrtcInfo(p.display, r, id)
+					if c == nil {
+						continue
+					}
+					if c.Mode != 0 {
+						for _, m := range unsafe.Slice(r.Modes, int(r.NMode)) {
+							if m.ID == c.Mode && m.HTotal > 0 && m.VTotal > 0 && m.DotClock > 0 {
+								hz := float64(m.DotClock) / float64(m.HTotal) / float64(m.VTotal)
+								if m.ModeFlags&xrandr.Interlace != 0 {
+									hz *= 2
+								}
+								if m.ModeFlags&xrandr.DoubleScan != 0 {
+									hz /= 2
+								}
+								p.refreshMonitors = append(p.refreshMonitors, refreshMonitor{c.X, c.Y, int32(c.Width), int32(c.Height), hz})
+							}
+						}
+					}
+					xrandr.FreeCrtcInfo(c)
+				}
+			}
+		}
+	}
+	x, y, ok := p.display.TranslateCoordinatesChecked(w.wid, p.defScreen.Root, 0, 0)
+	if !ok {
+		return w.paintPeriod
+	}
+	var best int64
+	for _, m := range p.refreshMonitors {
+		area := int64(max(0, min(int64(x)+int64(w.width), int64(m.x)+int64(m.width))-max(int64(x), int64(m.x)))) * max(0, min(int64(y)+int64(w.height), int64(m.y)+int64(m.height))-max(int64(y), int64(m.y)))
+		if area > best {
+			best = area
+			w.paintPeriod = frame.Interval(m.hz)
+		}
+	}
+	return w.paintPeriod
 }
