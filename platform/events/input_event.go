@@ -163,12 +163,26 @@ const (
 	PointerButtonForwardDown
 )
 
+// PointerType identifies the native source, independently of button state.
+type PointerType uint8
+
+const (
+	PointerTypeMouse PointerType = iota
+	PointerTypeTouch
+)
+
+// PointerID identifies one contact within a host. Mouse uses zero; touch IDs
+// are nonzero and stable from Down through Up or Cancel, not device identities.
+type PointerID uint64
+
 type PointerEvent struct {
-	EventType EventType
-	Position  geometry.Point
-	Button    PointerButton
-	Buttons   PointerButtons
-	Modifiers Modifiers
+	PointerType PointerType
+	ID          PointerID
+	EventType   EventType
+	Position    geometry.Point
+	Button      PointerButton
+	Buttons     PointerButtons
+	Modifiers   Modifiers
 }
 
 func (e PointerEvent) Type() EventType {
