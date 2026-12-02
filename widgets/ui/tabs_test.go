@@ -257,9 +257,10 @@ func requestTabMenu(t *testing.T, bar *widgets.TabBar) {
 func TestTabBarContextMenuUsesLatestBuilderAndDisconnects(t *testing.T) {
 	ctx := new(tabContext)
 	builds, actions := 0, 0
-	declaration := TabBar("documents").ContextMenu(func(id string) []*baseui.MenuItemDecl {
+	// 保留旧返回类型，回归应用的既有菜单回调签名及其更新／解绑行为。
+	declaration := TabBar("documents").ContextMenu(func(id string) []*baseui.MenuItemView {
 		builds++
-		return []*baseui.MenuItemDecl{baseui.MenuItem("Old "+id, func() { actions++ })}
+		return []*baseui.MenuItemView{baseui.MenuItem("Old "+id, func() { actions++ })}
 	})
 	bar := declaration.Mount(ctx).(*widgets.TabBar)
 	declaration.Update(ctx, bar)
@@ -281,9 +282,9 @@ func TestTabBarContextMenuUsesLatestBuilderAndDisconnects(t *testing.T) {
 		t.Fatal("first input did not build exactly one target-specific menu")
 	}
 	old := menu
-	declaration = TabBar("documents").ContextMenu(func(id string) []*baseui.MenuItemDecl {
+	declaration = TabBar("documents").ContextMenu(func(id string) []*baseui.MenuItemView {
 		builds++
-		return []*baseui.MenuItemDecl{baseui.MenuItem("New "+id, func() { actions += 10 }), baseui.MenuSeparator()}
+		return []*baseui.MenuItemView{baseui.MenuItem("New "+id, func() { actions += 10 }), baseui.MenuSeparator()}
 	})
 	declaration.Update(ctx, bar)
 	if builds != 1 {
@@ -305,9 +306,9 @@ func TestTabBarContextMenuUsesLatestBuilderAndDisconnects(t *testing.T) {
 	}
 	// Restore a builder, then unmount and rebind the imperative bar: the
 	// disconnected declaration must not build another menu.
-	declaration = TabBar("documents").ContextMenu(func(string) []*baseui.MenuItemDecl {
+	declaration = TabBar("documents").ContextMenu(func(string) []*baseui.MenuItemView {
 		builds++
-		return []*baseui.MenuItemDecl{baseui.MenuItem("unmounted", nil)}
+		return []*baseui.MenuItemView{baseui.MenuItem("unmounted", nil)}
 	})
 	declaration.Update(ctx, bar)
 	declaration.Unmount(ctx, bar)

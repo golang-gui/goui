@@ -22,6 +22,11 @@ type CommandDecl struct {
 	onActivate    func()
 }
 
+// CommandView is an alias for CommandDecl.
+//
+// Deprecated: Use CommandDecl instead.
+type CommandView = CommandDecl
+
 // Command declares a scope-local operation without creating a runtime object.
 func Command(id string) *CommandDecl {
 	if id == "" {

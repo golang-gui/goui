@@ -11,6 +11,19 @@ import (
 	"github.com/golang-gui/goui/widgets"
 )
 
+// 编译期检查旧类型名仍与新构造函数的完整签名兼容。
+var (
+	_ func(string) *CommandView             = Command
+	_ func(Key) *ShortcutView               = Shortcut
+	_ func() *DragSourceView                = DragSource
+	_ func(...DragFormat) *DropTargetView   = DropTarget
+	_ func() *TransformGestureView          = TransformGesture
+	_ func(string, ...func()) *MenuItemView = MenuItem
+	_ func(...*MenuItemView) MenuModel      = Menu
+	_ func(View) *FixedItemView             = FixedItem
+	_ func(View) *OverlayItemView           = OverlayItem
+)
+
 func TestModifyMergesExplicitValuesAndRestoresContent(t *testing.T) {
 	r := newRoot()
 	t.Cleanup(r.unmountHost)

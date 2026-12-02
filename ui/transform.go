@@ -29,6 +29,11 @@ type TransformGestureDecl struct {
 	canceled           func(gui.GestureCancelReason)
 }
 
+// TransformGestureView is an alias for TransformGestureDecl.
+//
+// Deprecated: Use TransformGestureDecl instead.
+type TransformGestureView = TransformGestureDecl
+
 func TransformGesture() *TransformGestureDecl {
 	return &TransformGestureDecl{operations: TransformAll, minTouches: 2}
 }

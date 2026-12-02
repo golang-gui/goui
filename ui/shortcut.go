@@ -21,6 +21,11 @@ type ShortcutDecl struct {
 	definition *CommandDecl
 }
 
+// ShortcutView is an alias for ShortcutDecl.
+//
+// Deprecated: Use ShortcutDecl instead.
+type ShortcutView = ShortcutDecl
+
 // Shortcut declares an enabled binding with no modifiers and no auto-repeat.
 // Without an OnActivate callback or a resolved Command it does not intercept key events.
 func Shortcut(key Key) *ShortcutDecl {

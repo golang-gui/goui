@@ -29,6 +29,11 @@ type MenuItemDecl struct {
 	hidden     bool
 }
 
+// MenuItemView is an alias for MenuItemDecl.
+//
+// Deprecated: Use MenuItemDecl instead.
+type MenuItemView = MenuItemDecl
+
 // MenuItem creates an enabled, single-selectable menu entry.
 func MenuItem(label string, action ...func()) *MenuItemDecl {
 	if len(action) > 1 {

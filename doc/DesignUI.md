@@ -247,9 +247,14 @@ Build 步骤、通用 Decl 接口或新的协调机制。
 
 构造函数仍使用 Command、Shortcut、DragSource、DropTarget、TransformGesture、
 MenuItem／MenuSeparator、FixedItem 和 OverlayItem，返回对应的 *XxxDecl。
-常见链式调用保持原样；显式参数、返回值、字段和切片中的旧类型名须迁移。
-旧名不保留兼容别名；这是源码 API 命名调整，不改变声明默认值、匹配规则、
-回调更新、对象复用、输入竞争、卸载清理或语义快照。
+常见链式调用保持原样；全部旧类型名在各自定义附近保留 type alias，并用标准
+`Deprecated: Use XxxDecl instead.` 注释标记弃用。旧参数、返回值、字段、切片及
+回调签名继续与新接口兼容，应用可逐步迁移；不规定删除版本，未来明确进行
+不兼容 API 清理时再评估。新代码与示例使用 Decl 名称。
+
+别名与新名称是同一个类型，复用原有方法集、对象和生命周期，不增加包装对象
+或运行时适配。此调整不改变声明默认值、匹配规则、回调更新、对象复用、输入
+竞争、卸载清理或语义快照。
 
 ```go
 func Command(id string) *CommandDecl
