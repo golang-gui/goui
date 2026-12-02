@@ -16,6 +16,7 @@ import (
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/graphics/opengl"
 	"github.com/golang-gui/goui/platform/internal/frame"
+	"github.com/golang-gui/goui/platform/internal/input"
 	"github.com/golang-gui/goui/platform/internal/workarea"
 	"github.com/golang-gui/goui/platform/internal/xerrors"
 	"github.com/golang-gui/goui/platform/linux/libs/xrandr"
@@ -28,6 +29,10 @@ import (
 )
 
 type Window struct {
+	touches          input.Touches
+	inputRevision    uint64
+	gestureID        uint64
+	nativePinches    map[int32]nativePinch
 	pressedKeys      [256]bool
 	modifierKeys     [32]byte // separate from XIM-delivered repeat tracking
 	wid              xlib.Window
@@ -147,6 +152,7 @@ func newNativeWindow(onEvent events.EventHandler, overrideRedirect bool, width, 
 		return nil, errors.New("create x11 window failed")
 	}
 
+	win.selectTouch()
 	windowMap[win.wid] = win
 	return win, nil
 }
@@ -220,6 +226,10 @@ func (w *Window) destroyNative(external bool) {
 		moveResizePress = nativePress{}
 	}
 	w.moveResize = false
+	if w.wid == 0 {
+		return
+	}
+	w.cancelTouches()
 	if w.wid == 0 {
 		return
 	}
@@ -460,6 +470,9 @@ func (p *Platform) recordUserTime(event *xlib.Event) {
 
 // TODO: process window event
 func handleEvent(event xlib.Event) {
+	if platform != nil && platform.handleTouch(&event) {
+		return
+	}
 	// Capture actual user activity before XIM or drag handling consumes it.
 	// Synthetic SendEvent input does not authorize foreground activation.
 	if platform != nil {
@@ -650,6 +663,9 @@ func handleEvent(event xlib.Event) {
 			break
 		}
 		if window, ok := windowMap[ev.Window]; ok {
+			if event.Type == xlib.FocusOut {
+				window.cancelTouches()
+			}
 			window.emitEvent(events.FocusEvent{Focused: event.Type == xlib.FocusIn})
 		}
 	case xlib.MotionNotify:
@@ -1055,6 +1071,7 @@ func (w *Window) notifyState() {
 	state := w.State()
 	if state == common.WindowStateHidden || state == common.WindowStateMinimized {
 		w.paintPacer.Reset()
+		w.cancelTouches()
 	}
 	if state != w.state {
 		w.state = state

@@ -10,6 +10,9 @@ import (
 var (
 	libx11 = cgo.NewLazyLibrary("libX11.so.6")
 
+	xQueryExtension          = libx11.NewSymbol("XQueryExtension")
+	xGetEventData            = libx11.NewSymbol("XGetEventData")
+	xFreeEventData           = libx11.NewSymbol("XFreeEventData")
 	xOpenDisplay             = libx11.NewSymbol("XOpenDisplay")
 	xCloseDisplay            = libx11.NewSymbol("XCloseDisplay")
 	xConnectionNumber        = libx11.NewSymbol("XConnectionNumber")
@@ -538,4 +541,17 @@ func (d Display) UndefineCursor(w Window) {
 // are still defined on any window.
 func (d Display) FreeCursor(cursor Cursor) {
 	xFreeCursor.CallRaw(uintptr(d), uintptr(cursor))
+}
+
+func (d Display) QueryExtension(name string) (opcode, errorBase int32, ok bool) {
+	var event int32
+	value := cgo.CStringTemp(name)
+	ok = cgo.CallRet[int32](xQueryExtension.Addr(), d, value, &opcode, &event, &errorBase) != 0
+	return
+}
+func (d Display) GetEventData(cookie *GenericEventCookie) bool {
+	return cgo.CallRet[int32](xGetEventData.Addr(), d, cookie) != 0
+}
+func (d Display) FreeEventData(cookie *GenericEventCookie) {
+	cgo.Call(xFreeEventData.Addr(), d, cookie)
 }

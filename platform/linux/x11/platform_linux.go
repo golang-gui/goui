@@ -29,13 +29,15 @@ import (
 )
 
 type Platform struct {
-	appId           string
-	instanceName    string
-	display         xlib.Display
-	randrEvent      int32
-	refreshMonitors []refreshMonitor
-	refreshKnown    bool
-	atoms           struct {
+	xiOpcode, xiMinor, xiError int32
+	touchDevices               map[int32]bool
+	appId                      string
+	instanceName               string
+	display                    xlib.Display
+	randrEvent                 int32
+	refreshMonitors            []refreshMonitor
+	refreshKnown               bool
+	atoms                      struct {
 		UTF8_STRING                  xlib.Atom
 		WM_STATE                     xlib.Atom
 		WM_PROTOCOLS                 xlib.Atom
@@ -157,6 +159,7 @@ func NewPlatform(appId string) (_ *Platform, err error) {
 	p.atoms.clipboardAtomPair = p.display.InternAtom("ATOM_PAIR", false)
 	p.initDragAtoms()
 
+	p.initTouch()
 	p.defScreen = p.display.DefaultScreenOfDisplay()
 	if base, ok := xrandr.QueryExtension(p.display); ok {
 		if major, minor, valid := xrandr.QueryVersion(p.display); valid && (major > 1 || major == 1 && minor >= 3) {
