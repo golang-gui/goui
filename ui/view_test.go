@@ -1090,3 +1090,53 @@ func TestLabelWrapModeBindingRestoresDefault(t *testing.T) {
 		t.Fatal("omitted WrapMode did not restore default")
 	}
 }
+
+func TestTransformGestureReconciliation(t *testing.T) {
+	r := newRoot()
+	t.Cleanup(r.unmountHost)
+	host := &overlayInputWindow{testWindow: newTestWindow()}
+	oldCalls, newCalls := 0, 0
+	declaration := func(fn func(gui.EventContext, TransformInfo)) *LabelView {
+		return Label("Canvas").TransformGesture(TransformGesture().OnUpdate(fn))
+	}
+	w := r.updateHost(host, declaration(func(gui.EventContext, TransformInfo) { oldCalls++ }))
+	w.Arrange(geometry.Rect(0, 0, 240, 160))
+	var controller *gui.TransformEventController
+	for _, c := range w.EventControllers() {
+		if c, ok := c.(*gui.TransformEventController); ok {
+			controller = c
+		}
+	}
+	if controller == nil {
+		t.Fatal("声明式变换控制器没有挂载")
+	}
+	send := func(kind events.EventType, delta float32) {
+		t.Helper()
+		if err := host.DispatchEvent(events.PointerFrameEvent{Points: []events.PointerEvent{
+			{PointerType: gui.PointerTypeTouch, ID: 1, EventType: kind, Position: geometry.Point{X: 50 - delta, Y: 70}},
+			{PointerType: gui.PointerTypeTouch, ID: 2, EventType: kind, Position: geometry.Point{X: 150 + delta, Y: 70}},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(events.PointerDown, 0)
+	send(events.PointerMove, 20)
+	if oldCalls != 1 || !controller.Active() {
+		t.Fatal("初次双指没有开始")
+	}
+	if got := r.updateHost(host, declaration(func(gui.EventContext, TransformInfo) { newCalls++ })); got != w {
+		t.Fatal("回调更新替换控件")
+	}
+	send(events.PointerMove, 30)
+	if oldCalls != 1 || newCalls != 1 || !controller.Active() {
+		t.Fatal("更新回调中断或重复执行手势", oldCalls, newCalls)
+	}
+	r.updateHost(host, Label("Canvas"))
+	if controller.Active() || len(w.EventControllers()) != 0 {
+		t.Fatal("删除声明没有释放手势")
+	}
+	send(events.PointerUp, 30)
+	if oldCalls != 1 || newCalls != 1 {
+		t.Fatal("解绑后执行旧回调")
+	}
+}
