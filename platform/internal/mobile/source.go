@@ -63,6 +63,7 @@ func (s *Source) Redraw() {
 	s.window.loop.Deliver(func() {
 		w := s.window
 		if !w.destroyed && w.visible && w.SurfaceState().Ready {
+			w.cancelPaint()
 			w.paintDirty = false
 			w.emit(events.PaintEvent{})
 		}

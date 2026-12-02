@@ -230,3 +230,66 @@ func TestWindowCoreConstructor(t *testing.T) {
 		t.Fatal("核心宿主构造伪造了可绘制目标或可见性")
 	}
 }
+
+// 保留取消前的回调以模拟原生已投递、无法撤回的通知。
+type frameWindowHost struct {
+	testWindowHost
+	callbacks     []func()
+	cancellations int
+}
+
+func (h *frameWindowHost) SchedulePaint(fn func()) { h.callbacks = append(h.callbacks, fn) }
+func (h *frameWindowHost) CancelPaint()            { h.cancellations++ }
+func TestNativeFrameDemandAndTargetReplacement(t *testing.T) {
+	loop := newTestEventLoop(t)
+	defer loop.Destroy()
+	h := &frameWindowHost{}
+	paints := 0
+	w, err := NewWindow(loop, func(e events.Event) {
+		if e.Type() == events.Paint {
+			paints++
+		}
+	}, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := func(g uint64) *surfaceTarget { return &surfaceTarget{handle: uintptr(g), generation: g, alive: true} }
+	w.attach(target(1), 100, 100, 1)
+	w.setVisible(true)
+	for range 10 {
+		_ = w.RequestPaint()
+	}
+	if len(h.callbacks) != 1 || paints != 0 {
+		t.Fatal("未使用原生帧机会或未合并")
+	}
+	old := h.callbacks[0]
+	w.setVisible(false)
+	w.setVisible(true)
+	old()
+	if paints != 0 || !w.paintPending {
+		t.Fatal("旧可见周期回调消费了新请求")
+	}
+	h.callbacks[1]()
+	if paints != 1 || w.paintPending {
+		t.Fatal("恢复未绘制一次")
+	}
+	_ = w.RequestPaint()
+	stale := h.callbacks[2]
+	w.detach(w.target)
+	w.attach(target(2), 100, 100, 1)
+	stale()
+	if paints != 1 || !w.paintPending {
+		t.Fatal("旧目标回调污染新目标")
+	}
+	h.callbacks[3]()
+	if paints != 2 {
+		t.Fatal("目标替换未恢复")
+	}
+	_ = w.RequestPaint()
+	destroyed := h.callbacks[4]
+	w.Destroy()
+	destroyed()
+	if paints != 2 || h.closed != 1 || h.cancellations != 3 {
+		t.Fatalf("销毁未取消：paint=%d close=%d cancel=%d", paints, h.closed, h.cancellations)
+	}
+}

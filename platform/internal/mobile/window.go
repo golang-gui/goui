@@ -23,12 +23,20 @@ type Window struct {
 	state                                        common.SurfaceState
 	size                                         events.SizeEvent
 	visible, destroyed, paintDirty, paintPending bool
+	paintEpoch                                   uint64
 }
 
 // Host is the Go platform adapter. No native window protocol crosses this interface.
 type Host interface {
 	SetVisible(bool) error
 	Close()
+}
+
+// PaintHost supplies native one-shot frame opportunities on the UI thread.
+// CancelPaint cancels demand, retaining any reusable native scheduling resource.
+type PaintHost interface {
+	SchedulePaint(func())
+	CancelPaint()
 }
 
 // NewWindow creates the core adapter without requesting geometry or visibility.
@@ -138,6 +146,7 @@ func (w *Window) Destroy() {
 		return
 	}
 	w.destroyed = true
+	w.cancelPaint()
 	if w.target != nil {
 		w.target.revoke()
 		w.target = nil
@@ -162,8 +171,11 @@ func (w *Window) RequestPaint() error {
 		return nil
 	}
 	w.paintPending = true
-	generation := w.state.Generation
-	w.loop.Post(func() {
+	generation, epoch := w.state.Generation, w.paintEpoch
+	paint := func() {
+		if epoch != w.paintEpoch {
+			return
+		}
 		w.paintPending = false
 		if w.destroyed {
 			return
@@ -179,8 +191,21 @@ func (w *Window) RequestPaint() error {
 			w.paintDirty = false
 			w.emit(events.PaintEvent{})
 		}
-	})
+	}
+	if host, ok := w.native.(PaintHost); ok {
+		host.SchedulePaint(paint)
+	} else {
+		w.loop.Post(paint)
+	}
 	return nil
+}
+
+func (w *Window) cancelPaint() {
+	w.paintEpoch++
+	w.paintPending = false
+	if host, ok := w.native.(PaintHost); ok {
+		host.CancelPaint()
+	}
 }
 
 func (w *Window) Draw(img image.Image) error {
@@ -219,6 +244,7 @@ func (w *Window) detach(target *surfaceTarget) {
 	if w.destroyed || w.target != target {
 		return
 	}
+	w.cancelPaint()
 	w.target = nil
 	w.state.Ready = false
 	w.paintDirty = true
@@ -227,6 +253,9 @@ func (w *Window) detach(target *surfaceTarget) {
 func (w *Window) setVisible(visible bool) {
 	if w.destroyed || w.visible == visible {
 		return
+	}
+	if !visible {
+		w.cancelPaint()
 	}
 	w.visible = visible
 	w.emit(events.VisibilityEvent{Visible: visible})
