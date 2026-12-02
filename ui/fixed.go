@@ -14,6 +14,11 @@ type FixedItemDecl struct {
 	position geometry.Point
 }
 
+// FixedItemView is an alias for FixedItemDecl.
+//
+// Deprecated: Use FixedItemDecl instead.
+type FixedItemView = FixedItemDecl
+
 // FixedItem places child at (0, 0) until Position is specified.
 func FixedItem(child View) *FixedItemDecl { return &FixedItemDecl{child: child} }
 

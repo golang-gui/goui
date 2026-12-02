@@ -46,6 +46,11 @@ type DragSourceDecl struct {
 	end     func(DragResult)
 }
 
+// DragSourceView is an alias for DragSourceDecl.
+//
+// Deprecated: Use DragSourceDecl instead.
+type DragSourceView = DragSourceDecl
+
 func DragSource() *DragSourceDecl { return &DragSourceDecl{enabled: true, actions: DragCopy} }
 
 // Data supplies the initial data for each Prepare. OnPrepare can add a preview,
@@ -83,6 +88,11 @@ type DropTargetDecl struct {
 	drop    func(*DropRequest)
 	onError func(error)
 }
+
+// DropTargetView is an alias for DropTargetDecl.
+//
+// Deprecated: Use DropTargetDecl instead.
+type DropTargetView = DropTargetDecl
 
 func DropTarget(formats ...DragFormat) *DropTargetDecl {
 	return &DropTargetDecl{enabled: true, actions: DragCopy, formats: slices.Clone(formats)}

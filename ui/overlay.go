@@ -19,6 +19,11 @@ type OverlayItemDecl struct {
 	onPosition func(available, size geometry.Size, position *geometry.Point)
 }
 
+// OverlayItemView is an alias for OverlayItemDecl.
+//
+// Deprecated: Use OverlayItemDecl instead.
+type OverlayItemView = OverlayItemDecl
+
 // OverlayItem creates a floating child that keeps its measured size by default.
 func OverlayItem(child View) *OverlayItemDecl {
 	return &OverlayItemDecl{child: child}
