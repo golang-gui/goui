@@ -1,5 +1,40 @@
 # Plan
 
+## 基础触摸与单接触手势（2026-12-02）
+
+- [x] PointerEvent 增加 PointerType/ID 和 PointerCancel；移动端映射不透明接触 ID，
+  保留零值鼠标兼容。ClickInfo/DragInfo/MotionInfo 同步来源与 ID，未增加时间戳。
+- [x] Android 原生队列解码、device/pointer 身份、action index、取消标记与 DIP；
+  UIKit 内容 View 多点回调、变化集合与 points。原生借用先复制，逐条核对输入
+  代次，停止/隐藏/失活/队列或 Scene 撤销正确结束，不依赖 drawable 代次。
+- [x] GUI 初始路径逐触点保留、控制器忙碌隔离、原始观察者的正常/取消终止；
+  回调中取消阻断旧 Down，旧取消不删除新路由。虚拟行回收永久剪除旧后代分支，
+  获胜 ScrollView 继续；回收外壳和新观察者不继承旧触点。
+- [x] 触摸点击容差、确认后聚焦、文本轻点与滑动竞争，ScrollView 单/双轴和嵌套
+  归属；通用 Drag 阈值 0 保持。Switch 分方向、Dialog 遮罩轻点、TabBar 手指
+  滚动与鼠标重排分开，空白区域保持被动；树/表格行轻点回归通过。
+- [x] 补齐取消/解绑/重入/多触点/独立视口、声明式回调替换与控件替换、真实虚拟
+  回收的逻辑回归。逻辑 Widget 焦点更新不再冒充原生宿主 FocusEvent。
+- [x] 扩展平台 mobile_dispatch 原生事实探针，增加 GUI/UI touch 窗口程序、可见
+  反馈与可断言报告。使用布局、焦点和绘制条件等待，合成输入与原生输入分开记录。
+- [x] Linux amd64 / Go 1.25.8：独立 X11 会话执行 `go test -json -count=1 ./...`，
+  86 个有测试包、6,705 项测试与子测试通过，零测试失败、零测试跳过。GUI/widgets/
+  UI/mobile 内核 race 与相关 vet 通过；Windows amd64 受影响包目标编译通过。
+- [x] Linux/X11/Xfwm4，Software/OpenGL / 1×：GUI 与 UI 自动触摸场景通过；
+  原生鼠标点击、Enter 激活和滚轮回归通过。合成 Touch 不代表桌面触屏已接入。
+- [x] macOS 15 arm64：GUI/widgets/UI/Foundation 测试通过。原生复核发现释放时
+  modifier 改变被误用于重新分类按钮，已修正为只在 Down 选择操作，原断言保留。
+- [x] Android API33 ARM64 模拟器 / 1×：Software GUI、GLES UI 原生轻点、按钮
+  滑动、Switch 方向竞争、两指不同控件独立操作、同控件第二指不接管通过；
+  原生事实探针的稳定 ID、条目变化、交替抬起与取消路径通过。
+- [x] iOS 18.3 ARM64 模拟器 / 2×：Software GUI 与 GLES UI 原生轻点/滑动通过，
+  Switch 水平拖动、轻点定位光标、按住时系统切换应用产生 Cancel 且不执行动作通过。
+- [ ] 真机、iOS 多指、更多系统版本、移动端旋转中持续触摸及真实 Scene 断开/重连
+  仍待验收；不以构建或单指模拟器操作代替。桌面原生触屏尚未接入。
+- [ ] 长按、原生 IME、惯性/采样时间、笔及联合缩放/旋转按独立专题推进。
+
+契约与参考来源见 [触摸输入](DesignTouchInput.md)。
+
 ## 平台按需帧调度（2026-12-02）
 
 - [x] 保留 RequestPaint／ConnectFrame／animation 接口与时间采样契约，移除 GUI

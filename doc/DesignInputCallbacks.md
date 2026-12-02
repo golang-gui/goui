@@ -21,11 +21,13 @@ EventContext 仅在同步回调内有效，不保存为异步输入响应。
 
 ```go
 type ClickInfo struct {
-    Position  geometry.Point
-    Button    events.PointerButton
-    Buttons   events.PointerButtons
-    Modifiers events.Modifiers
-    Count     int
+    PointerType PointerType
+    ID          PointerID
+    Position    geometry.Point
+    Button      events.PointerButton
+    Buttons     events.PointerButtons
+    Modifiers   events.Modifiers
+    Count       int
 }
 ```
 
@@ -67,8 +69,8 @@ Button 等 Widget 的无参数业务点击信号保持现状；其内部改为�
 
 | 回调 | 类型化信息与约束 |
 | --- | --- |
-| Motion.ConnectMotion | func(EventContext, MotionInfo)；增加 Buttons，位置局部化 |
-| Drag.ConnectBegin／Update／End | func(EventContext, DragInfo)；含 Position、Button、Buttons、Modifiers |
+| Motion.ConnectMotion | func(EventContext, MotionInfo)；含 PointerType/ID、Buttons，位置局部化 |
+| Drag.ConnectBegin／Update／End | func(EventContext, DragInfo)；含 PointerType/ID、Position、Button、Buttons、Modifiers |
 | Drag.ConnectCanceled | func(GestureCancelReason)，取代无参数 ConnectCancel；只有已开始的拖动报告取消 |
 | Wheel.ConnectScroll | func(EventContext, WheelInfo)；位置局部化，delta／mode 不变 |
 | Key.ConnectKeyDown／KeyUp | 保留 func(EventContext, events.KeyEvent)；native PreventDefault 的同步响应契约不变 |
@@ -77,7 +79,8 @@ Button 等 Widget 的无参数业务点击信号保持现状；其内部改为�
 
 Drag Begin 报告原 Down 的位置、Buttons、Modifiers；阈值触发的当前 Move 仍在同一次
 分发紧接着产生 Update，不丢失越过阈值的位移。Update／End 报告当前输入；Button
-始终标识驱动拖动的按钮，不能因为 Move 的原始 Button=None 而丢失来源。
+对鼠标始终标识驱动拖动的按钮，不能因为 Move 的原始 Button=None 而丢失来源；
+Touch 的实际按钮始终是 None，来源由 PointerType/ID 表达。
 拖动完成与取消互斥；原生 DragSource.Begin 成功接管 GUI 路由后仍不再发 pointer
 End／Canceled。接管入口继续要求在已获胜 Drag 的 Update 同步范围内调用。
 
@@ -110,3 +113,15 @@ Click 取消后继续 Drag，真实释放与 Reset 的区别，Shift、滚轮、
 [文本控件私有三击识别](https://github.com/qt/qtbase/blob/v6.8.3/src/widgets/widgets/qwidgettextcontrol.cpp#L1599)
 说明选择单位仍由控件决定。以上为源码参考，不复制对象层次、输入压缩或手势仲裁，
 也未进行跨框架桌面实测；GOUI 的公共承诺以本文及源码为准。
+
+## 直接触摸（2026-12-02）
+
+ClickInfo、DragInfo、MotionInfo 增加 PointerType/ID；Touch 的按钮为 None，
+回调仍是局部 DIP。gui 提供对应类型别名，声明式信号复用相同控件行为。
+Click.Count 在 Down 确定，触摸接触 ID 改变不打断连续轻点，鼠标与 Touch 不混算。
+Pressed 仍即时，Clicked 只在有效释放和竞争成功后执行；取消不伪造 Released。
+
+鼠标聚焦时机保持。触摸确认轻点后才聚焦/定位；普通 Drag 的阈值 0 仍立即生效。
+Touch 不改变鼠标 hover/cursor；观察者可按 ID 处理多接触，现有手势控制器每实例
+只接纳一条。EventContext 仍借用，不能为长按 Timer 保存；原生采样时间与延时
+认领尚未接入。详见 [触摸输入](DesignTouchInput.md)。
