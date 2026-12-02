@@ -67,13 +67,17 @@ func (h *nativeApplication) onInput(_ int32, _ int32, queue uintptr) int32 {
 			if w == nil || w.Destroyed() || !w.visible.Load() {
 				continue
 			}
+			var points []events.PointerEvent
 			for _, item := range packet {
 				if h.activity != a || a.input != queue || h.bound != w || w.Destroyed() || !w.visible.Load() || revision != h.inputRevision {
 					break
 				}
 				if e, ok := h.touches.Update(item.key, item.event); ok {
-					w.Source().Pointer(e)
+					points = append(points, e)
 				}
+			}
+			if len(points) != 0 {
+				w.Source().PointerFrame(events.PointerFrameEvent{Points: points})
 			}
 		}
 	})

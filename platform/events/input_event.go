@@ -264,3 +264,47 @@ var (
 	_ Event = WheelEvent{}
 	_ Event = KeyEvent{}
 )
+
+// PointerFrameEvent contains the changes delivered by one native input sample.
+// Dispatch is synchronous; Points is borrowed until the event handler returns.
+// This preserves sample boundaries without merging independent native events.
+type PointerFrameEvent struct{ Points []PointerEvent }
+
+func (PointerFrameEvent) Type() EventType { return PointerFrame }
+func (PointerFrameEvent) isEvent()        {}
+
+type GesturePhase uint8
+
+const (
+	GestureBegin GesturePhase = iota
+	GestureUpdate
+	GestureEnd
+	GestureCancel
+)
+
+type GestureSource uint8
+
+const (
+	GestureSourceSystem GestureSource = iota
+	GestureSourceTouch
+	GestureSourceTouchpad
+)
+
+// NativeGestureEvent reports an OS-recognized manipulation. Delta is
+// host-local DIP, Scale is an incremental factor (identity 1), and Rotation is
+// incremental radians clockwise in the host's downward-positive coordinates.
+// Position is the native window anchor, never a fabricated touchpad contact.
+// Fingers is zero when the system does not report a contact count.
+type NativeGestureEvent struct {
+	Source          GestureSource
+	ID              uint64
+	Phase           GesturePhase
+	Position        geometry.Point
+	Delta           geometry.Point
+	Scale, Rotation float32
+	Fingers         int
+	Modifiers       Modifiers
+}
+
+func (NativeGestureEvent) Type() EventType { return NativeGesture }
+func (NativeGestureEvent) isEvent()        {}

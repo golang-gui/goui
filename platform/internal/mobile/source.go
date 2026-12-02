@@ -2,10 +2,10 @@ package mobile
 
 import (
 	"image"
-	"slices"
 	"sync"
 
 	"github.com/golang-gui/goui/platform/events"
+	"github.com/golang-gui/goui/platform/internal/input"
 )
 
 // Source delivers platform observations on the native UI thread. Target
@@ -88,57 +88,10 @@ func (s *Source) Pointer(event events.PointerEvent) {
 	s.window.loop.Deliver(func() { s.window.emit(event) })
 }
 
-// Touches maps native contact identities to host-local IDs. It is confined to
-// the native UI thread. IDs are never reused during this tracker's lifetime.
-type Touches struct {
-	next   events.PointerID
-	active map[uint64]events.PointerEvent
-}
+// Touches is the shared native contact tracker.
+type Touches = input.Touches
 
-// Update records a native contact before callbacks can reenter the adapter.
-// Unknown continuation events and duplicate presses are ignored.
-func (t *Touches) Update(key uint64, e events.PointerEvent) (events.PointerEvent, bool) {
-	old, exists := t.active[key]
-	if e.EventType == events.PointerDown {
-		if exists {
-			return e, false
-		}
-		if t.active == nil {
-			t.active = make(map[uint64]events.PointerEvent)
-		}
-		t.next++
-		e.ID = t.next
-	} else {
-		if !exists {
-			return e, false
-		}
-		e.ID = old.ID
-	}
-	e.PointerType, e.Button, e.Buttons = events.PointerTypeTouch, events.PointerButtonNone, 0
-	if e.EventType == events.PointerUp || e.EventType == events.PointerCancel {
-		delete(t.active, key)
-	} else {
-		t.active[key] = e
-	}
-	return e, true
-}
-
-// Cancel forgets all contacts before returning terminal values for delivery.
-func (t *Touches) Cancel() []events.PointerEvent {
-	all := make([]events.PointerEvent, 0, len(t.active))
-	for _, e := range t.active {
-		e.EventType = events.PointerCancel
-		all = append(all, e)
-	}
-	clear(t.active)
-	slices.SortFunc(all, func(a, b events.PointerEvent) int {
-		if a.ID < b.ID {
-			return -1
-		}
-		if a.ID > b.ID {
-			return 1
-		}
-		return 0
-	})
-	return all
+// PointerFrame delivers one native sample atomically to gesture recognition.
+func (s *Source) PointerFrame(e events.PointerFrameEvent) {
+	s.window.loop.Deliver(func() { s.window.emit(e) })
 }
