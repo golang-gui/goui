@@ -14,13 +14,18 @@ import (
 	ui "github.com/golang-gui/goui/platform/darwin/frameworks/uikit"
 	"github.com/golang-gui/goui/platform/darwin/libs/dispatch"
 	"github.com/golang-gui/goui/platform/events"
+	"github.com/golang-gui/goui/platform/internal/frame"
 	"github.com/golang-gui/goui/platform/internal/mobile"
 )
 
 // Window adapts UIKit's content window without exposing a native host protocol.
 type Window struct {
 	*mobile.Window
-	state *nativeState
+	state            *nativeState
+	displayLink      frame.DisplayLink
+	displayLinkTried bool
+	preferredRate    int
+	paintPacer       frame.Pacer
 }
 
 // PrepareEAGLLayer makes the UIKit drawable visible on the native UI thread.
@@ -324,6 +329,8 @@ func (a windowHost) SetVisible(value bool) error {
 }
 func (a windowHost) Close() {
 	w := a.window
+	w.displayLink.Destroy()
+	w.paintPacer.Reset()
 	iosApplication.loop.Load().Deliver(func() {
 		if w.state.bound == w {
 			w.state.bound = nil
@@ -336,3 +343,28 @@ func (a windowHost) Close() {
 		}
 	})
 }
+
+func (a windowHost) SchedulePaint(paint func()) {
+	w := a.window
+	if !w.displayLinkTried {
+		w.displayLinkTried = true
+		w.displayLink.Init(func(target NSObject, selector objc.SEL) qc.CADisplayLink {
+			return qc.CADisplayLinkClassId.DisplayLinkWithTarget(target, selector)
+		})
+	}
+	loop := iosApplication.loop.Load()
+	if w.displayLink.Ready() {
+		if screen := w.state.window.Screen(); screen.Valid() {
+			rate := screen.MaximumFramesPerSecond()
+			if rate > 0 && rate != w.preferredRate {
+				w.preferredRate = rate
+				w.displayLink.SetRange(qc.CAFrameRateRange{Minimum: min(30, float32(rate)), Maximum: float32(rate), Preferred: float32(rate)})
+			}
+		}
+
+		w.displayLink.Request(func() { onSystemThread(func() { loop.Deliver(paint) }) })
+	} else {
+		w.paintPacer.Request(frame.Interval(0), loop.Post, func() { w.paintPacer.Painted(frame.Interval(0)); paint() })
+	}
+}
+func (a windowHost) CancelPaint() { a.window.displayLink.Cancel(); a.window.paintPacer.Reset() }

@@ -10,27 +10,32 @@ import (
 	"github.com/golang-gui/goui/platform/common"
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/graphics"
+	"github.com/golang-gui/goui/platform/internal/frame"
 	"github.com/golang-gui/goui/platform/internal/workarea"
 
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/appkit"
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/core_foundation"
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/core_graphics"
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/foundation"
+	"github.com/golang-gui/goui/platform/darwin/frameworks/quartzcore"
 
 	"github.com/goexlib/mathx"
 )
 
 type Window struct {
-	window       NSWindow
-	delegate     NSWindowDelegate
-	view         NSView
-	trackingArea NSTrackingArea
-	onEvent      events.EventHandler
-	paintQueued  bool // one native invalidation awaiting the main run loop
-	closed       bool
-	closing      bool // AppKit is already inside close; do not call it recursively
-	destroying   bool
-	menuHost     bool
+	window           NSWindow
+	delegate         NSWindowDelegate
+	view             NSView
+	trackingArea     NSTrackingArea
+	onEvent          events.EventHandler
+	displayLink      frame.DisplayLink
+	displayLinkTried bool
+	paintPacer       frame.Pacer
+	paintQueued      bool // one native invalidation awaiting the main run loop
+	closed           bool
+	closing          bool // AppKit is already inside close; do not call it recursively
+	destroying       bool
+	menuHost         bool
 
 	parent    common.Window
 	buttons   events.PointerButtons
@@ -168,6 +173,8 @@ func (w *Window) Destroy() {
 	defer func() { w.destroying = false }()
 	notify := !w.closed
 	w.closed, w.paintQueued = true, false
+	w.displayLink.Destroy()
+	w.paintPacer.Reset()
 	if w.dnd != nil {
 		w.dnd.Destroy()
 	}
@@ -321,6 +328,8 @@ func (w *Window) Show() (err error) {
 }
 
 func (w *Window) Hide() error {
+	w.displayLink.Cancel()
+	w.paintPacer.Reset()
 	w.resize = nil
 	if w.closed || !w.window.Valid() {
 		return nil
@@ -343,8 +352,34 @@ func (w *Window) RequestClose() error {
 }
 
 func (w *Window) RequestPaint() error {
-	if w.closed || !w.window.Valid() || w.paintQueued {
+	if w.closed || !w.window.Valid() {
 		return nil
+	}
+	if !w.displayLinkTried {
+		w.displayLinkTried = true
+		if w.window.RespondsToSelector("displayLinkWithTarget:selector:") {
+			w.displayLink.Init(func(target NSObject, selector objc.SEL) quartzcore.CADisplayLink {
+				return w.window.DisplayLinkWithTarget(target, selector)
+			})
+		}
+	}
+	if w.displayLink.Ready() {
+		w.displayLink.Request(w.schedulePaint)
+	} else if platform.loop != nil {
+		hz := 0.0
+		if screen := w.window.Screen(); screen.Valid() && screen.RespondsToSelector("maximumFramesPerSecond") {
+			hz = float64(screen.MaximumFramesPerSecond())
+		}
+		w.paintPacer.Request(frame.Interval(hz), platform.loop.Post, w.schedulePaint)
+	} else {
+		w.schedulePaint()
+	}
+	return nil
+}
+
+func (w *Window) schedulePaint() {
+	if w.closed || !w.window.Valid() || w.paintQueued {
+		return
 	}
 	// AppKit may clear a dirty flag set from inside drawRect: when that draw
 	// returns. Submit after the native draw unwinds, rather than leaving the
@@ -361,7 +396,6 @@ func (w *Window) RequestPaint() error {
 	CFRunLoopPerformBlock(loop, KCFRunLoopCommonModes, block)
 	block.Release()
 	CFRunLoopWakeUp(loop)
-	return nil
 }
 
 func (w *Window) SetMinSize(width, height float32) {
@@ -516,6 +550,8 @@ func windowWillClose(self NSWindowDelegate, notification NSNotification) {
 	view.Retain()
 	defer view.AutoRelease()
 	w.closed, w.closing, w.paintQueued = true, true, false
+	w.displayLink.Destroy()
+	w.paintPacer.Reset()
 	cancelFileDialogs(w)
 	defer func() { w.closing = false }()
 	if w.onEvent != nil {
@@ -610,6 +646,12 @@ func drawRect(self NSView, rect NSRect) {
 	defer self.Release()
 
 	if window, has := windowMap[self.Window()]; has {
+		window.displayLink.Cancel()
+		hz := 0.0
+		if screen := window.window.Screen(); screen.Valid() && screen.RespondsToSelector("maximumFramesPerSecond") {
+			hz = float64(screen.MaximumFramesPerSecond())
+		}
+		window.paintPacer.Painted(frame.Interval(hz))
 		window.emitEvent(events.PaintEvent{})
 	}
 }
@@ -1079,6 +1121,10 @@ func (w *Window) finishStateRequest(fullscreen, failed bool) {
 
 func (w *Window) notifyState() {
 	state := w.State()
+	if state == common.WindowStateHidden || state == common.WindowStateMinimized {
+		w.displayLink.Cancel()
+		w.paintPacer.Reset()
+	}
 	if state != w.state {
 		w.state = state
 		w.emitEvent(events.StateEvent{State: state})
