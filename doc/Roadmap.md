@@ -236,6 +236,14 @@ ListModel 保留原接口，可选精确范围通知让 ListView 保持未受影
 仍正常结束编辑，复杂排序不承诺完整移动保留。设计与验证见
 [DesignListUpdates](DesignListUpdates.md)和 [TableView 第19节](DesignTableView.md#19-增量行更新与连续编辑2026-11-10)。
 
+## 桌面触摸与组合变换（2026-12-02）
+
+Windows/X11 直接触摸、AppKit 直接触摸识别器和桌面原生手势入口已接入；
+TransformEventController 与 ui.TransformGesture 统一平移、缩放和旋转。原生
+采样集合、可选采样完成通知、显式多接触参与及整组认领复用既有分发和竞争。
+实际平台边界和未验收硬件见 [Plan](Plan.md#桌面触摸与组合变换2026-12-02)，
+公共契约见 [DesignTouchInput](DesignTouchInput.md#9-桌面触摸与组合变换2026-12-02)。
+
 ## 基础触摸与单接触手势（2026-12-02）
 
 已接入 Android/iOS 原生触摸、逐 ID 路由、控制器接触隔离和取消；Click/Drag/Motion
@@ -243,7 +251,8 @@ ListModel 保留原接口，可选精确范围通知让 ListView 保持未受影
 虚拟行回收保留获胜祖先，Switch 分方向，TabBar 手指滚动不启动原生重排。
 鼠标即时输入及现有阈值语义保持。设计见 [DesignTouchInput](DesignTouchInput.md)，
 实际验证与未验收项见 [Plan](Plan.md#基础触摸与单接触手势2026-12-02)。
-原生 IME、安全区域、移动弹窗、长按、惯性、笔及联合多指仍按独立专题推进。
+原生 IME、安全区域、移动弹窗、长按、惯性和笔仍按独立专题推进；联合多指
+变换由上述桌面触摸扩展补齐。
 以下 2026-11-09 项目保留为历史阶段记录，不再表示需要等待触摸设计开始。
 
 ## 当前优先：稳固移动平台（2026-11-09）

@@ -9,8 +9,9 @@
 2026-12-02 已扩展 PointerEvent：PointerType、ID 和 PointerCancel；Android/iOS
 原生直接触摸与 GUI 逐接触路由已实现。零值保持鼠标语义，不合成鼠标左键/hover。
 旧版“触摸字段暂不增加”的阶段约束已完成，当前契约见
-[DesignTouchInput](DesignTouchInput.md)。笔、原生触摸板手势、联合多指、惯性和
-采样时间继续按独立需求推进，不把基础直接触摸等同于完整移动输入支持。
+[DesignTouchInput](DesignTouchInput.md)。桌面原生手势和联合多指变换已补齐，
+平台能力与实测边界见该文第 9 节。
+笔、惯性和采样时间继续按独立需求推进，不把直接触摸等同于完整移动输入支持。
 
 ## 2. Pointer 阶段的修饰键来源
 
