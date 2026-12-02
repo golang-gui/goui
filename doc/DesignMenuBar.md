@@ -32,6 +32,8 @@ const (
 func NewMenuBar() *MenuBar
 func (*MenuBar) Menu() MenuModel
 func (*MenuBar) SetMenu(MenuModel)
+func (*MenuBar) ItemPadding() geometry.Insets
+func (*MenuBar) SetItemPadding(geometry.Insets)
 func (*MenuBar) AppMenuItems() []*MenuItem
 func (*MenuBar) SetAppMenuItems(items ...*MenuItem)
 func (*MenuBar) Mode() MenuBarMode
@@ -44,6 +46,8 @@ func (*MenuBar) ConnectError(func(error)) signal.Handle
 ```go
 func MenuBar(items ...*MenuItemView) *MenuBarView
 func (*MenuBarView) Mode(gui.MenuBarMode) *MenuBarView
+func (*MenuBarView) ItemPadding(float32) *MenuBarView
+func (*MenuBarView) ItemPaddings(geometry.Insets) *MenuBarView
 func (*MenuBarView) AppMenuItems(items ...*MenuItemView) *MenuBarView
 func (*MenuBarView) OnError(func(error)) *MenuBarView
 ```
@@ -72,6 +76,21 @@ MenuBar 顶层首版只接受子菜单项，标题、Enabled、Visible 来自该
 MenuBar 是普通 Widget，但不公开任意 Widget 子声明入口。窗口内顶层按钮是 GUI
 根据模型生成的内部子树；UI 不逐个协调这些内部按钮，也不提供第二份 MenuButton
 声明作为原生投影来源。样式只控制窗口内呈现，不承诺映射 AppKit 的字体、颜色和圆角。
+
+### 2.1 窗口内按钮的内边距（2026-12-02）
+
+紧凑标题栏可通过 `ItemPadding` 配置每个窗口内菜单按钮的内容留白。GUI 使用
+`geometry.Insets`，默认四边各 6 DIP；负值和非有限值按边归零。已有按钮立即更新，
+后续按模型新建的按钮采用相同配置。此布局属性保留菜单模型、动作绑定与按钮身份，
+也不触发系统菜单重新安装。原生菜单仍由系统负责尺寸和布局。
+
+`gui.MenuButton.Padding/SetPadding` 提供独立菜单按钮的同一能力。
+`ui.MenuButton.Padding/Paddings`、`ui.MenuBar.ItemPadding/ItemPaddings` 分别提供
+等值及四边声明。省略声明时恢复构造默认值；显式零值代表无内容留白。
+
+参考 Qt 6 官方 [Customizing QMenuBar](https://doc.qt.io/qt-6/stylesheet-examples.html#customizing-qmenubar)
+对 `QMenuBar::item` 的独立 padding 配置。GOUI 沿用现有 Button 的布局值与
+`geometry.Insets` 契约，由标准 MenuBar 统一配置其内部按钮。
 
 ## 3. 模式与构建生命周期
 
