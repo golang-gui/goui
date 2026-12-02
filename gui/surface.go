@@ -479,6 +479,9 @@ func (w *surfaceBase) CommitText(text string) error {
 }
 
 func (w *surfaceBase) DispatchEvent(event events.Event) error {
+	if frame, ok := event.(events.PointerFrameEvent); ok {
+		return w.dispatcher.dispatchFrame(frame, w.DispatchEvent)
+	}
 	if _, ok := event.(events.DestroyEvent); ok {
 		w.Destroy()
 		return nil
@@ -504,13 +507,16 @@ func (w *surfaceBase) DispatchEvent(event events.Event) error {
 			modalPreventDefault(e)
 			return nil
 		case events.PointerEvent:
+			if e.PointerType != events.PointerTypeMouse {
+				return nil
+			}
 			// Preserve pointer facts without running hover or gesture controllers.
 			w.cursorPosition = e.Position
 			w.cursorInside = e.EventType != events.PointerLeave && containsPoint(geometry.Rect(0, 0, w.width, w.height), e.Position)
 			w.dispatcher.pointerEvent = e
 			w.dispatcher.pointerInside = w.cursorInside
 			return nil
-		case events.WheelEvent, events.CloseEvent:
+		case events.NativeGestureEvent, events.WheelEvent, events.CloseEvent:
 			return nil
 		case events.DragOfferEvent:
 			if e.EventType == events.DragDrop {
@@ -826,6 +832,8 @@ func (w *surfaceBase) routeToModalTarget(event events.Event) bool {
 			w.cancelInput(GestureInterrupted)
 		}
 		return true // swallow the window's own pointer while a modal target is open
+	case events.NativeGestureEvent:
+		return true
 	case events.FocusEvent:
 		if !e.Focused {
 			w.modalTarget.RequestDismiss()

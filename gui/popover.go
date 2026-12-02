@@ -402,6 +402,9 @@ func (p *popover) resignModalTarget() {
 // DispatchEvent routes an event the owner window forwards (keyboard nav, since
 // the popover has no native focus) to the popover's content. Part of ModalTarget.
 func (p *popover) DispatchEvent(event events.Event) error {
+	if frame, ok := event.(events.PointerFrameEvent); ok {
+		return p.dispatcher.dispatchFrame(frame, p.DispatchEvent)
+	}
 	if e, ok := event.(events.KeyEvent); ok && e.Handled == nil {
 		handled := false
 		e.Handled = &handled
