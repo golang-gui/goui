@@ -1014,3 +1014,32 @@ func (a *testApplication) NewSurface() (gui.Surface, error) { return nil, platfo
 func (a *testApplication) Surfaces() []gui.Surface          { return nil }
 
 func (w *testWindow) Visible() bool { return w.shows > 0 && !w.destroyed }
+
+func TestRootTouchRetainsPressAcrossCallbackUpdate(t *testing.T) {
+	r := newRoot()
+	t.Cleanup(r.unmountHost)
+	win := &overlayInputWindow{testWindow: newTestWindow()}
+	oldCalls, newCalls := 0, 0
+	button := r.updateHost(win, Button("Tap").ID("tap").OnClick(func() { oldCalls++ })).(*gui.Button)
+	button.Arrange(geometry.Rect(0, 0, 100, 40))
+	dispatch := func(id gui.PointerID, kind events.EventType) {
+		t.Helper()
+		if err := win.DispatchEvent(events.PointerEvent{PointerType: gui.PointerTypeTouch, ID: id, EventType: kind, Position: geometry.Point{X: 20, Y: 20}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dispatch(1, events.PointerDown)
+	if got := r.updateHost(win, Button("Updated").ID("tap").OnClick(func() { newCalls++ })); got != button {
+		t.Fatal("回调更新替换了控件")
+	}
+	dispatch(1, events.PointerUp)
+	if oldCalls != 0 || newCalls != 1 {
+		t.Fatal("触摸回调未随协调更新", oldCalls, newCalls)
+	}
+	dispatch(2, events.PointerDown)
+	r.updateHost(win, Label("Replaced"))
+	dispatch(2, events.PointerUp)
+	if oldCalls != 0 || newCalls != 1 {
+		t.Fatal("已替换控件执行了过期动作")
+	}
+}
