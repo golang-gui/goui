@@ -24,6 +24,8 @@ func InitAppKit() (err error) {
 	}
 
 	initNSEvent()
+	initNSTouch()
+	initNSGestureRecognizer()
 	initNSApplication()
 	initNSApplicationDelegate()
 	initNSMenu()
@@ -786,6 +788,9 @@ func initNSEvent() {
 	// unsigned short, which the variadic message helper cannot express.
 	purego.RegisterFunc(&nsKeyEventWithType, uintptr(NSEventClassId.Send(NSObjectSel.MethodForSelector, NSEventSel.KeyEventWithType)))
 	NSEventSel.OtherEventWithType = objc.RegisterName("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:")
+	NSEventSel.Magnification = objc.RegisterName("magnification")
+	NSEventSel.Rotation = objc.RegisterName("rotation")
+	NSEventSel.TouchesMatchingPhase = objc.RegisterName("touchesMatchingPhase:inView:")
 	NSEventSel.LocationInWindow = objc.RegisterName("locationInWindow")
 	NSEventSel.Type = objc.RegisterName("type")
 	NSEventSel.Timestamp = objc.RegisterName("timestamp")
@@ -810,6 +815,9 @@ var (
 	NSEventSel     struct {
 		OtherEventWithType            objc.SEL
 		KeyEventWithType              objc.SEL
+		Magnification                 objc.SEL
+		Rotation                      objc.SEL
+		TouchesMatchingPhase          objc.SEL
 		LocationInWindow              objc.SEL
 		Type                          objc.SEL
 		Timestamp                     objc.SEL
@@ -987,6 +995,7 @@ func initNSView() {
 	NSViewSel.Superview = objc.RegisterName("superview")
 	NSViewSel.Bounds = objc.RegisterName("bounds")
 	NSViewSel.ConvertRectToBacking = objc.RegisterName("convertRectToBacking:")
+	NSViewSel.ConvertPointToView = objc.RegisterName("convertPoint:toView:")
 	NSViewSel.ConvertPointFromView = objc.RegisterName("convertPoint:fromView:")
 	NSViewSel.SetNeedsDisplay = objc.RegisterName("setNeedsDisplay:")
 	NSViewSel.DisplayRectIgnoringOpacity = objc.RegisterName("displayRectIgnoringOpacity:")
@@ -1014,6 +1023,10 @@ func initNSView() {
 	NSViewSel.OtherMouseDown = objc.RegisterName("otherMouseDown:")
 	NSViewSel.OtherMouseUp = objc.RegisterName("otherMouseUp:")
 	NSViewSel.OtherMouseDragged = objc.RegisterName("otherMouseDragged:")
+	NSViewSel.Magnify = objc.RegisterName("magnifyWithEvent:")
+	NSViewSel.Rotate = objc.RegisterName("rotateWithEvent:")
+	NSViewSel.BeginGesture = objc.RegisterName("beginGestureWithEvent:")
+	NSViewSel.EndGesture = objc.RegisterName("endGestureWithEvent:")
 	NSViewSel.ScrollWheel = objc.RegisterName("scrollWheel:")
 	NSViewSel.KeyDown = objc.RegisterName("keyDown:")
 	NSViewSel.KeyUp = objc.RegisterName("keyUp:")
@@ -1042,6 +1055,7 @@ var (
 		Superview                           objc.SEL
 		Bounds                              objc.SEL
 		ConvertRectToBacking                objc.SEL
+		ConvertPointToView                  objc.SEL
 		ConvertPointFromView                objc.SEL
 		SetNeedsDisplay                     objc.SEL
 		DisplayRectIgnoringOpacity          objc.SEL
@@ -1069,6 +1083,10 @@ var (
 		OtherMouseDown                      objc.SEL
 		OtherMouseUp                        objc.SEL
 		OtherMouseDragged                   objc.SEL
+		Magnify                             objc.SEL
+		Rotate                              objc.SEL
+		BeginGesture                        objc.SEL
+		EndGesture                          objc.SEL
 		ScrollWheel                         objc.SEL
 		KeyDown                             objc.SEL
 		KeyUp                               objc.SEL
@@ -1113,6 +1131,10 @@ type (
 		OtherMouseDown                 func(self NSView, event NSEvent)
 		OtherMouseUp                   func(self NSView, event NSEvent)
 		OtherMouseDragged              func(self NSView, event NSEvent)
+		Magnify                        func(self NSView, event NSEvent)
+		Rotate                         func(self NSView, event NSEvent)
+		BeginGesture                   func(self NSView, event NSEvent)
+		EndGesture                     func(self NSView, event NSEvent)
 		ScrollWheel                    func(self NSView, event NSEvent)
 		KeyDown                        func(self NSView, event NSEvent)
 		KeyUp                          func(self NSView, event NSEvent)
@@ -1200,6 +1222,10 @@ func ImplementNSView(className string, override NSViewOverride) (class NSViewCla
 	addEventMethod(NSViewSel.OtherMouseDown, override.OtherMouseDown)
 	addEventMethod(NSViewSel.OtherMouseUp, override.OtherMouseUp)
 	addEventMethod(NSViewSel.OtherMouseDragged, override.OtherMouseDragged)
+	addEventMethod(NSViewSel.Magnify, override.Magnify)
+	addEventMethod(NSViewSel.Rotate, override.Rotate)
+	addEventMethod(NSViewSel.BeginGesture, override.BeginGesture)
+	addEventMethod(NSViewSel.EndGesture, override.EndGesture)
 	addEventMethod(NSViewSel.ScrollWheel, override.ScrollWheel)
 	addEventMethod(NSViewSel.KeyDown, override.KeyDown)
 	addEventMethod(NSViewSel.KeyUp, override.KeyUp)
@@ -2662,4 +2688,103 @@ func (s NSScreen) Frame() NSRect        { return objc.Send[NSRect](s.ID, NSScree
 func (s NSScreen) VisibleFrame() NSRect { return objc.Send[NSRect](s.ID, NSScreenSel.VisibleFrame) }
 func (s NSScreen) MaximumFramesPerSecond() int {
 	return objc.Send[int](s.ID, NSScreenSel.MaximumFramesPerSecond)
+}
+
+func (e NSEvent) Magnification() CGFloat { return objc.Send[CGFloat](e.ID, NSEventSel.Magnification) }
+func (e NSEvent) Rotation() CGFloat      { return objc.Send[CGFloat](e.ID, NSEventSel.Rotation) }
+func (e NSEvent) TouchesMatchingPhase(phase NSUInteger, view NSView) NSSet {
+	return Cast[NSSet](e.Send(NSEventSel.TouchesMatchingPhase, phase, view.ID))
+}
+
+// NSTouch retains its native identity and coordinate semantics. Indirect touch
+// coordinates belong to the device and must not be interpreted as view points.
+var NSTouchClassId NSObjectClass
+var NSTouchSel struct{ Identity, Type, LocationInView objc.SEL }
+
+type NSTouch struct{ NSObject }
+
+func initNSTouch() {
+	NSTouchClassId.Class = objc.GetClass("NSTouch")
+	NSTouchSel.Identity = objc.RegisterName("identity")
+	NSTouchSel.Type = objc.RegisterName("type")
+	NSTouchSel.LocationInView = objc.RegisterName("locationInView:")
+}
+func (t NSTouch) Identity() NSObject { return Cast[NSObject](t.Send(NSTouchSel.Identity)) }
+func (t NSTouch) Type() NSInteger    { return objc.Send[NSInteger](t.ID, NSTouchSel.Type) }
+func (t NSTouch) LocationInView(view NSView) NSPoint {
+	return objc.Send[NSPoint](t.ID, NSTouchSel.LocationInView, view.ID)
+}
+
+var NSGestureRecognizerClassId NSGestureRecognizerClass
+var NSGestureRecognizerSel struct{ InitWithTarget, SetState, SetAllowedTouchTypes, TouchesBegan, TouchesMoved, TouchesEnded, TouchesCancelled, AddGestureRecognizer objc.SEL }
+
+type NSGestureRecognizer struct{ NSObject }
+type NSGestureRecognizerClass struct{ NSObjectClass }
+
+func initNSGestureRecognizer() {
+	NSGestureRecognizerClassId.Class = objc.GetClass("NSGestureRecognizer")
+	NSGestureRecognizerSel.InitWithTarget = objc.RegisterName("initWithTarget:action:")
+	NSGestureRecognizerSel.SetState = objc.RegisterName("setState:")
+	NSGestureRecognizerSel.SetAllowedTouchTypes = objc.RegisterName("setAllowedTouchTypes:")
+	NSGestureRecognizerSel.TouchesBegan = objc.RegisterName("touchesBeganWithEvent:")
+	NSGestureRecognizerSel.TouchesMoved = objc.RegisterName("touchesMovedWithEvent:")
+	NSGestureRecognizerSel.TouchesEnded = objc.RegisterName("touchesEndedWithEvent:")
+	NSGestureRecognizerSel.TouchesCancelled = objc.RegisterName("touchesCancelledWithEvent:")
+	NSGestureRecognizerSel.AddGestureRecognizer = objc.RegisterName("addGestureRecognizer:")
+}
+func (c NSGestureRecognizerClass) Alloc() NSGestureRecognizer {
+	return Cast[NSGestureRecognizer](c.Send(NSObjectSel.Alloc))
+}
+func (g NSGestureRecognizer) InitWithTarget(target NSObject, action objc.SEL) NSGestureRecognizer {
+	return Cast[NSGestureRecognizer](g.Send(NSGestureRecognizerSel.InitWithTarget, target.ID, action))
+}
+func (g NSGestureRecognizer) SetState(state NSInteger) {
+	g.Send(NSGestureRecognizerSel.SetState, state)
+}
+func (g NSGestureRecognizer) SetAllowedTouchTypes(mask NSUInteger) {
+	g.Send(NSGestureRecognizerSel.SetAllowedTouchTypes, mask)
+}
+func (v NSView) AddGestureRecognizer(g NSGestureRecognizer) {
+	v.Send(NSGestureRecognizerSel.AddGestureRecognizer, g.ID)
+}
+
+type NSGestureRecognizerOverride struct {
+	TouchesBegan, TouchesMoved, TouchesEnded, TouchesCancelled func(NSGestureRecognizer, NSEvent)
+	LocationInView                                             func(NSGestureRecognizer, NSView) NSPoint
+}
+
+func ImplementNSGestureRecognizer(name string, override NSGestureRecognizerOverride) (result NSGestureRecognizerClass, err error) {
+	var methods []objc.MethodDef
+	for _, m := range []struct {
+		sel objc.SEL
+		fn  func(NSGestureRecognizer, NSEvent)
+	}{
+		{NSGestureRecognizerSel.TouchesBegan, override.TouchesBegan}, {NSGestureRecognizerSel.TouchesMoved, override.TouchesMoved},
+		{NSGestureRecognizerSel.TouchesEnded, override.TouchesEnded}, {NSGestureRecognizerSel.TouchesCancelled, override.TouchesCancelled},
+	} {
+		if m.fn == nil {
+			continue
+		}
+		fn := m.fn
+		methods = append(methods, objc.MethodDef{Cmd: m.sel, Fn: func(self objc.ID, _ objc.SEL, event objc.ID) {
+			fn(Cast[NSGestureRecognizer](self), Cast[NSEvent](event))
+		}})
+	}
+	result.Class, err = objc.RegisterClass(name, NSGestureRecognizerClassId.Class, nil, nil, methods)
+	if err == nil && override.LocationInView != nil {
+		callback := func(self objc.ID, _ objc.SEL, view objc.ID) NSPoint {
+			return override.LocationInView(Cast[NSGestureRecognizer](self), Cast[NSView](view))
+		}
+		// NSPoint is a structure return on the supported Darwin ABIs.
+		result.Class.AddMethod(NSTouchSel.LocationInView, objc.IMP(cgo.NewCallback(callback)), "{CGPoint=dd}@:@")
+	}
+	return
+}
+
+func (v NSView) ConvertPointToView(point NSPoint, to NSView) NSPoint {
+	return objc.Send[NSPoint](v.ID, NSViewSel.ConvertPointToView, point, to.ID)
+}
+
+func (g NSGestureRecognizer) LocationInView(view NSView) NSPoint {
+	return objc.Send[NSPoint](g.ID, NSTouchSel.LocationInView, view.ID)
 }
