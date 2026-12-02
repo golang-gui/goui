@@ -1455,3 +1455,56 @@ func TestListViewPagingStopsWhenEmptyingRowsDestroysHost(t *testing.T) {
 	model.count = 0
 	view.LayoutVisible(viewport, geometry.Point{})
 }
+
+func TestListViewTouchScrollContinuesAfterVirtualRecycling(t *testing.T) {
+	setTestApplication(t, nil)
+	lv := NewListView()
+	lv.SetModel(NewSliceListModel(make([]int, 100)))
+	heights := make(map[int]float32)
+	for i := range 100 {
+		heights[i] = 30
+	}
+	lv.SetDelegate(newMockListDelegate(heights))
+	sv := NewScrollView()
+	sv.SetDirection(ScrollVertical)
+	sv.SetChild(lv)
+	win := testWindowWithSurface(&window{surfaceBase: surfaceBase{rootBase: rootBase{width: 180, height: 120}}})
+	win.SetWidget(sv)
+	t.Cleanup(win.Destroy)
+	settle := func() {
+		t.Helper()
+		for range 10 {
+			win.updateStateStyles()
+			win.layoutFrame(sv)
+			if !win.layoutDirty {
+				return
+			}
+		}
+		t.Fatal("虚拟列表布局不收敛")
+	}
+	settle()
+	original := lv.items[0]
+	if original == nil {
+		t.Fatal("首行未挂载")
+	}
+	touchInput(t, win, 1, events.PointerDown, 20, 20)
+	touchInput(t, win, 1, events.PointerMove, 20, -200)
+	settle()
+	if lv.items[0] != nil || sv.ScrollY() != 220 {
+		t.Fatal("未实际回收源行或首段位移错误")
+	}
+	observer := &touchObserver{EventControllerBase: NewEventControllerBase(PhaseBubble)}
+	original.AddEventController(observer)
+	touchInput(t, win, 1, events.PointerMove, 20, -260)
+	settle()
+	if sv.ScrollY() != 280 {
+		t.Fatal("虚拟回收中止了获胜滚动", sv.ScrollY())
+	}
+	touchInput(t, win, 1, events.PointerUp, 20, -260)
+	if len(observer.events) != 0 {
+		t.Fatal("回收行的新观察者继承了旧触点", observer.events)
+	}
+	if len(win.dispatcher.touches) != 0 {
+		t.Fatal("虚拟滚动结束后残留接触")
+	}
+}

@@ -1956,3 +1956,34 @@ func (l *contractTextLayout) Rasterize(_ float32, region image.Rectangle, buf []
 	}
 	return typography.TextBitmap{Width: region.Dx(), Height: region.Dy(), Stride: region.Dx() * 4, Pixels: buf}, nil
 }
+
+func TestTextEditorTouchTapAndSlide(t *testing.T) {
+	for _, single := range []bool{false, true} {
+		t.Run(fmt.Sprint(single), func(t *testing.T) {
+			e, win, _ := multiclickFixture(t, single)
+			win.SetFocusedWidget(nil)
+			initial := e.selection
+			touchInput(t, win, 1, events.PointerDown, 24, 8)
+			if win.FocusedWidget() != nil || e.selection != initial || e.input.dragging {
+				t.Fatal("触摸按下提前聚焦或选字")
+			}
+			touchInput(t, win, 1, events.PointerMove, 50, 8)
+			touchInput(t, win, 1, events.PointerUp, 50, 8)
+			if win.FocusedWidget() != nil || e.selection != initial {
+				t.Fatal("滑动改变焦点或选区")
+			}
+			touchInput(t, win, 2, events.PointerDown, 24, 8)
+			touchInput(t, win, 2, events.PointerUp, 24, 8)
+			if win.FocusedWidget() != e.owner || e.selection.Caret != 2 || e.selection.Anchor != 2 || e.input.dragging {
+				t.Fatalf("轻点没有定位或残留选择拖动：%+v", e.selection)
+			}
+			initial = e.selection
+			touchInput(t, win, 3, events.PointerDown, 44, 8)
+			touchInput(t, win, 3, events.PointerMove, 44, 35)
+			touchInput(t, win, 3, events.PointerUp, 44, 35)
+			if e.selection != initial || e.input.dragging {
+				t.Fatal("已聚焦文本仍然抢占滑动选择")
+			}
+		})
+	}
+}

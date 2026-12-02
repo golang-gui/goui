@@ -2219,6 +2219,7 @@ type textEditController struct {
 	model     *TextModel
 	revision  uint64
 
+	touchStart    geometry.Point
 	lineSelection bool
 	lineAnchor    TextRange
 	dragPoint     geometry.Point
@@ -2265,7 +2266,17 @@ func (c *textEditController) GestureAccepted(ctx EventContext) {
 	}
 	point, ok := ctx.Position()
 	if ok {
+		n := newInputNotification(ctx, nil)
+		focusTouchTap(ctx)
+		if !n.valid() {
+			return
+		}
 		c.beginSelection(ctx, event, point)
+		if event.PointerType == events.PointerTypeTouch {
+			c.dragging = false
+			c.gesture = nil
+			c.view.syncAutoScroll()
+		}
 	}
 }
 
@@ -2308,7 +2319,7 @@ func (c *textEditController) beginSelection(ctx EventContext, event events.Point
 	if c.sequence.count >= 3 || c.model != model || c.revision != revision {
 		c.sequence.reset()
 	}
-	count := c.sequence.press(c.now(), event.Position, event.Button)
+	count := c.sequence.pressPointer(c.now(), event.Position, event)
 	c.lastPoint, c.dragging = event.Position, true
 	c.model, c.revision = model, revision
 	c.lineSelection = count == 3
@@ -2417,11 +2428,19 @@ func (c *textEditController) HandleEvent(ctx EventContext) {
 			}
 			if gesture := JoinGesture(ctx); gesture != nil {
 				c.gesture = gesture
+				if event.PointerType == events.PointerTypeTouch {
+					c.touchStart = event.Position
+					return
+				}
 				gesture.Claim()
 				return
 			}
 			c.beginSelection(ctx, event, point)
 		case events.PointerMove:
+			if event.PointerType == events.PointerTypeTouch && c.gesture != nil && gestureMoved(event.Position, c.touchStart, gestureTouchDistance) {
+				c.gesture.Reject()
+				return
+			}
 			if c.dragging {
 				if gestureMoved(event.Position, c.lastPoint, gestureDefaultDistance) {
 					c.resetClicks()
@@ -2435,6 +2454,14 @@ func (c *textEditController) HandleEvent(ctx EventContext) {
 				}
 			}
 		case events.PointerUp:
+			if event.PointerType == events.PointerTypeTouch && c.gesture != nil {
+				if !touchTapEligible(ctx, c.touchStart) {
+					c.gesture.Reject()
+					return
+				}
+				c.gesture.Claim()
+				return
+			}
 			if event.Button == events.PointerButtonLeft && c.dragging {
 				c.gesture = nil
 				c.dragging = false
