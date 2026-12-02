@@ -37,6 +37,8 @@ const (
 	Visibility
 	MenuActivate
 	PointerCancel
+	PointerFrame
+	NativeGesture
 )
 
 type EventHandler func(event Event)

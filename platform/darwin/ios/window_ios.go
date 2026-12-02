@@ -423,13 +423,17 @@ func (h *nativeState) touch(view ui.UIView, set NSSet, kind events.EventType) {
 		p := t.LocationInView(view)
 		packet = append(packet, sample{uint64(t.ID), geometry.Point{X: float32(p.X), Y: float32(p.Y)}})
 	}
+	var points []events.PointerEvent
 	for _, item := range packet {
 		if h.view.ID != view.ID || h.bound != w || w.Destroyed() || h.inputRevision != revision {
 			break
 		}
 		if e, ok := h.touches.Update(item.key, events.PointerEvent{EventType: kind, Position: item.position}); ok {
-			w.Source().Pointer(e)
+			points = append(points, e)
 		}
+	}
+	if len(points) != 0 {
+		w.Source().PointerFrame(events.PointerFrameEvent{Points: points})
 	}
 }
 func (h *nativeState) cancelTouches() {
