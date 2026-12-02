@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -1059,5 +1060,55 @@ func TestDragAutoScrollRespectsNestedDirections(t *testing.T) {
 	x, y, _, _ := win.dragScrollAxes()
 	if x != inner || y != outer {
 		t.Fatalf("nested axis ownership: x=%p y=%p, want inner=%p outer=%p", x, y, inner, outer)
+	}
+}
+
+func TestDragAutoScrollUsesFramesAtDifferentRates(t *testing.T) {
+	for _, hz := range []int{60, 90, 120, 144, 240} {
+		t.Run(fmt.Sprint(hz), func(t *testing.T) {
+			now := time.Unix(100, 0)
+			scheduler := newTimerScheduler(func(func()) { t.Fatal("拖拽滚动不应创建定时唤醒") }, func() time.Time { return now })
+			win := testWindowWithSurface(&window{})
+			win.app = &application{timers: scheduler}
+			sv := NewScrollView()
+			sv.SetChild(&mockWidget{size: geometry.Size{Width: 100, Height: 1000}})
+			win.SetWidget(sv)
+			defer win.Destroy()
+			sv.Measure(layout.Tight(geometry.Size{Width: 120, Height: 100}))
+			sv.Arrange(geometry.Rect(0, 0, 120, 100))
+			offer := &testDragOffer{id: 1, formats: []dragdrop.Format{dragdrop.FormatText}}
+			_ = win.DispatchEvent(events.DragOfferEvent{EventType: events.DragEnter, Offer: offer, Position: geometry.Point{X: 50, Y: 95}, Actions: dragdrop.Copy})
+			if win.dragMotion.frame == nil {
+				t.Fatal("边缘拖拽未连接帧")
+			}
+			start := now
+			// 相同 0.5 秒，使用整数分割构造独立时间预期，避免周期截断漂移。
+			for i := 1; i <= hz/2; i++ {
+				now = start.Add(time.Second * time.Duration(i) / time.Duration(hz))
+				if !win.beginFrame() {
+					t.Fatal("拒绝有效帧")
+				}
+				win.endFrame()
+			}
+			want := float32(480 * (32 - 5) / 32.0 / 2)
+			if math.Abs(float64(sv.ScrollY()-want)) > 1 || len(scheduler.queue) != 0 {
+				t.Fatalf("%dHz 滚动=%g，预期=%g", hz, sv.ScrollY(), want)
+			}
+			beforePause := sv.ScrollY()
+			now = now.Add(time.Second)
+			win.beginFrame()
+			win.endFrame()
+			if math.Abs(float64(sv.ScrollY()-beforePause-want/5)) > 1 {
+				t.Fatal("慢帧没有按 100ms 上限截断")
+			}
+			win.clearDragMotion()
+			before := sv.ScrollY()
+			now = now.Add(time.Second)
+			win.beginFrame()
+			win.endFrame()
+			if win.dragMotion.frame != nil || sv.ScrollY() != before {
+				t.Fatal("结束后仍滚动")
+			}
+		})
 	}
 }
