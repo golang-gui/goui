@@ -13,6 +13,7 @@ import (
 	"github.com/golang-gui/goui/platform/android/libs/jni"
 	"github.com/golang-gui/goui/platform/android/sdk"
 	"github.com/golang-gui/goui/platform/internal/androidruntime"
+	"github.com/golang-gui/goui/platform/internal/mobile"
 	"github.com/golang-gui/goui/platform/internal/mobileentry"
 )
 
@@ -23,6 +24,8 @@ type nativeApplication struct {
 	activity      *activityState
 	callbacks     native.ActivityCallbacks
 	inputCallback uintptr
+	touches       mobile.Touches
+	inputRevision uint64
 	initialized   bool
 	bound         *Window
 	target        drawingTarget
@@ -175,6 +178,10 @@ func (h *nativeApplication) onStop(address uintptr) {
 	withNativeThread(func() {
 		if a := h.activityFor(address); a != nil {
 			a.started = false
+			h.cancelTouches()
+			if h.activity != a {
+				return
+			}
 			if w := h.bound; w != nil {
 				w.Source().Visible(false)
 			}
@@ -185,6 +192,12 @@ func (h *nativeApplication) onFocus(address uintptr, focused int32) {
 	withNativeThread(func() {
 		if a := h.activityFor(address); a != nil {
 			a.focused = focused != 0
+			if !a.focused {
+				h.cancelTouches()
+			}
+			if h.activity != a {
+				return
+			}
 			if w := h.bound; w != nil {
 				w.Source().Focused(a.focused)
 			}

@@ -65,6 +65,9 @@ func (a windowHost) SetVisible(value bool) error {
 	w.visible.Store(value)
 	w.loop.Deliver(func() {
 		if w.application.bound == w {
+			if !value {
+				w.application.cancelTouches()
+			}
 			w.application.applyVisibility()
 		}
 	})
@@ -74,6 +77,7 @@ func (a windowHost) Close() {
 	w := a.window
 	w.loop.Deliver(func() {
 		if h := w.application; h.bound == w {
+			h.cancelTouches()
 			h.bound = nil
 			h.applyVisibility()
 		}
