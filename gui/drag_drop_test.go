@@ -1112,3 +1112,26 @@ func TestDragAutoScrollUsesFramesAtDifferentRates(t *testing.T) {
 		})
 	}
 }
+
+func TestTouchDragCannotHandOffToMouseNativeSession(t *testing.T) {
+	win, child, _ := inputInfoFixture(t)
+	drag := NewDragEventController()
+	child.AddEventController(drag)
+	source := NewDragSource()
+	attempts := 0
+	drag.ConnectUpdate(func(EventContext, DragInfo) {
+		attempts++
+		if err := source.Begin(drag, nil, DragPreview{}); err == nil {
+			t.Fatal("原生拖放错误地接纳触摸")
+		}
+		if !drag.Dragging() {
+			t.Fatal("拒绝不支持的来源后中断了 GUI 拖动")
+		}
+	})
+	touchInput(t, win, 1, events.PointerDown, 50, 60)
+	touchInput(t, win, 1, events.PointerMove, 60, 60)
+	touchInput(t, win, 1, events.PointerUp, 60, 60)
+	if attempts != 1 || len(win.dispatcher.touches) != 0 || drag.Dragging() {
+		t.Fatal("触摸原生交接验证后会话残留")
+	}
+}

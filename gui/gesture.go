@@ -53,7 +53,10 @@ func JoinGesture(ctx EventContext) *GestureParticipation {
 	if !ok || e.EventType != events.PointerDown {
 		return nil
 	}
-	s := c.dispatcher.gesture
+	s := c.sequence
+	if s == nil {
+		s = c.dispatcher.pointerSequence(e)
+	}
 	if s == nil || !s.active || s.button != e.Button || s.host != c.host {
 		return nil
 	}
@@ -97,6 +100,7 @@ func (p *GestureParticipation) Reject() {
 
 const gestureClickInterval = 500 * time.Millisecond
 const gestureDefaultDistance float32 = 4
+const gestureTouchDistance float32 = 8
 
 type gestureState uint8
 
@@ -113,6 +117,7 @@ type gestureSequence struct {
 	button          events.PointerButton
 	buttonsObserved bool
 	path            []Widget
+	observers       []pointerObserver
 	members         []*GestureParticipation
 	winner          *GestureParticipation
 	event           events.PointerEvent
@@ -122,7 +127,7 @@ type gestureSequence struct {
 }
 
 func (s *gestureSequence) valid(p *GestureParticipation) bool {
-	if !s.active || s.dispatcher.gesture != s || p.state == gestureEnded {
+	if !s.active || !s.current() || p.state == gestureEnded {
 		return false
 	}
 	if p.widget == nil {
@@ -133,7 +138,7 @@ func (s *gestureSequence) valid(p *GestureParticipation) bool {
 		return false
 	}
 	root := s.dispatcher.treeRoot(s.host.Widget(), p.widget)
-	return len(widgetPath(root, p.widget)) != 0
+	return len(widgetPath(root, p.widget)) != 0 && (s.event.PointerType != events.PointerTypeTouch || s.pathValid(p.widget))
 }
 
 func (s *gestureSequence) cancelMember(p *GestureParticipation, reason GestureCancelReason) {
@@ -143,7 +148,9 @@ func (s *gestureSequence) cancelMember(p *GestureParticipation, reason GestureCa
 	p.state = gestureEnded
 	if s.winner == p {
 		s.winner = nil
-		s.dispatcher.captureTarget = nil
+		if s.event.PointerType == events.PointerTypeMouse {
+			s.dispatcher.captureTarget = nil
+		}
 	}
 	p.controller.GestureCanceled(reason)
 }
@@ -152,18 +159,20 @@ func (s *gestureSequence) cancel(reason GestureCancelReason) {
 	if s == nil || !s.active {
 		return
 	}
+	s.forget()
 	s.active = false
-	if s.dispatcher.gesture == s {
-		s.dispatcher.gesture = nil
-		s.dispatcher.captureTarget = nil
-	}
 	for _, p := range slices.Clone(s.members) {
 		s.cancelMember(p, reason)
 	}
+	s.cancelObservers(nil)
 }
 
 func (s *gestureSequence) revalidate() {
 	if s == nil || !s.active {
+		return
+	}
+	if s.event.PointerType == events.PointerTypeTouch && len(s.path) > 0 && s.winner == nil && !s.pathValid(pathTarget(s.path)) {
+		s.cancel(GestureDetached)
 		return
 	}
 	for _, p := range slices.Clone(s.members) {
@@ -181,7 +190,9 @@ func (s *gestureSequence) revalidate() {
 			return
 		}
 	}
-	s.cancel(GestureRejected)
+	if s.event.PointerType == events.PointerTypeMouse {
+		s.cancel(GestureRejected)
+	}
 }
 
 func (s *gestureSequence) resolve() {
@@ -215,25 +226,29 @@ func (s *gestureSequence) resolve() {
 		s.cancelMember(winner, GestureDetached)
 		return
 	}
-	ctx := &eventContext{event: s.event, current: winner.widget, host: s.host}
+	ctx := &eventContext{event: s.event, current: winner.widget, host: s.host, dispatcher: s.dispatcher, sequence: s, controller: winner.controller}
 	winner.controller.GestureAccepted(ctx)
-	if s.active && s.dispatcher.gesture == s && s.winner == winner && !s.valid(winner) {
+	if s.active && s.current() && s.winner == winner && !s.valid(winner) {
 		s.cancelMember(winner, GestureDetached)
 	}
 	if s.active && s.winner == winner {
-		s.dispatcher.captureTarget = winner.widget
+		if s.event.PointerType == events.PointerTypeMouse {
+			s.dispatcher.captureTarget = winner.widget
+		}
 	}
 }
 
 // takeOver finishes GUI routing before a synchronous native move or drag.
 func (s *gestureSequence) takeOver() {
-	if s == nil || !s.active {
+	if s == nil || !s.active || s.event.PointerType != events.PointerTypeMouse {
 		return
 	}
 	s.active = false
-	if s.dispatcher.gesture == s {
+	if s.current() {
 		s.dispatcher.gesture = nil
-		s.dispatcher.captureTarget = nil
+		if s.event.PointerType == events.PointerTypeMouse {
+			s.dispatcher.captureTarget = nil
+		}
 		s.dispatcher.suppressUp = s.button
 	}
 	for _, p := range s.members {
@@ -242,7 +257,7 @@ func (s *gestureSequence) takeOver() {
 }
 
 func (d *EventDispatcher) finishGesture(s *gestureSequence, e events.PointerEvent) {
-	if s == nil || d.gesture != s || !s.active {
+	if s == nil || !s.current() || !s.active {
 		return
 	}
 	s.delivering = false
@@ -251,19 +266,18 @@ func (d *EventDispatcher) finishGesture(s *gestureSequence, e events.PointerEven
 			s.cancelMember(p, GestureDetached)
 		}
 	}
-	if d.gesture != s || !s.active {
+	if !s.current() || !s.active {
 		return
 	}
 	s.resolve()
-	if e.EventType == events.PointerDown && len(s.members) == 0 {
+	if e.PointerType == events.PointerTypeMouse && e.EventType == events.PointerDown && len(s.members) == 0 {
 		s.active = false
 		d.gesture = nil
 		return
 	}
 	if e.EventType == events.PointerUp && e.Button == s.button {
+		s.forget()
 		s.active = false
-		d.gesture = nil
-		d.captureTarget = nil
 		for _, p := range s.members {
 			if p.state != gestureEnded {
 				p.state = gestureEnded
@@ -276,7 +290,7 @@ func (d *EventDispatcher) finishGesture(s *gestureSequence, e events.PointerEven
 }
 
 func (d *EventDispatcher) deliverGestureRemainder(s *gestureSequence) {
-	if s == nil || d.gesture != s || !s.active {
+	if s == nil || !s.current() || !s.active {
 		return
 	}
 	for _, p := range slices.Clone(s.members) {
@@ -288,9 +302,9 @@ func (d *EventDispatcher) deliverGestureRemainder(s *gestureSequence) {
 			continue
 		}
 		p.delivered = s.serial
-		ctx := &eventContext{event: s.event, current: p.widget, host: s.host, dispatcher: d, controller: p.controller}
+		ctx := &eventContext{event: s.event, current: p.widget, host: s.host, dispatcher: d, controller: p.controller, sequence: s}
 		p.controller.HandleEvent(ctx)
-		if d.gesture != s || !s.active {
+		if !s.current() || !s.active {
 			return
 		}
 	}
@@ -317,46 +331,213 @@ func gestureMoved(a, b geometry.Point, threshold float32) bool {
 	return dx*dx+dy*dy > threshold*threshold
 }
 
+// pointerSequence keeps mouse hover/capture independent of touch routes.
+func (d *EventDispatcher) pointerSequence(e events.PointerEvent) *gestureSequence {
+	if e.PointerType == events.PointerTypeTouch {
+		return d.touches[e.ID]
+	}
+	return d.gesture
+}
+func (s *gestureSequence) current() bool { return s.dispatcher.pointerSequence(s.event) == s }
+func (s *gestureSequence) forget() {
+	if !s.current() {
+		return
+	}
+	if s.event.PointerType == events.PointerTypeTouch {
+		delete(s.dispatcher.touches, s.event.ID)
+	} else {
+		s.dispatcher.gesture = nil
+		s.dispatcher.captureTarget = nil
+	}
+}
+func (d *EventDispatcher) sequences() []*gestureSequence {
+	all := make([]*gestureSequence, 0, len(d.touches)+1)
+	if d.gesture != nil {
+		all = append(all, d.gesture)
+	}
+	for _, s := range d.touches {
+		all = append(all, s)
+	}
+	return all
+}
+func (s *gestureSequence) pathValid(widget Widget) bool {
+	if widget == nil || widget.base().destroyed || !IsEnabled(widget) || !visibleInTree(widget) || !modalInputAllowed(s.host, widget) {
+		return false
+	}
+	at := slices.Index(s.path, widget)
+	if at < 0 {
+		return false
+	}
+	root := s.dispatcher.treeRoot(s.host.Widget(), widget)
+	return slices.Equal(widgetPath(root, widget), s.path[:at+1])
+}
+
+type pointerObserver struct {
+	widget     Widget
+	controller EventController
+}
+
+// Gesture controllers are admitted per contact before they can mutate state.
+// Raw controllers keep normal propagation and may observe several contacts.
+func (d *EventDispatcher) admit(ctx *eventContext, controller EventController) bool {
+	e, ok := ctx.event.(events.PointerEvent)
+	if !ok {
+		return true
+	}
+	if g, ok := controller.(GestureController); ok {
+		for _, s := range d.sequences() {
+			for _, p := range s.members {
+				if p.controller == g && p.state != gestureEnded && s != ctx.sequence {
+					return false
+				}
+			}
+		}
+		if e.PointerType == events.PointerTypeTouch && e.EventType != events.PointerDown {
+			for _, p := range ctx.sequence.members {
+				if p.controller == g {
+					return p.state != gestureEnded
+				}
+			}
+			return false
+		}
+	} else if e.PointerType == events.PointerTypeTouch {
+		observer := pointerObserver{ctx.current, controller}
+		if e.EventType == events.PointerDown && !slices.Contains(ctx.sequence.observers, observer) {
+			ctx.sequence.observers = append(ctx.sequence.observers, observer)
+		}
+		if e.EventType == events.PointerUp {
+			if at := slices.Index(ctx.sequence.observers, observer); at >= 0 {
+				ctx.sequence.observers = slices.Delete(ctx.sequence.observers, at, at+1)
+			}
+		}
+	}
+	return true
+}
+
+// Cancellation is a terminal logical route event, never an invented release.
+// Forget observers before callbacks so reentry cannot cancel a new route.
+func (s *gestureSequence) cancelObservers(subtree Widget) {
+	var canceled []pointerObserver
+	kept := s.observers[:0]
+	for _, o := range s.observers {
+		if subtree == nil || o.widget.base().isDescendant(o.widget, subtree) {
+			canceled = append(canceled, o)
+		} else {
+			kept = append(kept, o)
+		}
+	}
+	s.observers = kept
+	e := s.event
+	e.EventType = events.PointerCancel
+	for _, o := range canceled {
+		if !s.observerAlive(o) {
+			continue
+		}
+		o.controller.HandleEvent(&eventContext{event: e, current: o.widget, host: s.host})
+	}
+}
 func cancelGestureSubtree(root Root, widget Widget) {
 	host, ok := root.(interface{ rootState() *rootBase })
 	if !ok || widget == nil {
 		return
 	}
-	s := host.rootState().dispatcher.gesture
-	if s == nil {
-		return
-	}
-	for _, p := range slices.Clone(s.members) {
-		if p.state != gestureEnded && p.widget != nil && p.widget.base().isDescendant(p.widget, widget) {
-			won := s.winner == p
-			s.cancelMember(p, GestureDetached)
-			if won {
-				s.cancel(GestureDetached)
-				return
+	for _, s := range host.rootState().dispatcher.sequences() {
+		branch := widget
+		target := pathTarget(s.path)
+		if s.event.PointerType == events.PointerTypeTouch && s.winner != nil && s.winner.widget != nil && target != nil && target.base().isDescendant(target, widget) && !s.winner.widget.base().isDescendant(s.winner.widget, widget) {
+			// A recycled shell may mount again under the same parent. Permanently
+			// prune the old descendant route before callbacks, rather than recognizing
+			// that shell as the original target when its address reappears.
+			at := slices.Index(s.path, s.winner.widget)
+			if at >= 0 && at+1 < len(s.path) {
+				branch = s.path[at+1]
+				s.path = slices.Clone(s.path[:at+1])
 			}
 		}
+		s.cancelObservers(branch)
+		if !s.active {
+			continue
+		}
+		target = pathTarget(s.path)
+		if s.event.PointerType == events.PointerTypeTouch && s.winner == nil && target != nil && target.base().isDescendant(target, widget) {
+			s.cancel(GestureDetached)
+			continue
+		}
+		for _, p := range slices.Clone(s.members) {
+			if p.state != gestureEnded && p.widget != nil && p.widget.base().isDescendant(p.widget, widget) {
+				won := s.winner == p
+				s.cancelMember(p, GestureDetached)
+				if won {
+					s.cancel(GestureDetached)
+					break
+				}
+			}
+		}
+		s.revalidate()
 	}
-	s.revalidate()
 }
-
 func cancelGestureController(root Root, controller EventController) {
 	host, ok := root.(interface{ rootState() *rootBase })
 	if !ok {
 		return
 	}
-	s := host.rootState().dispatcher.gesture
-	if s == nil {
-		return
-	}
-	for _, p := range slices.Clone(s.members) {
-		if p.state != gestureEnded && EventController(p.controller) == controller {
-			won := s.winner == p
-			s.cancelMember(p, GestureDetached)
-			if won {
-				s.cancel(GestureDetached)
-				return
+	for _, s := range host.rootState().dispatcher.sequences() {
+		for _, p := range slices.Clone(s.members) {
+			if p.state != gestureEnded && EventController(p.controller) == controller {
+				won := s.winner == p
+				s.cancelMember(p, GestureDetached)
+				if won {
+					s.cancel(GestureDetached)
+					break
+				}
 			}
 		}
+		// Removing a raw observer also ends its route before the controller is reset.
+		var rest, canceled []pointerObserver
+		for _, o := range s.observers {
+			if o.controller == controller {
+				canceled = append(canceled, o)
+			} else {
+				rest = append(rest, o)
+			}
+		}
+		s.observers = rest
+		for _, o := range canceled {
+			if s.observerAlive(o) {
+				e := s.event
+				e.EventType = events.PointerCancel
+				controller.HandleEvent(&eventContext{event: e, current: o.widget, host: s.host})
+			}
+		}
+
+		s.revalidate()
 	}
-	s.revalidate()
+}
+
+// Terminal cleanup reaches every surviving raw observer of Down, even if an
+// intervening handler stopped this Up's ordinary propagation.
+func (d *EventDispatcher) deliverTouchReleases(s *gestureSequence) {
+	if s == nil || !s.active || !s.current() || s.event.PointerType != events.PointerTypeTouch || s.event.EventType != events.PointerUp {
+		return
+	}
+	all := s.observers
+	s.observers = nil
+	for _, o := range all {
+		if !s.active || !s.current() {
+			return
+		}
+		if s.observerAlive(o) {
+			o.controller.HandleEvent(&eventContext{event: s.event, current: o.widget, host: s.host})
+		}
+	}
+}
+
+func (s *gestureSequence) observerAlive(o pointerObserver) bool {
+	if o.widget == nil || o.widget.base().destroyed || !slices.Contains(o.widget.EventControllers(), o.controller) {
+		return false
+	}
+	if root, ok := s.host.(Root); ok && o.widget.Root() != root {
+		return false
+	}
+	return true
 }

@@ -553,6 +553,9 @@ func (controller *chromeInteractionController) Reset() {
 }
 
 func (controller *chromeInteractionController) HandleEvent(ctx EventContext) {
+	if e, ok := ctx.Event().(events.PointerEvent); ok && e.PointerType != events.PointerTypeMouse {
+		return
+	}
 	now := time.Now()
 	if controller.now != nil {
 		now = controller.now()
