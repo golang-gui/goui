@@ -3200,3 +3200,21 @@ func TestTableViewPagingKeyboardEnd(t *testing.T) {
 		t.Fatal("End导航未定位已加载末行并触发分页", table.Current(), model.requests)
 	}
 }
+
+func TestTableViewTouchRowSelection(t *testing.T) {
+	v, _, _, _ := tableFixture(8)
+	defer v.SetModel(nil)
+	tableArrange(v, 300, 180)
+	host, d := &tabInputHost{root: v}, new(gui.EventDispatcher)
+	for _, kind := range []events.EventType{events.PointerDown, events.PointerUp} {
+		if err := d.DispatchEvent(host, events.PointerEvent{PointerType: events.PointerTypeTouch, ID: 1, EventType: kind, Position: geometry.Point{X: 30, Y: 48}}); err != nil {
+			t.Fatal(err)
+		}
+		if kind == events.PointerDown && len(v.Selection()) != 0 {
+			t.Fatal("表格触摸按下提前选择")
+		}
+	}
+	if v.Current() != "r0" || !slices.Equal(v.Selection(), []string{"r0"}) {
+		t.Fatal("表格轻点未选择行", v.Current(), v.Selection())
+	}
+}

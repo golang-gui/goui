@@ -701,3 +701,47 @@ func TestSwitchOpaqueTrackCoverage(t *testing.T) {
 		}
 	}
 }
+
+func TestSwitchTouchDirectionAndScrollCompetition(t *testing.T) {
+	for _, horizontal := range []bool{false, true} {
+		t.Run(fmt.Sprint(horizontal), func(t *testing.T) {
+			b := NewSwitch()
+			b.SetAnimated(false)
+			content := gui.NewFixed()
+			content.SetMinSize(geometry.Size{Width: 120, Height: 500})
+			content.AddChild(b)
+			b.SetMinSize(geometry.Size{Width: 120, Height: 32})
+			b.SetMaxSize(geometry.Size{Width: 120, Height: 32})
+			sv := gui.NewScrollView()
+			sv.SetDirection(gui.ScrollVertical)
+			sv.SetChild(content)
+			host := &tabInputHost{root: sv}
+			d := new(gui.EventDispatcher)
+			sv.Measure(layout.Tight(geometry.Size{Width: 140, Height: 100}))
+			sv.Arrange(geometry.Rect(0, 0, 140, 100))
+			dispatch := func(kind events.EventType, x, y float32) {
+				t.Helper()
+				if err := d.DispatchEvent(host, events.PointerEvent{PointerType: events.PointerTypeTouch, ID: 1, EventType: kind, Position: geometry.Point{X: x, Y: y}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dispatch(events.PointerDown, 16, 16)
+			if horizontal {
+				dispatch(events.PointerMove, 36, 16)
+				dispatch(events.PointerUp, 36, 16)
+				if !b.Checked() || sv.ScrollY() != 0 {
+					t.Fatal("水平拖动没有操作开关")
+				}
+			} else {
+				dispatch(events.PointerMove, 16, -20)
+				dispatch(events.PointerUp, 16, -20)
+				if b.Checked() || sv.ScrollY() != 36 {
+					t.Fatal("开关阻断父级纵向滑动", b.Checked(), sv.ScrollY())
+				}
+			}
+			if b.State().Has(style.Pressed) {
+				t.Fatal("触摸结束后残留按压状态")
+			}
+		})
+	}
+}

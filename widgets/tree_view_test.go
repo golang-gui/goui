@@ -1571,3 +1571,19 @@ func TestTreeViewPagingQueuedRequestsStopAfterChanges(t *testing.T) {
 		})
 	}
 }
+
+func TestTreeViewTouchRowSelection(t *testing.T) {
+	v, _ := treeFixture()
+	defer v.SetModel(nil)
+	treeLayout(v, 180, 0)
+	host, d := &tabInputHost{root: v}, new(gui.EventDispatcher)
+	for _, kind := range []events.EventType{events.PointerDown, events.PointerUp} {
+		if err := d.DispatchEvent(host, events.PointerEvent{PointerType: events.PointerTypeTouch, ID: 1, EventType: kind, Position: geometry.Point{X: 60, Y: 14}}); err != nil {
+			t.Fatal(err)
+		}
+		if kind == events.PointerDown && len(v.Selection()) != 0 {
+			t.Fatal("树行触摸按下提前选择")
+		}
+	}
+	checkTreeState(t, v, "root", "root")
+}

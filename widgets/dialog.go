@@ -281,15 +281,18 @@ func (c *dialogBackdropClick) HandleEvent(ctx gui.EventContext) {
 		switch e.EventType {
 		case events.PointerDown:
 			p, valid := ctx.Position()
-			if e.Button != c.Button() || !valid || !c.dialog.closesAt(p) {
+			if (e.PointerType != events.PointerTypeTouch && e.Button != c.Button()) || !valid || !c.dialog.closesAt(p) {
 				return
 			}
 			c.start = e.Position
 		case events.PointerMove, events.PointerUp:
-			if c.Pressed() && (e.EventType == events.PointerMove || e.Button == c.Button()) {
+			if c.Pressed() && (e.PointerType == events.PointerTypeTouch || e.EventType == events.PointerMove || e.Button == c.Button()) {
 				// Backdrop dismissal requires a click even when no competing
 				// drag controller is present in this region.
-				const clickDistance float32 = 4 // DIP
+				clickDistance := float32(4) // DIP
+				if e.PointerType == events.PointerTypeTouch {
+					clickDistance = 8
+				}
 				dx, dy := e.Position.X-c.start.X, e.Position.Y-c.start.Y
 				if dx*dx+dy*dy > clickDistance*clickDistance {
 					c.Reset()
