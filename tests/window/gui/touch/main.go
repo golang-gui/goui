@@ -1,0 +1,314 @@
+// 直接触摸、点击/滚动竞争和声明式 Surface 窗口验收，不使用 DevServer。
+// 环境：Android API29+ ARM64、iOS ARM64 Simulator/device，或桌面独立会话。
+// 启动：桌面 go run ./tests/window/gui/touch [-auto] [-ui]；移动通过本目录
+// goui.toml 构建，-X main.viewMode=ui 切换声明式；-X main.painterName=opengl
+// 选择 GLES/OpenGL。默认 Software。支持时以 GOUI_PLAT_SCALE 检查不同倍率。
+// 初始：Count: 0、输入框、Tap 按钮、Switch 和可滚动的行按钮。
+// 操作及预期：轻点 Tap 仅抬起后计数；从 Tap/输入框上纵向滑动只滚动，不点击、
+// 不改变选区；Switch 横向拖动切换、纵向滑动滚动。两指分别操作不同控件互不覆盖。
+// 按住时切后台应撤销按压，恢复后旧接触不能激活，新的触摸仍可用。
+// -auto 通过正常 Surface.DispatchEvent 注入 Touch，等待绘制后的布局条件，
+// 20 秒超时。自动通过不代表原生触屏通过；桌面目前只验证鼠标回归和合成触摸。
+// 报告含边界、计数、滚动和选区，便于独立断言，不以启动或截图作为通过。
+// 副作用：仅测试窗口及自己的报告；不启动键盘、访问剪贴板或修改系统配置。
+// 复位：重启并清理报告。退出：窗口关闭或报告目录创建 stop；移动也可系统终止。
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
+
+	"github.com/golang-gui/goui/core/geometry"
+	"github.com/golang-gui/goui/gui"
+	"github.com/golang-gui/goui/gui/diagnostics"
+	"github.com/golang-gui/goui/layout"
+	"github.com/golang-gui/goui/platform/events"
+	"github.com/golang-gui/goui/theme/modern"
+	"github.com/golang-gui/goui/ui"
+	"github.com/golang-gui/goui/widgets"
+	wui "github.com/golang-gui/goui/widgets/ui"
+)
+
+var painterName = "software"
+var viewMode = "gui"
+
+func must(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+func require(ok bool, message string) {
+	if !ok {
+		panic(message)
+	}
+}
+func mobile() bool { return runtime.GOOS == "android" || runtime.GOOS == "ios" }
+
+type scenario struct {
+	capture                 *diagnostics.Capture
+	backend                 string
+	app                     gui.Application
+	host                    gui.Surface
+	timer                   *gui.Timer
+	dir                     string
+	count, rows, frames     int
+	down, up, cancel        int
+	stage                   int
+	auto, stopped, verified bool
+	deadline                time.Time
+	value                   ui.State[int]
+}
+
+func main() {
+	flag.StringVar(&painterName, "painter", painterName, "绘制后端")
+	auto := flag.Bool("auto", false, "通过正常分发注入触摸并退出")
+	uiMode := flag.Bool("ui", false, "使用声明式 UI")
+	flag.Parse()
+	must(os.Setenv("GOUI_PLAT_PAINTER", painterName))
+	dir := filepath.Join(os.TempDir(), "goui-touch")
+	if runtime.GOOS == "ios" {
+		home, err := os.UserHomeDir()
+		must(err)
+		dir = filepath.Join(home, "Documents", "Touch")
+	}
+	must(os.MkdirAll(dir, 0700))
+	a := &scenario{dir: dir, auto: *auto, deadline: time.Now().Add(20 * time.Second), value: ui.MakeState(0)}
+	fmt.Println("TOUCH reports:", dir)
+	if *uiMode || viewMode == "ui" {
+		viewMode = "ui"
+		must(ui.Run("org.golanggui.Touch", func(handle ui.App) ui.RootView {
+			after := func(gui.Painter, geometry.Rectangle) {
+				if a.host == nil {
+					a.start(gui.App, handle.FindSurface("main"))
+				}
+				a.frames++
+			}
+			root := ui.Root().StyleSheet(modern.Sheet(modern.Options{}))
+			if mobile() {
+				return root.Surface(ui.Surface("main").Content(a.uiContent()).OnAfterPaint(after))
+			}
+			return root.Windows(ui.Window("main").Title("GOUI Touch").Size(420, 680).Content(a.uiContent()).OnAfterPaint(after))
+		}))
+	} else {
+		app, err := gui.NewApplication("org.golanggui.Touch")
+		must(err)
+		app.SetStyleSheet(modern.Sheet(modern.Options{}))
+		app.ConnectActivate(func() {
+			var host gui.Surface
+			if mobile() {
+				host, err = app.NewSurface()
+			} else {
+				host, err = app.NewWindow(&gui.WindowOptions{Size: geometry.Size{Width: 420, Height: 680}})
+			}
+			must(err)
+			host.SetID("main")
+			host.SetWidget(a.guiContent())
+			a.start(app, host)
+			host.ConnectAfterPaint(func(gui.Painter, geometry.Rectangle) { a.frames++ })
+			if w, ok := host.(gui.Window); ok {
+				must(w.SetTitle("GOUI Touch"))
+				must(w.Show())
+			}
+		})
+		must(app.Run())
+	}
+}
+func (a *scenario) tapped() {
+	a.count++
+	a.value.Set(a.count)
+	if viewMode != "ui" {
+		gui.FindWidget(a.host, "status").(*gui.Label).SetText(fmt.Sprintf("Count: %d", a.count))
+	}
+}
+func (a *scenario) guiContent() gui.Widget {
+	root := gui.NewLinearBox(layout.DirectionVertical)
+	root.SetPadding(geometry.Insets{Left: 16, Top: 64, Right: 16, Bottom: 16})
+	root.SetSpacing(12)
+	root.SetCrossAlign(layout.CrossStretch)
+	status := gui.NewLabel("Count: 0")
+	status.SetID("status")
+	root.AddChild(status)
+	content := gui.NewLinearBox(layout.DirectionVertical)
+	content.SetSpacing(12)
+	content.SetCrossAlign(layout.CrossStretch)
+	input := gui.NewTextInput()
+	input.SetID("editor")
+	input.SetText("Touch to focus; slide to scroll")
+	input.SetMinSize(geometry.Size{Height: 40})
+	content.AddChild(input)
+	button := gui.NewButton()
+	button.SetID("action")
+	button.SetChild(gui.NewLabel("Tap"))
+	button.SetMinSize(geometry.Size{Height: 48})
+	button.ConnectClicked(a.tapped)
+	content.AddChild(button)
+	toggle := widgets.NewSwitch()
+	toggle.SetID("switch")
+	toggle.SetChild(gui.NewLabel("Horizontal switch / vertical scroll"))
+	toggle.SetMinSize(geometry.Size{Height: 40})
+	content.AddChild(toggle)
+	for i := range 24 {
+		b := gui.NewButton()
+		b.SetChild(gui.NewLabel(fmt.Sprintf("Row %02d", i)))
+		b.SetMinSize(geometry.Size{Height: 40})
+		b.ConnectClicked(func() { a.rows++ })
+		content.AddChild(b)
+	}
+	scroll := gui.NewScrollView()
+	scroll.SetID("scroll")
+	scroll.SetDirection(gui.ScrollVertical)
+	scroll.SetChild(content)
+	scroll.SetMainWeight(1)
+	root.AddChild(scroll)
+	return root
+}
+func (a *scenario) uiContent() ui.View {
+	children := []ui.View{ui.TextInput().ID("editor").Text("Touch to focus; slide to scroll").MinSize(0, 40), ui.Button("Tap").ID("action").MinSize(0, 48).OnClick(a.tapped), wui.Switch("Horizontal switch / vertical scroll").ID("switch").MinSize(0, 40)}
+	for i := range 24 {
+		children = append(children, ui.Button(fmt.Sprintf("Row %02d", i)).MinSize(0, 40).OnClick(func() { a.rows++ }))
+	}
+	return ui.VBox(ui.Build(func() ui.View { return ui.Label(fmt.Sprintf("Count: %d", a.value.Get())).ID("status") }), ui.ScrollView(ui.VBox(children...).Spacing(12).CrossAlign(layout.CrossStretch)).Direction(ui.ScrollVertical).ID("scroll")).Spacing(12).CrossAlign(layout.CrossStretch).Paddings(geometry.Insets{Left: 16, Top: 64, Right: 16, Bottom: 16})
+}
+func (a *scenario) start(app gui.Application, host gui.Surface) {
+	require(host != nil, "没有呈现宿主")
+	a.app, a.host = app, host
+	var err error
+	a.capture, err = diagnostics.Start(app, diagnostics.Options{})
+	must(err)
+	host.Widget().AddEventController(&observer{EventControllerBase: gui.NewEventControllerBase(gui.PhaseCapture), owner: a})
+	app.ConnectShutdown(func() {
+		a.stopped = true
+		if a.capture != nil {
+			defer a.capture.Stop()
+		}
+		if a.timer != nil {
+			a.timer.Stop()
+		}
+		a.save()
+	})
+	a.timer = app.NewTimer()
+	a.timer.ConnectTimeout(a.tick)
+	must(a.timer.Start(50 * time.Millisecond))
+}
+
+type observer struct {
+	gui.EventControllerBase
+	owner *scenario
+}
+
+func (o *observer) HandleEvent(ctx gui.EventContext) {
+	if e, ok := ctx.Event().(events.PointerEvent); ok && e.PointerType == events.PointerTypeTouch {
+		switch e.EventType {
+		case events.PointerDown:
+			o.owner.down++
+		case events.PointerUp:
+			o.owner.up++
+		case events.PointerCancel:
+			o.owner.cancel++
+		}
+	}
+}
+func (a *scenario) touch(id gui.PointerID, kind events.EventType, p geometry.Point) {
+	must(a.host.DispatchEvent(events.PointerEvent{PointerType: gui.PointerTypeTouch, ID: id, EventType: kind, Position: p}))
+}
+func (a *scenario) tick() {
+	if _, err := os.Stat(filepath.Join(a.dir, "stop")); err == nil {
+		a.app.Quit()
+		return
+	}
+	for _, r := range a.capture.Snapshot().Roots {
+		if r.ID == "main" {
+			a.backend = r.Backend
+		}
+	}
+	if a.frames > 0 && a.backend != "" {
+		want := "Software"
+		if painterName == "opengl" {
+			want = "OpenGL"
+		}
+		if painterName == "direct2d" {
+			want = "Direct2D"
+		}
+		require(a.backend == want, "绘制后端意外降级："+a.backend)
+	}
+	if a.auto {
+		a.exercise()
+	}
+	a.save()
+}
+func (a *scenario) exercise() {
+	require(time.Now().Before(a.deadline), "触摸自动场景超时")
+	if a.frames == 0 || !a.host.Focused() {
+		return
+	}
+	button := gui.FindWidget(a.host, "action")
+	scroll := gui.FindWidget(a.host, "scroll").(*gui.ScrollView)
+	if button.Snapshot().Bounds.Height <= 0 || scroll.Snapshot().MaxScrollY <= 0 {
+		return
+	}
+	switch a.stage {
+	case 0:
+		p := button.Snapshot().Bounds.Center()
+		a.touch(1001, events.PointerDown, p)
+		require(a.count == 0, "按下提前点击")
+		a.touch(1001, events.PointerUp, p)
+		require(a.count == 1, "轻点未执行一次动作")
+		a.touch(1002, events.PointerDown, p)
+		p.Y -= 40
+		a.touch(1002, events.PointerMove, p)
+		a.touch(1002, events.PointerUp, p)
+		require(a.count == 1 && scroll.ScrollY() == 40, "点击与滚动竞争错误")
+		scroll.SetScrollY(0)
+		a.stage = 1
+	case 1:
+		if gui.FindWidget(a.host, "status").(*gui.Label).Text() != "Count: 1" {
+			return
+		}
+		input := gui.FindWidget(a.host, "editor").(*gui.TextInput)
+		before := input.Selection()
+		p := input.Snapshot().Bounds.Center()
+		a.touch(1003, events.PointerDown, p)
+		require(a.host.FocusedWidget() != input, "文本提前聚焦")
+		p.Y -= 30
+		a.touch(1003, events.PointerMove, p)
+		a.touch(1003, events.PointerUp, p)
+		require(input.Selection() == before && scroll.ScrollY() == 30, "编辑器抢占滚动或更改选区")
+		a.verified = true
+		a.save()
+		fmt.Println("TOUCH PASS", viewMode, painterName)
+		a.app.Quit()
+	}
+}
+func (a *scenario) save() {
+	if a.host == nil {
+		return
+	}
+	bounds := map[string]geometry.Rectangle{}
+	for _, id := range []string{"editor", "action", "switch", "scroll", "status"} {
+		if w := gui.FindWidget(a.host, id); w != nil {
+			bounds[id] = w.Snapshot().Bounds
+		}
+	}
+	scroll := float32(0)
+	selection := gui.TextSelection{}
+	checked := false
+	if w := gui.FindWidget(a.host, "scroll"); w != nil {
+		scroll = w.(*gui.ScrollView).ScrollY()
+	}
+	if w := gui.FindWidget(a.host, "editor"); w != nil {
+		selection = w.(*gui.TextInput).Selection()
+	}
+	if w := gui.FindWidget(a.host, "switch"); w != nil {
+		checked = w.(*widgets.Switch).Checked()
+	}
+	data, err := json.MarshalIndent(map[string]any{"pid": os.Getpid(), "focused": a.host.Focused(), "view": viewMode, "painter": painterName, "backend": a.backend, "auto": a.auto, "verified": a.verified, "stopped": a.stopped, "count": a.count, "rows": a.rows, "frames": a.frames, "down": a.down, "up": a.up, "cancel": a.cancel, "bounds": bounds, "scroll": scroll, "selection": selection, "checked": checked, "visible": a.host.Visible()}, "", "  ")
+	must(err)
+	path := filepath.Join(a.dir, "touch.json")
+	must(os.WriteFile(path+".tmp", data, 0600))
+	must(os.Rename(path+".tmp", path))
+}

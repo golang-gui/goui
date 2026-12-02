@@ -1,0 +1,60 @@
+# 基础触摸与 GUI/UI 操作验收
+
+本例使用普通 Surface/Window、Button、TextInput、Switch、ScrollView。GUI 与声明式
+UI 构建相同场景，按压、点击、选择和滚动都由正常事件分发驱动，不依赖 DevServer。
+入口注释列出初始状态、操作、预期、副作用与退出；以下补充构建及报告。
+
+## 桌面
+
+```sh
+go run ./tests/window/gui/touch -auto
+go run ./tests/window/gui/touch -auto -ui -painter opengl
+```
+
+`-painter software/opengl/direct2d` 按平台选择实际后端，诊断报告核对实际 Backend，
+不得将回显的偏好当作已使用该后端。`GOUI_PLAT_SCALE=1/2` 检查布局和像素倍率。
+自动场景等待有效布局、绘制和宿主焦点，20 秒超时；成功输出 TOUCH PASS 并退出。
+场景验证有效轻点、按钮上的滑动与输入框上的滑动不误触业务动作/选区，UI 的
+计数标签在后续协调后正确更新。桌面自动输入是合成 Touch，不是原生触屏支持。
+
+去掉 `-auto` 后可检查原有鼠标点击、键盘激活和滚轮；触摸不应引入重复点击或
+残留按压。桌面暂未接入触屏硬件，所以不能用普通鼠标拖动替代原生滑动验收。
+
+## 移动平台
+
+```sh
+go run ./cmd/goui build -config tests/window/gui/touch/goui.toml -target android/arm64 -package apk -o /tmp/touch.apk
+go run ./cmd/goui build -config tests/window/gui/touch/goui.toml -target ios/arm64 -variant simulator -package app -unsigned -o /tmp/Touch.app
+```
+
+构建 UI 模式追加 `-ldflags '-X main.viewMode=ui'`；GLES 追加
+`-ldflags '-X main.viewMode=ui -X main.painterName=opengl'`。目标模拟器只提供 ES2 时按其
+实际能力在启动模拟器时使用 `-feature GLESDynamicVersion`，不把无提示降级当作 GLES 通过。
+设备包另行签名后安装，模拟器结果不代表物理触屏、Pencil 或系统键盘通过。
+
+1. 轻点 Tap：按下可见 Pressed，释放后 Count 增加一次。手指滑动超过容差后
+   返回原处再抬起，不应点击；连续轻点不延迟第一次动作。
+2. 从 Tap 或输入框上向上滑动：内容跟手滚动，Count、rows 和选区保持；先前
+   焦点不被滑动转移。停止后再次轻点仍正常。
+3. Switch 横向拖动切换；从 Switch 上纵向滑动只滚动，checked 不改变。
+4. 两指分别按不同控件：各自结束；同控件第二指不覆盖第一指，也不在第一指
+   释放后接管已经按住的第二指。原生多指事实可先在 mobile_dispatch 探针验证。
+5. 按住按钮时由系统切换应用：路由取消，不增加 Count；恢复后旧接触不激活，
+   重新轻点正常。模拟器自身可能先结束模拟接触再执行 Home，这种情况应记录
+   为正常 Up，不能据此断言 Cancel 路径已经覆盖。
+6. 旋转和前后台恢复后重复以上动作，检查坐标、滚动和既有 Widget 状态。
+
+## 报告、复位与退出
+
+每 50 ms 原子更新 `touch.json`，包含 count、rows、down/up/cancel、scroll、checked、
+selection、控件宿主局部边界、可见性、实际后端和自动模式结果。边界可用于生成
+原生操作坐标，最终效果仍须断言；不把固定等待当作布局或原生窗口已就绪。
+
+- 桌面：标准输出给出临时报告目录；可设置独立 TMPDIR 分隔不同进程。
+- Android：包 `org.golanggui.Touch`，自身 cache/goui-touch/touch.json。
+- iOS：自身 Documents/Touch/touch.json；安装后重新查询本次应用容器。
+
+在报告目录创建 `stop` 请求正常 Quit；完成后 stopped=true。删除 stop 并重新
+启动可复位；也可卸载本测试应用。只清理本次测试自己的文件和宿主，不影响其他
+应用。测试不访问用户文件、剪贴板或账户；原生 IME、SafeArea、触摸长按、惯性和
+联合多指缩放/旋转不属于本例支持承诺。

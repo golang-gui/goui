@@ -75,3 +75,21 @@ iOS 报告在应用数据容器 `Documents/MobileDispatch/`；先用
 复位：仅清理本例三个文件后重启，或卸载重装本例。退出：Android force-stop、
 iOS Simulator terminate，真机按系统方式退出。验证后停止本轮创建的模拟器和私有
 ADB server；保持用户已有模拟器、设备与系统配置不变。
+
+## 原生触摸
+
+在上述程序前台，直接触摸内容区域：按下时出现红色标记，移动时标记跟手，抬起后消失。
+不产生鼠标 hover、左键或滚轮事件。触点不依赖 Software/GLES 目标是否刚重建。
+
+1. 连续轻点并拖动：报告 touchDown/touchMove/touchUp 增长；touchActive 回到 0。
+   touchTrace 中同次接触 ID 稳定，后续接触使用新 ID，坐标为内容局部 DIP。
+2. 两指同时移动、交替抬起：touchPeak 至少为 2；每个 ID 独立结束，不能按数组
+   index 跳换身份。平台取消以 PointerCancel 结束，不伪造 Up。
+3. 按住时进入后台或原生取消：红色标记清空，恢复后不复活旧接触；再次触摸正常。
+4. 旋转/后台恢复后重试轻点与拖动；target 代次变化自身不等于输入取消。
+5. 平台、API、模拟器/物理设备和实际多指注入分别记录。桌面鼠标操作模拟器可验证
+   单指原生入口，不能算作物理多点触控验收。检查仍由正常 UIKit/AInputQueue 交付，
+   不以直接调用 GOUI 事件处理函数代替。
+
+程序逐事件断言非零 ID、Touch 来源、Button=None/Buttons=0、Down/结束配对，
+违规立即 panic。touchTrace 仅保留末尾 40 条，计数与峰值覆盖整次运行。
