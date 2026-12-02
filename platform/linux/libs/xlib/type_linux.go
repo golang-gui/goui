@@ -979,3 +979,18 @@ const (
 	XC_bottom_left_corner  = 12
 	XC_bottom_right_corner = 14
 )
+
+// GenericEventCookie is XGenericEventCookie; Data is borrowed until FreeEventData.
+type GenericEventCookie struct {
+	Type              int32
+	Serial            uintptr
+	SendEvent         int32
+	Display           Display
+	Extension, Evtype int32
+	Cookie            uint32
+	Data              unsafe.Pointer
+}
+
+func (e *Event) GenericEventCookie() *GenericEventCookie {
+	return (*GenericEventCookie)(cgo.Pointer(e))
+}
