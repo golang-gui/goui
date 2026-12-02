@@ -23,6 +23,7 @@ func InitFoundation() (err error) {
 	initNSDate()
 	initNSString()
 	initNSArray()
+	initNSSet()
 	initNSNotification()
 	initNSBundle()
 	initNSLocale()
@@ -97,6 +98,17 @@ func (a NSArray) Count() uintptr {
 func (a NSArray) ObjectAtIndex(index uintptr) objc.ID {
 	return objc.Send[objc.ID](a.ID, NSArraySel.ObjectAtIndex, index)
 }
+
+// NSSet
+
+type NSSet struct{ NSObject }
+
+var NSSetSel struct{ AllObjects objc.SEL }
+
+func initNSSet() { NSSetSel.AllObjects = objc.RegisterName("allObjects") }
+
+// AllObjects returns an autoreleased array, borrowed for the current pool.
+func (s NSSet) AllObjects() NSArray { return Cast[NSArray](s.Send(NSSetSel.AllObjects)) }
 
 // NSLocale
 

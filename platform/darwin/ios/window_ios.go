@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/ebitengine/purego/objc"
+	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/platform/common"
 	cg "github.com/golang-gui/goui/platform/darwin/frameworks/core_graphics"
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/foundation"
@@ -70,16 +71,30 @@ type nativeState struct {
 	wanted        atomic.Bool
 
 	// The GPU gate also covers offscreen work, which has no target lease.
-	gpu     sync.Mutex
-	allowed bool
-	image   pendingImage
+	gpu           sync.Mutex
+	allowed       bool
+	image         pendingImage
+	touches       mobile.Touches
+	inputRevision uint64
 }
 
 var iosHost nativeState
 var contentControllerClass ui.UIViewControllerClass
+var contentViewClass ui.UIViewClass
 
 func initWindow() (err error) {
 	h := &iosHost
+	contentViewClass, err = ui.ImplementUIView("GoUITouchView", ui.UIViewOverride{
+		TouchesBegan: func(v ui.UIView, t NSSet, _ ui.UIEvent) { onSystemThread(func() { h.touch(v, t, events.PointerDown) }) },
+		TouchesMoved: func(v ui.UIView, t NSSet, _ ui.UIEvent) { onSystemThread(func() { h.touch(v, t, events.PointerMove) }) },
+		TouchesEnded: func(v ui.UIView, t NSSet, _ ui.UIEvent) { onSystemThread(func() { h.touch(v, t, events.PointerUp) }) },
+		TouchesCancelled: func(v ui.UIView, t NSSet, _ ui.UIEvent) {
+			onSystemThread(func() { h.touch(v, t, events.PointerCancel) })
+		},
+	})
+	if err != nil {
+		return
+	}
 	contentControllerClass, err = ui.ImplementUIViewController("GoUIContent", ui.UIViewControllerOverride{
 		ViewDidLayoutSubviews: func(self ui.UIViewController) {
 			onSystemThread(func() {
@@ -144,6 +159,10 @@ func (h *nativeState) enterBackground(scene ui.UIScene) {
 		return
 	}
 	h.foreground = false
+	h.cancelTouches()
+	if !h.ownsScene(scene) {
+		return
+	}
 	h.suspend()
 	if h.ownsScene(scene) {
 		h.visibility()
@@ -151,6 +170,9 @@ func (h *nativeState) enterBackground(scene ui.UIScene) {
 }
 
 func (h *nativeState) focus(scene ui.UIScene, active bool) {
+	if h.ownsScene(scene) && !active {
+		h.cancelTouches()
+	}
 	if h.ownsScene(scene) && h.bound != nil {
 		h.bound.Source().Focused(active && h.window.ID != 0 && h.window.IsKeyWindow())
 	}
@@ -170,7 +192,8 @@ func (h *nativeState) connect(scene ui.UIScene) {
 	h.scene.Retain()
 	h.window = ui.UIWindowClassId.Alloc().InitWithWindowScene(h.scene)
 	h.controller = contentControllerClass.Alloc().Init()
-	h.view = ui.UIViewClassId.Alloc().InitWithFrame(cg.CGRect{})
+	h.view = contentViewClass.Alloc().InitWithFrame(cg.CGRect{})
+	h.view.SetMultipleTouchEnabled(true)
 	h.view.SetBackgroundColor(ui.UIColorClassId.BlackColor())
 	h.controller.SetView(h.view)
 	h.window.SetRootViewController(h.controller)
@@ -249,6 +272,9 @@ func (h *nativeState) suspend() {
 }
 
 func (h *nativeState) visibility() {
+	if !h.wanted.Load() || !h.foreground {
+		h.cancelTouches()
+	}
 	if h.view.ID != 0 {
 		h.view.SetHidden(!h.wanted.Load())
 	}
@@ -266,9 +292,15 @@ func (h *nativeState) disconnect() {
 	scene, window, controller, view, layer := h.scene, h.window, h.controller, h.view, h.layer
 	h.scene, h.window, h.controller, h.view, h.layer = ui.UIWindowScene{}, ui.UIWindow{}, ui.UIViewController{}, ui.UIView{}, qc.CALayer{}
 	h.width, h.height, h.foreground = 0, 0, false
-	h.revoke()
-	if h.scene.ID == 0 {
-		h.visibility()
+	generation := h.generation
+	// End the old stream only after detaching its native identity. Cancellation
+	// can reenter and connect another Scene, whose target must remain untouched.
+	h.cancelTouches()
+	if h.scene.ID == 0 && h.generation == generation {
+		h.revoke()
+		if h.scene.ID == 0 {
+			h.visibility()
+		}
 	}
 	if window.ID != 0 {
 		window.SetHidden(true)
@@ -334,6 +366,7 @@ func (a windowHost) Close() {
 	w.paintPacer.Reset()
 	iosApplication.loop.Load().Deliver(func() {
 		if w.state.bound == w {
+			w.state.cancelTouches()
 			w.state.bound = nil
 			w.state.wanted.Store(false)
 			w.state.clearImage()
@@ -369,3 +402,43 @@ func (a windowHost) SchedulePaint(paint func()) {
 	}
 }
 func (a windowHost) CancelPaint() { a.window.displayLink.Cancel(); a.window.paintPacer.Reset() }
+
+// Copy the changed set before any callback can release the native view or touch.
+func (h *nativeState) touch(view ui.UIView, set NSSet, kind events.EventType) {
+	w, revision := h.bound, h.inputRevision
+	if h.view.ID != view.ID || w == nil || w.Destroyed() || !h.foreground || !h.wanted.Load() {
+		return
+	}
+	type sample struct {
+		key      uint64
+		position geometry.Point
+	}
+	var packet []sample
+	objects := set.AllObjects()
+	for i := uintptr(0); i < objects.Count(); i++ {
+		t := Cast[ui.UITouch](objects.ObjectAtIndex(i))
+		if t.Type() != ui.UITouchTypeDirect {
+			continue
+		}
+		p := t.LocationInView(view)
+		packet = append(packet, sample{uint64(t.ID), geometry.Point{X: float32(p.X), Y: float32(p.Y)}})
+	}
+	for _, item := range packet {
+		if h.view.ID != view.ID || h.bound != w || w.Destroyed() || h.inputRevision != revision {
+			break
+		}
+		if e, ok := h.touches.Update(item.key, events.PointerEvent{EventType: kind, Position: item.position}); ok {
+			w.Source().Pointer(e)
+		}
+	}
+}
+func (h *nativeState) cancelTouches() {
+	h.inputRevision++
+	revision, w, all := h.inputRevision, h.bound, h.touches.Cancel()
+	for _, e := range all {
+		if w == nil || w.Destroyed() || h.bound != w || revision != h.inputRevision {
+			break
+		}
+		w.Source().Pointer(e)
+	}
+}

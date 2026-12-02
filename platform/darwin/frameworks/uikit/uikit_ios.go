@@ -36,6 +36,7 @@ func InitUIKit() (err error) {
 	initUIApplicationDelegate()
 	initUIWindowSceneDelegate()
 	initUIView()
+	initUITouch()
 	initUIWindow()
 	initUIViewController()
 	initUIScreen()
@@ -228,7 +229,7 @@ func (c UIWindowSceneDelegateClass) Alloc() UIWindowSceneDelegate {
 // UIView
 
 var UIViewClassId UIViewClass
-var UIViewSel struct{ InitWithFrame, Bounds, Layer, SetHidden, Hidden, SetContentScaleFactor, SetBackgroundColor objc.SEL }
+var UIViewSel struct{ InitWithFrame, Bounds, Layer, SetHidden, Hidden, SetContentScaleFactor, SetBackgroundColor, SetMultipleTouchEnabled, TouchesBegan, TouchesMoved, TouchesEnded, TouchesCancelled objc.SEL }
 
 type UIViewClass struct{ UIResponderClass }
 type UIView struct{ UIResponder }
@@ -236,6 +237,11 @@ type UIView struct{ UIResponder }
 func initUIView() {
 	UIViewClassId.Class = objc.GetClass("UIView")
 	UIViewSel.InitWithFrame = objc.RegisterName("initWithFrame:")
+	UIViewSel.SetMultipleTouchEnabled = objc.RegisterName("setMultipleTouchEnabled:")
+	UIViewSel.TouchesBegan = objc.RegisterName("touchesBegan:withEvent:")
+	UIViewSel.TouchesMoved = objc.RegisterName("touchesMoved:withEvent:")
+	UIViewSel.TouchesEnded = objc.RegisterName("touchesEnded:withEvent:")
+	UIViewSel.TouchesCancelled = objc.RegisterName("touchesCancelled:withEvent:")
 	UIViewSel.Bounds = objc.RegisterName("bounds")
 	UIViewSel.Layer = objc.RegisterName("layer")
 	UIViewSel.SetHidden = objc.RegisterName("setHidden:")
@@ -257,6 +263,57 @@ func (v UIView) SetContentScaleFactor(scale float64) {
 }
 
 func (v UIView) SetBackgroundColor(color UIColor) { v.Send(UIViewSel.SetBackgroundColor, color.ID) }
+
+// UIViewOverride receives borrowed touch sets synchronously on UIKit's thread.
+// A subclass owns the decision whether to invoke superclass implementations.
+type UIViewOverride struct {
+	TouchesBegan     func(UIView, NSSet, UIEvent)
+	TouchesMoved     func(UIView, NSSet, UIEvent)
+	TouchesEnded     func(UIView, NSSet, UIEvent)
+	TouchesCancelled func(UIView, NSSet, UIEvent)
+}
+
+func ImplementUIView(name string, override UIViewOverride) (class UIViewClass, err error) {
+	var methods []objc.MethodDef
+	for _, item := range []struct {
+		sel objc.SEL
+		fn  func(UIView, NSSet, UIEvent)
+	}{
+		{UIViewSel.TouchesBegan, override.TouchesBegan}, {UIViewSel.TouchesMoved, override.TouchesMoved},
+		{UIViewSel.TouchesEnded, override.TouchesEnded}, {UIViewSel.TouchesCancelled, override.TouchesCancelled},
+	} {
+		if item.fn == nil {
+			continue
+		}
+		fn := item.fn
+		methods = append(methods, objc.MethodDef{Cmd: item.sel, Fn: func(self objc.ID, _ objc.SEL, touches, event objc.ID) {
+			fn(Cast[UIView](self), Cast[NSSet](touches), Cast[UIEvent](event))
+		}})
+	}
+	class.Class, err = objc.RegisterClass(name, UIViewClassId.Class, nil, nil, methods)
+	return
+}
+func (v UIView) SetMultipleTouchEnabled(enabled bool) {
+	v.Send(UIViewSel.SetMultipleTouchEnabled, enabled)
+}
+
+// UITouch and UIEvent
+
+type UITouch struct{ NSObject }
+type UIEvent struct{ NSObject }
+
+var UITouchSel struct{ Type, LocationInView objc.SEL }
+
+const UITouchTypeDirect NSInteger = 0
+
+func initUITouch() {
+	UITouchSel.Type = objc.RegisterName("type")
+	UITouchSel.LocationInView = objc.RegisterName("locationInView:")
+}
+func (t UITouch) Type() NSInteger { return objc.Send[NSInteger](t.ID, UITouchSel.Type) }
+func (t UITouch) LocationInView(view UIView) cg.CGPoint {
+	return cgo.CallRet[cg.CGPoint](message, t.ID, UITouchSel.LocationInView, view.ID)
+}
 
 // UIWindow
 
