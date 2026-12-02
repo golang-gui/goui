@@ -246,6 +246,9 @@ func (t *tooltipState) afterEvent(host EventTarget, event events.Event, pointerM
 	}
 	switch e := event.(type) {
 	case events.PointerEvent:
+		if e.PointerType != events.PointerTypeMouse {
+			return
+		}
 		switch e.EventType {
 		case events.PointerEnter, events.PointerMove:
 			// Native popup presentation can re-report an unchanged cursor. Only

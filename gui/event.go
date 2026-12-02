@@ -81,6 +81,7 @@ func (b *EventControllerBase) HandleCrossing(ctx CrossingContext) {}
 
 type eventContext struct {
 	dispatcher       *EventDispatcher
+	sequence         *gestureSequence
 	host             EventTarget
 	controller       EventController
 	alive            func() bool
@@ -150,15 +151,17 @@ type EventDispatcher struct {
 	focusPath      []Widget
 	captureTarget  Widget // derived from the accepted gesture; used by chrome queries
 	gesture        *gestureSequence
+	touches        map[events.PointerID]*gestureSequence
 	suppressUp     events.PointerButton // native takeover may consume the matching release
 }
 
 func (d *EventDispatcher) cancelInput(reason GestureCancelReason) {
-	if d.gesture != nil {
-		d.gesture.cancel(reason)
-	}
+	all := d.sequences()
 	d.captureTarget = nil
 	d.suppressUp = events.PointerButtonNone
+	for _, s := range all {
+		s.cancel(reason)
+	}
 }
 
 // EventTarget is a widget-tree host the dispatcher propagates events into — a
@@ -189,37 +192,87 @@ func (d *EventDispatcher) DispatchEvent(host EventTarget, event events.Event) er
 	root := host.Widget()
 	var sequence *gestureSequence
 	if pointer, ok := event.(events.PointerEvent); ok {
-		if pointer.EventType == events.PointerDown {
-			setFocusVisible(host, false)
-			if d.gesture != nil {
-				d.gesture.cancel(GestureInterrupted)
+		if pointer.PointerType == events.PointerTypeTouch {
+			if pointer.ID == 0 {
+				return nil
 			}
-			d.suppressUp = events.PointerButtonNone
-			d.captureTarget = nil
-			sequence = &gestureSequence{dispatcher: d, host: host, button: pointer.Button,
-				buttonsObserved: pointer.Buttons&pointerButtonMask(pointer.Button) != 0,
-				event:           pointer, active: true, delivering: true, serial: 1}
-			d.gesture = sequence
-		} else if d.gesture != nil {
-			sequence = d.gesture
-			sequence.event = pointer
-			sequence.serial++
-			sequence.delivering = true
-			sequence.revalidate()
-			if pointer.EventType == events.PointerMove && sequence.active {
-				if pointer.Buttons&pointerButtonMask(sequence.button) != 0 {
-					sequence.buttonsObserved = true
-				} else if sequence.buttonsObserved {
+			switch pointer.EventType {
+			case events.PointerDown:
+				if d.touches[pointer.ID] != nil {
+					return nil
+				}
+				if d.touches == nil {
+					d.touches = make(map[events.PointerID]*gestureSequence)
+				}
+				setFocusVisible(host, false)
+				sequence = &gestureSequence{dispatcher: d, host: host, event: pointer, active: true, delivering: true, serial: 1}
+				d.touches[pointer.ID] = sequence
+			case events.PointerMove, events.PointerUp, events.PointerCancel:
+				sequence = d.touches[pointer.ID]
+				if sequence == nil || sequence.host != host {
+					return nil
+				}
+				sequence.event = pointer
+				sequence.serial++
+				sequence.delivering = true
+				if pointer.EventType == events.PointerCancel {
 					sequence.cancel(GestureInterrupted)
+					return nil
+				}
+				sequence.revalidate()
+				if !sequence.active {
+					return nil
+				}
+			default:
+				return nil
+			}
+		} else {
+			if pointer.EventType == events.PointerDown {
+				setFocusVisible(host, false)
+				if d.gesture != nil {
+					d.gesture.cancel(GestureInterrupted)
+				}
+				d.suppressUp = events.PointerButtonNone
+				d.captureTarget = nil
+				sequence = &gestureSequence{dispatcher: d, host: host, button: pointer.Button,
+					buttonsObserved: pointer.Buttons&pointerButtonMask(pointer.Button) != 0,
+					event:           pointer, active: true, delivering: true, serial: 1}
+				d.gesture = sequence
+			} else if d.gesture != nil {
+				sequence = d.gesture
+				sequence.event = pointer
+				sequence.serial++
+				sequence.delivering = true
+				sequence.revalidate()
+				if pointer.EventType == events.PointerMove && sequence.active {
+					if pointer.Buttons&pointerButtonMask(sequence.button) != 0 {
+						sequence.buttonsObserved = true
+					} else if sequence.buttonsObserved {
+						sequence.cancel(GestureInterrupted)
+					}
 				}
 			}
+			if pointer.EventType == events.PointerUp && pointer.Button == d.suppressUp {
+				d.suppressUp = events.PointerButtonNone
+				return nil
+			}
+			if pointer.EventType == events.PointerCancel {
+				if sequence != nil {
+					sequence.cancel(GestureInterrupted)
+				}
+				return nil
+			}
 		}
-		if pointer.EventType == events.PointerUp && pointer.Button == d.suppressUp {
-			d.suppressUp = events.PointerButtonNone
-			return nil
+		serial := uint64(0)
+		if sequence != nil {
+			serial = sequence.serial
 		}
 		defer func() {
+			if sequence != nil && sequence.serial != serial {
+				return
+			}
 			d.deliverGestureRemainder(sequence)
+			d.deliverTouchReleases(sequence)
 			d.finishGesture(sequence, pointer)
 		}()
 	}
@@ -231,14 +284,14 @@ func (d *EventDispatcher) DispatchEvent(host EventTarget, event events.Event) er
 	}
 
 	if _, ok := event.(events.FocusEvent); ok {
-		if e := event.(events.FocusEvent); !e.Focused && d.gesture != nil {
-			d.gesture.cancel(GestureInterrupted)
+		if e := event.(events.FocusEvent); !e.Focused {
+			d.cancelInput(GestureInterrupted)
 		}
 		d.updateFocus(d.treeRoot(root, host.FocusedWidget()), host.FocusedWidget())
 		return nil
 	}
 
-	if pointerEvent, ok := event.(events.PointerEvent); ok {
+	if pointerEvent, ok := event.(events.PointerEvent); ok && pointerEvent.PointerType == events.PointerTypeMouse {
 		switch pointerEvent.EventType {
 		case events.PointerEnter, events.PointerMove, events.PointerDown, events.PointerUp:
 			d.updateHover(host, root, pointerEvent)
@@ -260,7 +313,7 @@ func (d *EventDispatcher) DispatchEvent(host EventTarget, event events.Event) er
 		// (for example Window's resize perimeter). Keep its controller in the
 		// same dispatch/gesture sequence even when Widget picking returns nil.
 		if _, pointer := event.(events.PointerEvent); pointer && d.hostController != nil {
-			ctx := &eventContext{dispatcher: d, host: host, event: event, controller: d.hostController}
+			ctx := &eventContext{dispatcher: d, host: host, event: event, controller: d.hostController, sequence: sequence}
 			d.hostController.HandleEvent(ctx)
 			if ctx.PropagationStopped() {
 				return nil
@@ -290,13 +343,18 @@ func (d *EventDispatcher) DispatchEvent(host EventTarget, event events.Event) er
 	}
 
 	enabledRevision := target.base().enabledRevision
+	serial := uint64(0)
+	if sequence != nil {
+		serial = sequence.serial
+	}
 	ctx := &eventContext{
 		dispatcher: d,
+		sequence:   sequence,
 		host:       host,
 		event:      event,
 		target:     target,
 		alive: func() bool {
-			return liveRoot(root) != nil && !target.base().destroyed && IsEnabled(target) &&
+			return (sequence == nil || sequence.active && sequence.current() && sequence.serial == serial) && liveRoot(root) != nil && !target.base().destroyed && IsEnabled(target) &&
 				modalRevision(host) == revision && modalInputAllowed(host, target) &&
 				target.base().enabledRevision == enabledRevision && visibleInTree(target) &&
 				(host.Widget() == root || d.decoration == root) && len(widgetPath(root, target)) != 0
@@ -318,7 +376,7 @@ func (d *EventDispatcher) DispatchEvent(host EventTarget, event events.Event) er
 	}
 
 	// Host-owned gestures may consume a press before it moves Widget focus.
-	if pointer, ok := event.(events.PointerEvent); ok && pointer.EventType == events.PointerDown {
+	if pointer, ok := event.(events.PointerEvent); ok && pointer.EventType == events.PointerDown && pointer.PointerType == events.PointerTypeMouse {
 		focusNearest(host, target)
 		if ctx.alive != nil && !ctx.alive() {
 			return nil
@@ -367,8 +425,23 @@ func (d *EventDispatcher) dispatchShortcuts(ctx *eventContext, phase Propagation
 }
 
 func (d *EventDispatcher) target(host EventTarget, root Widget, event events.Event) Widget {
+	if e, ok := event.(events.PointerEvent); ok && e.PointerType == events.PointerTypeTouch && e.EventType != events.PointerDown {
+		s := d.pointerSequence(e)
+		if s == nil || !s.active {
+			return nil
+		}
+		if target := pathTarget(s.path); s.pathValid(target) {
+			return target
+		}
+		if s.winner != nil && s.valid(s.winner) {
+			return s.winner.widget
+		}
+		s.cancel(GestureDetached)
+		return nil
+	}
+
 	if d.gesture != nil && d.gesture.active && len(d.gesture.members) != 0 {
-		if pe, ok := event.(events.PointerEvent); ok && (pe.EventType == events.PointerMove || pe.EventType == events.PointerUp) {
+		if pe, ok := event.(events.PointerEvent); ok && pe.PointerType == events.PointerTypeMouse && (pe.EventType == events.PointerMove || pe.EventType == events.PointerUp) {
 			for i := len(d.gesture.path) - 1; i >= 0; i-- {
 				if visibleInTree(d.gesture.path[i]) && IsEnabled(d.gesture.path[i]) {
 					return d.gesture.path[i]
@@ -453,7 +526,10 @@ func (d *EventDispatcher) dispatchPhase(ctx *eventContext, widgets []Widget, pha
 				continue
 			}
 			ctx.controller = controller
-			if s := d.gesture; s != nil {
+			if !d.admit(ctx, controller) {
+				continue
+			}
+			if s := ctx.sequence; s != nil {
 				for _, p := range s.members {
 					if p.controller == controller && p.widget == widget {
 						p.delivered = s.serial

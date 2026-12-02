@@ -7,25 +7,39 @@ import (
 	"github.com/golang-gui/goui/platform/events"
 )
 
-// ClickInfo describes one phase of a mouse press. Position is widget-local DIP.
+// PointerType and PointerID preserve platform input identity in GUI callbacks.
+type PointerType = events.PointerType
+type PointerID = events.PointerID
+
+const (
+	PointerTypeMouse = events.PointerTypeMouse
+	PointerTypeTouch = events.PointerTypeTouch
+)
+
+// ClickInfo describes one phase of a pointer press. Position is widget-local DIP.
 // Count is assigned on press and retained on release and successful click;
 // Position, Buttons and Modifiers describe the phase being reported.
 type ClickInfo struct {
-	Position  geometry.Point
-	Button    events.PointerButton
-	Buttons   events.PointerButtons
-	Modifiers events.Modifiers
-	Count     int
+	PointerType PointerType
+	ID          PointerID
+	Position    geometry.Point
+	Button      events.PointerButton
+	Buttons     events.PointerButtons
+	Modifiers   events.Modifiers
+	Count       int
 }
 
 // DragInfo describes a pointer drag in widget-local DIP. Begin reports the
 // original press information; Update and End report the current input.
-// Button identifies the button driving the drag, including during motion.
+// Button identifies the driving mouse button, including during motion; it is
+// None for direct touch, whose identity is carried by PointerType and ID.
 type DragInfo struct {
-	Position  geometry.Point
-	Button    events.PointerButton
-	Buttons   events.PointerButtons
-	Modifiers events.Modifiers
+	PointerType PointerType
+	ID          PointerID
+	Position    geometry.Point
+	Button      events.PointerButton
+	Buttons     events.PointerButtons
+	Modifiers   events.Modifiers
 }
 
 // WheelInfo carries a wheel input with a widget-local DIP position. Deltas
@@ -52,10 +66,11 @@ type ContextMenuInfo struct {
 // Each controller owns its state and invalidates it when its input is canceled.
 // Text selection additionally resets it when its model or selection unit changes.
 type clickSequence struct {
-	at       time.Time
-	position geometry.Point
-	button   events.PointerButton
-	count    int
+	pointerType events.PointerType
+	at          time.Time
+	position    geometry.Point
+	button      events.PointerButton
+	count       int
 }
 
 func (s *clickSequence) press(now time.Time, position geometry.Point, button events.PointerButton) int {
@@ -94,4 +109,37 @@ func newInputNotification(ctx EventContext, valid func() bool) inputNotification
 		return widget == nil || !widget.base().destroyed && widget.Root() == root &&
 			widget.base().enabledRevision == revision && IsEnabled(widget) && visibleInTree(widget)
 	}}
+}
+
+func (s *clickSequence) pressPointer(now time.Time, position geometry.Point, e events.PointerEvent) int {
+	if s.pointerType != e.PointerType {
+		s.reset()
+	}
+	count := s.press(now, position, e.Button)
+	s.pointerType = e.PointerType
+	return count
+}
+
+// A confirmed touch tap moves focus before emitting its business action.
+// Mouse focus remains a dispatcher default on Down.
+func focusTouchTap(ctx EventContext) {
+	if c, ok := ctx.(*eventContext); ok && c.host != nil && c.current != nil {
+		if e, ok := c.event.(events.PointerEvent); ok && e.PointerType == events.PointerTypeTouch {
+			focusNearest(c.host, c.current)
+		}
+	}
+}
+
+func touchTapEligible(ctx EventContext, start geometry.Point) bool {
+	e, ok := ctx.Event().(events.PointerEvent)
+	if !ok || gestureMoved(e.Position, start, gestureTouchDistance) {
+		return false
+	}
+	if c, ok := ctx.(*eventContext); ok && c.current != nil && c.dispatcher != nil && c.host != nil {
+		// Rechecking containment decides tap eligibility only; it never redirects the
+		// contact to a different control. This also respects ancestor viewport clips.
+		picked := c.dispatcher.pick(c.host.Widget(), e.Position)
+		return picked != nil && picked.base().isDescendant(picked, c.current)
+	}
+	return true
 }

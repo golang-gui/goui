@@ -545,6 +545,9 @@ func (w *surfaceBase) DispatchEvent(event events.Event) error {
 	}
 	switch e := event.(type) {
 	case events.PointerEvent:
+		if e.PointerType != events.PointerTypeMouse {
+			break
+		}
 		moved := !w.cursorInside || w.cursorPosition != e.Position
 		w.cursorPosition = e.Position
 		w.cursorInside = e.EventType != events.PointerLeave && containsPoint(geometry.Rect(0, 0, w.width, w.height), e.Position)
@@ -586,7 +589,11 @@ func (w *surfaceBase) DispatchEvent(event events.Event) error {
 	case events.SurfaceEvent:
 		w.surfaceChanged()
 		if !event.State.Ready {
-			w.cancelInput(GestureInterrupted)
+			// Drawable replacement does not revoke an independent touch stream.
+			if s := w.dispatcher.gesture; s != nil {
+				s.cancel(GestureInterrupted)
+			}
+			w.cancelDragInput()
 		}
 		if event.State.Ready {
 			w.requestLayout()
@@ -852,13 +859,22 @@ func (w *surfaceBase) setFocused(focused bool) {
 
 func (w *surfaceBase) setFocusedWidget(widget Widget) {
 	if w.focusedWidget == widget {
-		_ = w.dispatcher.DispatchEvent(w.owner(), events.FocusEvent{Focused: w.focused})
+		w.syncWidgetFocus()
 		return
 	}
 	w.focusedWidget = widget
 	w.updateInputMethod(widget)
-	_ = w.dispatcher.DispatchEvent(w.owner(), events.FocusEvent{Focused: w.focused})
+	w.syncWidgetFocus()
 	w.requestPaint()
+}
+
+// Changing logical widget focus is not a native window focus observation.
+// In particular, it must not cancel a tap while that tap is committing focus.
+func (w *surfaceBase) syncWidgetFocus() {
+	w.dispatcher.updateFocus(w.dispatcher.treeRoot(w.Widget(), w.focusedWidget), w.focusedWidget)
+	e := events.FocusEvent{Focused: w.focused}
+	w.tooltip.dismissOnEvent(w.owner(), e)
+	w.tooltip.afterEvent(w.owner(), e, false)
 }
 
 // updateInputMethod queries before disturbing the old binding. Queries and

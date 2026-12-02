@@ -45,12 +45,12 @@ func (c *ContextMenuEventController) Reset()           { c.armed = false; c.gene
 func (c *ContextMenuEventController) setWidget(Widget) { c.Reset() }
 
 func contextMenuPointer(e events.PointerEvent, goos string) bool {
-	return e.Button == events.PointerButtonRight || goos == "darwin" &&
-		e.Button == events.PointerButtonLeft && e.Modifiers&events.ModifierControl != 0
+	return e.PointerType == events.PointerTypeMouse && (e.Button == events.PointerButtonRight || goos == "darwin" &&
+		e.Button == events.PointerButtonLeft && e.Modifiers&events.ModifierControl != 0)
 }
 
 func primaryPointer(e events.PointerEvent) bool {
-	return e.Button == events.PointerButtonLeft && !contextMenuPointer(e, runtime.GOOS)
+	return e.PointerType == events.PointerTypeTouch || e.Button == events.PointerButtonLeft && !contextMenuPointer(e, runtime.GOOS)
 }
 
 func (c *ContextMenuEventController) HandleEvent(ctx EventContext) {
@@ -94,4 +94,12 @@ func (c *ContextMenuEventController) HandleCrossing(ctx CrossingContext) {
 	if ctx.Direction() == CrossingLeave {
 		c.Reset()
 	}
+}
+
+// Modifiers choose an operation at Down; later changes cannot unpair its Up.
+func pointerMatchesButton(e events.PointerEvent, button events.PointerButton) bool {
+	if e.PointerType == events.PointerTypeTouch {
+		return button == events.PointerButtonLeft
+	}
+	return e.Button == button && (e.EventType != events.PointerDown || button != events.PointerButtonLeft || primaryPointer(e))
 }

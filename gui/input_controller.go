@@ -11,9 +11,11 @@ import (
 
 // MotionInfo carries a pointer move in widget-local DIP.
 type MotionInfo struct {
-	Buttons   events.PointerButtons
-	Position  geometry.Point
-	Modifiers events.Modifiers
+	PointerType PointerType
+	ID          PointerID
+	Buttons     events.PointerButtons
+	Position    geometry.Point
+	Modifiers   events.Modifiers
 }
 
 type MotionEventController struct {
@@ -81,7 +83,7 @@ func (c *MotionEventController) HandleEvent(ctx EventContext) {
 		return
 	}
 	epoch := c.generation
-	c.motion.Emit(newInputNotification(ctx, func() bool { return c.generation == epoch }), MotionInfo{
+	c.motion.Emit(newInputNotification(ctx, func() bool { return c.generation == epoch }), MotionInfo{PointerType: pointerEvent.PointerType, ID: pointerEvent.ID,
 		Buttons:   pointerEvent.Buttons,
 		Position:  position,
 		Modifiers: pointerEvent.Modifiers,
@@ -129,6 +131,7 @@ type ClickEventController struct {
 	now         func() time.Time
 	sequence    clickSequence
 	pressInfo   ClickInfo
+	startWindow geometry.Point
 	releaseInfo ClickInfo
 	generation  uint64
 	press       signal.Signal2[inputNotification, ClickInfo]
@@ -195,6 +198,7 @@ func (c *ClickEventController) GestureAccepted(ctx EventContext) {
 	}
 	g, info, epoch := c.gesture, c.releaseInfo, c.generation
 	c.gesture, c.released = nil, false
+	focusTouchTap(ctx)
 	c.clicked.Emit(c.notification(ctx, epoch, g), info)
 }
 
@@ -261,7 +265,7 @@ func (c *ClickEventController) HandleEvent(ctx EventContext) {
 	}
 	switch e.EventType {
 	case events.PointerDown:
-		if e.Button != c.button || c.button == events.PointerButtonLeft && !primaryPointer(e) {
+		if !pointerMatchesButton(e, c.button) {
 			c.sequence.reset()
 			return
 		}
@@ -278,8 +282,9 @@ func (c *ClickEventController) HandleEvent(ctx EventContext) {
 		if c.now != nil {
 			now = c.now()
 		}
-		c.pressInfo = ClickInfo{Position: position, Button: e.Button, Buttons: e.Buttons,
-			Modifiers: e.Modifiers, Count: c.sequence.press(now, e.Position, e.Button)}
+		c.startWindow = e.Position
+		c.pressInfo = ClickInfo{PointerType: e.PointerType, ID: e.ID, Position: position, Button: e.Button, Buttons: e.Buttons,
+			Modifiers: e.Modifiers, Count: c.sequence.pressPointer(now, e.Position, e)}
 		c.active, c.released = true, false
 		c.gesture = JoinGesture(ctx)
 		n := c.notification(ctx, epoch, c.gesture)
@@ -287,8 +292,14 @@ func (c *ClickEventController) HandleEvent(ctx EventContext) {
 		if n.valid() {
 			c.press.Emit(n, c.pressInfo)
 		}
+	case events.PointerMove:
+		if c.active && c.pressInfo.PointerType == events.PointerTypeTouch && gestureMoved(e.Position, c.startWindow, gestureTouchDistance) {
+			c.cancel(GestureRejected)
+		}
+	case events.PointerCancel:
+		c.cancel(GestureInterrupted)
 	case events.PointerUp:
-		if e.Button != c.button || !c.active {
+		if !pointerMatchesButton(e, c.button) || !c.active {
 			return
 		}
 		position, ok := ctx.Position()
@@ -298,11 +309,11 @@ func (c *ClickEventController) HandleEvent(ctx EventContext) {
 		}
 		g, epoch := c.gesture, c.generation
 		n := c.notification(ctx, epoch, g)
-		eligible := c.pressed
+		eligible := c.pressed && (e.PointerType != events.PointerTypeTouch || touchTapEligible(ctx, c.startWindow))
 		if ec, ok := ctx.(*eventContext); ok && ec.current != nil {
 			eligible = eligible && containsPoint(geometry.Rect(0, 0, ec.current.Rect().Width, ec.current.Rect().Height), position)
 		}
-		info := ClickInfo{Position: position, Button: e.Button, Buttons: e.Buttons,
+		info := ClickInfo{PointerType: e.PointerType, ID: e.ID, Position: position, Button: e.Button, Buttons: e.Buttons,
 			Modifiers: e.Modifiers, Count: c.pressInfo.Count}
 		c.active = false
 		c.setPressed(false)
@@ -326,12 +337,14 @@ func (c *ClickEventController) HandleEvent(ctx EventContext) {
 			c.clicked.Emit(n, info)
 		}
 	case events.PointerLeave:
-		c.setPressed(false)
+		if c.pressInfo.PointerType == events.PointerTypeMouse {
+			c.setPressed(false)
+		}
 	}
 }
 
 func (c *ClickEventController) HandleCrossing(ctx CrossingContext) {
-	if ctx.Type() == CrossingPointer && ctx.Mode() == CrossingContains && ctx.Direction() == CrossingLeave {
+	if c.pressInfo.PointerType == events.PointerTypeMouse && ctx.Type() == CrossingPointer && ctx.Mode() == CrossingContains && ctx.Direction() == CrossingLeave {
 		c.setPressed(false)
 	}
 }
@@ -461,6 +474,9 @@ type DragEventController struct {
 	startWindow    geometry.Point
 	startModifiers events.Modifiers
 	startButtons   events.PointerButtons
+	startType      events.PointerType
+	startID        events.PointerID
+	startButton    events.PointerButton
 	generation     uint64
 	begin          signal.Signal2[inputNotification, DragInfo]
 	update         signal.Signal2[inputNotification, DragInfo]
@@ -512,7 +528,7 @@ func (c *DragEventController) notification(ctx EventContext) inputNotification {
 	})
 }
 func (c *DragEventController) startInfo() DragInfo {
-	return DragInfo{Position: c.start, Button: c.button, Buttons: c.startButtons, Modifiers: c.startModifiers}
+	return DragInfo{PointerType: c.startType, ID: c.startID, Position: c.start, Button: c.startButton, Buttons: c.startButtons, Modifiers: c.startModifiers}
 }
 func (c *DragEventController) GestureAccepted(ctx EventContext) {
 	g := c.gesture
@@ -531,7 +547,7 @@ func (c *DragEventController) GestureAccepted(ctx EventContext) {
 func (c *DragEventController) emitUpdate(ctx EventContext, position geometry.Point, e events.PointerEvent) {
 	c.updating = true
 	defer func() { c.updating = false }()
-	c.update.Emit(c.notification(ctx), DragInfo{Position: position, Button: c.button, Buttons: e.Buttons, Modifiers: e.Modifiers})
+	c.update.Emit(c.notification(ctx), DragInfo{PointerType: e.PointerType, ID: e.ID, Position: position, Button: c.startButton, Buttons: e.Buttons, Modifiers: e.Modifiers})
 }
 func (c *DragEventController) GestureCanceled(reason GestureCancelReason) {
 	wasDragging := c.dragging
@@ -578,7 +594,7 @@ func (c *DragEventController) HandleEvent(ctx EventContext) {
 	}
 	switch e.EventType {
 	case events.PointerDown:
-		if e.Button != c.button || c.button == events.PointerButtonLeft && !primaryPointer(e) {
+		if !pointerMatchesButton(e, c.button) {
 			return
 		}
 		position, ok := ctx.Position()
@@ -586,6 +602,7 @@ func (c *DragEventController) HandleEvent(ctx EventContext) {
 			return
 		}
 		c.generation++
+		c.startType, c.startID, c.startButton = e.PointerType, e.ID, e.Button
 		c.start, c.startWindow, c.startModifiers, c.startButtons = position, e.Position, e.Modifiers, e.Buttons
 		if g := JoinGesture(ctx); g != nil {
 			c.gesture = g
@@ -606,8 +623,10 @@ func (c *DragEventController) HandleEvent(ctx EventContext) {
 				c.emitUpdate(ctx, position, e)
 			}
 		}
+	case events.PointerCancel:
+		c.Reset()
 	case events.PointerUp:
-		if e.Button != c.button {
+		if !pointerMatchesButton(e, c.button) {
 			return
 		}
 		if c.gesture != nil && !c.dragging {
@@ -623,7 +642,7 @@ func (c *DragEventController) HandleEvent(ctx EventContext) {
 		}
 		n := c.notification(ctx)
 		c.dragging, c.gesture = false, nil
-		c.end.Emit(n, DragInfo{Position: position, Button: c.button, Buttons: e.Buttons, Modifiers: e.Modifiers})
+		c.end.Emit(n, DragInfo{PointerType: e.PointerType, ID: e.ID, Position: position, Button: c.startButton, Buttons: e.Buttons, Modifiers: e.Modifiers})
 	}
 }
 func (c *DragEventController) HandleCrossing(ctx CrossingContext) {}

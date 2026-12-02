@@ -105,8 +105,11 @@ func (b *rootBase) surfaceChanged() {
 }
 
 func (b *rootBase) cancelInput(reason GestureCancelReason) {
-	b.clearDragMotion()
 	b.dispatcher.cancelInput(reason)
+	b.cancelDragInput()
+}
+func (b *rootBase) cancelDragInput() {
+	b.clearDragMotion()
 	state := b.dragTarget
 	b.leaveDragTarget()
 	if state.reading && state.offer != nil {

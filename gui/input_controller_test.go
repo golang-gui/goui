@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
@@ -1133,5 +1134,275 @@ func TestGestureWinnerInvalidatedByLoserCancellation(t *testing.T) {
 	_ = win.DispatchEvent(events.PointerEvent{EventType: events.PointerDown, Button: events.PointerButtonLeft, Position: geometry.Point{X: 20, Y: 20}})
 	if parent.accepted != 0 || parent.canceled != 1 || winner.accepted != 0 || winner.canceled != 1 {
 		t.Fatalf("parent=%+v winner=%+v", parent, winner)
+	}
+}
+
+// 触摸仍走正常窗口分发；ID 只标识本次接触，不模拟左键。
+func touchInput(t *testing.T, win *window, id events.PointerID, kind events.EventType, x, y float32) {
+	t.Helper()
+	if err := win.DispatchEvent(events.PointerEvent{PointerType: events.PointerTypeTouch, ID: id, EventType: kind, Position: geometry.Point{X: x, Y: y}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTouchClickRoutingCountAndMouseIsolation(t *testing.T) {
+	win, child, dispatch := inputInfoFixture(t)
+	child.SetFocusable(true)
+	click, motion := NewClickEventController(), NewMotionEventController()
+	child.AddEventController(click)
+	child.AddEventController(motion)
+	var presses, clicked []ClickInfo
+	click.ConnectPressed(func(_ EventContext, i ClickInfo) { presses = append(presses, i) })
+	click.ConnectClicked(func(_ EventContext, i ClickInfo) {
+		clicked = append(clicked, i)
+		if win.FocusedWidget() != child {
+			t.Fatal("轻点动作执行前没有聚焦")
+		}
+	})
+	dispatch(events.PointerEvent{EventType: events.PointerMove, Position: geometry.Point{X: 220, Y: 160}})
+	touchInput(t, win, 1, events.PointerDown, 50, 60)
+	if !click.Pressed() || win.FocusedWidget() != nil || len(presses) != 1 || presses[0].Position != (geometry.Point{X: 20, Y: 15}) || presses[0].Button != events.PointerButtonNone || presses[0].ID != 1 {
+		t.Fatalf("触摸按下信息或聚焦时机错误：%+v", presses)
+	}
+	// 鼠标离开不能改变正在进行的触摸按压。
+	dispatch(events.PointerEvent{EventType: events.PointerLeave})
+	if !click.Pressed() {
+		t.Fatal("鼠标 crossing 撤销了手指按压")
+	}
+	dispatch(events.PointerEvent{EventType: events.PointerMove, Position: geometry.Point{X: 220, Y: 160}})
+	touchInput(t, win, 1, events.PointerMove, 53, 60)
+	touchInput(t, win, 1, events.PointerUp, 53, 60)
+	touchInput(t, win, 2, events.PointerDown, 53, 60)
+	touchInput(t, win, 2, events.PointerUp, 53, 60)
+	if len(clicked) != 2 || clicked[0].Count != 1 || clicked[1].Count != 2 || clicked[1].ID != 2 || clicked[0].PointerType != PointerTypeTouch {
+		t.Fatalf("触摸连续点按或 ID 错误：%+v", clicked)
+	}
+	if win.dispatcher.pointerEvent.Position != (geometry.Point{X: 220, Y: 160}) || !motion.Hover() {
+		t.Fatal("触摸覆盖了鼠标位置或 hover")
+	}
+	dispatch(events.PointerEvent{EventType: events.PointerDown, Position: geometry.Point{X: 53, Y: 60}, Button: events.PointerButtonLeft})
+	dispatch(events.PointerEvent{EventType: events.PointerUp, Position: geometry.Point{X: 53, Y: 60}, Button: events.PointerButtonLeft})
+	if len(clicked) != 3 || clicked[2].Count != 1 || clicked[2].PointerType != PointerTypeMouse {
+		t.Fatal("鼠标和触摸混算连续点击")
+	}
+}
+
+func TestTouchControllerAdmissionAndIndependentContacts(t *testing.T) {
+	win, left, _ := inputInfoFixture(t)
+	right := newTestWidget()
+	left.Parent().(*testWidget).AddChild(right)
+	right.Arrange(geometry.Rect(220, 0, 50, 50))
+	a, b := NewClickEventController(), NewClickEventController()
+	left.AddEventController(a)
+	right.AddEventController(b)
+	var ids []PointerID
+	presses, cancels := 0, 0
+	a.ConnectPressed(func(_ EventContext, _ ClickInfo) { presses++ })
+	a.ConnectClicked(func(_ EventContext, i ClickInfo) { ids = append(ids, i.ID) })
+	a.ConnectCanceled(func(GestureCancelReason) { cancels++ })
+	touchInput(t, win, 1, events.PointerDown, 50, 60)
+	touchInput(t, win, 2, events.PointerDown, 50, 60)
+	if presses != 1 || !a.Pressed() {
+		t.Fatal("第二根手指覆盖了忙碌控制器")
+	}
+	// 同一控制器也不允许鼠标覆盖触摸。
+	_ = win.DispatchEvent(events.PointerEvent{EventType: events.PointerDown, Button: events.PointerButtonLeft, Position: geometry.Point{X: 50, Y: 60}})
+	_ = win.DispatchEvent(events.PointerEvent{EventType: events.PointerUp, Button: events.PointerButtonLeft, Position: geometry.Point{X: 50, Y: 60}})
+	touchInput(t, win, 1, events.PointerUp, 50, 60)
+	touchInput(t, win, 2, events.PointerMove, 51, 60)
+	touchInput(t, win, 2, events.PointerUp, 51, 60)
+	if !slices.Equal(ids, []PointerID{1}) || presses != 1 || cancels != 0 {
+		t.Fatalf("接管了已按住的第二触点或鼠标：%v %d %d", ids, presses, cancels)
+	}
+	touchInput(t, win, 3, events.PointerDown, 50, 60)
+	touchInput(t, win, 4, events.PointerDown, 250, 40)
+	if !a.Pressed() || !b.Pressed() {
+		t.Fatal("独立控件不能同时按压")
+	}
+	touchInput(t, win, 3, events.PointerCancel, 50, 60)
+	if a.Pressed() || !b.Pressed() || cancels != 1 {
+		t.Fatal("取消污染了其他触点")
+	}
+	touchInput(t, win, 3, events.PointerCancel, 50, 60)
+	touchInput(t, win, 4, events.PointerUp, 250, 40)
+	if b.Pressed() || cancels != 1 || len(win.dispatcher.touches) != 0 {
+		t.Fatal("重复结束或残留路由")
+	}
+}
+
+func TestTouchClickSlopAndTerminalNotifications(t *testing.T) {
+	for _, tc := range []struct {
+		name                               string
+		move, up                           float32
+		cancel                             bool
+		wantClick, wantRelease, wantCancel int
+	}{
+		{"容差边界", 8, 8, false, 1, 1, 0}, {"越界后返回", 9, 0, false, 0, 0, 1}, {"只有远处抬起", 0, 20, false, 0, 1, 0}, {"原生取消", 0, 0, true, 0, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			win, child, _ := inputInfoFixture(t)
+			click := NewClickEventController()
+			child.AddEventController(click)
+			clicks, releases, cancels := 0, 0, 0
+			click.ConnectClicked(func(EventContext, ClickInfo) { clicks++ })
+			click.ConnectReleased(func(EventContext, ClickInfo) { releases++ })
+			click.ConnectCanceled(func(GestureCancelReason) { cancels++ })
+			touchInput(t, win, 1, events.PointerDown, 50, 60)
+			if tc.move != 0 {
+				touchInput(t, win, 1, events.PointerMove, 50+tc.move, 60)
+			}
+			if tc.cancel {
+				touchInput(t, win, 1, events.PointerCancel, 50, 60)
+			}
+			touchInput(t, win, 1, events.PointerUp, 50+tc.up, 60)
+			if clicks != tc.wantClick || releases != tc.wantRelease || cancels != tc.wantCancel || click.Pressed() {
+				t.Fatalf("终止通知：click=%d release=%d cancel=%d", clicks, releases, cancels)
+			}
+		})
+	}
+}
+
+type touchObserver struct {
+	EventControllerBase
+	events  []events.PointerEvent
+	onEvent func(events.PointerEvent)
+}
+
+func (o *touchObserver) HandleEvent(ctx EventContext) {
+	if e, ok := ctx.Event().(events.PointerEvent); ok {
+		o.events = append(o.events, e)
+		if o.onEvent != nil {
+			o.onEvent(e)
+		}
+	}
+}
+
+func TestTouchRawRouteCancellationAndReentry(t *testing.T) {
+	win, child, _ := inputInfoFixture(t)
+	observer := &touchObserver{EventControllerBase: NewEventControllerBase(PhaseBubble)}
+	child.AddEventController(observer)
+	touchInput(t, win, 1, events.PointerDown, 50, 60)
+	touchInput(t, win, 1, events.PointerMove, 380, 280)
+	if len(observer.events) != 2 {
+		t.Fatal("没有手势参与者时丢失连续路由")
+	}
+	observer.onEvent = func(e events.PointerEvent) {
+		if e.EventType == events.PointerCancel {
+			child.RemoveEventController(observer)
+			touchInput(t, win, 2, events.PointerDown, 50, 60)
+		}
+	}
+	win.cancelInput(GestureInterrupted)
+	if len(observer.events) != 3 || observer.events[2].EventType != events.PointerCancel || win.dispatcher.touches[2] == nil {
+		t.Fatal("取消遗漏、重复或删除了回调中新建的路由")
+	}
+	touchInput(t, win, 1, events.PointerUp, 50, 60)
+	if win.dispatcher.touches[2] == nil {
+		t.Fatal("迟到 Up 改变新路由")
+	}
+	touchInput(t, win, 2, events.PointerUp, 50, 60)
+}
+
+func TestTouchDragIdentityAndCancellation(t *testing.T) {
+	for _, threshold := range []float32{0, 4} {
+		t.Run(fmt.Sprint(threshold), func(t *testing.T) {
+			win, child, _ := inputInfoFixture(t)
+			drag := NewDragEventController()
+			drag.SetThreshold(threshold)
+			child.AddEventController(drag)
+			var begin, update, end []DragInfo
+			canceled := 0
+			drag.ConnectBegin(func(_ EventContext, i DragInfo) { begin = append(begin, i) })
+			drag.ConnectUpdate(func(_ EventContext, i DragInfo) { update = append(update, i) })
+			drag.ConnectEnd(func(_ EventContext, i DragInfo) { end = append(end, i) })
+			drag.ConnectCanceled(func(GestureCancelReason) { canceled++ })
+			touchInput(t, win, 1, events.PointerDown, 50, 60)
+			if (len(begin) > 0) != (threshold == 0) {
+				t.Fatal("触摸改变了显式拖动阈值")
+			}
+			touchInput(t, win, 1, events.PointerMove, 56, 60)
+			touchInput(t, win, 1, events.PointerUp, 56, 60)
+			if len(begin) != 1 || len(update) != 1 || len(end) != 1 || begin[0].Position != (geometry.Point{X: 20, Y: 15}) || begin[0].ID != 1 || begin[0].Button != events.PointerButtonNone || end[0].PointerType != PointerTypeTouch {
+				t.Fatalf("拖动信息：%+v %+v %+v", begin, update, end)
+			}
+			touchInput(t, win, 2, events.PointerDown, 50, 60)
+			touchInput(t, win, 2, events.PointerMove, 56, 60)
+			touchInput(t, win, 2, events.PointerCancel, 56, 60)
+			if canceled != 1 || len(end) != 1 || drag.Dragging() {
+				t.Fatal("取消伪造正常拖动结束")
+			}
+		})
+	}
+}
+
+func TestTouchLifecycleAndRawTerminalPropagation(t *testing.T) {
+	for _, action := range []string{"隐藏", "禁用", "移除", "关闭", "模态"} {
+		t.Run(action, func(t *testing.T) {
+			win, child, _ := inputInfoFixture(t)
+			click := NewClickEventController()
+			child.AddEventController(click)
+			calls, cancels := 0, 0
+			click.ConnectClicked(func(EventContext, ClickInfo) { calls++ })
+			click.ConnectCanceled(func(GestureCancelReason) { cancels++ })
+			touchInput(t, win, 1, events.PointerDown, 50, 60)
+			switch action {
+			case "隐藏":
+				child.SetVisible(false)
+			case "禁用":
+				child.SetEnabled(false)
+			case "移除":
+				child.Parent().(*testWidget).RemoveChild(child)
+			case "关闭":
+				win.Destroy()
+			case "模态":
+				scope := newTestWidget()
+				win.Widget().(*testWidget).AddChild(scope)
+				NewModalScope(scope)
+			}
+			touchInput(t, win, 1, events.PointerUp, 50, 60)
+			if calls != 0 || cancels != 1 || click.Pressed() || len(win.dispatcher.touches) != 0 {
+				t.Fatal("生命周期终止不完整或执行过期动作", calls, cancels)
+			}
+		})
+	}
+	win, child, _ := inputInfoFixture(t)
+	raw := &touchObserver{EventControllerBase: NewEventControllerBase(PhaseBubble)}
+	child.Parent().(*testWidget).AddEventController(raw)
+	blocker := &touchTerminalBlocker{EventControllerBase: NewEventControllerBase(PhaseCapture)}
+	child.AddEventController(blocker)
+	touchInput(t, win, 1, events.PointerDown, 50, 60)
+	touchInput(t, win, 1, events.PointerUp, 50, 60)
+	if len(raw.events) != 2 || raw.events[1].EventType != events.PointerUp {
+		t.Fatal("停止传播遗漏原始观察者的终止通知", raw.events)
+	}
+}
+
+type touchTerminalBlocker struct{ EventControllerBase }
+
+func (b *touchTerminalBlocker) HandleEvent(ctx EventContext) {
+	if ctx.Event().Type() == events.PointerUp {
+		ctx.StopPropagation()
+	}
+}
+
+func TestTouchCancellationDuringDownStopsObsoleteDispatch(t *testing.T) {
+	win, child, _ := inputInfoFixture(t)
+	raw := &touchObserver{EventControllerBase: NewEventControllerBase(PhaseCapture)}
+	raw.onEvent = func(e events.PointerEvent) {
+		if e.EventType == events.PointerDown {
+			if err := win.DispatchEvent(events.FocusEvent{Focused: false}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	child.AddEventController(raw)
+	click := NewClickEventController()
+	child.AddEventController(click)
+	pressed := 0
+	click.ConnectPressed(func(EventContext, ClickInfo) { pressed++ })
+	touchInput(t, win, 1, events.PointerDown, 50, 60)
+	touchInput(t, win, 1, events.PointerUp, 50, 60)
+	if pressed != 0 || click.Pressed() || len(win.dispatcher.touches) != 0 {
+		t.Fatal("取消后仍向后续控制器交付旧 Down，残留孤立按压")
 	}
 }

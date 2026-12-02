@@ -316,6 +316,9 @@ func (s *DragSource) Begin(gesture *DragEventController, data *DragData, preview
 	if gesture == nil || !gesture.updating || !gesture.dragging || gesture.button != events.PointerButtonLeft {
 		return fmt.Errorf("gui: drag handoff requires an active left-drag update")
 	}
+	if gesture.startType != events.PointerTypeMouse {
+		return fmt.Errorf("gui: native drag handoff requires mouse input")
+	}
 	p := gesture.gesture
 	if p == nil || p.widget == nil || p.state != gestureWon || p.sequence.winner != p || !p.sequence.valid(p) ||
 		p.sequence.event.EventType != events.PointerMove || p.sequence.event.Buttons&events.PointerButtonLeftDown == 0 {
@@ -399,7 +402,7 @@ func (s *DragSource) HandleEvent(ctx EventContext) {
 		s.gesture.Reject()
 		return
 	}
-	if e.EventType != events.PointerDown || !primaryPointer(e) || !s.enabled || s.actions == 0 {
+	if e.EventType != events.PointerDown || e.PointerType != events.PointerTypeMouse || !primaryPointer(e) || !s.enabled || s.actions == 0 {
 		return
 	}
 	if c, ok := ctx.(*eventContext); ok && c.current != nil {
