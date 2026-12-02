@@ -100,6 +100,20 @@ func NewMenuButton() *MenuButton {
 	return b
 }
 
+// Padding returns the per-edge content inset in DIP.
+func (b *MenuButton) Padding() geometry.Insets { return b.padding }
+
+// SetPadding sets the per-edge content inset in DIP. Negative and non-finite
+// edges become zero, matching Button.SetPadding.
+func (b *MenuButton) SetPadding(padding geometry.Insets) {
+	padding = normalizeInsets(padding)
+	if b.padding == padding {
+		return
+	}
+	b.padding = padding
+	b.RequestLayout()
+}
+
 func (b *MenuButton) SetChild(child Widget) {
 	if b.content == child {
 		return

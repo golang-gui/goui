@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"image/color"
+	"math"
 	"testing"
 	"time"
 
@@ -416,6 +417,28 @@ func TestPopoverMenuShowAtUnmountedAnchorErrors(t *testing.T) {
 }
 
 // --- MenuButton ---
+
+func TestMenuButtonPaddingMeasuresAndCentersContent(t *testing.T) {
+	button := NewMenuButton()
+	child := newTestWidget()
+	child.SetMinSize(geometry.Size{Width: 18, Height: 28})
+	button.SetChild(child)
+	if button.Padding() != geometry.UniformInsets(6) || button.Measure(layout.Unbounded()).Size != (geometry.Size{Width: 30, Height: 40}) {
+		t.Fatal("默认菜单按钮尺寸改变")
+	}
+	button.SetPadding(geometry.Insets{Left: 6, Right: 6, Top: 4, Bottom: 4})
+	if got := button.Measure(layout.Unbounded()).Size; got != (geometry.Size{Width: 30, Height: 36}) {
+		t.Fatal("内边距未参与测量", got)
+	}
+	button.Arrange(geometry.Rect(0, 0, 30, 36))
+	if got := child.Rect(); got != geometry.Rect(6, 4, 18, 28) {
+		t.Fatal("内容未按新内边距居中", got)
+	}
+	button.SetPadding(geometry.Insets{Left: -1, Top: float32(math.NaN()), Right: float32(math.Inf(1)), Bottom: 4})
+	if got := button.Padding(); got != (geometry.Insets{Bottom: 4}) {
+		t.Fatal("无效内边距未按边归一化", got)
+	}
+}
 
 func TestMenuButtonSetMenuNoMenuIsNoop(t *testing.T) {
 	b := NewMenuButton()
@@ -3255,6 +3278,48 @@ func TestMenuBarRecursiveProjectionAndCommandState(t *testing.T) {
 	}
 	_ = host
 }
+func TestMenuBarItemPaddingFollowsExistingAndNewButtons(t *testing.T) {
+	bar := NewMenuBar()
+	if bar.ItemPadding() != geometry.UniformInsets(6) {
+		t.Fatal("菜单栏默认内边距改变")
+	}
+	padding := geometry.Insets{Left: 6, Right: 6, Top: 4, Bottom: 4}
+	bar.SetItemPadding(padding)
+	model, _ := menuBarModel(nil)
+	bar.SetMenu(model)
+	first := bar.group.Children()[0].(*MenuButton)
+	if first.Padding() != padding {
+		t.Fatal("初次创建按钮未使用菜单栏内边距")
+	}
+	bar.SetItemPadding(geometry.Insets{})
+	model.AppendSubmenu("Edit", NewMenu())
+	bar.SetMenu(model)
+	if bar.Menu() != model || len(bar.group.Children()) != 2 || bar.group.Children()[0] != first {
+		t.Fatal("调整内边距替换了模型或已有按钮")
+	}
+	for _, child := range bar.group.Children() {
+		if child.(*MenuButton).Padding() != (geometry.Insets{}) {
+			t.Fatal("已有或新建按钮未保留显式零内边距")
+		}
+	}
+}
+
+func TestMenuBarItemPaddingKeepsNativeBindings(t *testing.T) {
+	_, host, native, bar, leaf := menuBarNativeFixture(t)
+	calls := 0
+	leaf.SetAction(func() { calls++ })
+	host.syncMenuBars()
+	event, updates := menuBarEvent(bar), native.updates
+	bar.SetItemPadding(geometry.Insets{Left: 6, Right: 6, Top: 4, Bottom: 4})
+	host.syncMenuBars()
+	if !bar.windowHidden || native.updates != updates {
+		t.Fatal("窗口内布局配置重新安装了原生菜单")
+	}
+	if err := host.DispatchEvent(event); err != nil || calls != 1 {
+		t.Fatal("内边距更新使原生动作绑定失效", err, calls)
+	}
+}
+
 func TestMenuBarInWindowUsesMenuButtonPath(t *testing.T) {
 	host, root, _, _ := menuButtonGroupFixture(t)
 	bar := NewMenuBar()
