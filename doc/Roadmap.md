@@ -1,5 +1,14 @@
 # GOUI 实用化与未来路线
 
+## 平台按需帧调度（2026-12-02）
+
+RequestPaint 保留为唯一绘制请求入口，GUI 不再固定限频到 60 Hz。
+macOS 14+／iOS 采用按需 DisplayLink，Android API29+ 采用 Choreographer；
+Windows／X11 依据窗口所在显示模式兼容调度，不承诺已具备合成器同步或 VRR。
+拖拽自动滚动跟随 Root 帧，普通 Timer 和声明式更新机制保持原有职责。
+支持边界、原生偏好与真实高刷待验收项见 [设计](DesignAnimation.md#平台帧机会与刷新率2026-12-02)
+及 [Plan](Plan.md#平台按需帧调度2026-12-02)。
+
 ## 下一版本：WindowHandle 与 HeaderBar 分工（2026-11-26）
 
 计划新增轻量 WindowHandle，供任意内容区域复用窗口拖动；HeaderBar 保留标题行
