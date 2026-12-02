@@ -1,5 +1,21 @@
 # Plan
 
+## UI 附属声明类型命名（2026-12-02）
+
+- [x] 包 ui 的 Command、Shortcut、DragSource、DropTarget、TransformGesture、
+  MenuItem、FixedItem、OverlayItem 描述类型统一使用 Decl 后缀；构造函数及链式
+  调用保持，WindowView、SurfaceView 与真正的 View 组件保留原名。
+- [x] 同步 widgets/ui 菜单回调、Demo／例程、窗口入口、既有回归和设计文档；
+  不保留旧类型别名，不改变协调、输入、布局、资源或语义行为。
+- [x] Linux amd64／Go 1.25.8，独立 X11 会话执行 `go test -json -count=1 ./...`：
+  88 个有测试包、6,726 项测试与子测试通过，零失败、零测试跳过；相关 vet 通过。
+- [x] Windows amd64／macOS arm64 的 15 个示例及窗口入口、ui 与 widgets/ui
+  测试目标编译通过。本轮仅调整类型名称，未追加原生窗口操作验收。
+- [x] 逐文件核对 39 个 Go 文件，反向替换类型名后与原源码完全一致；包说明另补充
+  View／Decl 职责，未增加测试文件、替身或运行时设施。
+
+迁移对应关系和契约见 [DesignUI](DesignUI.md#24-声明类型命名2026-12-02)。
+
 ## 菜单按钮内边距（2026-12-02）
 
 - [x] MenuButton.Padding／SetPadding 与 UI 的 Padding／Paddings，默认 6 DIP，

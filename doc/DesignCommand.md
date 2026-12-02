@@ -163,7 +163,7 @@ DefineCommand 同时提供定义和使用该操作，入口自身不再重复写
 CommandRef(object) 只借用外部对象。各方法互斥，最后设置者生效；DefineCommand(nil)
 清除来源。Shortcut.OnActivate 恢复直接回调，不隐式把回调注册为共享命令。
 
-Command 是普通声明数据，与 MenuItemView／ShortcutView 一样不实现 View。构造、组合
+Command 是普通声明数据，与 MenuItemDecl／ShortcutDecl 一样不实现 View。构造、组合
 声明没有注册副作用；声明由已挂载的 MenuButton、共享 Shortcuts 或 CommandScope.Commands
 协调。CommandScope 仍是单 child 的 ObjectView，不引入额外 Widget、特殊布局叶子、
 多输出 View、Fragment 或 Root／BuildContext 命令分支。
@@ -191,7 +191,7 @@ BindEnabled(ReadState[bool]) 复用承载节点的 BindValue、来源订阅和�
 替换值，nil 绑定不改变声明；换源、取消、卸载解除旧订阅。入口自身的 Enabled 独立于
 Command.Enabled，不因局部禁用而撤销命令定义。结构增删继续通过 Build 表达。
 
-CommandView 同时提供 Checkable(bool)、Checked(bool)、BindChecked(ReadState[bool])。
+CommandDecl 同时提供 Checkable(bool)、Checked(bool)、BindChecked(ReadState[bool])。
 Checkable 显式声明能力；Checked 和 BindChecked 是相互替换的状态来源，nil 绑定为
 无操作。沿用同一贡献、BindValue 和 AfterUpdate 发布路径，先设置能力再发布勾选值。
 仅绑定更新不重建父内容、菜单或命令对象，换源、取消及卸载解除旧订阅。移交后绑定

@@ -692,7 +692,7 @@ ui.Label("Drop here").DropTarget(
 )
 ```
 
-`DragSourceView.Data(*DragData)` 替换预置数据；nil 清除预置数据，不移除源。
+`DragSourceDecl.Data(*DragData)` 替换预置数据；nil 清除预置数据，不移除源。
 Enabled 默认 true，Actions 默认 Copy。没有 Data 时仍可由 OnPrepare 提供；最终没有
 数据则放弃候选。非 nil 的空数据由 GUI 校验，失败经 OnEnd.Err 报告。
 OnDrop 不自动接收；Accepted 初始 false。格式顺序是目标匹配优先级。

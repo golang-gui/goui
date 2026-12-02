@@ -212,7 +212,7 @@ wui.CheckButtonGroup(ui.HBox(
 | CheckButton.Group | 默认使用最近的作用域，显式对象覆盖默认值，显式 nil 保持独立。 |
 | TabBar(viewID) | 持久关联同一 UI Root 的 TabView；目标局部替换也刷新连接，无须重建 TabBar。 |
 | TextView.Model、ListView／TreeView／TableView.Model、SourceView.Document | 模型可在 Widget 创建前独立存在，具有业务数据与通知生命周期，保留对象。 |
-| MenuItemView、TableColumnView、TabPageView、OverlayItemView、ShortcutView、DragSourceView | 接收的是可在构建期间创建的声明描述，不是尚未创建的运行时 Widget，保留描述对象。 |
+| MenuItemDecl、TableColumnView、TabPageView、OverlayItemDecl、ShortcutDecl、DragSourceDecl | 接收的是可在构建期间创建的声明描述，不是尚未创建的运行时 Widget，保留描述对象。 |
 | SourceView.Scheme／CompletionProvider、IconSource | 配色、回调与图像资源可独立于控件创建，保留原有值／对象。 |
 | TabDetachRequest.TransferTo | 事件发生后显式准备目标并移交，目标实例此时已存在；不属于构建前关联问题，本轮不改动。 |
 | App.FindWindow／FindWidget 与事件中的 Widget | 查询或事件发生后的运行时访问，不用作常规声明关联。 |
@@ -220,6 +220,44 @@ wui.CheckButtonGroup(ui.HBox(
 未发现第二个要求在构建前取得关联 Widget／组内成员的现有声明式入口。
 此结论不承诺将全部指针型参数改成 ID。MenuButton 分组接口采用同样的
 局部容器方向，见 [按钮分组设计](DesignButtonGroup.md)。
+
+### 2.4 声明类型命名（2026-12-02）
+
+`View` 后缀表示参与协调的视图组件，包括实现 View 的 Widget／组合声明，以及
+通过 RootView 接入的 WindowView、SurfaceView。是否直接创建 Widget、是否实现
+ui.View 都不能单独作为分类依据；BuildView、CommandScopeView 等组合仍是视图。
+
+`Decl` 是 Declaration 的缩写，表示由所属视图消费的附属声明，不嵌入 ViewBase，
+不作为独立节点挂载。`Options` 继续表示参数选项集合，不与附属声明混用。
+链式方法只填写声明；协调层负责运行时对象、信号与资源生命周期，不增加显式
+Build 步骤、通用 Decl 接口或新的协调机制。
+
+包 ui 的以下类型统一改名：
+
+| 旧类型名 | 当前类型名 |
+| --- | --- |
+| CommandView | CommandDecl |
+| ShortcutView | ShortcutDecl |
+| DragSourceView | DragSourceDecl |
+| DropTargetView | DropTargetDecl |
+| TransformGestureView | TransformGestureDecl |
+| MenuItemView | MenuItemDecl |
+| FixedItemView | FixedItemDecl |
+| OverlayItemView | OverlayItemDecl |
+
+构造函数仍使用 Command、Shortcut、DragSource、DropTarget、TransformGesture、
+MenuItem／MenuSeparator、FixedItem 和 OverlayItem，返回对应的 *XxxDecl。
+常见链式调用保持原样；显式参数、返回值、字段和切片中的旧类型名须迁移。
+旧名不保留兼容别名；这是源码 API 命名调整，不改变声明默认值、匹配规则、
+回调更新、对象复用、输入竞争、卸载清理或语义快照。
+
+```go
+func Command(id string) *CommandDecl
+func MenuItem(label string, action ...func()) *MenuItemDecl
+func TransformGesture() *TransformGestureDecl
+func FixedItem(child View) *FixedItemDecl
+func OverlayItem(child View) *OverlayItemDecl
+```
 
 ## 3. 共享修饰器基类:`viewBase` + `ViewBase[T]`(已实现)
 

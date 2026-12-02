@@ -48,7 +48,7 @@ UI 自定义 View 仍通过 Build／Update 管理同一个 GUI Widget。
 ### UI 覆盖项声明
 
 ```go
-func (v *OverlayItemView) Modal(modal bool) *OverlayItemView
+func (v *OverlayItemDecl) Modal(modal bool) *OverlayItemDecl
 
 ui.Overlay(
     content,

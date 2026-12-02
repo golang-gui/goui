@@ -212,7 +212,7 @@ Alt 高低位、Shift/Ctrl 组合、按钮位、滚轮和 XBUTTON 高字。真�
 
 UI 提供 `Shortcut(key).Modifiers(...).Enabled(...).AutoRepeat(...).OnActivate(...)`
 链式声明，通过通用 ViewBase.Shortcuts 或 WindowView.Shortcuts 安装。
-`Shortcut` 返回 `*ShortcutView`，与 MenuItem、OverlayItem 的描述对象风格一致，
+`Shortcut` 返回 `*ShortcutDecl`，与 MenuItem、OverlayItem 的描述对象风格一致，
 不是 Widget；构造时只传必需的 Key，其余属性统一由链式方法配置。
 Key/KeyModifiers 复用 GUI 类型，UI 不导入 platform，也不公开 KeyGesture 别名；
 GUI 的 KeyGesture 保留，由 UI 内部组装。

@@ -113,13 +113,13 @@ UI 使用普通链式声明，builder 在每次请求时使用最新声明，不
 wui.TabView(pages...).ID("documents").
     OnCloseRequest(confirmClose)
 wui.TabBar("documents").
-    ContextMenu(func(pageID string) []*ui.MenuItemView {
-        return []*ui.MenuItemView{ui.MenuItem("关闭", func() { requestClose(pageID) })}
+    ContextMenu(func(pageID string) []*ui.MenuItemDecl {
+        return []*ui.MenuItemDecl{ui.MenuItem("关闭", func() { requestClose(pageID) })}
     }).
     OnContextMenuError(reportError)
 ```
 
-`ui.Menu(items...)` 将已有 MenuItemView 描述转换为新的 MenuModel；MenuButton 与
+`ui.Menu(items...)` 将已有 MenuItemDecl 描述转换为新的 MenuModel；MenuButton 与
 widgets/ui 复用它，不读取描述符私有字段、不增加 Root/BuildContext 特例。
 MenuModel 以 ui 别名公开，构造过程不执行菜单动作。协调仅更新 builder／错误回调，
 省略属性恢复无菜单，Unmount 断开声明式连接。Snapshot 保留原标签角色、完整标题、

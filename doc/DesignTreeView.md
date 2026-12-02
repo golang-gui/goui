@@ -612,7 +612,7 @@ func TreeView[T any](
 - 行外观：`RowStyle(func(widgets.TreeRow, T) string)`、
   `RowContentDepth(func(widgets.TreeRow, T) (int, bool))`，见 §7.1.1。
 - 通知：`OnSelection(...)`、`OnCurrent(...)`、`OnExpanded(...)`、`OnActivate(...)`。
-- 菜单：`ContextMenu(func(id string) []*ui.MenuItemView)`、`OnContextMenuError(...)`。
+- 菜单：`ContextMenu(func(id string) []*ui.MenuItemDecl)`、`OnContextMenuError(...)`。
 
 示意代码，回调中的状态和业务函数由应用提供：
 
