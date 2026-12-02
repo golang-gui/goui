@@ -28,7 +28,7 @@ func InitFoundation() (err error) {
 	initNSLocale()
 	initNSError()
 
-	err = initNSRunLoopMode()
+	err = initNSRunLoop()
 	if err != nil {
 		return
 	}
@@ -416,14 +416,28 @@ func AutoReleasePool(block func()) {
 	block()
 }
 
-// NSRunLoopMode
+// NSRunLoop
 
-func initNSRunLoopMode() (err error) {
+func initNSRunLoop() (err error) {
+	NSRunLoopClassId.Class = objc.GetClass("NSRunLoop")
+	NSRunLoopSel.MainRunLoop = objc.RegisterName("mainRunLoop")
 	return framework.LoadConstants([]utils.Constant{
 		utils.Const[NSRunLoopMode]{Name: "NSDefaultRunLoopMode", PVar: &NSDefaultRunLoopMode},
+		utils.Const[NSRunLoopMode]{Name: "NSRunLoopCommonModes", PVar: &NSRunLoopCommonModes},
 	})
 }
 
 type NSRunLoopMode NSString
 
 var NSDefaultRunLoopMode NSRunLoopMode
+
+var NSRunLoopCommonModes NSRunLoopMode
+var NSRunLoopClassId NSRunLoopClass
+var NSRunLoopSel struct{ MainRunLoop objc.SEL }
+
+type NSRunLoopClass struct{ NSObjectClass }
+type NSRunLoop struct{ NSObject }
+
+func (c NSRunLoopClass) MainRunLoop() NSRunLoop {
+	return Cast[NSRunLoop](c.Send(NSRunLoopSel.MainRunLoop))
+}
