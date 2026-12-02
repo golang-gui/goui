@@ -70,7 +70,7 @@ type dragMotionState struct {
 	host       EventTarget
 	path       []Widget
 	observers  []*DragMotionEventController
-	timer      *Timer
+	frame      signal.Handle
 	last       time.Time
 	x, y       *ScrollView
 	fraction   geometry.Point
@@ -87,8 +87,9 @@ func (b *rootBase) clearDragMotion() {
 	s.x = nil
 	s.y = nil
 	s.fraction = geometry.Point{}
-	if s.timer != nil {
-		s.timer.Stop()
+	if s.frame != nil {
+		s.frame.Disconnect()
+		s.frame = nil
 	}
 	old := s.observers
 	s.observers = nil
@@ -232,22 +233,21 @@ func (b *rootBase) syncDragScroll() {
 	}
 	s.x, s.y = x, y
 	if x == nil && y == nil {
-		if s.timer != nil {
-			s.timer.Stop()
+		if s.frame != nil {
+			s.frame.Disconnect()
+			s.frame = nil
 		}
 		return
 	}
-	if b.app == nil || b.app.timers == nil {
+	root, ok := s.host.(Root)
+	if !ok {
 		return
 	}
-	if s.timer == nil {
-		s.timer = b.app.NewTimer()
-		s.timer.ConnectTimeout(func() { b.advanceDragScroll(time.Now()) })
+	if s.frame == nil {
+		s.last = b.frameNow()
+		s.frame = b.ConnectFrame(b.advanceDragScroll)
 	}
-	if !s.timer.Active() {
-		s.last = time.Now()
-		_ = s.timer.Start(16 * time.Millisecond)
-	}
+	_ = root.RequestPaint()
 }
 
 func (b *rootBase) advanceDragScroll(now time.Time) {
@@ -260,6 +260,7 @@ func (b *rootBase) advanceDragScroll(now time.Time) {
 	seconds := float32(min(now.Sub(s.last), 100*time.Millisecond).Seconds())
 	s.last = now
 	if seconds <= 0 {
+		b.syncDragScroll()
 		return
 	}
 	if x != s.x {

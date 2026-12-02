@@ -84,7 +84,6 @@ type rootBase struct {
 	lastFrame      time.Time
 	frameCapture   *diagnostic.FrameRecord
 	frameTrace     *frameTrace
-	frameTimer     *Timer
 	frameRequester paintRequester
 
 	screenClip      geometry.Rectangle // host-provided structural clip, never an offscreen target
@@ -103,7 +102,6 @@ func (b *rootBase) surfaceChanged() {
 	b.surfaceEpoch++
 	b.framePending = false
 	b.paintDirty = true
-	b.stopFrameTimer()
 }
 
 func (b *rootBase) cancelInput(reason GestureCancelReason) {
@@ -375,8 +373,6 @@ func (b *rootBase) renderWidgetImage(widget Widget, scale float32) (image.Image,
 	})
 }
 
-const frameInterval = time.Second / 60
-
 // ConnectFrame observes updates before layout and paint on the GUI thread.
 // Connecting does not request a frame. RenderWidget does not emit this signal.
 func (b *rootBase) ConnectFrame(fn func(time.Time)) signal.Handle {
@@ -398,21 +394,6 @@ func (b *rootBase) requestPaint(native paintRequester) error {
 	b.frameRequester = native
 	if native == nil || b.frameDestroyed || b.frameSuspended || b.framePainting || b.framePending || !b.surfaceReady() {
 		return nil
-	}
-	if b.frameTimer != nil && b.frameTimer.Active() {
-		return nil
-	}
-	delay := b.lastFrame.Add(frameInterval).Sub(b.frameNow())
-	if delay > 0 && b.app != nil && b.app.timers != nil {
-		if b.frameTimer == nil {
-			b.frameTimer = b.app.NewTimer()
-			b.frameTimer.ConnectTimeout(func() {
-				if err := b.submitFrame(); err != nil {
-					log.Printf("goui: request frame: %v", err)
-				}
-			})
-		}
-		return b.frameTimer.StartOnce(delay)
 	}
 	return b.submitFrame()
 }
@@ -442,14 +423,12 @@ func (b *rootBase) beginFrame() bool {
 	}
 	if !b.surfaceReady() {
 		b.framePending, b.paintDirty = false, true
-		b.stopFrameTimer()
 		return false
 	}
 	if b.framePainting {
 		b.paintDirty = true
 		return false
 	}
-	b.stopFrameTimer()
 	b.framePending, b.paintDirty = false, false
 	b.framePainting = true
 	b.lastFrame, b.frameEpoch = b.frameNow(), b.surfaceEpoch
@@ -499,17 +478,10 @@ func (b *rootBase) endFrame() {
 	}
 }
 
-func (b *rootBase) stopFrameTimer() {
-	if b.frameTimer != nil {
-		b.frameTimer.Stop()
-	}
-}
-
 func (b *rootBase) suspendFrames() {
 	b.frameSuspended = true
 	b.screenClipValid = false
 	b.framePending = false
-	b.stopFrameTimer()
 }
 
 func (b *rootBase) resumeFrames(native paintRequester) {

@@ -596,6 +596,9 @@ func (p *popover) Show() error {
 	// Draw through the native paint context immediately: posting the first
 	// frame would expose the previous borrower's retained surface meanwhile.
 	p.frameSuspended = false
+	// Hidden preparation cannot start visibility-dependent frame listeners.
+	// Arrange once after visibility is committed, including reused content.
+	p.layoutDirty = true
 	p.frameRequester = native
 	if err := native.Repaint(); err != nil {
 		p.Hide()

@@ -132,21 +132,16 @@ func TestRootFrameScheduling(t *testing.T) {
 		t.Fatal("requested platform during frame")
 	}
 	b.endFrame()
-	if len(scheduler.queue) != 1 || r.requests != 1 {
+	if len(scheduler.queue) != 0 || r.requests != 2 {
 		t.Fatal("next frame not armed once")
 	}
 	_ = b.requestPaint(r)
-	if len(scheduler.queue) != 1 || r.requests != 1 {
-		t.Fatal("async UI invalidation bypassed pacing")
+	if len(scheduler.queue) != 0 || r.requests != 2 {
+		t.Fatal("待处理的平台请求未合并")
 	}
-	now = now.Add(frameInterval)
-	scheduler.postDue()
-	if len(posts) != 1 {
-		t.Fatal("deadline did not dispatch")
-	}
-	posts[0]()
-	if r.requests != 2 {
-		t.Fatal("timer did not request paint")
+	now = now.Add(time.Second / 240)
+	if len(posts) != 0 {
+		t.Fatal("GUI 不应创建限频任务")
 	}
 	if !b.beginFrame() {
 		t.Fatal("second frame")
@@ -166,24 +161,24 @@ func TestRootFrameEarlyPaintAndLifecycle(t *testing.T) {
 	b.beginFrame()
 	_ = b.requestPaint(r)
 	b.endFrame()
-	if len(s.queue) != 1 {
-		t.Fatal("timer missing")
+	if len(s.queue) != 0 || r.requests != 2 {
+		t.Fatal("续帧未直接交给平台")
 	}
 	now = now.Add(time.Millisecond)
-	b.beginFrame() // Native expose satisfies a pending GUI request early.
+	b.beginFrame() // 原生曝光可以提前满足已交给平台的请求。
 	b.endFrame()
-	if len(s.queue) != 0 || r.requests != 1 {
-		t.Fatal("early native paint left stale timer")
+	if len(s.queue) != 0 || r.requests != 2 {
+		t.Fatal("提前曝光后 GUI 仍有任务")
 	}
 	_ = b.requestPaint(r)
 	b.suspendFrames()
 	now = now.Add(time.Second)
 	_ = b.requestPaint(r)
-	if len(s.queue) != 0 || r.requests != 1 || b.beginFrame() {
+	if len(s.queue) != 0 || r.requests != 3 || b.beginFrame() {
 		t.Fatal("suspended root woke")
 	}
 	b.resumeFrames(r)
-	if r.requests != 2 {
+	if r.requests != 4 {
 		t.Fatal("resume did not request frame")
 	}
 	called := false
@@ -193,7 +188,7 @@ func TestRootFrameEarlyPaintAndLifecycle(t *testing.T) {
 		t.Fatal("destroyed root continued callbacks")
 	}
 	_ = b.requestPaint(r)
-	if r.requests != 2 || len(s.queue) != 0 {
+	if r.requests != 4 || len(s.queue) != 0 {
 		t.Fatal("destroy retained work")
 	}
 }
@@ -410,16 +405,14 @@ func TestRootBeforePaintRequestsWaitForNextFrame(t *testing.T) {
 	}
 	_ = base.requestPaint(requester)
 	base.paintFrame(content, style.Style{})
-	if called != 1 || content.arranges != 1 || content.paints != 1 || !base.layoutDirty || !base.paintDirty || len(scheduler.queue) != 1 {
+	if called != 1 || content.arranges != 1 || content.paints != 1 || !base.layoutDirty || !base.paintDirty || len(scheduler.queue) != 0 || requester.requests != 2 {
 		t.Fatal("准备中的失效丢失，或在同帧反复布局")
 	}
 	handle.Disconnect()
-	now = now.Add(frameInterval)
-	scheduler.postDue()
-	if len(posts) != 1 {
-		t.Fatal("没有合并为一次后续帧请求")
+	now = now.Add(time.Second / 144)
+	if len(posts) != 0 {
+		t.Fatal("后续帧不应等待 GUI 计时器")
 	}
-	posts[0]()
 	base.paintFrame(content, style.Style{})
 	if called != 1 || requester.requests != 2 || content.arranges != 2 || content.paints != 2 || base.layoutDirty || base.paintDirty || len(scheduler.queue) != 0 {
 		t.Fatal("后续帧没有完成失效或空闲后仍继续续帧")
@@ -525,4 +518,25 @@ func TestRootBeforePaintExcludesOffscreenRendering(t *testing.T) {
 	if calls != 1 {
 		t.Fatal("实际绘制未执行准备回调")
 	}
+}
+
+func TestRootAcceptsVariableNativeFrameCadence(t *testing.T) {
+	now := time.Unix(100, 0)
+	scheduler := newTimerScheduler(func(func()) { t.Fatal("GUI 不应另行限频") }, func() time.Time { return now })
+	b := &rootBase{app: &application{timers: scheduler}}
+	r := new(frameRequesterTest)
+	var samples []time.Time
+	b.ConnectFrame(func(at time.Time) { samples = append(samples, at); _ = b.requestPaint(r) })
+	_ = b.requestPaint(r)
+	for i, delta := range []time.Duration{time.Second / 240, time.Second / 120, time.Second / 144, 40 * time.Millisecond, time.Second / 90} {
+		now = now.Add(delta)
+		if !b.beginFrame() {
+			t.Fatal("有效原生帧被拒绝")
+		}
+		b.endFrame()
+		if samples[i] != now || r.requests != i+2 || len(scheduler.queue) != 0 {
+			t.Fatalf("原生机会未直接推进：samples=%v requests=%d", samples, r.requests)
+		}
+	}
+	b.destroyFrames()
 }

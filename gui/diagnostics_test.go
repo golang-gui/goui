@@ -96,7 +96,7 @@ func TestDiagnosticsStartStopNeverSchedulesFrames(t *testing.T) {
 		d.Snapshot()
 	}
 	d.Stop()
-	if requester.requests != 0 || b.frameTimer != nil || b.framePending || b.paintDirty || b.layoutDirty || len(d.Snapshot().Frames) != 0 || d.Snapshot().Options.Widgets {
+	if requester.requests != 0 || b.framePending || b.paintDirty || b.layoutDirty || len(d.Snapshot().Frames) != 0 || d.Snapshot().Options.Widgets {
 		t.Fatal("诊断制造帧或擅自开启控件统计")
 	}
 }

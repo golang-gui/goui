@@ -2625,3 +2625,25 @@ func TestSharedPresentationInvalidationFailure(t *testing.T) {
 		t.Fatalf("失效失败后的重开重建了资源或未重新失效：%v", err)
 	}
 }
+
+func TestPopoverFirstVisibleFrameArrangesContent(t *testing.T) {
+	p, _, _, app := placementFixture(t, geometry.Rect(0, 0, 1000, 1000))
+	defer app.windows[0].Destroy()
+	content := &presentationWidget{size: geometry.Size{Width: 100, Height: 60}}
+	visibleArranges := 0
+	content.onArrange = func() {
+		if p.Visible() {
+			visibleArranges++
+		}
+	}
+	p.SetWidget(content)
+	for i := 1; i <= 2; i++ {
+		if err := p.Show(); err != nil {
+			t.Fatal(err)
+		}
+		if visibleArranges != i {
+			t.Fatalf("第 %d 次显示没有在可见状态重新布局：%d", i, visibleArranges)
+		}
+		p.Hide()
+	}
+}
