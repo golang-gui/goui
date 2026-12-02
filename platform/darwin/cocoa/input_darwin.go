@@ -1,6 +1,8 @@
 package cocoa
 
 import (
+	"math"
+
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/platform/darwin/frameworks/iokit"
 	"github.com/golang-gui/goui/platform/events"
@@ -513,4 +515,153 @@ func keyFromMacEvent(event NSEvent) (events.Key, events.KeyLocation) {
 		key = logicalMacKey(key, location, event.CharactersIgnoringModifiers().UTF8String())
 	}
 	return key, location
+}
+
+var directTouchClass NSGestureRecognizerClass
+var touchWindows = make(map[NSGestureRecognizer]*Window)
+
+func initTouchClass() (err error) {
+	directTouchClass, err = ImplementNSGestureRecognizer("GouiDirectTouch", NSGestureRecognizerOverride{
+		LocationInView: func(g NSGestureRecognizer, view NSView) NSPoint {
+			if w := touchWindows[g]; w != nil {
+				return w.view.ConvertPointToView(w.touchPosition, view)
+			}
+			return NSPoint{}
+		},
+		TouchesBegan:     func(g NSGestureRecognizer, e NSEvent) { directTouch(g, e, events.PointerDown, 1) },
+		TouchesMoved:     func(g NSGestureRecognizer, e NSEvent) { directTouch(g, e, events.PointerMove, 2) },
+		TouchesEnded:     func(g NSGestureRecognizer, e NSEvent) { directTouch(g, e, events.PointerUp, 8) },
+		TouchesCancelled: func(g NSGestureRecognizer, e NSEvent) { directTouch(g, e, events.PointerCancel, 16) },
+	})
+	return
+}
+func (w *Window) installTouch() {
+	w.touchRecognizer = directTouchClass.Alloc().InitWithTarget(NSObject{}, 0)
+	w.touchRecognizer.SetAllowedTouchTypes(1) // NSTouchTypeMaskDirect
+	touchWindows[w.touchRecognizer] = w
+	w.view.AddGestureRecognizer(w.touchRecognizer)
+}
+func directTouch(g NSGestureRecognizer, e NSEvent, kind events.EventType, phase NSUInteger) {
+	g.Retain()
+	defer g.Release()
+	w := touchWindows[g]
+	if w == nil || w.closed {
+		return
+	}
+	view, revision := w.view, w.inputRevision
+	set := e.TouchesMatchingPhase(phase, view).AllObjects()
+	previous := w.touches.Len()
+	var points []events.PointerEvent
+	for i := uintptr(0); i < set.Count(); i++ {
+		t := Cast[NSTouch](set.ObjectAtIndex(i))
+		if t.Type() != 0 || !t.RespondsToSelector("locationInView:") {
+			continue
+		}
+		p := t.LocationInView(view)
+		scale := float32(pointsPerLogicalUnit(w.window))
+		value := events.PointerEvent{EventType: kind, Position: geometry.Point{X: float32(p.X) / scale, Y: float32(view.Bounds().Size.Height-p.Y) / scale}, Modifiers: modifiersFromFlags(e.ModifierFlags())}
+		key := uint64(t.Identity().ID)
+		if value, ok := w.touches.Update(key, value); ok {
+			if w.nativeTouchPoints == nil {
+				w.nativeTouchPoints = make(map[uint64]NSPoint)
+			}
+			if kind == events.PointerUp || kind == events.PointerCancel {
+				delete(w.nativeTouchPoints, key)
+			} else {
+				w.nativeTouchPoints[key] = p
+			}
+			points = append(points, value)
+		}
+	}
+	if len(points) == 0 {
+		return
+	}
+	if len(w.nativeTouchPoints) > 0 {
+		var center NSPoint
+		for _, point := range w.nativeTouchPoints {
+			center.X += point.X
+			center.Y += point.Y
+		}
+		center.X /= float64(len(w.nativeTouchPoints))
+		center.Y /= float64(len(w.nativeTouchPoints))
+		w.touchPosition = center
+	}
+	state := NSInteger(2) // Changed
+	if kind == events.PointerDown && previous == 0 {
+		state = 1
+	}
+	if w.touches.Len() == 0 {
+		state = 3
+		if kind == events.PointerCancel {
+			state = 4
+		}
+	}
+	g.SetState(state)
+	if !w.closed && w.view == view && w.inputRevision == revision {
+		w.emitEvent(events.PointerFrameEvent{Points: points})
+	}
+}
+func beginNativeGesture(v NSView, e NSEvent) { startNativeGesture(v, e, true) }
+func startNativeGesture(v NSView, e NSEvent, explicit bool) {
+	if w := windowForView(v); w != nil {
+		if w.gestureActive {
+			w.finishNativeGesture(events.GestureCancel, positionInView(v, e))
+		}
+		if w.closed {
+			return
+		}
+		w.gestureID++
+		w.gestureActive = true
+		w.gestureExplicit = explicit
+		w.emitEvent(events.NativeGestureEvent{Source: events.GestureSourceTouchpad, ID: w.gestureID, Phase: events.GestureBegin, Position: positionInView(v, e), Scale: 1, Modifiers: modifiersFromFlags(e.ModifierFlags())})
+	}
+}
+func endNativeGesture(v NSView, e NSEvent) {
+	if w := windowForView(v); w != nil {
+		w.finishNativeGesture(events.GestureEnd, positionInView(v, e))
+	}
+}
+func (w *Window) finishNativeGesture(phase events.GesturePhase, point geometry.Point) {
+	if !w.gestureActive {
+		return
+	}
+	w.gestureActive = false
+	w.emitEvent(events.NativeGestureEvent{Source: events.GestureSourceTouchpad, ID: w.gestureID, Phase: phase, Position: point, Scale: 1})
+}
+func magnify(v NSView, e NSEvent) { emitNativeTransform(v, e, float32(1+e.Magnification()), 0) }
+func rotate(v NSView, e NSEvent)  { emitNativeTransform(v, e, 1, float32(-e.Rotation()*math.Pi/180)) }
+func emitNativeTransform(v NSView, e NSEvent, scale, rotation float32) {
+	w := windowForView(v)
+	if w == nil {
+		return
+	}
+	if !w.gestureActive {
+		startNativeGesture(v, e, false)
+		if w.closed || !w.gestureActive {
+			return
+		}
+	}
+	w.emitEvent(events.NativeGestureEvent{Source: events.GestureSourceTouchpad, ID: w.gestureID, Phase: events.GestureUpdate, Position: positionInView(v, e), Scale: scale, Rotation: rotation, Modifiers: modifiersFromFlags(e.ModifierFlags())})
+	if !w.closed {
+		if e.Phase()&16 != 0 {
+			w.finishNativeGesture(events.GestureCancel, positionInView(v, e))
+		} else if e.Phase()&8 != 0 && !w.gestureExplicit {
+			w.finishNativeGesture(events.GestureEnd, positionInView(v, e))
+		}
+	}
+}
+func (w *Window) cancelTouches() {
+	w.inputRevision++
+	revision, view, all := w.inputRevision, w.view, w.touches.Cancel()
+	clear(w.nativeTouchPoints)
+	if len(all) > 0 && w.touchRecognizer.Valid() {
+		w.touchRecognizer.SetState(4)
+	}
+	w.finishNativeGesture(events.GestureCancel, geometry.Point{})
+	for _, e := range all {
+		if w.closed || w.view != view || w.inputRevision != revision {
+			break
+		}
+		w.emitEvent(e)
+	}
 }

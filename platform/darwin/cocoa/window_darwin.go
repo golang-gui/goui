@@ -12,6 +12,7 @@ import (
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/internal/frame"
+	"github.com/golang-gui/goui/platform/internal/input"
 	"github.com/golang-gui/goui/platform/internal/workarea"
 
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/appkit"
@@ -24,6 +25,15 @@ import (
 )
 
 type Window struct {
+	touches           input.Touches
+	touchRecognizer   NSGestureRecognizer
+	nativeTouchPoints map[uint64]NSPoint
+	touchPosition     NSPoint
+	inputRevision     uint64
+	gestureID         uint64
+	gestureActive     bool
+	gestureExplicit   bool
+
 	window           NSWindow
 	delegate         NSWindowDelegate
 	view             NSView
@@ -99,6 +109,7 @@ func newNativeWindow(onEvent events.EventHandler, class NSWindowClass, styleMask
 		}
 
 		win.window.SetContentView(win.view)
+		win.installTouch()
 		// Window creation takes GOUI logical units. Match its point size to the
 		// effective scale before publishing the initial backing dimensions.
 		if class == popupClass {
@@ -163,6 +174,7 @@ func (w *Window) Destroy() {
 		return
 	}
 	w.destroying = true
+	w.cancelTouches()
 	if platform != nil && platform.menus != nil && platform.menus.current == w {
 		platform.menus.setWindow(nil)
 	}
@@ -198,6 +210,9 @@ func (w *Window) Destroy() {
 		w.window.OrderOut(0)
 		w.window.SetDelegate(NSWindowDelegate{})
 		w.delegate.Release()
+		delete(touchWindows, w.touchRecognizer)
+		w.touchRecognizer.Release()
+		w.touchRecognizer = NSGestureRecognizer{}
 		w.view.Release()
 		if !w.closing {
 			w.window.Close()
@@ -430,6 +445,9 @@ var (
 )
 
 func initWindowClass() (err error) {
+	if err = initTouchClass(); err != nil {
+		return
+	}
 	windowClass, err = ImplementNSWindow("GouiWindow", NSWindowOverride{
 		CanBecomeKeyWindow: func(self NSWindow) bool {
 			return true
@@ -500,6 +518,10 @@ func initWindowClass() (err error) {
 		OtherMouseUp:                   otherMouseUp,
 		OtherMouseDragged:              otherMouseDragged,
 		ScrollWheel:                    scrollWheel,
+		Magnify:                        magnify,
+		Rotate:                         rotate,
+		BeginGesture:                   beginNativeGesture,
+		EndGesture:                     endNativeGesture,
 		KeyDown:                        keyDown,
 		KeyUp:                          keyUp,
 		FlagsChanged:                   flagsChanged,
@@ -624,6 +646,7 @@ func windowDidResignKey(self NSWindowDelegate, notification NSNotification) {
 	defer self.Release()
 
 	if window, has := windowMap[Cast[NSWindow](notification.Object())]; has {
+		window.cancelTouches()
 		window.resize = nil
 		window.updateControlsPosition()
 		window.emitEvent(events.FocusEvent{Focused: false})
@@ -1125,6 +1148,7 @@ func (w *Window) notifyState() {
 	if state == common.WindowStateHidden || state == common.WindowStateMinimized {
 		w.displayLink.Cancel()
 		w.paintPacer.Reset()
+		w.cancelTouches()
 	}
 	if state != w.state {
 		w.state = state
