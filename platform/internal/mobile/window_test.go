@@ -293,3 +293,51 @@ func TestNativeFrameDemandAndTargetReplacement(t *testing.T) {
 		t.Fatalf("销毁未取消：paint=%d close=%d cancel=%d", paints, h.closed, h.cancellations)
 	}
 }
+
+func TestTouchesIdentityAndCancellation(t *testing.T) {
+	var contacts Touches
+	down := events.PointerEvent{EventType: events.PointerDown, Button: events.PointerButtonLeft, Buttons: events.PointerButtonLeftDown}
+	a, ok := contacts.Update(9, down)
+	if !ok || a.ID == 0 || a.PointerType != events.PointerTypeTouch || a.Button != events.PointerButtonNone || a.Buttons != 0 {
+		t.Fatalf("触点 Down：%+v %v", a, ok)
+	}
+	if _, ok := contacts.Update(9, down); ok {
+		t.Fatal("重复 Down 覆盖了活动接触")
+	}
+	b, _ := contacts.Update(3, down)
+	move := events.PointerEvent{EventType: events.PointerMove}
+	if e, ok := contacts.Update(9, move); !ok || e.ID != a.ID {
+		t.Fatalf("原生条目顺序改变导致身份改变：%+v", e)
+	}
+	if _, ok := contacts.Update(17, move); ok {
+		t.Fatal("未知 Move 被当作新接触")
+	}
+	up, _ := contacts.Update(9, events.PointerEvent{EventType: events.PointerUp})
+	if up.ID != a.ID {
+		t.Fatal("Up 身份改变")
+	}
+	c, _ := contacts.Update(9, down)
+	if c.ID == a.ID || c.ID == b.ID {
+		t.Fatal("重用原生 ID 后公开 ID 被重用")
+	}
+	canceled := contacts.Cancel()
+	if len(canceled) != 2 || canceled[0].ID != b.ID || canceled[1].ID != c.ID {
+		t.Fatalf("取消快照或顺序错误：%+v", canceled)
+	}
+	for _, e := range canceled {
+		if e.EventType != events.PointerCancel {
+			t.Fatal("取消伪造 Up")
+		}
+	}
+	if len(contacts.Cancel()) != 0 {
+		t.Fatal("重复结束接触")
+	}
+	if _, ok := contacts.Update(9, events.PointerEvent{EventType: events.PointerUp}); ok {
+		t.Fatal("迟到 Up 复活接触")
+	}
+	// 回调中新 Down 不得被旧取消快照删除。
+	d, _ := contacts.Update(9, down)
+	if e, ok := contacts.Update(9, move); !ok || e.ID != d.ID {
+		t.Fatal("取消后新接触丢失")
+	}
+}

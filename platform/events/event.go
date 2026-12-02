@@ -36,6 +36,7 @@ const (
 	Surface
 	Visibility
 	MenuActivate
+	PointerCancel
 )
 
 type EventHandler func(event Event)
