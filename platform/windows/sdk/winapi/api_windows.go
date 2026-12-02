@@ -68,6 +68,13 @@ var (
 	procEnableMenuItem           = user32Dll.NewProc("EnableMenuItem")
 	procRegisterClipboardFormatW = user32Dll.NewProc("RegisterClipboardFormatW")
 
+	procInitializeTouchInjection = user32Dll.NewProc("InitializeTouchInjection")
+	procInjectTouchInput         = user32Dll.NewProc("InjectTouchInput")
+	procGetGestureInfo           = user32Dll.NewProc("GetGestureInfo")
+	procCloseGestureInfoHandle   = user32Dll.NewProc("CloseGestureInfoHandle")
+	procGetPointerInfo           = user32Dll.NewProc("GetPointerInfo")
+	procGetPointerFrameInfo      = user32Dll.NewProc("GetPointerFrameInfo")
+
 	// DPI
 	procGetDpiForWindow               = user32Dll.NewProc("GetDpiForWindow")
 	procGetDpiForSystem               = user32Dll.NewProc("GetDpiForSystem")
@@ -953,4 +960,31 @@ func GetMonitorInfoEx(monitor HMONITOR, info *MONITORINFOEXW) error {
 func EnumDisplaySettings(device *uint16, mode DWORD, settings *DEVMODEW) bool {
 	ret, _, _ := syscall.SyscallN(procEnumDisplaySettingsW.Addr(), uintptr(unsafe.Pointer(device)), uintptr(mode), uintptr(unsafe.Pointer(settings)))
 	return ret != FALSE
+}
+
+// GetPointerInfo copies the current message's pointer facts.
+func GetPointerInfo(id uint32, info *POINTER_INFO) bool {
+	return cgo.CallRet[BOOL](procGetPointerInfo.Addr(), id, info) != FALSE
+}
+
+// GetPointerFrameInfo copies a native sample; nil requests its contact count.
+func GetPointerFrameInfo(id uint32, count *uint32, info *POINTER_INFO) bool {
+	return cgo.CallRet[BOOL](procGetPointerFrameInfo.Addr(), id, count, info) != FALSE
+}
+
+func InitializeTouchInjection(count, feedback uint32) bool {
+	return cgo.CallRet[BOOL](procInitializeTouchInjection.Addr(), count, feedback) != FALSE
+}
+func InjectTouchInput(contacts []POINTER_TOUCH_INFO) bool {
+	if len(contacts) == 0 {
+		return false
+	}
+	return cgo.CallRet[BOOL](procInjectTouchInput.Addr(), uint32(len(contacts)), &contacts[0]) != FALSE
+}
+
+func GetGestureInfo(handle HANDLE, info *GESTUREINFO) bool {
+	return cgo.CallRet[BOOL](procGetGestureInfo.Addr(), handle, info) != FALSE
+}
+func CloseGestureInfoHandle(handle HANDLE) bool {
+	return cgo.CallRet[BOOL](procCloseGestureInfoHandle.Addr(), handle) != FALSE
 }

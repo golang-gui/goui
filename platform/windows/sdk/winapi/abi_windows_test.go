@@ -71,3 +71,25 @@ func TestDisplayModeABI(t *testing.T) {
 		t.Fatalf("显示模式 ABI 不符：monitor=%d device=%d mode=%d union=%d frequency=%d", unsafe.Sizeof(monitor), unsafe.Offsetof(monitor.Device), unsafe.Sizeof(mode), unsafe.Offsetof(mode.Display), unsafe.Offsetof(mode.DisplayFrequency))
 	}
 }
+
+func TestPointerInfoABI(t *testing.T) {
+	// winuser.h 的 Windows x64 POINTER_INFO 布局。
+	var p POINTER_INFO
+	if unsafe.Sizeof(p) != 96 || unsafe.Offsetof(p.SourceDevice) != 16 || unsafe.Offsetof(p.PtPixelLocation) != 32 || unsafe.Offsetof(p.PerformanceCount) != 80 || unsafe.Offsetof(p.ButtonChangeType) != 88 {
+		t.Fatal("POINTER_INFO ABI不匹配", unsafe.Sizeof(p))
+	}
+}
+
+func TestPointerTouchInfoABI(t *testing.T) {
+	var p POINTER_TOUCH_INFO
+	if unsafe.Sizeof(p) != 144 || unsafe.Offsetof(p.RcContact) != 104 || unsafe.Offsetof(p.Pressure) != 140 {
+		t.Fatal("POINTER_TOUCH_INFO ABI不匹配")
+	}
+}
+
+func TestGestureInfoABI(t *testing.T) {
+	var p GESTUREINFO
+	if unsafe.Sizeof(p) != 56 || unsafe.Offsetof(p.HwndTarget) != 16 || unsafe.Offsetof(p.UllArguments) != 40 {
+		t.Fatal("GESTUREINFO ABI不匹配")
+	}
+}
