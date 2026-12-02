@@ -1551,3 +1551,41 @@ func TestTabContextMenuQueryCannotOutliveBarMount(t *testing.T) {
 		t.Fatal("unmounted bar continued the old query")
 	}
 }
+
+func TestTabBarTouchPansWithoutMouseReorder(t *testing.T) {
+	bar, view, pages := dragTestBar()
+	bar.Arrange(geometry.Rect(0, 0, 180, 40))
+	host := &tabInputHost{root: bar}
+	d := new(gui.EventDispatcher)
+	dispatch := func(id events.PointerID, kind events.EventType, x float32) {
+		t.Helper()
+		if err := d.DispatchEvent(host, events.PointerEvent{PointerType: events.PointerTypeTouch, ID: id, EventType: kind, Position: geometry.Point{X: x, Y: 20}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dispatch(1, events.PointerDown, 80)
+	dispatch(1, events.PointerMove, 45)
+	dispatch(1, events.PointerUp, 45)
+	if bar.scroll <= 0 || bar.dragPage != nil || !slices.Equal(view.Pages(), pages) {
+		t.Fatal("手指滑动启动重排或没有滚动", bar.scroll, bar.dragPage)
+	}
+}
+
+func TestTabBarTouchUsesHostCoordinatesAcrossLayout(t *testing.T) {
+	bar, _, _ := dragTestBar()
+	bar.Arrange(geometry.Rect(20, 30, 180, 40))
+	host, d := &tabInputHost{root: bar}, new(gui.EventDispatcher)
+	dispatch := func(kind events.EventType, x float32) {
+		t.Helper()
+		if err := d.DispatchEvent(host, events.PointerEvent{PointerType: events.PointerTypeTouch, ID: 1, EventType: kind, Position: geometry.Point{X: x, Y: 50}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dispatch(events.PointerDown, 100)
+	bar.Arrange(geometry.Rect(40, 30, 180, 40))
+	dispatch(events.PointerMove, 65)
+	if bar.scroll != 35 {
+		t.Fatal("把布局移动混入手指位移", bar.scroll)
+	}
+	dispatch(events.PointerUp, 65)
+}

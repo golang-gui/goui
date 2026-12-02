@@ -25,6 +25,7 @@ type TabBar struct {
 	items                               map[*TabPage]*tabItem
 	viewport                            *tabViewport
 	previous, next                      *gui.Button
+	touchPan                            *tabTouchPan
 	reorderable                         bool
 	minTabWidth, maxTabWidth            float32
 	tabWidth                            float32
@@ -975,7 +976,17 @@ func newTabItem(bar *TabBar, page *TabPage) *tabItem {
 		}
 	})
 	body.AddEventController(click)
-	drag := gui.NewDragEventController()
+	pan := &tabTouchPan{DragEventController: gui.NewDragEventController(), bar: bar}
+	pan.SetThreshold(8)
+	pan.ConnectBegin(func(_ gui.EventContext, i gui.DragInfo) {
+		pan.offset = bar.scroll
+	})
+	pan.ConnectUpdate(func(_ gui.EventContext, i gui.DragInfo) {
+		// Host-local points remain comparable when the tab or its bar moves.
+		bar.setScroll(pan.offset + pan.startWindow.X - pan.currentWindow.X)
+	})
+	body.AddEventController(pan)
+	drag := &tabMouseDrag{gui.NewDragEventController()}
 	drag.SetThreshold(4)
 	drag.ConnectBegin(func(_ gui.EventContext, inputInfo gui.DragInfo) {
 		point := inputInfo.Position
@@ -984,7 +995,7 @@ func newTabItem(bar *TabBar, page *TabPage) *tabItem {
 	drag.ConnectUpdate(func(_ gui.EventContext, inputInfo gui.DragInfo) {
 		point := inputInfo.Position
 		point = item.barPoint(point)
-		if !bar.handoff(page, drag, point) {
+		if !bar.handoff(page, drag.DragEventController, point) {
 			bar.updateDrag(page, point)
 		}
 	})
@@ -1327,4 +1338,68 @@ func (b *TabBar) showContextMenu(page *TabPage, position geometry.Point) {
 
 func (item *tabItem) contextMenuPosition(point geometry.Point) geometry.Point {
 	return point.Add(item.Rect().Pos).Add(item.bar.viewport.Rect().Pos)
+}
+
+// Touch pans the tab strip. Reordering by touch requires a separate long-press
+// interaction; it must not start a native drag from an ordinary finger slide.
+type tabMouseDrag struct{ *gui.DragEventController }
+
+func (d *tabMouseDrag) HandleEvent(ctx gui.EventContext) {
+	if e, ok := ctx.Event().(events.PointerEvent); ok && e.PointerType == events.PointerTypeTouch {
+		return
+	}
+	d.DragEventController.HandleEvent(ctx)
+}
+
+// Tab strips own horizontal finger panning only when they overflow.
+type tabTouchPan struct {
+	*gui.DragEventController
+	bar                        *TabBar
+	startWindow, currentWindow geometry.Point
+	offset                     float32
+}
+
+func (p *tabTouchPan) HandleEvent(ctx gui.EventContext) {
+	e, ok := ctx.Event().(events.PointerEvent)
+	if !ok || e.PointerType != events.PointerTypeTouch {
+		return
+	}
+	if e.EventType == events.PointerDown {
+		if p.bar.touchPan != nil && p.bar.touchPan != p {
+			return
+		}
+		if p.bar.contentWidth <= p.bar.viewportWidth {
+			return
+		}
+		p.startWindow = e.Position
+		p.bar.touchPan = p
+	}
+	if e.EventType == events.PointerMove && !p.Dragging() {
+		dx, dy := math.Abs(float64(e.Position.X-p.startWindow.X)), math.Abs(float64(e.Position.Y-p.startWindow.Y))
+		if dy > 8 && dy >= dx {
+			p.Reset()
+			return
+		}
+		if dx <= 8 {
+			return
+		}
+	}
+	p.currentWindow = e.Position
+	p.DragEventController.HandleEvent(ctx)
+	if e.EventType == events.PointerUp && p.bar.touchPan == p {
+		p.bar.touchPan = nil
+	}
+}
+
+func (p *tabTouchPan) GestureCanceled(reason gui.GestureCancelReason) {
+	if p.bar.touchPan == p {
+		p.bar.touchPan = nil
+	}
+	p.DragEventController.GestureCanceled(reason)
+}
+func (p *tabTouchPan) Reset() {
+	if p.bar.touchPan == p {
+		p.bar.touchPan = nil
+	}
+	p.DragEventController.Reset()
 }

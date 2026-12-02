@@ -373,7 +373,7 @@ func (d *switchDrag) HandleEvent(ctx gui.EventContext) {
 	case events.PointerDown:
 		point, valid := ctx.Position()
 		r := d.owner.trackRect()
-		if !valid || e.Button != events.PointerButtonLeft || point.X < r.X || point.X >= r.X+r.Width || point.Y < r.Y || point.Y >= r.Y+r.Height {
+		if !valid || (e.PointerType != events.PointerTypeTouch && e.Button != events.PointerButtonLeft) || point.X < r.X || point.X >= r.X+r.Width || point.Y < r.Y || point.Y >= r.Y+r.Height {
 			return
 		}
 		d.armed, d.start = true, e.Position
@@ -382,12 +382,16 @@ func (d *switchDrag) HandleEvent(ctx gui.EventContext) {
 			return
 		}
 		if !d.Dragging() {
+			distance := float64(4)
+			if e.PointerType == events.PointerTypeTouch {
+				distance = 8
+			}
 			dx, dy := math.Abs(float64(e.Position.X-d.start.X)), math.Abs(float64(e.Position.Y-d.start.Y))
-			if dy >= 4 && dy > dx {
+			if dy > distance && dy >= dx {
 				d.Reset()
 				return
 			}
-			if dx < 4 {
+			if dx <= distance {
 				return
 			}
 		}
