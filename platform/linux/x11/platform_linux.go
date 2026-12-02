@@ -22,16 +22,20 @@ import (
 	"github.com/golang-gui/goui/platform/linux/libs/libc"
 	"github.com/golang-gui/goui/platform/linux/libs/xfixes"
 	"github.com/golang-gui/goui/platform/linux/libs/xlib"
+	"github.com/golang-gui/goui/platform/linux/libs/xrandr"
 	"github.com/golang-gui/goui/platform/linux/libs/xsync"
 	"github.com/golang-gui/goui/platform/typography"
 	"github.com/golang-gui/goui/platform/typography/pango"
 )
 
 type Platform struct {
-	appId        string
-	instanceName string
-	display      xlib.Display
-	atoms        struct {
+	appId           string
+	instanceName    string
+	display         xlib.Display
+	randrEvent      int32
+	refreshMonitors []refreshMonitor
+	refreshKnown    bool
+	atoms           struct {
 		UTF8_STRING                  xlib.Atom
 		WM_STATE                     xlib.Atom
 		WM_PROTOCOLS                 xlib.Atom
@@ -154,6 +158,12 @@ func NewPlatform(appId string) (_ *Platform, err error) {
 	p.initDragAtoms()
 
 	p.defScreen = p.display.DefaultScreenOfDisplay()
+	if base, ok := xrandr.QueryExtension(p.display); ok {
+		if major, minor, valid := xrandr.QueryVersion(p.display); valid && (major > 1 || major == 1 && minor >= 3) {
+			p.randrEvent = base
+			xrandr.SelectInput(p.display, p.defScreen.Root, xrandr.ScreenChangeNotifyMask|xrandr.CrtcChangeNotifyMask|xrandr.OutputChangeNotifyMask)
+		}
+	}
 	p.atoms._NET_WM_CM_Sn = p.display.InternAtom(fmt.Sprintf("_NET_WM_CM_S%d", p.display.DefaultScreen()), false)
 	p.resizeSyncAvailable = xsync.Initialize(p.display) == nil
 	p.numLockMask = p.detectNumLockMask()

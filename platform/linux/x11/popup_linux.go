@@ -96,6 +96,7 @@ func (p *Popup) Repaint() error {
 	if p.win.wid == 0 {
 		return common.ErrUnavailable
 	}
+	p.win.paintPacer.Painted(p.win.framePeriod())
 	p.win.emitEvent(events.PaintEvent{})
 	if p.win.wid == 0 {
 		return common.ErrUnavailable
