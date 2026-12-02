@@ -16,6 +16,7 @@ import (
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/graphics/direct2d"
 	"github.com/golang-gui/goui/platform/internal/frame"
+	"github.com/golang-gui/goui/platform/internal/input"
 	"github.com/golang-gui/goui/platform/internal/workarea"
 	"github.com/golang-gui/goui/platform/windows/sdk/dcomp"
 	"github.com/golang-gui/goui/platform/windows/sdk/winapi"
@@ -24,6 +25,11 @@ import (
 )
 
 type Window struct {
+	nativeGesture     legacyGesture
+	touches           input.Touches
+	touchFrame        uint32
+	touchFrameKnown   bool
+	inputRevision     uint64
 	transparent       bool
 	paintPacer        frame.Pacer
 	paintMonitor      winapi.HMONITOR
@@ -435,6 +441,7 @@ func windowProc(hwnd winapi.HWND, message winapi.UINT, wParam winapi.WPARAM, lPa
 			return 0
 		}
 		window.closed = true
+		window.cancelTouches()
 		window.paintPacer.Reset()
 		cancelFileDialogs(window)
 		window.releaseUpload()
@@ -486,7 +493,25 @@ func windowProc(hwnd winapi.HWND, message winapi.UINT, wParam winapi.WPARAM, lPa
 		window.onEvent(events.FocusEvent{Focused: true})
 		return 0
 
+	case winapi.WM_GESTURE:
+		if window.handleNativeGesture(winapi.HANDLE(lParam)) {
+			return 0
+		}
+		if window.hwnd == 0 {
+			winapi.CloseGestureInfoHandle(winapi.HANDLE(lParam))
+			return 0
+		}
+	case winapi.WM_POINTERDOWN, winapi.WM_POINTERUPDATE, winapi.WM_POINTERUP, winapi.WM_POINTERENTER, winapi.WM_POINTERLEAVE, winapi.WM_POINTERCAPTURECHANGED:
+		if window.handleTouch(message, wParam) {
+			return 0
+		}
+	case winapi.WM_CANCELMODE:
+		window.cancelTouches()
 	case winapi.WM_KILLFOCUS:
+		window.cancelTouches()
+		if window.hwnd == 0 {
+			return 0
+		}
 		window.onEvent(events.FocusEvent{Focused: false})
 		return 0
 
@@ -1502,6 +1527,9 @@ func (w *Window) RequestState(state common.WindowState) error {
 
 func (w *Window) notifyState() {
 	state := w.State()
+	if state == common.WindowStateHidden || state == common.WindowStateMinimized {
+		w.cancelTouches()
+	}
 	if state != w.state {
 		w.state = state
 		w.onEvent(events.StateEvent{State: state})

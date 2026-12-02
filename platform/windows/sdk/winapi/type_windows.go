@@ -1078,3 +1078,50 @@ type DEVMODEW struct {
 }
 
 const ENUM_CURRENT_SETTINGS = ^DWORD(0)
+
+// POINTER_INFO mirrors winuser.h on the supported Windows x64 ABI.
+type POINTER_INFO struct {
+	PointerType           uint32
+	PointerID             uint32
+	FrameID               uint32
+	PointerFlags          uint32
+	SourceDevice          HANDLE
+	HwndTarget            HWND
+	PtPixelLocation       POINT
+	PtHimetricLocation    POINT
+	PtPixelLocationRaw    POINT
+	PtHimetricLocationRaw POINT
+	DwTime                uint32
+	HistoryCount          uint32
+	InputData             int32
+	DwKeyStates           uint32
+	PerformanceCount      uint64
+	ButtonChangeType      uint32
+}
+
+const (
+	PT_TOUCH               = 2
+	POINTER_FLAG_INCONTACT = 0x4
+	POINTER_FLAG_CANCELED  = 0x8000
+	POINTER_FLAG_DOWN      = 0x10000
+	POINTER_FLAG_UPDATE    = 0x20000
+	POINTER_FLAG_UP        = 0x40000
+)
+
+// POINTER_TOUCH_INFO mirrors winuser.h, including raw and adjusted contact areas.
+type POINTER_TOUCH_INFO struct {
+	PointerInfo             POINTER_INFO
+	TouchFlags, TouchMask   uint32
+	RcContact, RcContactRaw RECT
+	Orientation, Pressure   uint32
+}
+
+// GESTUREINFO retains Win32's screen-coordinate POINTS and argument payload.
+type GESTUREINFO struct {
+	CbSize, DwFlags, DwID      uint32
+	HwndTarget                 HWND
+	PtsLocation                struct{ X, Y int16 }
+	DwInstanceID, DwSequenceID uint32
+	UllArguments               uint64
+	CbExtraArgs                uint32
+}

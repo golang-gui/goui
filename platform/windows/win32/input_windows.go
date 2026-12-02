@@ -1,6 +1,7 @@
 package win32
 
 import (
+	"math"
 	"unsafe"
 
 	"github.com/golang-gui/goui/core/geometry"
@@ -373,4 +374,159 @@ func lowWord(v uintptr) uint16 {
 
 func highWord(v uintptr) uint16 {
 	return uint16((v >> 16) & 0xFFFF)
+}
+
+// Consuming the complete PT_TOUCH stream prevents DefWindowProc from promoting
+// it to WM_GESTURE/mouse input. Pen and mouse retain their existing native path.
+func (w *Window) handleTouch(message winapi.UINT, param winapi.WPARAM) bool {
+	id := uint32(param & 0xffff)
+	if message == winapi.WM_POINTERCAPTURECHANGED {
+		if e, ok := w.touches.CancelOne(uint64(id)); ok {
+			w.onEvent(e)
+			return true
+		}
+		return false
+	}
+	var info winapi.POINTER_INFO
+	if !winapi.GetPointerInfo(id, &info) {
+		if e, ok := w.touches.CancelOne(uint64(id)); ok {
+			w.onEvent(e)
+			return true
+		}
+		return false
+	}
+	if info.PointerType != winapi.PT_TOUCH {
+		return false
+	}
+	if message == winapi.WM_POINTERENTER || message == winapi.WM_POINTERLEAVE {
+		return true
+	}
+	if w.touchFrameKnown && w.touchFrame == info.FrameID {
+		return true
+	}
+	var count uint32
+	winapi.GetPointerFrameInfo(id, &count, nil)
+	samples := []winapi.POINTER_INFO{info}
+	if count > 0 && count <= 256 {
+		samples = make([]winapi.POINTER_INFO, count)
+		if !winapi.GetPointerFrameInfo(id, &count, &samples[0]) {
+			samples = []winapi.POINTER_INFO{info}
+		} else {
+			samples = samples[:count]
+		}
+	}
+	w.touchFrame, w.touchFrameKnown = info.FrameID, true
+	var points []events.PointerEvent
+	for _, sample := range samples {
+		if sample.PointerType != winapi.PT_TOUCH || sample.HwndTarget != w.hwnd {
+			continue
+		}
+		flags := sample.PointerFlags
+		kind := events.PointerMove
+		switch {
+		case flags&winapi.POINTER_FLAG_CANCELED != 0:
+			kind = events.PointerCancel
+		case flags&winapi.POINTER_FLAG_DOWN != 0:
+			kind = events.PointerDown
+		case flags&winapi.POINTER_FLAG_UP != 0:
+			kind = events.PointerUp
+		case flags&winapi.POINTER_FLAG_INCONTACT == 0:
+			continue
+		}
+		point := sample.PtPixelLocation
+		if winapi.ScreenToClient(w.hwnd, &point) == winapi.FALSE {
+			continue
+		}
+		e := events.PointerEvent{EventType: kind, Position: geometry.Point{X: float32(point.X) / w.scale, Y: float32(point.Y) / w.scale}, Modifiers: keyModifiers(winapi.GetKeyState)}
+		if e, ok := w.touches.Update(uint64(sample.PointerID), e); ok {
+			points = append(points, e)
+		}
+	}
+	if len(points) != 0 {
+		w.onEvent(events.PointerFrameEvent{Points: points})
+	}
+	return true
+}
+func (w *Window) cancelTouches() {
+	w.inputRevision++
+	revision, hwnd, all := w.inputRevision, w.hwnd, w.touches.Cancel()
+	w.touchFrameKnown = false
+	w.endNativeGesture(events.GestureCancel)
+	for _, e := range all {
+		if w.hwnd != hwnd || w.inputRevision != revision {
+			break
+		}
+		w.onEvent(e)
+	}
+}
+
+// WM_GESTURE is a separate OS-recognized stream. Direct PT_TOUCH contacts are
+// consumed before DefWindowProc, so they do not also arrive through this path.
+type legacyGesture struct {
+	active          bool
+	id              uint64
+	distance, angle float64
+	point           geometry.Point
+}
+
+func (w *Window) endNativeGesture(phase events.GesturePhase) {
+	g := w.nativeGesture
+	if !g.active {
+		return
+	}
+	w.nativeGesture.active = false
+	w.onEvent(events.NativeGestureEvent{ID: g.id, Phase: phase, Position: g.point, Scale: 1})
+}
+func (w *Window) handleNativeGesture(handle winapi.HANDLE) bool {
+	info := winapi.GESTUREINFO{CbSize: uint32(unsafe.Sizeof(winapi.GESTUREINFO{}))}
+	if !winapi.GetGestureInfo(handle, &info) {
+		return false
+	}
+	if info.DwID == 2 {
+		w.endNativeGesture(events.GestureEnd)
+		return false
+	} // DefWindowProc owns GID_END.
+	if info.DwID < 3 || info.DwID > 5 {
+		return false
+	}
+	winapi.CloseGestureInfoHandle(handle) // no borrowed native handle crosses callbacks
+	point := winapi.POINT{X: int32(info.PtsLocation.X), Y: int32(info.PtsLocation.Y)}
+	if winapi.ScreenToClient(w.hwnd, &point) == winapi.FALSE {
+		return true
+	}
+	position := geometry.Point{X: float32(point.X) / w.scale, Y: float32(point.Y) / w.scale}
+	if !w.nativeGesture.active {
+		w.nativeGesture.id++
+		w.nativeGesture.active = true
+		w.nativeGesture.point = position
+		w.onEvent(events.NativeGestureEvent{ID: w.nativeGesture.id, Phase: events.GestureBegin, Position: position, Scale: 1})
+		if w.closed || !w.nativeGesture.active {
+			return true
+		}
+	}
+	e := events.NativeGestureEvent{ID: w.nativeGesture.id, Phase: events.GestureUpdate, Position: position, Scale: 1, Modifiers: keyModifiers(winapi.GetKeyState)}
+	initial := info.DwFlags&1 != 0
+	switch info.DwID {
+	case 3:
+		distance := float64(uint32(info.UllArguments))
+		if !initial && w.nativeGesture.distance > 0 {
+			e.Scale = float32(distance / w.nativeGesture.distance)
+		}
+		w.nativeGesture.distance = distance
+	case 4:
+		if !initial {
+			e.Delta = geometry.Point{X: position.X - w.nativeGesture.point.X, Y: position.Y - w.nativeGesture.point.Y}
+		}
+	case 5:
+		angle := (float64(uint16(info.UllArguments))/65535*4 - 2) * math.Pi
+		if !initial {
+			e.Rotation = float32(-math.Remainder(angle-w.nativeGesture.angle, 2*math.Pi))
+		}
+		w.nativeGesture.angle = angle
+	}
+	w.nativeGesture.point = position
+	if !initial {
+		w.onEvent(e)
+	}
+	return true
 }
