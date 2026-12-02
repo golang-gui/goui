@@ -575,6 +575,9 @@ func TestMobileResources(t *testing.T) {
 	}
 	for _, variant := range []string{"device", "simulator"} {
 		data := mobilePlist(c, variant)
+		if !strings.Contains(string(data), "<key>CADisableMinimumFrameDurationOnPhone</key><true/>") {
+			t.Fatal("缺少 iPhone 高刷新率声明")
+		}
 		if !strings.Contains(string(data), "GoUIScene") || strings.Contains(string(data), "ProbeScene") {
 			t.Fatal("Scene 声明不正确")
 		}
