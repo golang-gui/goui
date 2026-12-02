@@ -223,7 +223,7 @@ func main() {
 				continue
 			}
 			current := generation[i]
-			entries := []*ui.MenuItemView{
+			entries := []*ui.MenuItemDecl{
 				ui.MenuItem(label("Run "+id, "运行 "+id)).DefineCommand(ui.Command("run").OnActivate(func() {
 					actions[i]++
 					last[i] = current

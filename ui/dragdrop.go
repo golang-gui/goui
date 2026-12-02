@@ -32,12 +32,12 @@ type DragResult = gui.DragResult
 type DragMotion = gui.DragMotion
 type DropRequest = gui.DropRequest
 
-// DragSourceView declares one optional drag source controller on a widget.
+// DragSourceDecl declares one optional drag source controller on a widget.
 // Rebuilding the descriptor only updates its controller; it does not start a drag.
 // For virtualized rows, declare the source on the stable list or tree and resolve
 // the item in OnPrepare. Removing the source or its owning view cancels the
 // session; removing or recycling the owner's children does not.
-type DragSourceView struct {
+type DragSourceDecl struct {
 	enabled bool
 	actions DragAction
 	data    *DragData
@@ -46,34 +46,34 @@ type DragSourceView struct {
 	end     func(DragResult)
 }
 
-func DragSource() *DragSourceView { return &DragSourceView{enabled: true, actions: DragCopy} }
+func DragSource() *DragSourceDecl { return &DragSourceDecl{enabled: true, actions: DragCopy} }
 
 // Data supplies the initial data for each Prepare. OnPrepare can add a preview,
 // replace Data, or set it to nil to decline this drag. Data is frozen by GUI
 // after Prepare; rebuilding the view affects only subsequent drags.
-func (v *DragSourceView) Data(data *DragData) *DragSourceView { v.data = data; return v }
+func (v *DragSourceDecl) Data(data *DragData) *DragSourceDecl { v.data = data; return v }
 
-func (v *DragSourceView) Enabled(value bool) *DragSourceView              { v.enabled = value; return v }
-func (v *DragSourceView) Actions(value DragAction) *DragSourceView        { v.actions = value; return v }
-func (v *DragSourceView) OnPrepare(fn func(*DragPrepare)) *DragSourceView { v.prepare = fn; return v }
-func (v *DragSourceView) OnBegin(fn func()) *DragSourceView               { v.begin = fn; return v }
-func (v *DragSourceView) OnEnd(fn func(DragResult)) *DragSourceView       { v.end = fn; return v }
+func (v *DragSourceDecl) Enabled(value bool) *DragSourceDecl              { v.enabled = value; return v }
+func (v *DragSourceDecl) Actions(value DragAction) *DragSourceDecl        { v.actions = value; return v }
+func (v *DragSourceDecl) OnPrepare(fn func(*DragPrepare)) *DragSourceDecl { v.prepare = fn; return v }
+func (v *DragSourceDecl) OnBegin(fn func()) *DragSourceDecl               { v.begin = fn; return v }
+func (v *DragSourceDecl) OnEnd(fn func(DragResult)) *DragSourceDecl       { v.end = fn; return v }
 
-func (v DragSourceView) prepareRequest(request *DragPrepare) {
+func (v DragSourceDecl) prepareRequest(request *DragPrepare) {
 	request.Data = v.data
 	if v.prepare != nil {
 		v.prepare(request)
 	}
 }
 
-func (b *ViewBase[T]) DragSource(source *DragSourceView) *T {
+func (b *ViewBase[T]) DragSource(source *DragSourceDecl) *T {
 	b.dragSource = source
 	b.fields.Set(viewDragSource, true)
 	return b.self()
 }
 
-// DropTargetView declares one optional drop target. Formats are tried in order.
-type DropTargetView struct {
+// DropTargetDecl declares one optional drop target. Formats are tried in order.
+type DropTargetDecl struct {
 	enabled bool
 	actions DragAction
 	formats []DragFormat
@@ -84,23 +84,23 @@ type DropTargetView struct {
 	onError func(error)
 }
 
-func DropTarget(formats ...DragFormat) *DropTargetView {
-	return &DropTargetView{enabled: true, actions: DragCopy, formats: slices.Clone(formats)}
+func DropTarget(formats ...DragFormat) *DropTargetDecl {
+	return &DropTargetDecl{enabled: true, actions: DragCopy, formats: slices.Clone(formats)}
 }
 
-func (v *DropTargetView) Enabled(value bool) *DropTargetView       { v.enabled = value; return v }
-func (v *DropTargetView) Actions(value DragAction) *DropTargetView { v.actions = value; return v }
-func (v *DropTargetView) Formats(formats ...DragFormat) *DropTargetView {
+func (v *DropTargetDecl) Enabled(value bool) *DropTargetDecl       { v.enabled = value; return v }
+func (v *DropTargetDecl) Actions(value DragAction) *DropTargetDecl { v.actions = value; return v }
+func (v *DropTargetDecl) Formats(formats ...DragFormat) *DropTargetDecl {
 	v.formats = slices.Clone(formats)
 	return v
 }
-func (v *DropTargetView) OnEnter(fn func(*DragMotion)) *DropTargetView  { v.enter = fn; return v }
-func (v *DropTargetView) OnMotion(fn func(*DragMotion)) *DropTargetView { v.motion = fn; return v }
-func (v *DropTargetView) OnLeave(fn func()) *DropTargetView             { v.leave = fn; return v }
-func (v *DropTargetView) OnDrop(fn func(*DropRequest)) *DropTargetView  { v.drop = fn; return v }
-func (v *DropTargetView) OnError(fn func(error)) *DropTargetView        { v.onError = fn; return v }
+func (v *DropTargetDecl) OnEnter(fn func(*DragMotion)) *DropTargetDecl  { v.enter = fn; return v }
+func (v *DropTargetDecl) OnMotion(fn func(*DragMotion)) *DropTargetDecl { v.motion = fn; return v }
+func (v *DropTargetDecl) OnLeave(fn func()) *DropTargetDecl             { v.leave = fn; return v }
+func (v *DropTargetDecl) OnDrop(fn func(*DropRequest)) *DropTargetDecl  { v.drop = fn; return v }
+func (v *DropTargetDecl) OnError(fn func(error)) *DropTargetDecl        { v.onError = fn; return v }
 
-func (b *ViewBase[T]) DropTarget(target *DropTargetView) *T {
+func (b *ViewBase[T]) DropTarget(target *DropTargetDecl) *T {
 	b.dropTarget = target
 	b.fields.Set(viewDropTarget, true)
 	return b.self()
@@ -109,11 +109,11 @@ func (b *ViewBase[T]) DropTarget(target *DropTargetView) *T {
 type dragSourceBinding struct {
 	controller *gui.DragSource
 	handles    []signal.Handle
-	callbacks  DragSourceView
+	callbacks  DragSourceDecl
 	generation uint64
 }
 
-func (b *dragSourceBinding) update(w gui.Widget, view *DragSourceView) {
+func (b *dragSourceBinding) update(w gui.Widget, view *DragSourceDecl) {
 	if view == nil {
 		b.clear(w)
 		return
@@ -157,7 +157,7 @@ func (b *dragSourceBinding) clear(w gui.Widget) {
 	controller, handles := b.controller, b.handles
 	b.controller = nil
 	b.handles = nil
-	b.callbacks = DragSourceView{}
+	b.callbacks = DragSourceDecl{}
 	if controller != nil {
 		for _, handle := range handles {
 			handle.Disconnect()
@@ -169,11 +169,11 @@ func (b *dragSourceBinding) clear(w gui.Widget) {
 type dropTargetBinding struct {
 	controller *gui.DropTarget
 	handles    []signal.Handle
-	callbacks  DropTargetView
+	callbacks  DropTargetDecl
 	generation uint64
 }
 
-func (b *dropTargetBinding) update(w gui.Widget, view *DropTargetView) {
+func (b *dropTargetBinding) update(w gui.Widget, view *DropTargetDecl) {
 	if view == nil {
 		b.clear(w)
 		return
@@ -233,7 +233,7 @@ func (b *dropTargetBinding) clear(w gui.Widget) {
 	controller, handles := b.controller, b.handles
 	b.controller = nil
 	b.handles = nil
-	b.callbacks = DropTargetView{}
+	b.callbacks = DropTargetDecl{}
 	if controller != nil {
 		for _, handle := range handles {
 			handle.Disconnect()

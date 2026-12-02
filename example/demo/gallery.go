@@ -164,7 +164,7 @@ var demoLanguages = []struct{ tag, name string }{
 }
 
 func (d *demo) languageMenu(systemLanguage string) ui.View {
-	items := make([]*ui.MenuItemView, 0, len(demoLanguages)+2)
+	items := make([]*ui.MenuItemDecl, 0, len(demoLanguages)+2)
 	for _, choice := range demoLanguages {
 		label := choice.name
 		if choice.tag == mlang.Language() {

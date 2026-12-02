@@ -429,11 +429,11 @@ func textCellUI(text string, wrap bool) ui.View {
 	}
 	return ui.HBox(label).Padding(4)
 }
-func menuItems(m *model, row, column string) []*ui.MenuItemView {
+func menuItems(m *model, row, column string) []*ui.MenuItemDecl {
 	if row == "" {
-		return []*ui.MenuItemView{ui.MenuItem("background / "+column, nil).Enabled(false)}
+		return []*ui.MenuItemDecl{ui.MenuItem("background / "+column, nil).Enabled(false)}
 	}
-	return []*ui.MenuItemView{ui.MenuItem(row+" / "+column, nil).Enabled(false), ui.MenuItem("Activate", func() { fmt.Printf("menu-activate=%s\n", row) }), ui.MenuItem("Delete", func() { m.remove(row) })}
+	return []*ui.MenuItemDecl{ui.MenuItem(row+" / "+column, nil).Enabled(false), ui.MenuItem("Activate", func() { fmt.Printf("menu-activate=%s\n", row) }), ui.MenuItem("Delete", func() { m.remove(row) })}
 }
 func main() {
 	guiMode := flag.Bool("gui", false, "use imperative GUI")
@@ -503,7 +503,7 @@ func runUI(fallback bool, appearance, rows int) error {
 				m.sort(id, order)
 				app.FindWidget("table-window", "table").(*widgets.TableView).SetSort(id, order)
 			}).
-			ContextMenu(func(row, column string) []*ui.MenuItemView { return menuItems(m, row, column) }).
+			ContextMenu(func(row, column string) []*ui.MenuItemDecl { return menuItems(m, row, column) }).
 			OnContextMenuError(func(err error) { fmt.Printf("menu-error=%v\n", err) })
 		verify := func() { assertTable(app.FindWidget("table-window", "table").(*widgets.TableView), m) }
 		return ui.Root().StyleSheet(sheet(dark, fallback, appearance)).Windows(ui.Window("table-window").Title("GOUI TableView UI").Size(880, 620).MinSize(400, 240).

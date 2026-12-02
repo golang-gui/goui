@@ -185,11 +185,11 @@ func runUI(fallback, expandOnActivate bool) error {
 					tree.SetExpanded(id, !tree.Expanded(id))
 				}
 			}).
-			ContextMenu(func(id string) []*ui.MenuItemView {
+			ContextMenu(func(id string) []*ui.MenuItemDecl {
 				if id == "" {
-					return []*ui.MenuItemView{ui.MenuItem("tree background", nil).Enabled(false)}
+					return []*ui.MenuItemDecl{ui.MenuItem("tree background", nil).Enabled(false)}
 				}
-				return []*ui.MenuItemView{ui.MenuItem(id, nil).Enabled(false), ui.MenuItem("Activate", func() { fmt.Printf("menu-activate=%s\n", id) }), ui.MenuItem("Delete", func() { m.Remove(id) })}
+				return []*ui.MenuItemDecl{ui.MenuItem(id, nil).Enabled(false), ui.MenuItem("Activate", func() { fmt.Printf("menu-activate=%s\n", id) }), ui.MenuItem("Delete", func() { m.Remove(id) })}
 			}).OnContextMenuError(func(err error) { fmt.Printf("menu-error=%v\n", err) })
 		return ui.Root().StyleSheet(sheet(dark, fallback)).Windows(
 			ui.Window("tree-window").Title("GOUI TreeView UI").Size(920, 640).MinSize(440, 260).Content(

@@ -34,7 +34,7 @@ type TreeViewView[T any] struct {
 	onCurrent           func(string)
 	onExpanded          func(string, bool)
 	onActivate          func(string)
-	contextMenu         func(string) []*baseui.MenuItemView
+	contextMenu         func(string) []*baseui.MenuItemDecl
 	onContextMenuError  func(error)
 }
 
@@ -137,7 +137,7 @@ func (v *TreeViewView[T]) OnExpanded(fn func(string, bool)) *TreeViewView[T] {
 // OnActivate handles row-body double clicks and Enter for both branches and leaves.
 // Expansion is unchanged unless the handler updates it explicitly.
 func (v *TreeViewView[T]) OnActivate(fn func(string)) *TreeViewView[T] { v.onActivate = fn; return v }
-func (v *TreeViewView[T]) ContextMenu(fn func(string) []*baseui.MenuItemView) *TreeViewView[T] {
+func (v *TreeViewView[T]) ContextMenu(fn func(string) []*baseui.MenuItemDecl) *TreeViewView[T] {
 	v.contextMenu = fn
 	return v
 }
@@ -158,7 +158,7 @@ type treeState[T any] struct {
 	onCurrent       func(string)
 	onExpanded      func(string, bool)
 	onActivate      func(string)
-	contextMenu     func(string) []*baseui.MenuItemView
+	contextMenu     func(string) []*baseui.MenuItemDecl
 	onError         func(error)
 	tree            *widgets.TreeView
 }

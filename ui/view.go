@@ -209,9 +209,9 @@ func (v *ModifiedView) Build(BuildContext) View { return v.content }
 // mounted widget, so controls never apply these themselves.
 type viewBase struct {
 	observables      []Observable // explicit composition dependencies
-	shortcuts        []*ShortcutView
-	dragSource       *DragSourceView
-	dropTarget       *DropTargetView
+	shortcuts        []*ShortcutDecl
+	dragSource       *DragSourceDecl
+	dropTarget       *DropTargetDecl
 	id               string
 	name             string
 	tooltip          string
@@ -227,7 +227,7 @@ type viewBase struct {
 	canContainFocus  bool
 	focusOnPointer   bool
 	cursor           Cursor
-	transformGesture *TransformGestureView
+	transformGesture *TransformGestureDecl
 	onFocus          func(focused bool) // fired when the mounted widget's focus state changes
 	onContextMenu    func(gui.EventContext, gui.ContextMenuInfo)
 

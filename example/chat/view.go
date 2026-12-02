@@ -297,7 +297,7 @@ func typingRow(contact *contact, sender string) ui.View {
 var emojis = []string{"😄", "👍", "🎉", "🙏", "❤️", "🤔"}
 
 func (c *chat) composer() ui.View {
-	picks := make([]*ui.MenuItemView, len(emojis))
+	picks := make([]*ui.MenuItemDecl, len(emojis))
 	for i, e := range emojis {
 		picks[i] = ui.MenuItem(e, func() { c.insert(e) })
 	}

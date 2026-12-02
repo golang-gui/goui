@@ -30,7 +30,7 @@ type tabBarState struct {
 	onError            func(error)
 	onDetach           func(*TabDetachRequest, *bool)
 	onContextMenuError func(error)
-	contextMenu        func(string) []*baseui.MenuItemView
+	contextMenu        func(string) []*baseui.MenuItemDecl
 }
 
 func pageID(page *widgets.TabPage) string {

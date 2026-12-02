@@ -183,7 +183,7 @@ func main() {
 				}
 			})
 		}
-		menu := func(kind int, source string) []*ui.MenuItemView {
+		menu := func(kind int, source string) []*ui.MenuItemDecl {
 			if *auto {
 				require(source == "original", "右键菜单没有定位到原始项目")
 			}
@@ -208,9 +208,9 @@ func main() {
 				app.RequestUpdate()
 			})
 			if *nested {
-				return []*ui.MenuItemView{ui.MenuItem("More").Submenu(clone)}
+				return []*ui.MenuItemDecl{ui.MenuItem("More").Submenu(clone)}
 			}
-			return []*ui.MenuItemView{clone}
+			return []*ui.MenuItemDecl{clone}
 		}
 		pages := make([]*wui.TabPageView, 0, len(tabKeys))
 		for _, id := range tabKeys {
@@ -220,10 +220,10 @@ func main() {
 			ui.Window("main").Title("GOUI context menu actions").Size(820, 650).Content(ui.VBox(
 				ui.Label("Right-click originals; Clone by mouse or Home / Enter"),
 				ui.Label(fmt.Sprintf("Copies: Tree %d / Tab %d / Table %d", counts[0], counts[1], counts[2])),
-				ui.ScrollView(wui.TreeView(tree, func(_ widgets.TreeRow, text string) ui.View { return ui.Label(text).Style("tree-item-text") }).ID("tree").ContextMenu(func(id string) []*ui.MenuItemView { return menu(0, id) }).OnContextMenuError(must)).MinHeight(105).MaxHeight(105),
-				wui.TabBar("tabs").ID("bar").ContextMenu(func(id string) []*ui.MenuItemView { return menu(1, id) }).OnContextMenuError(must),
+				ui.ScrollView(wui.TreeView(tree, func(_ widgets.TreeRow, text string) ui.View { return ui.Label(text).Style("tree-item-text") }).ID("tree").ContextMenu(func(id string) []*ui.MenuItemDecl { return menu(0, id) }).OnContextMenuError(must)).MinHeight(105).MaxHeight(105),
+				wui.TabBar("tabs").ID("bar").ContextMenu(func(id string) []*ui.MenuItemDecl { return menu(1, id) }).OnContextMenuError(must),
 				wui.TabView(pages...).ID("tabs").Current(tabCurrent).OnCurrent(func(id string) { tabCurrent = id; app.RequestUpdate() }).MinHeight(70).MaxHeight(70),
-				wui.TableView(table, wui.TableColumn("name", "Table", func(_ widgets.TableRow, value record) ui.View { return ui.Label(value.title) }).Expand(true)).ID("table").MinHeight(170).MaxHeight(170).ContextMenu(func(id, _ string) []*ui.MenuItemView { return menu(2, id) }).OnContextMenuError(must),
+				wui.TableView(table, wui.TableColumn("name", "Table", func(_ widgets.TableRow, value record) ui.View { return ui.Label(value.title) }).Expand(true)).ID("table").MinHeight(170).MaxHeight(170).ContextMenu(func(id, _ string) []*ui.MenuItemDecl { return menu(2, id) }).OnContextMenuError(must),
 				ui.Button("Check (F6)").OnClick(verify),
 			).Padding(16).Spacing(10).CrossAlign(layout.CrossStretch)).Shortcuts(ui.Shortcut(ui.KeyF6).OnActivate(verify)),
 		)

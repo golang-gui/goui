@@ -51,7 +51,7 @@ func TestOverlayReconcilesFloatingPositionsAndNilItems(t *testing.T) {
 	builds := 0
 	empty := &testCompositionView{builds: &builds}
 	// 空组合节点现在保留声明位置；用明确 ID 验证插入它后仍保留已有视觉项。
-	items := []*OverlayItemView{OverlayItem(Label("one").ID("one")), OverlayItem(TextInput().ID("middle")), OverlayItem(Label("three").ID("three"))}
+	items := []*OverlayItemDecl{OverlayItem(Label("one").ID("one")), OverlayItem(TextInput().ID("middle")), OverlayItem(Label("three").ID("three"))}
 	v := Overlay(Label("main"), items...)
 	items[0] = nil // The caller's slice is not the declaration's storage.
 	o := r.update(v).(*gui.Overlay)
@@ -280,11 +280,11 @@ func TestOverlayModalLifecycleAndFocus(t *testing.T) {
 	r, host := newRoot(), gui.NewPopover(nil, nil)
 	t.Cleanup(func() { r.unmountHost(); host.Destroy() })
 	focus := host.(gui.EventTarget)
-	build := func(show bool, item func(*OverlayItemView) *OverlayItemView) View {
+	build := func(show bool, item func(*OverlayItemDecl) *OverlayItemDecl) View {
 		floating := OverlayItem(VBox(Button().ID("first"), Button().ID("second")).ID("layer").Visible(show))
 		return Overlay(TextInput().ID("background"), item(floating))
 	}
-	modal := func(v *OverlayItemView) *OverlayItemView { return v.Modal(true) }
+	modal := func(v *OverlayItemDecl) *OverlayItemDecl { return v.Modal(true) }
 	o := r.update(build(false, modal)).(*gui.Overlay)
 	host.SetWidget(o)
 	back, layer := o.Child(), o.Children()[1]
@@ -312,7 +312,7 @@ func TestOverlayModalLifecycleAndFocus(t *testing.T) {
 	if !scope.Active() || focus.FocusedWidget() != second {
 		t.Fatal("再次显示没有保留边界内部的最近焦点")
 	}
-	r.update(build(true, func(v *OverlayItemView) *OverlayItemView { return v.Modal(true).Modal(false) }))
+	r.update(build(true, func(v *OverlayItemDecl) *OverlayItemDecl { return v.Modal(true).Modal(false) }))
 	if entry.scope != nil || scope.Active() || !layer.Visible() || focus.FocusedWidget() != back {
 		t.Fatal("Modal(false) 应仅移除输入边界并保留可见内容")
 	}
@@ -321,7 +321,7 @@ func TestOverlayModalLifecycleAndFocus(t *testing.T) {
 	}
 	r.update(build(true, modal))
 	scope = entry.scope
-	r.update(build(true, func(v *OverlayItemView) *OverlayItemView { return v }))
+	r.update(build(true, func(v *OverlayItemDecl) *OverlayItemDecl { return v }))
 	if entry.scope != nil || scope.Active() {
 		t.Fatal("省略 Modal 未恢复默认非模态")
 	}
@@ -452,7 +452,7 @@ func TestOverlayDoesNotReleaseWidgetOwnedModal(t *testing.T) {
 func TestOverlayModalReorderAndWindowRelease(t *testing.T) {
 	r, host := newRoot(), gui.NewPopover(nil, nil)
 	t.Cleanup(func() { r.unmountHost(); host.Destroy() })
-	item := func(id string) *OverlayItemView { return OverlayItem(Button().ID(id)).Modal(true) }
+	item := func(id string) *OverlayItemDecl { return OverlayItem(Button().ID(id)).Modal(true) }
 	o := r.update(Overlay(nil, item("a"), item("b"))).(*gui.Overlay)
 	host.SetWidget(o)
 	state := r.root.state.(*overlayChildren)

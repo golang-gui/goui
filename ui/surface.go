@@ -13,8 +13,8 @@ import (
 type SurfaceView struct {
 	id           string
 	content      View
-	commands     []*CommandView
-	shortcuts    []*ShortcutView
+	commands     []*CommandDecl
+	shortcuts    []*ShortcutDecl
 	onDestroy    func()
 	onAfterPaint func(gui.Painter, geometry.Rectangle)
 }
@@ -29,13 +29,13 @@ func (SurfaceView) rootView() {}
 func (v SurfaceView) Content(content View) SurfaceView { v.content = content; return v }
 
 // Commands declares the host's default command scope, shared with its shortcuts.
-func (v SurfaceView) Commands(commands ...*CommandView) SurfaceView {
+func (v SurfaceView) Commands(commands ...*CommandDecl) SurfaceView {
 	v.commands = slices.Clone(commands)
 	return v
 }
 
 // Shortcuts declares bindings on the host's ordinary shortcut controller.
-func (v SurfaceView) Shortcuts(bindings ...*ShortcutView) SurfaceView {
+func (v SurfaceView) Shortcuts(bindings ...*ShortcutDecl) SurfaceView {
 	v.shortcuts = slices.Clone(bindings)
 	return v
 }
@@ -159,7 +159,7 @@ type hostContentView struct {
 	ComposeBase[hostContentView]
 	mount     *hostMount
 	child     View
-	shortcuts []*ShortcutView
+	shortcuts []*ShortcutDecl
 }
 
 func (v *hostContentView) Build(ctx BuildContext) View {

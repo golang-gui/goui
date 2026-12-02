@@ -62,7 +62,7 @@ func TestCommandScopeSharesOperationAndRetainsIdentity(t *testing.T) {
 func TestCommandScopeShadowFallbackAndRemoval(t *testing.T) {
 	r := newRoot()
 	defer r.unmountHost()
-	makeInner := func(commands ...*CommandView) *CommandScopeView {
+	makeInner := func(commands ...*CommandDecl) *CommandScopeView {
 		return CommandScope(MenuButton("Inner").Menu(MenuItem("Copy").Command("copy"), MenuItem("Other").Command("other"))).Commands(commands...)
 	}
 	build := func(inner *CommandScopeView) *CommandScopeView {
@@ -92,7 +92,7 @@ func TestCommandScopeUpdatesRetainedDescendants(t *testing.T) {
 	r := newRoot()
 	defer r.unmountHost()
 	menuView := MenuButton("Edit").Menu(MenuItem("Copy").Command("copy"))
-	view := func(commands ...*CommandView) *CommandScopeView { return CommandScope(menuView).Commands(commands...) }
+	view := func(commands ...*CommandDecl) *CommandScopeView { return CommandScope(menuView).Commands(commands...) }
 	menu := r.update(view(Command("copy"))).(*gui.MenuButton)
 	original := menu.Menu().ItemAt(0).Command()
 	// 相同子声明与模型保持稳定，依赖作用域通知更新引用。
@@ -108,7 +108,7 @@ func TestCommandScopeUpdatesRetainedDescendants(t *testing.T) {
 }
 
 func TestCommandScopeRejectsDuplicateDefinitions(t *testing.T) {
-	for _, views := range [][]*CommandView{{Command("copy"), Command("copy")}, {{id: ""}}} {
+	for _, views := range [][]*CommandDecl{{Command("copy"), Command("copy")}, {{id: ""}}} {
 		func() {
 			r := newRoot()
 			defer r.unmountHost()
@@ -793,7 +793,7 @@ func TestCommandDefinitionHostErrors(t *testing.T) {
 		{"unmounted-shortcut", func() {
 			var bindings shortcutBindings
 			defer bindings.clear()
-			bindings.update(gui.NewShortcutController(), []*ShortcutView{Shortcut(KeyF5).DefineCommand(Command("run"))})
+			bindings.update(gui.NewShortcutController(), []*ShortcutDecl{Shortcut(KeyF5).DefineCommand(Command("run"))})
 		}, "DefineCommand requires a mounted command scope"},
 		{"shortcut-outside-scope", func() {
 			r := newRoot()

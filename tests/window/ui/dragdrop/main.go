@@ -74,8 +74,8 @@ func main() {
 	}
 	err := ui.Run("org.golang-gui.UIDragDropProbe", func(app ui.App) ui.RootView {
 		generation := builds
-		var source *ui.DragSourceView
-		var target *ui.DropTargetView
+		var source *ui.DragSourceDecl
+		var target *ui.DropTargetDecl
 		if bindings {
 			data := new(ui.DragData)
 			data.SetText(fmt.Sprintf("ui-drag-value/%d", generation))

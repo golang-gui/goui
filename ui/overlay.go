@@ -8,11 +8,11 @@ import (
 	"github.com/golang-gui/goui/gui"
 )
 
-// OverlayItemView describes a floating child, its placement and optional modal
+// OverlayItemDecl describes a floating child, its placement and optional modal
 // input boundary in an Overlay.
-// Like MenuItemView, it is not a View and creates no wrapper widget. Visibility,
+// Like MenuItemDecl, it is not a View and creates no wrapper widget. Visibility,
 // style and size preferences belong to the child View, not this descriptor.
-type OverlayItemView struct {
+type OverlayItemDecl struct {
 	child      View
 	fill       bool
 	modal      bool
@@ -20,12 +20,12 @@ type OverlayItemView struct {
 }
 
 // OverlayItem creates a floating child that keeps its measured size by default.
-func OverlayItem(child View) *OverlayItemView {
-	return &OverlayItemView{child: child}
+func OverlayItem(child View) *OverlayItemDecl {
+	return &OverlayItemDecl{child: child}
 }
 
 // Fill forces the child to fill both available axes. It does not imply modality.
-func (v *OverlayItemView) Fill(fill bool) *OverlayItemView {
+func (v *OverlayItemDecl) Fill(fill bool) *OverlayItemDecl {
 	v.fill = fill
 	return v
 }
@@ -35,7 +35,7 @@ func (v *OverlayItemView) Fill(fill bool) *OverlayItemView {
 // a backdrop or handle dismissal. The item owns its ModalScope; do not attach
 // another scope directly to the same child. Rebuilds reuse the existing scope.
 // False or omission releases only this item's scope without changing child visibility.
-func (v *OverlayItemView) Modal(modal bool) *OverlayItemView {
+func (v *OverlayItemDecl) Modal(modal bool) *OverlayItemDecl {
 	v.modal = modal
 	return v
 }
@@ -44,7 +44,7 @@ func (v *OverlayItemView) Modal(modal bool) *OverlayItemView {
 // after measurement, with Overlay-local DIP coordinates and an initial position
 // of zero. nil restores default positioning. Do not retain position, mutate the
 // tree or request a synchronous rebuild/layout from this callback.
-func (v *OverlayItemView) OnPosition(fn func(available, size geometry.Size, position *geometry.Point)) *OverlayItemView {
+func (v *OverlayItemDecl) OnPosition(fn func(available, size geometry.Size, position *geometry.Point)) *OverlayItemDecl {
 	v.onPosition = fn
 	return v
 }
@@ -54,7 +54,7 @@ func (v *OverlayItemView) OnPosition(fn func(available, size geometry.Size, posi
 type OverlayView struct {
 	ViewBase[OverlayView]
 	child View
-	items []*OverlayItemView
+	items []*OverlayItemDecl
 }
 
 // Overlay hosts an optional main child and floating items in back-to-front order.
@@ -62,7 +62,7 @@ type OverlayView struct {
 // and concrete View type, or position when un-IDed, not descriptor pointer/Name.
 // Keep persistent layers
 // declared and change their child's Visible modifier to preserve their state.
-func Overlay(child View, items ...*OverlayItemView) *OverlayView {
+func Overlay(child View, items ...*OverlayItemDecl) *OverlayView {
 	v := &OverlayView{child: child, items: slices.Clone(items)}
 	v.Self = v
 	return v
@@ -74,7 +74,7 @@ func (v *OverlayView) Child(child View) *OverlayView {
 }
 
 // Overlays replaces, rather than appends to, the floating item declarations.
-func (v *OverlayView) Overlays(items ...*OverlayItemView) *OverlayView {
+func (v *OverlayView) Overlays(items ...*OverlayItemDecl) *OverlayView {
 	v.items = slices.Clone(items)
 	return v
 }

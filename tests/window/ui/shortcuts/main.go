@@ -48,7 +48,7 @@ func main() {
 	ready := false
 	enabled := true
 	if err := ui.Run("org.golang-gui.Shortcuts", func(app ui.App) ui.RootView {
-		binding := func(key ui.Key, mods ui.KeyModifiers, counter *int) *ui.ShortcutView {
+		binding := func(key ui.Key, mods ui.KeyModifiers, counter *int) *ui.ShortcutDecl {
 			return ui.Shortcut(key).Modifiers(mods).Enabled(enabled).OnActivate(func() {
 				*counter++
 				log.Printf("key=%d save=%d local-F5=%d window-F5=%d repeat=%d Q=%d Y=%d comma=%d ctrl1=%d alt1=%d alt2=%d", key, save, localF5, windowF5, repeat, q, y, ctrlComma, ctrl1, alt1, alt2)

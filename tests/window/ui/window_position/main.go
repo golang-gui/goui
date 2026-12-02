@@ -152,7 +152,7 @@ func main() {
 		}
 		window := func(id string) ui.WindowView {
 			children := []ui.View{ui.Label(fmt.Sprintf("%s / rebuild %d", id, rebuilds))}
-			var shortcuts []*ui.ShortcutView
+			var shortcuts []*ui.ShortcutDecl
 			for _, action := range actions {
 				children = append(children, ui.Button(action.label).OnClick(action.run))
 				shortcuts = append(shortcuts, ui.Shortcut(action.key).OnActivate(action.run))

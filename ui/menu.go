@@ -12,29 +12,29 @@ import (
 // MenuModel is the imperative model consumed by GUI menu presenters.
 type MenuModel = gui.MenuModel
 
-// MenuItemView describes one menu entry (or a separator row). It is a plain
+// MenuItemDecl describes one menu entry (or a separator row). It is a plain
 // declarative descriptor, not a widget: menu presenters consume the items to
 // build a GUI menu model. Rebuild the descriptor each update (or each context
 // menu request) to reflect current state, e.g. Enabled(state.Get()).
-type MenuItemView struct {
+type MenuItemDecl struct {
 	label      string
 	action     func()
 	commandID  string
 	commandRef *gui.Command
-	definition *CommandView
+	definition *CommandDecl
 	enabled    bool
 	separator  bool
-	submenu    []*MenuItemView
+	submenu    []*MenuItemDecl
 	branch     bool
 	hidden     bool
 }
 
 // MenuItem creates an enabled, single-selectable menu entry.
-func MenuItem(label string, action ...func()) *MenuItemView {
+func MenuItem(label string, action ...func()) *MenuItemDecl {
 	if len(action) > 1 {
 		panic("ui: MenuItem accepts at most one action")
 	}
-	v := &MenuItemView{label: label, enabled: true}
+	v := &MenuItemDecl{label: label, enabled: true}
 	if len(action) > 0 {
 		v.action = action[0]
 	}
@@ -42,7 +42,7 @@ func MenuItem(label string, action ...func()) *MenuItemView {
 }
 
 // Command selects an operation from ancestor scopes instead of a direct action.
-func (m *MenuItemView) Command(id string) *MenuItemView {
+func (m *MenuItemDecl) Command(id string) *MenuItemDecl {
 	m.commandID, m.commandRef, m.definition, m.action = id, nil, nil, nil
 	m.submenu, m.branch = nil, false
 	return m
@@ -50,7 +50,7 @@ func (m *MenuItemView) Command(id string) *MenuItemView {
 
 // CommandRef borrows an external operation without requiring a CommandScope.
 // It replaces Command and the direct action; the caller retains ownership.
-func (m *MenuItemView) CommandRef(command *gui.Command) *MenuItemView {
+func (m *MenuItemDecl) CommandRef(command *gui.Command) *MenuItemDecl {
 	m.commandRef, m.commandID, m.definition, m.action = command, "", nil, nil
 	m.submenu, m.branch = nil, false
 	return m
@@ -59,7 +59,7 @@ func (m *MenuItemView) CommandRef(command *gui.Command) *MenuItemView {
 // DefineCommand supplies a scope-local definition and uses it for this entry.
 // It requires a mounted menu presenter below a CommandScope. Temporary Menu/MenuFor
 // models must use Command or CommandRef instead. nil clears the operation.
-func (m *MenuItemView) DefineCommand(command *CommandView) *MenuItemView {
+func (m *MenuItemDecl) DefineCommand(command *CommandDecl) *MenuItemDecl {
 	m.definition, m.commandID, m.commandRef, m.action = command, "", nil, nil
 	m.submenu, m.branch = nil, false
 	if command != nil {
@@ -70,7 +70,7 @@ func (m *MenuItemView) DefineCommand(command *CommandView) *MenuItemView {
 
 // Submenu replaces the leaf action or command with child declarations.
 // Calling it without entries creates an explicit empty branch.
-func (m *MenuItemView) Submenu(items ...*MenuItemView) *MenuItemView {
+func (m *MenuItemDecl) Submenu(items ...*MenuItemDecl) *MenuItemDecl {
 	m.submenu, m.branch = items, true
 	m.action, m.commandID, m.commandRef, m.definition = nil, "", nil, nil
 	return m
@@ -78,19 +78,19 @@ func (m *MenuItemView) Submenu(items ...*MenuItemView) *MenuItemView {
 
 // Enabled marks the item's enable state; re-evaluate each rebuild to react to
 // state changes (e.g. Enabled(canOpen.Get())).
-func (m *MenuItemView) Enabled(enabled bool) *MenuItemView {
+func (m *MenuItemDecl) Enabled(enabled bool) *MenuItemDecl {
 	m.enabled = enabled
 	return m
 }
 
 // Visible controls whether the entry is presented. Hidden entries cannot
 // activate through a stale presentation.
-func (m *MenuItemView) Visible(visible bool) *MenuItemView { m.hidden = !visible; return m }
+func (m *MenuItemDecl) Visible(visible bool) *MenuItemDecl { m.hidden = !visible; return m }
 
 // MenuSeparator creates a divider row. It is never selectable and carries no
 // action or label.
-func MenuSeparator() *MenuItemView {
-	return &MenuItemView{separator: true}
+func MenuSeparator() *MenuItemDecl {
+	return &MenuItemDecl{separator: true}
 }
 
 // MenuButtonView is the declarative wrapper of gui.MenuButton: a button that
@@ -99,7 +99,7 @@ func MenuSeparator() *MenuItemView {
 type MenuButtonView struct {
 	ViewBase[MenuButtonView]
 	child       View
-	items       []*MenuItemView
+	items       []*MenuItemDecl
 	onClosed    func()
 	onOpenError func(error)
 	padding     optional.Optional[geometry.Insets]
@@ -117,7 +117,7 @@ type menuState struct {
 	appMenuError string
 	initPadding  geometry.Insets
 	target       menuModelTarget
-	items        []*MenuItemView
+	items        []*MenuItemDecl
 	onClosed     func()
 	onOpenError  func(error)
 	handles      signal.Handles
@@ -159,7 +159,7 @@ func (v *MenuButtonView) Paddings(padding geometry.Insets) *MenuButtonView {
 }
 
 // Menu sets the button's menu entries.
-func (v *MenuButtonView) Menu(items ...*MenuItemView) *MenuButtonView {
+func (v *MenuButtonView) Menu(items ...*MenuItemDecl) *MenuButtonView {
 	v.items = items
 	return v
 }
@@ -202,8 +202,8 @@ func (v *MenuButtonView) Update(ctx BuildContext, widget gui.Widget) {
 }
 
 func (s *menuState) updateMenu(ctx BuildContext) {
-	var definitions []*CommandView
-	walkMenuItems(s.items, func(item *MenuItemView) {
+	var definitions []*CommandDecl
+	walkMenuItems(s.items, func(item *MenuItemDecl) {
 		if !item.separator && item.definition != nil {
 			definitions = append(definitions, item.definition)
 		}
@@ -220,7 +220,7 @@ func (s *menuState) updateMenu(ctx BuildContext) {
 		}
 		// Object identity is intentionally separate from the presentation
 		// signature. Swapping borrowed commands retains the open menu model.
-		syncMenuRefs(s.target.Menu(), s.items, func(entry *gui.MenuItem, item *MenuItemView) {
+		syncMenuRefs(s.target.Menu(), s.items, func(entry *gui.MenuItem, item *MenuItemDecl) {
 			if ctx.State() != s || s.target.Destroyed() {
 				return
 			}
@@ -243,7 +243,7 @@ func (s *menuState) updateMenu(ctx BuildContext) {
 		s.commands[i].clear()
 	}
 	referenceCount := 0
-	walkMenuItems(s.items, func(item *MenuItemView) {
+	walkMenuItems(s.items, func(item *MenuItemDecl) {
 		if !item.separator && !item.branch && item.commandID != "" {
 			referenceCount++
 		}
@@ -251,8 +251,8 @@ func (s *menuState) updateMenu(ctx BuildContext) {
 	s.commands = make([]commandReference, 0, referenceCount)
 	// Keep the model across unrelated rebuilds. Its action closures resolve
 	// the latest declaration through this node's state, without reloading rows.
-	var build func([]*MenuItemView, []int) *gui.Menu
-	build = func(items []*MenuItemView, parent []int) *gui.Menu {
+	var build func([]*MenuItemDecl, []int) *gui.Menu
+	build = func(items []*MenuItemDecl, parent []int) *gui.Menu {
 		model := gui.NewMenu()
 		for index, item := range items {
 			if item == nil {
@@ -317,15 +317,15 @@ func clearMenuState(ctx BuildContext) {
 // Submenu. Native presentation does not unmount this view or its commands.
 type MenuBarView struct {
 	ViewBase[MenuBarView]
-	items        []*MenuItemView
-	appMenuItems []*MenuItemView
+	items        []*MenuItemDecl
+	appMenuItems []*MenuItemDecl
 	mode         gui.MenuBarMode
 	onError      func(error)
 	itemPadding  optional.Optional[geometry.Insets]
 }
 
 // MenuBar declares an adaptive menu bar from top-level submenu entries.
-func MenuBar(items ...*MenuItemView) *MenuBarView {
+func MenuBar(items ...*MenuItemDecl) *MenuBarView {
 	v := &MenuBarView{items: items}
 	v.Self = v
 	return v
@@ -348,7 +348,7 @@ func (v *MenuBarView) ItemPaddings(padding geometry.Insets) *MenuBarView {
 
 // AppMenuItems prefers application-menu placement for references in this build.
 // A selected submenu moves as a whole. Other presenters retain the source tree.
-func (v *MenuBarView) AppMenuItems(items ...*MenuItemView) *MenuBarView {
+func (v *MenuBarView) AppMenuItems(items ...*MenuItemDecl) *MenuBarView {
 	v.appMenuItems = items
 	return v
 }
@@ -391,16 +391,16 @@ func (v *MenuBarView) Update(ctx BuildContext, widget gui.Widget) {
 	}
 }
 
-func resolveAppMenuItems(model gui.MenuModel, declarations, references []*MenuItemView) ([]*gui.MenuItem, error) {
-	wanted := map[*MenuItemView]bool{}
+func resolveAppMenuItems(model gui.MenuModel, declarations, references []*MenuItemDecl) ([]*gui.MenuItem, error) {
+	wanted := map[*MenuItemDecl]bool{}
 	for _, ref := range references {
 		if ref != nil {
 			wanted[ref] = true
 		}
 	}
-	found := map[*MenuItemView]*gui.MenuItem{}
+	found := map[*MenuItemDecl]*gui.MenuItem{}
 	var err error
-	syncMenuRefs(model, declarations, func(item *gui.MenuItem, declaration *MenuItemView) {
+	syncMenuRefs(model, declarations, func(item *gui.MenuItem, declaration *MenuItemDecl) {
 		if !wanted[declaration] {
 			return
 		}
@@ -433,14 +433,14 @@ var _ WidgetView = (*MenuButtonView)(nil)
 // without a scope context; use MenuFor from a composite View. Controls can use
 // it when coordinating their own menu declarations, including menus queried
 // at input time. An empty declaration produces an empty model.
-func Menu(items ...*MenuItemView) MenuModel { return makeMenu(items...) }
+func Menu(items ...*MenuItemDecl) MenuModel { return makeMenu(items...) }
 
-func makeMenu(items ...*MenuItemView) *gui.Menu {
-	walkMenuItems(items, func(*MenuItemView) {})
+func makeMenu(items ...*MenuItemDecl) *gui.Menu {
+	walkMenuItems(items, func(*MenuItemDecl) {})
 	return makeMenuLevel(items)
 }
 
-func makeMenuLevel(items []*MenuItemView) *gui.Menu {
+func makeMenuLevel(items []*MenuItemDecl) *gui.Menu {
 	m := gui.NewMenu()
 	for _, it := range items {
 		if it == nil {
@@ -474,12 +474,12 @@ func makeMenuLevel(items []*MenuItemView) *gui.Menu {
 
 // signatureOf identifies structure and operation kinds. Presentation and latest
 // action closures update in place without replacing model or item identities.
-func signatureOf(items []*MenuItemView) string {
+func signatureOf(items []*MenuItemDecl) string {
 	// Command IDs are length-delimited; branch and separator markers preserve shape.
-	walkMenuItems(items, func(*MenuItemView) {})
+	walkMenuItems(items, func(*MenuItemDecl) {})
 	var b []byte
-	var visit func([]*MenuItemView)
-	visit = func(items []*MenuItemView) {
+	var visit func([]*MenuItemDecl)
+	visit = func(items []*MenuItemDecl) {
 		for _, it := range items {
 			if it == nil {
 				b = append(b, ';')
@@ -538,11 +538,11 @@ func reparentMenuState(ctx BuildContext) {
 // MenuFor resolves command IDs for a context-menu request. While a presenter
 // observes the returned model, scope membership changes also refresh its IDs.
 // The context is borrowed and follows explicit subtree transfers.
-func MenuFor(ctx BuildContext, items ...*MenuItemView) MenuModel {
+func MenuFor(ctx BuildContext, items ...*MenuItemDecl) MenuModel {
 	return scopedMenuLevel(ctx, makeMenu(items...), items)
 }
 
-func scopedMenuLevel(ctx BuildContext, menu *gui.Menu, items []*MenuItemView) MenuModel {
+func scopedMenuLevel(ctx BuildContext, menu *gui.Menu, items []*MenuItemDecl) MenuModel {
 	model := &scopedMenu{Menu: menu, ctx: ctx}
 	index := 0
 	for _, item := range items {
@@ -604,10 +604,10 @@ func (m *scopedMenu) ConnectItems(fn func()) signal.Handle {
 }
 
 // Declarations may share branches, but cycles on one ancestor path are invalid.
-func walkMenuItems(items []*MenuItemView, visit func(*MenuItemView)) {
-	path := make(map[*MenuItemView]bool)
-	var walk func([]*MenuItemView)
-	walk = func(items []*MenuItemView) {
+func walkMenuItems(items []*MenuItemDecl, visit func(*MenuItemDecl)) {
+	path := make(map[*MenuItemDecl]bool)
+	var walk func([]*MenuItemDecl)
+	walk = func(items []*MenuItemDecl) {
 		for _, item := range items {
 			if item == nil {
 				continue
@@ -625,8 +625,8 @@ func walkMenuItems(items []*MenuItemView, visit func(*MenuItemView)) {
 	}
 	walk(items)
 }
-func menuItemAt(items []*MenuItemView, path []int) *MenuItemView {
-	var item *MenuItemView
+func menuItemAt(items []*MenuItemDecl, path []int) *MenuItemDecl {
+	var item *MenuItemDecl
 	for _, index := range path {
 		if index >= len(items) {
 			return nil
@@ -639,7 +639,7 @@ func menuItemAt(items []*MenuItemView, path []int) *MenuItemView {
 	}
 	return item
 }
-func syncMenuRefs(model gui.MenuModel, items []*MenuItemView, visit func(*gui.MenuItem, *MenuItemView)) {
+func syncMenuRefs(model gui.MenuModel, items []*MenuItemDecl, visit func(*gui.MenuItem, *MenuItemDecl)) {
 	index := 0
 	for _, item := range items {
 		if item == nil {
