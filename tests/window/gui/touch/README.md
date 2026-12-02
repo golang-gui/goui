@@ -18,7 +18,8 @@ go run ./tests/window/gui/touch -auto -ui -painter opengl
 计数标签在后续协调后正确更新。桌面自动输入是合成 Touch，不是原生触屏支持。
 
 去掉 `-auto` 后可检查原有鼠标点击、键盘激活和滚轮；触摸不应引入重复点击或
-残留按压。桌面暂未接入触屏硬件，所以不能用普通鼠标拖动替代原生滑动验收。
+残留按压。Windows/X11 已有原生直接触摸入口，macOS 按 AppKit 能力接入直接触摸与原生手势。
+普通鼠标拖动不能替代原生触摸验收。
 
 ## 移动平台
 
@@ -58,3 +59,26 @@ selection、控件宿主局部边界、可见性、实际后端和自动模式�
 启动可复位；也可卸载本测试应用。只清理本次测试自己的文件和宿主，不影响其他
 应用。测试不访问用户文件、剪贴板或账户；原生 IME、SafeArea、触摸长按、惯性和
 联合多指缩放/旋转不属于本例支持承诺。
+
+
+## 多指变换画布
+
+```sh
+go run ./tests/window/gui/touch -transform
+go run ./tests/window/gui/touch -transform -auto -ui -painter opengl
+```
+
+画布显示带红点的不对称蓝色图形。两指可同时平移、缩放和旋转；第三指加入、
+移除后结果应连续，跨半圈的旋转不能跳变。Reset 复位。原生触控板缩放和旋转
+仅在系统实际交付对应手势时生效；单指触控板移动仍由原有鼠标路径处理。
+`-ui` 与 GUI 使用同一场景、同一控制器契约；视觉效果必须与报告值相符。
+
+`-auto` 使用 PointerFrameEvent 经正常分发：两指按下，从水平 80 DIP 间距变为
+垂直 160 DIP，断言只 Begin 一次、Scale=2、Rotation=π/2、End 一次；等待最终
+绘制帧后输出 TRANSFORM PASS。报告 `transform.json` 包含后端、画布边界、来源、
+手指数量及生命周期计数。30 秒超时，未就绪不会无限等待。
+
+Windows 交互桌面可追加 `-native`，改由 InitializeTouchInjection/InjectTouchInput
+发送真实系统消息；它不同于物理屏幕验收。不要在无交互桌面的服务会话运行此
+场景。Linux 需要提供直接触摸能力的 X server/设备；XTest 鼠标输入不能验证 XI2
+触摸。macOS 的旧系统触控板与 macOS 27 的直接触摸分别记录验收，不互相替代。

@@ -68,6 +68,8 @@ func main() {
 	flag.StringVar(&painterName, "painter", painterName, "绘制后端")
 	auto := flag.Bool("auto", false, "通过正常分发注入触摸并退出")
 	uiMode := flag.Bool("ui", false, "使用声明式 UI")
+	transform := flag.Bool("transform", false, "双指变换画布")
+	native := flag.Bool("native", false, "系统原生触摸注入")
 	flag.Parse()
 	must(os.Setenv("GOUI_PLAT_PAINTER", painterName))
 	dir := filepath.Join(os.TempDir(), "goui-touch")
@@ -79,6 +81,13 @@ func main() {
 	must(os.MkdirAll(dir, 0700))
 	a := &scenario{dir: dir, auto: *auto, deadline: time.Now().Add(20 * time.Second), value: ui.MakeState(0)}
 	fmt.Println("TOUCH reports:", dir)
+	if *uiMode {
+		viewMode = "ui"
+	}
+	if *transform {
+		runTransformScenario(dir, *auto, *native)
+		return
+	}
 	if *uiMode || viewMode == "ui" {
 		viewMode = "ui"
 		must(ui.Run("org.golanggui.Touch", func(handle ui.App) ui.RootView {
