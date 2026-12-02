@@ -1,5 +1,17 @@
 # Plan
 
+## 菜单按钮内边距（2026-12-02）
+
+- [x] MenuButton.Padding／SetPadding 与 UI 的 Padding／Paddings，默认 6 DIP，
+  保留按边归一化及省略声明恢复默认值的契约。
+- [x] MenuBar.ItemPadding／SetItemPadding 与 UI 的 ItemPadding／ItemPaddings，
+  同步已有及新建的窗口内按钮，保留模型、命令、按钮身份和原生菜单绑定。
+- [x] GUI/UI 定向回归、全仓 `go test ./...` 与相关 vet 通过；MarkDoc 两端
+  交叉编译（Windows amd64、macOS arm64）通过。
+- [x] Linux/X11/Xfwm4、Software / 100% 与 150%：亮暗、中英文菜单导航、
+  焦点切换时的文字居中、36 DIP 标题行、20 DIP 图标、窗口按钮居中、
+  720 DIP 窄窗和原生窗口拖动通过。Windows/macOS 本轮未做实机复测。
+
 ## 桌面触摸与组合变换（2026-12-02）
 
 - [x] PointerFrameEvent 保留原生采样集合；NativeGestureEvent 表达系统已识别的

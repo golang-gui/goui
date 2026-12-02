@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/gui"
 )
 
@@ -126,6 +127,47 @@ func TestMenuButtonUpdatesChildLabel(t *testing.T) {
 	children = button.Children()
 	if len(children) != 1 || children[0] != child || children[0].(*gui.Label).Text() != "Edit" {
 		t.Fatalf("button child was not updated in place: %v", children)
+	}
+}
+
+func TestMenuButtonPaddingReconcilesAndRestoresDefault(t *testing.T) {
+	root := newRoot()
+	view := func() *MenuButtonView { return MenuButton("File").Menu(MenuItem("Run")) }
+	button := root.update(view()).(*gui.MenuButton)
+	model := button.Menu()
+	padding := geometry.Insets{Left: 6, Right: 6, Top: 4, Bottom: 4}
+	root.update(view().Paddings(padding))
+	if button.Padding() != padding || button.Menu() != model {
+		t.Fatal("菜单按钮内边距未协调或替换了菜单模型")
+	}
+	root.update(view().Padding(0))
+	if button.Padding() != (geometry.Insets{}) {
+		t.Fatal("显式零内边距未生效")
+	}
+	root.update(view())
+	if button.Padding() != geometry.UniformInsets(6) || button.Menu() != model {
+		t.Fatal("省略配置未恢复构造默认值或丢失模型")
+	}
+}
+
+func TestMenuBarItemPaddingReconcilesAndRestoresDefault(t *testing.T) {
+	root := newRoot()
+	view := func() *MenuBarView { return MenuBar(MenuItem("File").Submenu(MenuItem("Run"))) }
+	bar := root.update(view()).(*gui.MenuBar)
+	model := bar.Menu()
+	first := bar.Children()[0].Children()[0]
+	padding := geometry.Insets{Left: 6, Right: 6, Top: 4, Bottom: 4}
+	root.update(view().ItemPaddings(padding))
+	if bar.ItemPadding() != padding || first.(*gui.MenuButton).Padding() != padding || bar.Menu() != model {
+		t.Fatal("菜单栏内边距未协调或替换了模型")
+	}
+	root.update(view().ItemPadding(0))
+	if bar.ItemPadding() != (geometry.Insets{}) || first.(*gui.MenuButton).Padding() != (geometry.Insets{}) {
+		t.Fatal("菜单栏显式零内边距未生效")
+	}
+	root.update(view())
+	if bar.ItemPadding() != geometry.UniformInsets(6) || first.(*gui.MenuButton).Padding() != geometry.UniformInsets(6) || bar.Menu() != model || bar.Children()[0].Children()[0] != first {
+		t.Fatal("省略配置未恢复默认值或替换了已有按钮")
 	}
 }
 

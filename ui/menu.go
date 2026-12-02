@@ -3,6 +3,8 @@ package ui
 import (
 	"errors"
 
+	"github.com/golang-gui/goui/core/geometry"
+	"github.com/golang-gui/goui/core/optional"
 	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/gui"
 )
@@ -100,6 +102,7 @@ type MenuButtonView struct {
 	items       []*MenuItemView
 	onClosed    func()
 	onOpenError func(error)
+	padding     optional.Optional[geometry.Insets]
 }
 
 type menuModelTarget interface {
@@ -112,6 +115,7 @@ type menuModelTarget interface {
 type menuState struct {
 	lastSig      string // structural fingerprint of the last-applied menu items
 	appMenuError string
+	initPadding  geometry.Insets
 	target       menuModelTarget
 	items        []*MenuItemView
 	onClosed     func()
@@ -141,6 +145,19 @@ func (v *MenuButtonView) Child(child View) *MenuButtonView {
 	return v
 }
 
+// Padding sets equal content insets. Omitting it restores the GUI default.
+func (v *MenuButtonView) Padding(padding float32) *MenuButtonView {
+	v.padding.SetValue(geometry.UniformInsets(padding))
+	return v
+}
+
+// Paddings sets per-edge content insets in DIP. Negative and non-finite edges
+// become zero. Omitting it restores the GUI default.
+func (v *MenuButtonView) Paddings(padding geometry.Insets) *MenuButtonView {
+	v.padding.SetValue(padding)
+	return v
+}
+
 // Menu sets the button's menu entries.
 func (v *MenuButtonView) Menu(items ...*MenuItemView) *MenuButtonView {
 	v.items = items
@@ -152,7 +169,7 @@ func (v *MenuButtonView) OnOpenError(fn func(error)) *MenuButtonView { v.onOpenE
 
 func (v *MenuButtonView) Mount(ctx BuildContext) gui.Widget {
 	button := gui.NewMenuButton()
-	s := &menuState{target: button}
+	s := &menuState{target: button, initPadding: button.Padding()}
 	s.handles = signal.Handles{
 		button.ConnectClosed(func() {
 			if s.onClosed != nil {
@@ -176,6 +193,7 @@ func (v *MenuButtonView) Update(ctx BuildContext, widget gui.Widget) {
 	if ctx.State() != s || button.Destroyed() {
 		return
 	}
+	button.SetPadding(v.padding.ValueOr(s.initPadding))
 	ctx.UpdateChild(button, v.child)
 	if ctx.State() != s || button.Destroyed() {
 		return
@@ -303,6 +321,7 @@ type MenuBarView struct {
 	appMenuItems []*MenuItemView
 	mode         gui.MenuBarMode
 	onError      func(error)
+	itemPadding  optional.Optional[geometry.Insets]
 }
 
 // MenuBar declares an adaptive menu bar from top-level submenu entries.
@@ -313,6 +332,20 @@ func MenuBar(items ...*MenuItemView) *MenuBarView {
 }
 func (v *MenuBarView) Mode(mode gui.MenuBarMode) *MenuBarView { v.mode = mode; return v }
 
+// ItemPadding sets equal content insets for in-window menu buttons. Omitting
+// it restores the GUI default. Native menu presentation is unaffected.
+func (v *MenuBarView) ItemPadding(padding float32) *MenuBarView {
+	v.itemPadding.SetValue(geometry.UniformInsets(padding))
+	return v
+}
+
+// ItemPaddings sets per-edge content insets for in-window menu buttons in DIP.
+// Negative and non-finite edges become zero; omitting it restores the GUI default.
+func (v *MenuBarView) ItemPaddings(padding geometry.Insets) *MenuBarView {
+	v.itemPadding.SetValue(padding)
+	return v
+}
+
 // AppMenuItems prefers application-menu placement for references in this build.
 // A selected submenu moves as a whole. Other presenters retain the source tree.
 func (v *MenuBarView) AppMenuItems(items ...*MenuItemView) *MenuBarView {
@@ -322,7 +355,7 @@ func (v *MenuBarView) AppMenuItems(items ...*MenuItemView) *MenuBarView {
 func (v *MenuBarView) OnError(fn func(error)) *MenuBarView { v.onError = fn; return v }
 func (v *MenuBarView) Mount(ctx BuildContext) gui.Widget {
 	bar := gui.NewMenuBar()
-	s := &menuState{target: bar}
+	s := &menuState{target: bar, initPadding: bar.ItemPadding()}
 	s.handles = signal.Handles{bar.ConnectError(func(err error) {
 		if s.onOpenError != nil {
 			s.onOpenError(err)
@@ -335,6 +368,7 @@ func (v *MenuBarView) Update(ctx BuildContext, widget gui.Widget) {
 	s := ctx.State().(*menuState)
 	s.onOpenError = v.onError
 	s.items = append(s.items[:0], v.items...)
+	widget.(*gui.MenuBar).SetItemPadding(v.itemPadding.ValueOr(s.initPadding))
 	widget.(*gui.MenuBar).SetMode(v.mode)
 	s.updateMenu(ctx)
 	bar := widget.(*gui.MenuBar)
