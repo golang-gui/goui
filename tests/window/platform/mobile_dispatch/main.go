@@ -145,6 +145,11 @@ func (a *application) event(event platform.Event) {
 		return
 	}
 	switch e := event.(type) {
+	case events.PointerFrameEvent:
+		for _, point := range e.Points {
+			a.event(point)
+		}
+		return
 	case events.PointerEvent:
 		if e.PointerType != events.PointerTypeTouch || e.ID == 0 || e.Button != events.PointerButtonNone || e.Buttons != 0 {
 			panic("原生触摸来源或按钮错误")
