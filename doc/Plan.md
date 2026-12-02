@@ -1,5 +1,37 @@
 # Plan
 
+## 平台按需帧调度（2026-12-02）
+
+- [x] 保留 RequestPaint／ConnectFrame／animation 接口与时间采样契约，移除 GUI
+  固定 60 Hz 和帧 Timer；失效合并、帧阶段、重入、表面代次及生命周期仍归 GUI。
+- [x] macOS 14+ 使用窗口关联 DisplayLink，iOS 使用按需 DisplayLink 与高刷新声明，
+  Android API29+ 使用 Choreographer；空闲暂停或不续约，隐藏/后台/销毁取消需求。
+  Windows、X11 使用每窗口显示模式感知的兼容单次任务，未知周期才用 60 Hz。
+- [x] 拖拽自动滚动改用 Root 帧，保留实际经过时间、小数累积、100ms 上限和原有
+  目标重估；修正 Popover 可见首帧未重新 Arrange 导致动画未连接的问题。
+- [x] 增加兼容节奏、ABI、移动目标/可见周期过期通知、240/144/120/90/60Hz 滚动
+  和变量帧间隔回归；扩展既有测试主题，并增加独立原生 frame 窗口用例。
+- [x] Linux amd64 / Go 1.25.8：`go test -json -count=1 ./...` 通过，86 个测试包、
+  6,665 项测试与子测试通过，零测试失败、零测试跳过；相关 race 与 vet 通过。
+  全仓测试包含已有桌面依赖入口，均在独立 X11 会话中执行。
+- [x] Linux/X11 / xfwm4，Software、OpenGL 各 1×/2×：连续帧、慢帧、空闲和
+  恢复、销毁、GUI/UI 动画终值、Popover 动画及共享弹窗 60 次切换通过；
+  原生显示模式往返时，RandR 通知刷新缓存且持续绘制通过。
+- [x] Windows 10 amd64，Software、Direct2D 各 1×/2×；macOS 15 arm64，
+  Software、OpenGL 各 1×/2×：原生帧、GUI/UI 动画、空闲和弹窗复用通过。
+  两目标编译及原生相关包测试通过；测试进程先清除窗口用例的缩放覆盖。
+- [x] Android ARM64 模拟器 API29/33，Software、OpenGL ES 3 / 1×：连续帧、
+  显式空闲、后台停绘、恢复、旋转目标更新、同进程恢复和销毁通过。
+- [x] iOS 18.3 ARM64 模拟器：Software、OpenGL ES 3 的连续帧、空闲、后台停绘、
+  恢复、旋转目标代次与销毁通过；DisplayLink 创建的 autorelease pool 补查通过。
+  移动输入解码仍不属于本切片，不把测试控制文件或系统旋转算作触摸输入验收。
+- [ ] Windows 11、较早 macOS 的兼容路径及较早 iOS 版本本轮未运行；不将当前
+  原生结果或目标编译外推为这些环境已通过。
+- [ ] 真实高刷、混合刷新率跨屏、VRR、ProMotion 和 Android ARR 硬件验收；
+  Windows 合成器时钟及 X11 Present MSC 暂未接入。兼容调度及模拟器通过不代表这些能力通过。
+
+契约、参考来源与适用边界见 [帧更新与数值动画](DesignAnimation.md#平台帧机会与刷新率2026-12-02)。
+
 ## X11 普通字符与快捷键消费
 
 - [x] XIM 普通查询结果在 KeyDown 的默认动作响应后提交，真正的组合提交仍保持

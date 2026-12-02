@@ -1,6 +1,6 @@
 # 帧更新与数值动画
 
-状态：首版实现及指定三平台验收完成（2026-10-07）。以本文件为本切片的开发与验收契约。
+状态：首版实现及指定三平台验收完成；2026-12-02 调整为平台按需调度。以本文件为开发与验收契约。
 
 ## 设计与分层
 
@@ -40,16 +40,17 @@ time.Now 采样值。它不是实际或预测呈现时间。帧回调允许更�
 当前绘制返回后才安排平台请求。dirty 在帧开始消费，布局/绘制中新产生的
 请求不得在帧结束清除。重入 PaintEvent 只记录需求，不递归执行帧。
 
-GUI 主动请求按 time.Second/60 合并、节流；空闲首帧立即请求，下一次最早为
-上次帧开始时间加间隔。每 Root 至多一个待处理平台请求或单次计时器任务，
-复用 Application 的到期堆，不增加动画 goroutine。原生曝光/尺寸 PaintEvent
-不被节流丢弃，提前到达会满足并取消延迟任务。慢帧不补播、不积压。
-这不是原生 vsync，不承诺实际呈现帧率。
+GUI 合并 dirty 和待处理请求，不设固定帧率或 GUI 帧计时器。每 Root 至多一个
+待处理平台请求；帧内新需求在本帧结束后交给 Surface.RequestPaint。平台负责选取
+绘制机会，原生曝光/尺寸 PaintEvent 和 Popover 的同步首帧准备保持原路径。
+慢帧按实际经过时间取值，不补播、不积压，也不将每次请求当作必达的一帧。
 
 已知 Hidden/Minimized、Popover Hide 停止主动唤醒，保留 dirty；Show/恢复
-请求一帧。Unknown 不等同隐藏，不推断完全遮挡。Root 销毁/表面释放取消任务，
-旧表面的异步任务不能访问新表面。RequestPaint 返回调度受理结果，不承诺呈现；
-异步平台提交失败停止重试、保留 dirty，使用 GUI 既有诊断方式，不退出应用。
+请求一帧。Unknown 不等同隐藏，不推断完全遮挡。Popover 隐藏准备布局后，
+在提交可见状态的首帧重新 Arrange，让依赖可见性的动画重新连接；不依赖额外的
+尺寸事件。Root 销毁/表面释放阻止后续回调，原生调度器撤销或拒绝过期通知。
+RequestPaint 返回调度受理结果，不承诺呈现。同步提交错误沿原错误路径反馈；
+平台的可选帧源不可用时降级安排绘制，不能留下永远等不到通知的 dirty Root。
 
 Surface 的可见性由 GUI 在宿主边界维护：桌面管理窗口从原生 `StateEvent` 推导，
 Normal/Maximized/Fullscreen 为可见，Hidden/Minimized 为不可见，Unknown 保留
@@ -57,6 +58,67 @@ Normal/Maximized/Fullscreen 为可见，Hidden/Minimized 为不可见，Unknown 
 `Show`/`RequestState` 请求不直接更改可见观察，也不伪造状态事件。
 不可见→可见时将布局标为 dirty，再恢复帧，以便已断开的控件动画在 Arrange 中
 重新连接；不依赖装饰类型或尺寸变化。`Surface.Visible()` 与 Snapshot 共用此状态。
+
+## 平台帧机会与刷新率（2026-12-02）
+
+保持现有 RequestPaint、ConnectFrame 和 animation API，不增加 RequestFrame、
+CancelFrame、RefreshRate 或应用级 FPS 限制。普通 Timer 的计时语义保持不变。
+
+| 平台 | 当前实现 | 适用边界 |
+| --- | --- | --- |
+| macOS 14+ | NSWindow 创建的 CADisplayLink，跟随窗口所在显示器 | 每原生窗口/Popup 一个可复用 link；回调先暂停，再经原有 NSView 失效路径绘制 |
+| 较早 macOS／link 创建失败 | 按 NSScreen.maximumFramesPerSecond 安排兼容单次任务 | 无查询能力时使用 60 Hz 兼容周期；不是实际呈现或 VRR 时钟 |
+| iOS 15+ | CADisplayLink，主 RunLoop common modes | 按需启用、闲置暂停；场景/目标撤销和后台取消需求，逻辑 Window 销毁时 invalidate/release |
+| Android API29+ | 当前 UI Looper 的 AChoreographer_postFrameCallback64 | 单次回调；整数 token 管理归属，不向原生保存 Go 指针；取消后迟到 token 无效 |
+| Windows | MonitorFromWindow + 当前显示模式的单次兼容任务 | 每窗口选择所属屏幕；模式变化重查，原生整数频率不伪装成精确分数频率 |
+| Linux/X11 | RandR 当前 CRTC/Mode 的单次兼容任务 | 按窗口与输出相交面积选择；Configure 和 RandR 通知使缓存失效；计入 interlace/doublescan |
+
+兼容任务共用 platform/internal/frame 的小型 Pacer：空闲首帧立即投递，重复请求
+合并；周期锚定在同一时间线，迟到跳过过期周期，不累计回调延迟。普通原生曝光、
+同步 Repaint、尺寸重绘可提前满足需求。隐藏/销毁使已经投递的回调也失效；定时器
+所在 goroutine 只负责投递，平台对象和绘制只在所属线程操作。未知频率的 60 Hz 是
+内部兼容策略，不作为查询事实对外报告。
+
+Apple display link 的 target、run loop 注册及引用归原生窗口所有，空闲不销毁重建。
+移动宿主仍用原有 target generation；额外的 paint epoch 只用于拒绝已取消的通知，
+旧回调不能清掉新表面的待处理需求。原生要求的同步 redraw 可以消费已有预约，
+回调内的新请求继续保留。绘制资源及呈现方式归 Painter，不统一强制 SwapInterval(1)
+或 Present(1)，不在 GUI 线程等待垂直消隐。
+
+iPhone 打包声明 CADisableMinimumFrameDurationOnPhone；iOS link 依据所在屏幕的
+maximumFramesPerSecond 设置允许 30 至最大速率、偏好最大速率的原生范围。
+这是有绘制需求时的偏好，系统仍可因低电量、温度、辅助功能或显示模式降低速率。
+Android 跟随 Choreographer 实际回调，不猜测固定最大值，也不为普通重绘统一申请
+滚动类别、刷新率 boost 或固定 Surface 帧率。特定 Android ARR 的内容分类/速度提示
+仍需独立需求和验证，不纳入本轮支持承诺。
+
+### 参考与取舍
+
+- Qt 6.8 的 [QWindow.requestUpdate](https://doc.qt.io/qt-6.8/qwindow.html#requestUpdate)
+  已表达在适合时机调度更新；因此保留 GOUI 的 RequestPaint，不再增加平行请求 API。
+- Flutter 3.38.0 的 [vsync_waiter_ios.mm](https://github.com/flutter/flutter/blob/3.38.0/engine/src/flutter/shell/platform/darwin/ios/framework/Source/vsync_waiter_ios.mm)
+  源码复用/暂停 CADisplayLink，Avalonia 12.2.1 的
+  [DisplayLinkTimer](https://github.com/AvaloniaUI/Avalonia/blob/12.2.1/src/iOS/Avalonia.iOS/DisplayLinkTimer.cs)
+  也处理高刷新范围与闲置暂停。采用资源复用和按需回调，保留 GOUI 的单线程帧阶段及
+  time.Now 采样契约，不搬入渲染线程或预测呈现时间。
+- 原生契约：[NSWindow DisplayLink](https://developer.apple.com/documentation/appkit/nswindow/displaylink(target:selector:))、
+  [ProMotion 声明](https://developer.apple.com/documentation/quartzcore/optimizing-iphone-and-ipad-apps-to-support-promotion-displays)、
+  [Android Choreographer](https://developer.android.com/ndk/reference/group/choreographer)。
+- Windows 11 的
+  [DCompositionWaitForCompositorClock](https://learn.microsoft.com/en-us/windows/win32/api/dcomp/nf-dcomp-dcompositionwaitforcompositorclock)
+  要求 Build 22000+，且会阻塞调用线程；X11 Present MSC 也需要窗口/输出归属及
+  生命周期接入。本轮不直接启用，保留为后续替换兼容调度器的内部路径。
+
+源码证据说明调度方式；API 文档不保证应用每帧都以屏幕最大刷新率呈现。
+本轮具体运行结果见 Plan。真实高刷、混合刷新率跨屏、VRR、ProMotion 和 Android ARR
+仍需对应硬件，不能用合成帧间隔、模拟器或虚拟显示器的计数替代。
+
+### 拖拽自动滚动
+
+边缘自动滚动订阅所属 Root 的 ConnectFrame，仍按 DIP/秒和实际经过时间推进。
+保留小数累积及单次 100ms 上限，避免高刷时速度变化或长暂停后跳跃；无可滚动轴、
+取消、Drop、宿主卸载时断开，停止续帧。通过原有布局/命中重估目标，不另造指针事件。
+不再使用固定 16ms Timer，不改变真正输入或应用业务计时器。
 
 ## animation API
 

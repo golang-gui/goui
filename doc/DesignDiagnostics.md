@@ -303,22 +303,10 @@ GTK/GDK 4.24.1 的 FPS 定义见本文开头。Flutter
 [PerformanceOverlay](https://api.flutter.dev/flutter/widgets/PerformanceOverlay-class.html)
 展示帧阶段预算；GOUI 当前只显示实际具备的 GUI 阶段统计，不照搬其双线程渲染指标。
 
-## 后续帧调度规划（未实现）
+## 帧调度与诊断边界（2026-12-02）
 
-当前 `gui/root.go` 的主动重绘仍以 60 Hz 节流，本次 HUD 不改变帧调度。
-后续独立切片保留 RequestPaint／ConnectFrame／animation 使用方式：
-
-1. 将固定间隔改为窗口刷新节奏感知；未知时才用 60 Hz 兼容值，标明估算来源。
-2. 接入原生绘制机会，按需预约、合并请求，隐藏／销毁停止，过期通知不得访问窗口。
-3. platform 负责原生机会，GUI 负责失效与绘制阶段，Painter 继续只负责绘制／提交。
-   具体平台接口在该切片前细化，不把 HUD 当作调度驱动器。
-
-候选路径：macOS 14+ 的窗口／View 关联 CADisplayLink；Windows 11 的合成器时钟需
-核对混合刷新率，Windows 10 先采用刷新周期感知定时降级；Linux/X11 评估 Present MSC
-通知，缺失时以 RandR 信息定时降级。原生接口失败不能阻止正常绘制。
-
-参考：[Apple NSWindow DisplayLink](https://developer.apple.com/documentation/appkit/nswindow/displaylink(target:selector:))、
-[DCompositionWaitForCompositorClock](https://learn.microsoft.com/en-us/windows/win32/api/dcomp/nf-dcomp-dcompositionwaitforcompositorclock)
-（最低 Build 22000，阻塞调用线程）、[XCB Present](https://xcb.freedesktop.org/manual/group__XCB__Present__API.html)。
-调度机会不等同实际呈现反馈；不简单统一 SwapInterval(1)／Present(1)，也不在 GUI 线程
-阻塞等待垂直消隐。真实高刷、跨屏和混合刷新率需实际硬件验证，VNC／RDP 只验证功能。
+GUI 不再按 60 Hz 节流；RequestPaint 的原生调度、兼容路径及验证边界见
+[帧更新与数值动画](DesignAnimation.md#平台帧机会与刷新率2026-12-02)。HUD 保持被动观察，
+不驱动帧时钟；帧回调时间、GUI 阶段耗时和本进程处理频率不等同实际显示刷新率，
+也不能据此宣称 VRR 或高刷硬件验收。Windows/X11 当前仍使用显示模式感知的兼容
+调度，原生合成器时钟是后续内部优化，不新增 GUI 帧请求 API。
