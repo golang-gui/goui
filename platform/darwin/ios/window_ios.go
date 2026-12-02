@@ -12,6 +12,7 @@ import (
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/foundation"
 	qc "github.com/golang-gui/goui/platform/darwin/frameworks/quartzcore"
 	ui "github.com/golang-gui/goui/platform/darwin/frameworks/uikit"
+	darwinframe "github.com/golang-gui/goui/platform/darwin/internal/frame"
 	"github.com/golang-gui/goui/platform/darwin/libs/dispatch"
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/internal/frame"
@@ -22,7 +23,7 @@ import (
 type Window struct {
 	*mobile.Window
 	state            *nativeState
-	displayLink      frame.DisplayLink
+	displayLink      darwinframe.DisplayLink
 	displayLinkTried bool
 	preferredRate    int
 	paintPacer       frame.Pacer

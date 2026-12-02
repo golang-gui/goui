@@ -7,6 +7,10 @@
 - [x] macOS 14+ 使用窗口关联 DisplayLink，iOS 使用按需 DisplayLink 与高刷新声明，
   Android API29+ 使用 Choreographer；空闲暂停或不续约，隐藏/后台/销毁取消需求。
   Windows、X11 使用每窗口显示模式感知的兼容单次任务，未知周期才用 60 Hz。
+- [x] DisplayLink 管理迁入 `platform/darwin/internal/frame`，Cocoa/iOS 调整引用，
+  通用 Pacer 不再依赖 Apple 绑定；迁移保持实现内容不变。全仓测试、Pacer race/vet、
+  macOS arm64/amd64 编译及 iOS 正式构建入口通过；macOS Software/OpenGL / 1× 和
+  iOS 18.3 模拟器 Software 的连续帧、空闲、恢复与销毁检查通过。
 - [x] 拖拽自动滚动改用 Root 帧，保留实际经过时间、小数累积、100ms 上限和原有
   目标重估；修正 Popover 可见首帧未重新 Arrange 导致动画未连接的问题。
 - [x] 增加兼容节奏、ABI、移动目标/可见周期过期通知、240/144/120/90/60Hz 滚动

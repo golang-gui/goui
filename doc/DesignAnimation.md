@@ -79,7 +79,11 @@ CancelFrame、RefreshRate 或应用级 FPS 限制。普通 Timer 的计时语义
 所在 goroutine 只负责投递，平台对象和绘制只在所属线程操作。未知频率的 60 Hz 是
 内部兼容策略，不作为查询事实对外报告。
 
-Apple display link 的 target、run loop 注册及引用归原生窗口所有，空闲不销毁重建。
+Darwin 共用的 DisplayLink 管理位于 `platform/darwin/internal/frame`，由 Cocoa 和
+iOS 宿主使用；Objective-C、Foundation 和 QuartzCore 依赖留在 Darwin 范围内。
+`platform/internal/frame` 只保留平台无关的 Pacer，原生类型与方法绑定仍归
+`platform/darwin/frameworks/quartzcore`。target、run loop 注册及引用归原生窗口所有，
+空闲不销毁重建。
 移动宿主仍用原有 target generation；额外的 paint epoch 只用于拒绝已取消的通知，
 旧回调不能清掉新表面的待处理需求。原生要求的同步 redraw 可以消费已有预约，
 回调内的新请求继续保留。绘制资源及呈现方式归 Painter，不统一强制 SwapInterval(1)
