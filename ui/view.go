@@ -208,27 +208,28 @@ func (v *ModifiedView) Build(BuildContext) View { return v.content }
 // reconciler reads it via View.base after each Update and writes it onto the
 // mounted widget, so controls never apply these themselves.
 type viewBase struct {
-	observables     []Observable // explicit composition dependencies
-	shortcuts       []*ShortcutView
-	dragSource      *DragSourceView
-	dropTarget      *DropTargetView
-	id              string
-	name            string
-	tooltip         string
-	styleName       string // semantic style name (Sel.Name); "" reverts to the widget's type default
-	minWidth        float32
-	minHeight       float32 // size preference; 0 = no min
-	maxWidth        float32
-	maxHeight       float32 // size preference; 0 = unbounded
-	mainWeight      float32 // main-axis extra-space share; 0 = hug
-	hidden          bool
-	enabled         bool
-	focusable       bool
-	canContainFocus bool
-	focusOnPointer  bool
-	cursor          Cursor
-	onFocus         func(focused bool) // fired when the mounted widget's focus state changes
-	onContextMenu   func(gui.EventContext, gui.ContextMenuInfo)
+	observables      []Observable // explicit composition dependencies
+	shortcuts        []*ShortcutView
+	dragSource       *DragSourceView
+	dropTarget       *DropTargetView
+	id               string
+	name             string
+	tooltip          string
+	styleName        string // semantic style name (Sel.Name); "" reverts to the widget's type default
+	minWidth         float32
+	minHeight        float32 // size preference; 0 = no min
+	maxWidth         float32
+	maxHeight        float32 // size preference; 0 = unbounded
+	mainWeight       float32 // main-axis extra-space share; 0 = hug
+	hidden           bool
+	enabled          bool
+	focusable        bool
+	canContainFocus  bool
+	focusOnPointer   bool
+	cursor           Cursor
+	transformGesture *TransformGestureView
+	onFocus          func(focused bool) // fired when the mounted widget's focus state changes
+	onContextMenu    func(gui.EventContext, gui.ContextMenuInfo)
 
 	fields bits.Bitmap[uint64]
 }
@@ -254,6 +255,7 @@ const (
 	viewShortcuts
 	viewDragSource
 	viewDropTarget
+	viewTransformGesture
 )
 
 // viewBaseContext is the persistent lifecycle context of viewBase: root creates
@@ -269,6 +271,7 @@ type viewBaseContext struct {
 	shortcuts         shortcutBindings
 	dragSource        dragSourceBinding
 	dropTarget        dropTargetBinding
+	transformGesture  transformGestureBinding
 	handles           []signal.Handle    // cross-rebuild handles for shared widget signals
 	onFocus           func(focused bool) // effective OnFocus callback, refreshed on every update
 	contextMenu       *gui.ContextMenuEventController
@@ -350,6 +353,10 @@ func (b *viewBase) update(ctx *viewBaseContext, w gui.Widget, live func() bool) 
 	if !live() {
 		return
 	}
+	ctx.transformGesture.update(w, b.transformGesture)
+	if !live() {
+		return
+	}
 	ctx.dropTarget.update(w, b.dropTarget)
 	if !live() {
 		return
@@ -385,6 +392,7 @@ func (b *viewBase) unmount(ctx *viewBaseContext, w gui.Widget) {
 	ctx.onContextMenu = nil
 	ctx.dragSource.clear(w)
 	ctx.dropTarget.clear(w)
+	ctx.transformGesture.clear(w)
 	if ctx.shortcuts.controller != nil {
 		w.RemoveEventController(ctx.shortcuts.controller)
 		ctx.shortcuts.clear()
@@ -786,6 +794,9 @@ func (b *viewBase) overlay(outer *viewBase) {
 	}
 	if outer.fields.Check(viewDropTarget) {
 		b.dropTarget = outer.dropTarget
+	}
+	if outer.fields.Check(viewTransformGesture) {
+		b.transformGesture = outer.transformGesture
 	}
 	b.fields.Mask |= outer.fields.Mask
 }
