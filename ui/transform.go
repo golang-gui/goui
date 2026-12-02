@@ -19,44 +19,44 @@ const (
 	TransformSystem   = gui.TransformSystem
 )
 
-// TransformGestureView declares one persistent gesture controller on a widget.
+// TransformGestureDecl declares one persistent gesture controller on a widget.
 // Rebuilding callbacks preserves the active gesture; removing the modifier or
 // changing recognition options cancels it through the GUI controller.
-type TransformGestureView struct {
+type TransformGestureDecl struct {
 	operations         TransformOperations
 	minTouches         int
 	begin, update, end func(gui.EventContext, TransformInfo)
 	canceled           func(gui.GestureCancelReason)
 }
 
-func TransformGesture() *TransformGestureView {
-	return &TransformGestureView{operations: TransformAll, minTouches: 2}
+func TransformGesture() *TransformGestureDecl {
+	return &TransformGestureDecl{operations: TransformAll, minTouches: 2}
 }
-func (v *TransformGestureView) Operations(value TransformOperations) *TransformGestureView {
+func (v *TransformGestureDecl) Operations(value TransformOperations) *TransformGestureDecl {
 	v.operations = value
 	return v
 }
-func (v *TransformGestureView) MinTouches(value int) *TransformGestureView {
+func (v *TransformGestureDecl) MinTouches(value int) *TransformGestureDecl {
 	v.minTouches = value
 	return v
 }
-func (v *TransformGestureView) OnBegin(fn func(gui.EventContext, TransformInfo)) *TransformGestureView {
+func (v *TransformGestureDecl) OnBegin(fn func(gui.EventContext, TransformInfo)) *TransformGestureDecl {
 	v.begin = fn
 	return v
 }
-func (v *TransformGestureView) OnUpdate(fn func(gui.EventContext, TransformInfo)) *TransformGestureView {
+func (v *TransformGestureDecl) OnUpdate(fn func(gui.EventContext, TransformInfo)) *TransformGestureDecl {
 	v.update = fn
 	return v
 }
-func (v *TransformGestureView) OnEnd(fn func(gui.EventContext, TransformInfo)) *TransformGestureView {
+func (v *TransformGestureDecl) OnEnd(fn func(gui.EventContext, TransformInfo)) *TransformGestureDecl {
 	v.end = fn
 	return v
 }
-func (v *TransformGestureView) OnCanceled(fn func(gui.GestureCancelReason)) *TransformGestureView {
+func (v *TransformGestureDecl) OnCanceled(fn func(gui.GestureCancelReason)) *TransformGestureDecl {
 	v.canceled = fn
 	return v
 }
-func (b *ViewBase[T]) TransformGesture(value *TransformGestureView) *T {
+func (b *ViewBase[T]) TransformGesture(value *TransformGestureDecl) *T {
 	b.transformGesture = value
 	b.fields.Set(viewTransformGesture, true)
 	return b.self()
@@ -64,12 +64,12 @@ func (b *ViewBase[T]) TransformGesture(value *TransformGestureView) *T {
 
 type transformGestureBinding struct {
 	controller *gui.TransformEventController
-	callbacks  TransformGestureView
+	callbacks  TransformGestureDecl
 	handles    []signal.Handle
 	generation uint64
 }
 
-func (b *transformGestureBinding) update(w gui.Widget, view *TransformGestureView) {
+func (b *transformGestureBinding) update(w gui.Widget, view *TransformGestureDecl) {
 	if view == nil {
 		b.clear(w)
 		return
@@ -117,7 +117,7 @@ func (b *transformGestureBinding) clear(w gui.Widget) {
 	b.generation++
 	controller, handles := b.controller, b.handles
 	b.controller, b.handles = nil, nil
-	b.callbacks = TransformGestureView{}
+	b.callbacks = TransformGestureDecl{}
 	for _, h := range handles {
 		h.Disconnect()
 	}

@@ -95,7 +95,7 @@ func TestShortcutDeclarationUpdates(t *testing.T) {
 	w := &overlayInputWindow{testWindow: newTestWindow()}
 	n := 0
 	activate := func() { n++ }
-	update := func(bindings ...*ShortcutView) {
+	update := func(bindings ...*ShortcutDecl) {
 		t.Helper()
 		r.updateHost(w, Label("shortcut").Shortcuts(bindings...))
 	}
@@ -152,9 +152,9 @@ func TestShortcutDescriptorsReconcileByPosition(t *testing.T) {
 	t.Cleanup(bindings.clear)
 	first := Shortcut(KeyF5).OnActivate(func() {})
 	second := Shortcut(KeyF6).OnActivate(func() {})
-	bindings.update(controller, []*ShortcutView{first, second})
+	bindings.update(controller, []*ShortcutDecl{first, second})
 	entry := bindings.entries[0].shortcut
-	bindings.update(controller, []*ShortcutView{nil, second})
+	bindings.update(controller, []*ShortcutDecl{nil, second})
 	if len(bindings.entries) != 1 || bindings.entries[0].shortcut != entry {
 		t.Fatal("descriptor identity replaced positional reconciliation")
 	}
@@ -175,7 +175,7 @@ func TestShortcutCommandRefOwnershipAndModes(t *testing.T) {
 	a, b, direct := 0, 0, 0
 	first.ConnectActivate(func() { a++ })
 	second.ConnectActivate(func() { b++ })
-	update := func(s *ShortcutView) {
+	update := func(s *ShortcutDecl) {
 		t.Helper()
 		r.updateHost(w, Label("editor").Shortcuts(s))
 	}

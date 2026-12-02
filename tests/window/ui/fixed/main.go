@@ -57,7 +57,7 @@ func main() {
 		}
 		back := ui.FixedItem(ui.Button("Back").ID("back").Style("fixed-back").MinSize(120, 60).MaxSize(120, 60).OnClick(count(0))).Position(20, 20)
 		front := ui.FixedItem(ui.Button("Front").ID("front").Style("fixed-front").MinSize(120, 60).MaxSize(120, 60).Visible(!hidden).OnClick(count(1))).Position(frontX, frontY)
-		items := []*ui.FixedItemView{
+		items := []*ui.FixedItemDecl{
 			ui.FixedItem(ui.VBox().Style("fixed-background").MinSize(width, height).MaxSize(width, height)),
 			ui.FixedItem(ui.Label("Negative edge").ID("negative")).Position(-20, -4),
 			back, front,

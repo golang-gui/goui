@@ -89,7 +89,7 @@ func TestFixedNilItemsReplacementAndNormalization(t *testing.T) {
 	t.Cleanup(r.unmountHost)
 	builds := 0
 	empty := &testCompositionView{builds: &builds}
-	items := []*FixedItemView{FixedItem(Button("A").ID("a")).Position(10, 20)}
+	items := []*FixedItemDecl{FixedItem(Button("A").ID("a")).Position(10, 20)}
 	view := Fixed(items...)
 	items[0] = nil
 	fixed := r.update(view).(*gui.Fixed)

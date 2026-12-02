@@ -11,8 +11,8 @@ import (
 
 // WindowView describes one top-level window.
 type WindowView struct {
-	shortcuts      []*ShortcutView
-	commands       []*CommandView
+	shortcuts      []*ShortcutDecl
+	commands       []*CommandDecl
 	options        gui.WindowOptions
 	appearance     optional.Optional[WindowAppearanceMode]
 	id             string
@@ -134,7 +134,7 @@ func (w WindowView) Content(content View) WindowView {
 // Commands declares operations in this window's default command scope. The
 // content and Window.Shortcuts share that scope. Descendant CommandScopes can
 // shadow these IDs locally; window bindings never search descendant scopes.
-func (w WindowView) Commands(commands ...*CommandView) WindowView {
+func (w WindowView) Commands(commands ...*CommandDecl) WindowView {
 	w.commands = slices.Clone(commands)
 	return w
 }

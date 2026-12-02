@@ -200,7 +200,7 @@ type TabBarView struct {
 	onTransferError          func(error)
 	onDetachRequest          func(*TabDetachRequest, *bool)
 	onContextMenuError       func(error)
-	contextMenu              func(string) []*baseui.MenuItemView
+	contextMenu              func(string) []*baseui.MenuItemDecl
 }
 
 // TabBar declares a tab strip associated with a managed TabView's Widget ID.
@@ -221,7 +221,7 @@ func (v *TabBarView) OnTransferError(fn func(error)) *TabBarView { v.onTransferE
 // ContextMenu declares this bar's menu for the requested page ID, not the
 // current selection. The builder runs synchronously on input, not during View
 // updates. Return nil/empty to suppress it. Building does not execute actions.
-func (v *TabBarView) ContextMenu(fn func(string) []*baseui.MenuItemView) *TabBarView {
+func (v *TabBarView) ContextMenu(fn func(string) []*baseui.MenuItemDecl) *TabBarView {
 	v.contextMenu = fn
 	return v
 }

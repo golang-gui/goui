@@ -35,7 +35,7 @@ func (d *textDemo) View() ui.View { return ui.Build(d.view) }
 func (d *textDemo) view() ui.View {
 	model := d.editorModel()
 	labels := []mlang.Getter{resource.RegularText, resource.LargeDocument, resource.LongJSON}
-	items := make([]*ui.MenuItemView, len(labels))
+	items := make([]*ui.MenuItemDecl, len(labels))
 	for i, label := range labels {
 		items[i] = ui.MenuItem(label(), func() { d.selectTextSample(i) })
 	}
@@ -53,7 +53,7 @@ func (d *textDemo) view() ui.View {
 	)
 }
 
-func (d *textDemo) editorView(model *ui.TextModel, labels []mlang.Getter, items []*ui.MenuItemView, wrap ui.WrapMode) ui.View {
+func (d *textDemo) editorView(model *ui.TextModel, labels []mlang.Getter, items []*ui.MenuItemDecl, wrap ui.WrapMode) ui.View {
 	return ui.VBox(
 		ui.TextInput().ID("single-input").BindText(&d.host.input).Placeholder(resource.InputPlaceholder()).OnSubmit(func() { d.host.report(fmt.Sprintf(resource.Submitted(), d.host.input.Get())) }),
 		ui.HWrap(

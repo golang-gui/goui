@@ -188,7 +188,7 @@ func run(rowSource, fallback, dark bool) error {
 			r.Data = data
 			fmt.Printf("PREPARE phase=%d id=%s build=%d\n", phase, id, version)
 		}
-		source := func(id string) *ui.DragSourceView {
+		source := func(id string) *ui.DragSourceDecl {
 			return ui.DragSource().Actions(ui.DragMove).OnPrepare(func(r *ui.DragPrepare) { prepare(id, r) }).
 				OnBegin(func() { begins++; fmt.Printf("BEGIN phase=%d id=%s\n", phase, sourceID) }).
 				OnEnd(func(result ui.DragResult) {

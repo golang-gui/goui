@@ -11,7 +11,7 @@ import (
 func TestMenuBarApplicationItemsResolveCurrentBuild(t *testing.T) {
 	r := newRoot()
 	value, calls := 1, 0
-	var latest *MenuItemView
+	var latest *MenuItemDecl
 	build := func(selectBranch bool) *MenuBarView {
 		latest = MenuItem("About", func() { calls = value })
 		branch := MenuItem("Help").Submenu(nil, latest)
@@ -47,7 +47,7 @@ func TestMenuBarApplicationItemsRejectAmbiguousDeclaration(t *testing.T) {
 	errors := 0
 	build := func(duplicate bool) *MenuBarView {
 		item := MenuItem("About")
-		children := []*MenuItemView{item}
+		children := []*MenuItemDecl{item}
 		if duplicate {
 			children = append(children, item)
 		}

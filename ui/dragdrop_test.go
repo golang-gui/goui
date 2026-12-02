@@ -51,7 +51,7 @@ func TestDragSourceDataPrecedesPrepareAndCanBeReplaced(t *testing.T) {
 
 	for _, test := range []struct {
 		name string
-		view *DragSourceView
+		view *DragSourceDecl
 		want *DragData
 	}{
 		{"fixed data", DragSource().Data(initial), initial},

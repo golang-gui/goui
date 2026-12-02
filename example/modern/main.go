@@ -63,12 +63,12 @@ func main() {
 			flat, warning, errorStyle, success = modern.Flat, modern.Warning, modern.Error, modern.Success
 		}
 		rows := make([]ui.View, 30)
-		menuRows := make([]*ui.MenuItemView, 30)
+		menuRows := make([]*ui.MenuItemDecl, 30)
 		for i := range rows {
 			rows[i] = ui.Label(fmt.Sprintf("Scrollable row %02d — rounded scrollbar", i+1))
 			menuRows[i] = ui.MenuItem(fmt.Sprintf("Menu item %02d", i+1), nil)
 		}
-		edgeMenuRows := make([]*ui.MenuItemView, 120)
+		edgeMenuRows := make([]*ui.MenuItemDecl, 120)
 		for i := range edgeMenuRows {
 			edgeMenuRows[i] = ui.MenuItem(fmt.Sprintf("Work-area constrained item %03d", i+1), nil)
 		}

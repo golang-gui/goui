@@ -8,11 +8,11 @@ import (
 	"github.com/golang-gui/goui/gui"
 )
 
-// CommandView describes an operation supplied to CommandScope.Commands or an
+// CommandDecl describes an operation supplied to CommandScope.Commands or an
 // entry's DefineCommand. It is a declaration value, not a View. The nearest
 // scope owns the operation and its ID namespace, independently of Widget IDs.
 // Construct fresh values each build.
-type CommandView struct {
+type CommandDecl struct {
 	id            string
 	enabled       bool
 	enabledSource ReadState[bool]
@@ -23,22 +23,22 @@ type CommandView struct {
 }
 
 // Command declares a scope-local operation without creating a runtime object.
-func Command(id string) *CommandView {
+func Command(id string) *CommandDecl {
 	if id == "" {
 		panic("ui: empty command ID")
 	}
-	return &CommandView{id: id, enabled: true}
+	return &CommandDecl{id: id, enabled: true}
 }
 
 // Enabled declares operation availability, independently of individual entries.
-func (v *CommandView) Enabled(enabled bool) *CommandView {
+func (v *CommandDecl) Enabled(enabled bool) *CommandDecl {
 	v.enabled, v.enabledSource = enabled, nil
 	return v
 }
 
 // BindEnabled follows availability without rebuilding the surrounding views.
 // A later Enabled replaces the binding. nil is a no-op.
-func (v *CommandView) BindEnabled(source ReadState[bool]) *CommandView {
+func (v *CommandDecl) BindEnabled(source ReadState[bool]) *CommandDecl {
 	if source != nil {
 		validateObservable(source)
 		v.enabledSource = source
@@ -48,20 +48,20 @@ func (v *CommandView) BindEnabled(source ReadState[bool]) *CommandView {
 
 // Checkable declares whether this operation publishes a boolean state.
 // Activation still invokes OnActivate without implicitly changing that state.
-func (v *CommandView) Checkable(checkable bool) *CommandView {
+func (v *CommandDecl) Checkable(checkable bool) *CommandDecl {
 	v.checkable = checkable
 	return v
 }
 
 // Checked publishes actual state for a checkable operation. It replaces BindChecked.
-func (v *CommandView) Checked(checked bool) *CommandView {
+func (v *CommandDecl) Checked(checked bool) *CommandDecl {
 	v.checked, v.checkedSource = checked, nil
 	return v
 }
 
 // BindChecked follows committed state without rebuilding surrounding views.
 // A later Checked replaces the binding. nil is a no-op.
-func (v *CommandView) BindChecked(source ReadState[bool]) *CommandView {
+func (v *CommandDecl) BindChecked(source ReadState[bool]) *CommandDecl {
 	if source != nil {
 		validateObservable(source)
 		v.checkedSource = source
@@ -70,14 +70,14 @@ func (v *CommandView) BindChecked(source ReadState[bool]) *CommandView {
 }
 
 // OnActivate supplies the latest handler without invoking it during a build.
-func (v *CommandView) OnActivate(fn func()) *CommandView { v.onActivate = fn; return v }
+func (v *CommandDecl) OnActivate(fn func()) *CommandDecl { v.onActivate = fn; return v }
 
 // CommandScopeView owns operations without creating a widget or layout boundary.
 // Descendants resolve the nearest matching command ID, falling back to outer scopes.
 type CommandScopeView struct {
 	ComposeBase[CommandScopeView]
 	child    View
-	commands []*CommandView
+	commands []*CommandDecl
 }
 
 // CommandScope exposes commands to its content without adding layout or paint.
@@ -91,7 +91,7 @@ func (v *CommandScopeView) Child(child View) *CommandScopeView { v.child = child
 // Commands replaces definitions attached directly to this scope. Nil entries
 // are ignored. IDs must be unique across this list and descendant menu/shortcut
 // definitions in the same scope. Nested scopes may shadow the same IDs.
-func (v *CommandScopeView) Commands(commands ...*CommandView) *CommandScopeView {
+func (v *CommandScopeView) Commands(commands ...*CommandDecl) *CommandScopeView {
 	v.commands = slices.Clone(commands)
 	return v
 }
@@ -144,7 +144,7 @@ func (d *commandDefinition) detach() {
 		s.invalidate()
 	}
 }
-func (d *commandDefinition) update(ctx BuildContext, s *commandScope, v *CommandView, property string) {
+func (d *commandDefinition) update(ctx BuildContext, s *commandScope, v *CommandDecl, property string) {
 	if v.id == "" {
 		panic("ui: empty command ID")
 	}
@@ -184,7 +184,7 @@ type commandDefinitions struct {
 	version uint64
 }
 
-func (d *commandDefinitions) update(ctx BuildContext, scope *commandScope, views []*CommandView, property string) {
+func (d *commandDefinitions) update(ctx BuildContext, scope *commandScope, views []*CommandDecl, property string) {
 	seen := make(map[string]bool, len(views))
 	for _, view := range views {
 		if view == nil {

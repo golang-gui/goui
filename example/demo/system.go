@@ -73,7 +73,7 @@ func (d *systemDemo) view() ui.View {
 	localData.SetLocal("demo-card", "goui-demo-card")
 	filesData := new(gui.DragData)
 	filesData.SetFiles(d.files.Get())
-	source := func(id string, data *gui.DragData) *ui.DragSourceView {
+	source := func(id string, data *gui.DragData) *ui.DragSourceDecl {
 		return ui.DragSource().Data(data).OnPrepare(func(r *ui.DragPrepare) {
 			if id == "drag-text" {
 				r.Data.SetText(d.host.input.state.Peek())

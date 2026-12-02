@@ -90,7 +90,7 @@ type TableViewView[T any] struct {
 	onSelection           func([]string)
 	onCurrent, onActivate func(string)
 	onSortRequest         func(string, widgets.SortOrder)
-	contextMenu           func(string, string) []*baseui.MenuItemView
+	contextMenu           func(string, string) []*baseui.MenuItemDecl
 	onContextMenuError    func(error)
 	hScrollBar            baseui.ScrollBarOptions
 	vScrollBar            baseui.ScrollBarOptions
@@ -177,7 +177,7 @@ func (v *TableViewView[T]) OnSortRequest(fn func(string, widgets.SortOrder)) *Ta
 	v.onSortRequest = fn
 	return v
 }
-func (v *TableViewView[T]) ContextMenu(fn func(string, string) []*baseui.MenuItemView) *TableViewView[T] {
+func (v *TableViewView[T]) ContextMenu(fn func(string, string) []*baseui.MenuItemDecl) *TableViewView[T] {
 	v.contextMenu = fn
 	return v
 }
@@ -195,7 +195,7 @@ type tableState[T any] struct {
 	onSelection           func([]string)
 	onCurrent, onActivate func(string)
 	onSortRequest         func(string, widgets.SortOrder)
-	contextMenu           func(string, string) []*baseui.MenuItemView
+	contextMenu           func(string, string) []*baseui.MenuItemDecl
 	onError               func(error)
 }
 type tableColumnState[T any] struct {

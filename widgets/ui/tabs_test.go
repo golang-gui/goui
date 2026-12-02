@@ -257,9 +257,9 @@ func requestTabMenu(t *testing.T, bar *widgets.TabBar) {
 func TestTabBarContextMenuUsesLatestBuilderAndDisconnects(t *testing.T) {
 	ctx := new(tabContext)
 	builds, actions := 0, 0
-	declaration := TabBar("documents").ContextMenu(func(id string) []*baseui.MenuItemView {
+	declaration := TabBar("documents").ContextMenu(func(id string) []*baseui.MenuItemDecl {
 		builds++
-		return []*baseui.MenuItemView{baseui.MenuItem("Old "+id, func() { actions++ })}
+		return []*baseui.MenuItemDecl{baseui.MenuItem("Old "+id, func() { actions++ })}
 	})
 	bar := declaration.Mount(ctx).(*widgets.TabBar)
 	declaration.Update(ctx, bar)
@@ -281,9 +281,9 @@ func TestTabBarContextMenuUsesLatestBuilderAndDisconnects(t *testing.T) {
 		t.Fatal("first input did not build exactly one target-specific menu")
 	}
 	old := menu
-	declaration = TabBar("documents").ContextMenu(func(id string) []*baseui.MenuItemView {
+	declaration = TabBar("documents").ContextMenu(func(id string) []*baseui.MenuItemDecl {
 		builds++
-		return []*baseui.MenuItemView{baseui.MenuItem("New "+id, func() { actions += 10 }), baseui.MenuSeparator()}
+		return []*baseui.MenuItemDecl{baseui.MenuItem("New "+id, func() { actions += 10 }), baseui.MenuSeparator()}
 	})
 	declaration.Update(ctx, bar)
 	if builds != 1 {
@@ -305,9 +305,9 @@ func TestTabBarContextMenuUsesLatestBuilderAndDisconnects(t *testing.T) {
 	}
 	// Restore a builder, then unmount and rebind the imperative bar: the
 	// disconnected declaration must not build another menu.
-	declaration = TabBar("documents").ContextMenu(func(string) []*baseui.MenuItemView {
+	declaration = TabBar("documents").ContextMenu(func(string) []*baseui.MenuItemDecl {
 		builds++
-		return []*baseui.MenuItemView{baseui.MenuItem("unmounted", nil)}
+		return []*baseui.MenuItemDecl{baseui.MenuItem("unmounted", nil)}
 	})
 	declaration.Update(ctx, bar)
 	declaration.Unmount(ctx, bar)
@@ -362,12 +362,12 @@ func TestTabBarContextMenuDeclarationsAreIndependentForSharedView(t *testing.T) 
 	var menus [2]gui.MenuModel
 	for i := range bars {
 		ctx := new(tabContext)
-		declaration := TabBar("documents").ContextMenu(func(id string) []*baseui.MenuItemView {
+		declaration := TabBar("documents").ContextMenu(func(id string) []*baseui.MenuItemDecl {
 			if id != "page" {
 				t.Fatalf("unexpected page ID %q", id)
 			}
 			builds[i]++
-			return []*baseui.MenuItemView{baseui.MenuItem([]string{"first", "second"}[i], nil)}
+			return []*baseui.MenuItemDecl{baseui.MenuItem([]string{"first", "second"}[i], nil)}
 		})
 		bars[i] = declaration.Mount(ctx).(*widgets.TabBar)
 		declaration.Update(ctx, bars[i])

@@ -31,7 +31,7 @@ type overlaysDemo struct {
 func (d *overlaysDemo) View() ui.View { return ui.Build(d.view) }
 
 func (d *overlaysDemo) view() ui.View {
-	long := make([]*ui.MenuItemView, 45)
+	long := make([]*ui.MenuItemDecl, 45)
 	for i := range long {
 		long[i] = ui.MenuItem(fmt.Sprintf(resource.LongMenuItem(), i+1), func() { d.host.report(fmt.Sprintf(resource.MenuSelected(), i+1)) })
 	}
@@ -148,11 +148,11 @@ func (d *overlaysDemo) showToast(text string) {
 }
 
 // The main window owns this command; menus and shortcuts only reference it.
-func (d *overlaysDemo) command() *ui.CommandView {
+func (d *overlaysDemo) command() *ui.CommandDecl {
 	return ui.Command("demo.execute").BindEnabled(&d.commandEnabled).OnActivate(d.executeCommand)
 }
 
-func (d *overlaysDemo) checkedCommand() *ui.CommandView {
+func (d *overlaysDemo) checkedCommand() *ui.CommandDecl {
 	return ui.Command("demo.checked").Checkable(true).BindChecked(&d.commandChecked).
 		BindEnabled(&d.commandEnabled).OnActivate(func() {
 		d.commandChecked.Set(!d.commandChecked.Get())
@@ -160,7 +160,7 @@ func (d *overlaysDemo) checkedCommand() *ui.CommandView {
 	})
 }
 
-func (d *overlaysDemo) moreActions() *ui.MenuItemView {
+func (d *overlaysDemo) moreActions() *ui.MenuItemDecl {
 	return ui.MenuItem(resource.MoreActions()).Submenu(
 		ui.MenuItem(resource.CheckedCommand()).Command("demo.checked"),
 		ui.MenuItem(resource.ViewMenu()).Submenu(

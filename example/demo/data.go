@@ -136,8 +136,8 @@ func (d *dataDemo) view() ui.View {
 			d.host.report(fmt.Sprintf(resource.TreeSelected(), strings.Join(ids, ", ")))
 		}).
 		OnActivate(func(id string) { d.host.report(fmt.Sprintf(resource.NodeActivated(), d.tree.Item(id))) }).
-		ContextMenu(func(id string) []*ui.MenuItemView {
-			return []*ui.MenuItemView{
+		ContextMenu(func(id string) []*ui.MenuItemDecl {
+			return []*ui.MenuItemDecl{
 				ui.MenuItem(fmt.Sprintf(resource.ViewNode(), d.tree.Item(id)), func() { d.host.report(fmt.Sprintf(resource.NodeID(), id)) }),
 				ui.MenuItem(resource.CopyNode(), func() {
 					if err := d.host.app.Clipboard().SetText(d.tree.Item(id)); err != nil {
@@ -166,8 +166,8 @@ func (d *dataDemo) view() ui.View {
 			d.sortOrder.Set(order)
 			d.table.sort(column, order)
 		}).
-		ContextMenu(func(id, column string) []*ui.MenuItemView {
-			return []*ui.MenuItemView{ui.MenuItem(resource.ViewRowID(), func() { d.host.report(fmt.Sprintf(resource.RowColumn(), id, column)) }), ui.MenuItem(resource.ResetNote(), func() { d.table.resetNote(id) })}
+		ContextMenu(func(id, column string) []*ui.MenuItemDecl {
+			return []*ui.MenuItemDecl{ui.MenuItem(resource.ViewRowID(), func() { d.host.report(fmt.Sprintf(resource.RowColumn(), id, column)) }), ui.MenuItem(resource.ResetNote(), func() { d.table.resetNote(id) })}
 		}).
 		OnContextMenuError(func(e error) { d.host.result(resource.TableMenu(), e) })
 	// The default 5 DIP grab band overlaps pane edges by 2 DIP. Keep scrollbars
@@ -178,14 +178,14 @@ func (d *dataDemo) view() ui.View {
 		Paddings(geometry.Insets{Left: 2, Bottom: 2}).MinWidth(250)
 	upper := wui.HSplit(left, right).StartSize(d.dataStart).
 		OnResize(func(start, _ float32) { d.dataStart = start }).MainWeight(1)
-	looks := make([]*ui.MenuItemView, len(tableLookNames))
+	looks := make([]*ui.MenuItemDecl, len(tableLookNames))
 	for i, name := range tableLookNames {
 		looks[i] = ui.MenuItem(name(), func() {
 			d.tableLook.Set(i)
 			d.host.app.RequestUpdate() // The root owns the stylesheet.
 		})
 	}
-	bars := make([]*ui.MenuItemView, len(scrollBarNames))
+	bars := make([]*ui.MenuItemDecl, len(scrollBarNames))
 	for i, name := range scrollBarNames {
 		bars[i] = ui.MenuItem(name(), func() { d.scrollBars.Set(i) })
 	}

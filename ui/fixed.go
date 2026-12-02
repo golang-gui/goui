@@ -7,19 +7,19 @@ import (
 	"github.com/golang-gui/goui/gui"
 )
 
-// FixedItemView describes a child and its position in a Fixed. It is not a View
+// FixedItemDecl describes a child and its position in a Fixed. It is not a View
 // and creates no wrapper widget. Visibility and size preferences belong to child.
-type FixedItemView struct {
+type FixedItemDecl struct {
 	child    View
 	position geometry.Point
 }
 
 // FixedItem places child at (0, 0) until Position is specified.
-func FixedItem(child View) *FixedItemView { return &FixedItemView{child: child} }
+func FixedItem(child View) *FixedItemDecl { return &FixedItemDecl{child: child} }
 
 // Position sets the child's top-left position in Fixed-local DIP. Negative
 // positions are allowed; the GUI setter normalizes non-finite components to zero.
-func (v *FixedItemView) Position(x, y float32) *FixedItemView {
+func (v *FixedItemDecl) Position(x, y float32) *FixedItemDecl {
 	v.position = geometry.Point{X: x, Y: y}
 	return v
 }
@@ -27,7 +27,7 @@ func (v *FixedItemView) Position(x, y float32) *FixedItemView {
 // FixedView reconciles gui.Fixed and its ordered child declarations.
 type FixedView struct {
 	ViewBase[FixedView]
-	items []*FixedItemView
+	items []*FixedItemDecl
 }
 
 // Fixed positions children without using their bounds to determine its desired
@@ -35,14 +35,14 @@ type FixedView struct {
 // views keep their natural sizes. Later declarations paint above earlier ones.
 // Nil items and children building to nil are omitted. Reconciliation uses child
 // IDs and concrete View types, or declaration position when un-IDed.
-func Fixed(items ...*FixedItemView) *FixedView {
+func Fixed(items ...*FixedItemDecl) *FixedView {
 	v := &FixedView{items: slices.Clone(items)}
 	v.Self = v
 	return v
 }
 
 // Items replaces the child declarations. Omitted positions reset to (0, 0).
-func (v *FixedView) Items(items ...*FixedItemView) *FixedView {
+func (v *FixedView) Items(items ...*FixedItemDecl) *FixedView {
 	v.items = slices.Clone(items)
 	return v
 }

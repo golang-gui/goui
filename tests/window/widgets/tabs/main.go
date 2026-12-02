@@ -146,9 +146,9 @@ func main() {
 			ui.Window("tabs").Title("GOUI tabs acceptance").Chrome(ui.WindowChromeIntegrated).Size(800, 480).MinSize(400, 320).Content(
 				ui.VBox(
 					ui.HeaderBar(wui.TabBar("documents").TabWidthRange(minWidth, 240).Reorderable(true).
-						ContextMenu(func(key string) []*ui.MenuItemView {
+						ContextMenu(func(key string) []*ui.MenuItemDecl {
 							fmt.Printf("menu=%s current=%s\n", key, current)
-							return []*ui.MenuItemView{
+							return []*ui.MenuItemDecl{
 								ui.MenuItem("Document "+key, nil).Enabled(false),
 								ui.MenuSeparator(),
 								ui.MenuItem("切换到此页", func() { current = key; app.RequestUpdate() }).Enabled(current != key),
