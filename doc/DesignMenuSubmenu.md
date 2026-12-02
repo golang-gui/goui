@@ -223,7 +223,7 @@ ui.MenuButton("File").Menu(
 )
 ```
 
-MenuItemView 是普通描述值，不是 Widget。Submenu()／Submenu(nil) 显式表示空分支，
+MenuItemDecl 是普通描述值，不是 Widget。Submenu()／Submenu(nil) 显式表示空分支，
 清除旧动作／命令；不额外提供 ui.Submenu 构造函数，也不在每个分支创建 CommandScope。
 循环声明是编程错误，在转换／协调时拒绝；共享声明分支允许组成 DAG。
 

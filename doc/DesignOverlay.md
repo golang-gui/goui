@@ -194,19 +194,19 @@ Overlay 使用现有 `RoleBox` 表达普通容器，不新增 `RoleOverlay` 或 
 公开声明与 MenuItem 一样使用链式描述，不混合公开配置结构体：
 
 ```go
-func Overlay(child View, items ...*OverlayItemView) *OverlayView
+func Overlay(child View, items ...*OverlayItemDecl) *OverlayView
 func (v *OverlayView) Child(child View) *OverlayView
-func (v *OverlayView) Overlays(items ...*OverlayItemView) *OverlayView
+func (v *OverlayView) Overlays(items ...*OverlayItemDecl) *OverlayView
 
-func OverlayItem(child View) *OverlayItemView
-func (v *OverlayItemView) Fill(fill bool) *OverlayItemView
-func (v *OverlayItemView) Modal(modal bool) *OverlayItemView
-func (v *OverlayItemView) OnPosition(
+func OverlayItem(child View) *OverlayItemDecl
+func (v *OverlayItemDecl) Fill(fill bool) *OverlayItemDecl
+func (v *OverlayItemDecl) Modal(modal bool) *OverlayItemDecl
+func (v *OverlayItemDecl) OnPosition(
     fn func(available, size geometry.Size, position *geometry.Point),
-) *OverlayItemView
+) *OverlayItemDecl
 ```
 
-OverlayItemView 描述子 View 与 Overlay 的布局及可选模态关系，不实现 View，不嵌入 ViewBase，
+OverlayItemDecl 描述子 View 与 Overlay 的布局及可选模态关系，不实现 View，不嵌入 ViewBase，
 不创建额外 Widget。Visible、Style、MinSize／MaxSize 等修饰符属于内部 Child。
 Fill 默认 false；OnPosition 替换回调，nil 或下一轮未设置时恢复原点定位。
 Modal 默认 false；为 true 时委托 gui.ModalScope 限制所属 Root 的内容输入，

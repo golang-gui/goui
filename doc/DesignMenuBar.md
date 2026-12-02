@@ -44,11 +44,11 @@ func (*MenuBar) ConnectError(func(error)) signal.Handle
 声明式入口：
 
 ```go
-func MenuBar(items ...*MenuItemView) *MenuBarView
+func MenuBar(items ...*MenuItemDecl) *MenuBarView
 func (*MenuBarView) Mode(gui.MenuBarMode) *MenuBarView
 func (*MenuBarView) ItemPadding(float32) *MenuBarView
 func (*MenuBarView) ItemPaddings(geometry.Insets) *MenuBarView
-func (*MenuBarView) AppMenuItems(items ...*MenuItemView) *MenuBarView
+func (*MenuBarView) AppMenuItems(items ...*MenuItemDecl) *MenuBarView
 func (*MenuBarView) OnError(func(error)) *MenuBarView
 ```
 
@@ -68,7 +68,7 @@ ui.VBox(
 )
 ```
 
-链式 Submenu 的互斥、空声明及递归协调见子菜单设计；MenuItemView.Visible(bool) 同步条目可见性。
+链式 Submenu 的互斥、空声明及递归协调见子菜单设计；MenuItemDecl.Visible(bool) 同步条目可见性。
 MenuBar 顶层首版只接受子菜单项，标题、Enabled、Visible 来自该条目；普通叶子项和
 分隔线属于配置错误，两种呈现遵守相同约束。任意按钮混排使用 MenuButtonGroup。
 空模型为正常无菜单状态。隐藏与空分支的交互规则沿用子菜单，不修改 Command 状态。
@@ -223,7 +223,7 @@ Shutdown 通知前停止定时器与设置监听，之后清理窗口、控件�
 
 ### 6.1 MenuBar 的应用菜单项目
 
-AppMenuItems 是 MenuBar 的呈现配置，普通 MenuItem、MenuItemView、Command 和语义
+AppMenuItems 是 MenuBar 的呈现配置，普通 MenuItem、MenuItemDecl、Command 和语义
 Role 不增加属性；Application、Root 不增加菜单体系。原菜单树是所有平台的默认位置。
 
 ```go
