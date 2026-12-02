@@ -45,6 +45,7 @@ type MenuBar struct {
 	mode                                MenuBarMode
 	group                               *MenuButtonGroup
 	buttons                             map[*MenuItem][]*menuBarButton
+	itemPadding                         geometry.Insets
 	handles                             signal.Handles
 	errors                              signal.Signal2[error, uint64]
 	host                                *window
@@ -75,7 +76,7 @@ type menuBarSource struct {
 
 // NewMenuBar creates an empty, adaptive menu bar.
 func NewMenuBar() *MenuBar {
-	b := &MenuBar{group: NewMenuButtonGroup(), dirty: true}
+	b := &MenuBar{group: NewMenuButtonGroup(), itemPadding: geometry.UniformInsets(defaultButtonPadding), dirty: true}
 	b.SetLayoutManager(layout.NewLinearLayout(layout.DirectionHorizontal))
 	b.WidgetBase.AddChild(b, b.group)
 	b.ConnectMount(b.mountMenuBar)
@@ -83,6 +84,26 @@ func NewMenuBar() *MenuBar {
 	return b
 }
 func (b *MenuBar) Menu() MenuModel { return b.model }
+
+// ItemPadding returns the content inset of each in-window menu button in DIP.
+func (b *MenuBar) ItemPadding() geometry.Insets { return b.itemPadding }
+
+// SetItemPadding configures existing and future in-window menu buttons without
+// replacing their models or bindings. Native menu presentation is unaffected.
+// Negative and non-finite edges become zero.
+func (b *MenuBar) SetItemPadding(padding geometry.Insets) {
+	padding = normalizeInsets(padding)
+	if b.itemPadding == padding {
+		return
+	}
+	b.itemPadding = padding
+	for _, entries := range b.buttons {
+		for _, entry := range entries {
+			entry.button.SetPadding(padding)
+		}
+	}
+	b.RequestLayout()
+}
 
 // AppMenuItems returns a detached list of preferred application-menu items.
 // References not currently in the visible source tree are dormant.
@@ -426,6 +447,7 @@ func (b *MenuBar) syncButtons(valid bool) {
 				entry = old[item][index]
 			} else {
 				button := NewMenuButton()
+				button.SetPadding(b.itemPadding)
 				button.SetStyleName("menu-bar-item")
 				label := NewLabel("")
 				button.SetChild(label)
