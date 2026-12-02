@@ -221,7 +221,7 @@ func (t *tooltipState) dismissOnEvent(host EventTarget, event events.Event) {
 		if e.EventType == events.KeyDown {
 			t.dismiss(true)
 		}
-	case events.WheelEvent, events.DragOfferEvent, events.DragSourceEvent:
+	case events.NativeGestureEvent, events.WheelEvent, events.DragOfferEvent, events.DragSourceEvent:
 		t.dismiss(true)
 	case events.SizeEvent:
 		if host == t.host || host == t.owner.owner() {

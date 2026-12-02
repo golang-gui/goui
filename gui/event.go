@@ -152,6 +152,8 @@ type EventDispatcher struct {
 	captureTarget  Widget // derived from the accepted gesture; used by chrome queries
 	gesture        *gestureSequence
 	touches        map[events.PointerID]*gestureSequence
+	nativeGestures map[uint64]*gestureSequence
+	frame          *pointerFrame
 	suppressUp     events.PointerButton // native takeover may consume the matching release
 }
 
@@ -177,6 +179,9 @@ func (d *EventDispatcher) DispatchEvent(host EventTarget, event events.Event) er
 	if host == nil {
 		return nil
 	}
+	if frame, ok := event.(events.PointerFrameEvent); ok {
+		return d.dispatchFrame(frame, func(e events.Event) error { return d.DispatchEvent(host, e) })
+	}
 	ensureModal(host)
 	revision := modalRevision(host)
 
@@ -191,6 +196,58 @@ func (d *EventDispatcher) DispatchEvent(host EventTarget, event events.Event) er
 
 	root := host.Widget()
 	var sequence *gestureSequence
+	if e, ok := event.(events.NativeGestureEvent); ok {
+		sequence = d.nativeGestures[e.ID]
+		if e.Phase == events.GestureBegin {
+			if sequence != nil {
+				sequence.cancel(GestureInterrupted)
+			}
+			if d.nativeGestures[e.ID] != nil || host.Widget() != root || root != nil && liveRoot(root) == nil {
+				return nil
+			}
+			if d.nativeGestures == nil {
+				d.nativeGestures = make(map[uint64]*gestureSequence)
+			}
+			sequence = &gestureSequence{dispatcher: d, host: host, native: &e, active: true, delivering: true, serial: 1}
+			d.nativeGestures[e.ID] = sequence
+		} else {
+			if sequence == nil || sequence.host != host {
+				return nil
+			}
+			sequence.native = &e
+			sequence.serial++
+			sequence.delivering = true
+			if e.Phase == events.GestureCancel {
+				sequence.cancel(GestureInterrupted)
+				return nil
+			}
+			sequence.revalidate()
+			if !sequence.active {
+				return nil
+			}
+		}
+		serial := sequence.serial
+		defer func() {
+			if !sequence.active || sequence.serial != serial {
+				return
+			}
+			d.deliverGestureRemainder(sequence)
+			sequence.resolve()
+			sequence.delivering = false
+			if e.Phase == events.GestureEnd && sequence.current() {
+				sequence.forget()
+				sequence.active = false
+				for _, p := range sequence.members {
+					if p.state != gestureEnded {
+						p.state = gestureEnded
+						if p != sequence.winner {
+							p.controller.GestureCanceled(GestureRejected)
+						}
+					}
+				}
+			}
+		}()
+	}
 	if pointer, ok := event.(events.PointerEvent); ok {
 		if pointer.PointerType == events.PointerTypeTouch {
 			if pointer.ID == 0 {
@@ -360,7 +417,7 @@ func (d *EventDispatcher) DispatchEvent(host EventTarget, event events.Event) er
 				(host.Widget() == root || d.decoration == root) && len(widgetPath(root, target)) != 0
 		},
 	}
-	if pointer, ok := event.(events.PointerEvent); ok && sequence != nil && pointer.EventType == events.PointerDown {
+	if sequence != nil && (event.Type() == events.PointerDown || event.Type() == events.NativeGesture && sequence.native.Phase == events.GestureBegin) {
 		sequence.path = slices.Clone(path)
 	}
 	if d.hostController != nil {
@@ -425,6 +482,21 @@ func (d *EventDispatcher) dispatchShortcuts(ctx *eventContext, phase Propagation
 }
 
 func (d *EventDispatcher) target(host EventTarget, root Widget, event events.Event) Widget {
+	if e, ok := event.(events.NativeGestureEvent); ok {
+		if e.Phase == events.GestureBegin {
+			return enabledAncestor(d.pick(root, e.Position))
+		}
+		s := d.nativeGestures[e.ID]
+		if s == nil {
+			return nil
+		}
+		if target := pathTarget(s.path); s.pathValid(target) {
+			return target
+		}
+		s.cancel(GestureDetached)
+		return nil
+	}
+
 	if e, ok := event.(events.PointerEvent); ok && e.PointerType == events.PointerTypeTouch && e.EventType != events.PointerDown {
 		s := d.pointerSequence(e)
 		if s == nil || !s.active {
@@ -706,6 +778,8 @@ func pathTarget(path []Widget) Widget {
 func eventLocalPosition(widget Widget, event events.Event) (geometry.Point, bool) {
 	switch event := event.(type) {
 	case events.PointerEvent:
+		return widgetLocalPoint(widget, event.Position), true
+	case events.NativeGestureEvent:
 		return widgetLocalPoint(widget, event.Position), true
 	case events.WheelEvent:
 		return widgetLocalPoint(widget, event.Position), true

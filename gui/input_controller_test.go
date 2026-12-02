@@ -2,6 +2,7 @@ package gui
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"testing"
@@ -1404,5 +1405,282 @@ func TestTouchCancellationDuringDownStopsObsoleteDispatch(t *testing.T) {
 	touchInput(t, win, 1, events.PointerUp, 50, 60)
 	if pressed != 0 || click.Pressed() || len(win.dispatcher.touches) != 0 {
 		t.Fatal("取消后仍向后续控制器交付旧 Down，残留孤立按压")
+	}
+}
+
+func transformInput(t *testing.T, win *window, kind events.EventType, points ...geometry.Point) {
+	t.Helper()
+	changes := make([]events.PointerEvent, len(points))
+	for i, p := range points {
+		changes[i] = events.PointerEvent{PointerType: PointerTypeTouch, ID: PointerID(i + 1), EventType: kind, Position: p}
+	}
+	if err := win.DispatchEvent(events.PointerFrameEvent{Points: changes}); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestTransformNativeSampleAndMembership(t *testing.T) {
+	win, child, _ := inputInfoFixture(t)
+	c := NewTransformEventController()
+	child.AddEventController(c)
+	var updates []TransformInfo
+	begins, ends, cancels := 0, 0, 0
+	c.ConnectBegin(func(EventContext, TransformInfo) { begins++ })
+	c.ConnectEnd(func(EventContext, TransformInfo) { ends++ })
+	c.ConnectCanceled(func(GestureCancelReason) { cancels++ })
+	c.ConnectUpdate(func(_ EventContext, i TransformInfo) { updates = append(updates, i) })
+	transformInput(t, win, events.PointerDown, transformPoint(70, 80), transformPoint(150, 80))
+	transformInput(t, win, events.PointerMove, transformPoint(90, 100), transformPoint(170, 100))
+	if begins != 1 || len(updates) != 1 {
+		t.Fatalf("同包触点没有联合识别：begin=%d updates=%v", begins, updates)
+	}
+	i := updates[0]
+	if i.Scale != 1 || i.Rotation != 0 || i.Translation != transformPoint(20, 20) || i.Position != transformPoint(100, 55) {
+		t.Fatal("两指平移产生缩放/旋转或坐标错误", i)
+	}
+	touchInput(t, win, 3, events.PointerDown, 130, 140)
+	i = updates[len(updates)-1]
+	if i.Scale != 1 || i.Translation != transformPoint(20, 20) || i.Touches != 3 {
+		t.Fatal("加入第三指导致跳变", i)
+	}
+	touchInput(t, win, 3, events.PointerUp, 130, 140)
+	transformInput(t, win, events.PointerMove, transformPoint(90, 60), transformPoint(170, 60))
+	i = updates[len(updates)-1]
+	if i.Scale != 1 || i.Translation != transformPoint(20, -20) {
+		t.Fatal("移除第三指后基准不连续", i)
+	}
+	transformInput(t, win, events.PointerUp, transformPoint(90, 60), transformPoint(170, 60))
+	if c.Active() || ends != 1 || cancels != 0 || len(win.dispatcher.touches) != 0 {
+		t.Fatal("组合手势没有正常结束", ends, cancels)
+	}
+}
+func TestTransformScaleRotationAndCancel(t *testing.T) {
+	win, child, _ := inputInfoFixture(t)
+	c := NewTransformEventController()
+	child.AddEventController(c)
+	var last TransformInfo
+	c.ConnectUpdate(func(_ EventContext, i TransformInfo) { last = i })
+	cancels := 0
+	c.ConnectCanceled(func(GestureCancelReason) { cancels++ })
+	transformInput(t, win, events.PointerDown, transformPoint(90, 100), transformPoint(130, 100))
+	transformInput(t, win, events.PointerMove, transformPoint(110, 60), transformPoint(110, 140))
+	if math.Abs(float64(last.Scale-2)) > 1e-5 || math.Abs(float64(last.Rotation)-math.Pi/2) > 1e-5 || last.Translation != (geometry.Point{}) {
+		t.Fatal("缩放旋转计算错误", last)
+	}
+	touchInput(t, win, 1, events.PointerCancel, 110, 60)
+	if cancels != 1 || c.Active() {
+		t.Fatal("单个必要触点取消未结束组合手势", cancels)
+	}
+	touchInput(t, win, 2, events.PointerUp, 110, 140)
+	if cancels != 1 {
+		t.Fatal("取消重复通知")
+	}
+}
+func TestTransformSinglePanAndLayout(t *testing.T) {
+	win, child, _ := inputInfoFixture(t)
+	c := NewTransformEventController()
+	c.SetMinTouches(1)
+	child.AddEventController(c)
+	var last TransformInfo
+	c.ConnectUpdate(func(_ EventContext, i TransformInfo) { last = i })
+	touchInput(t, win, 1, events.PointerDown, 60, 80)
+	child.Arrange(geometry.Rect(30, 15, 200, 120))
+	touchInput(t, win, 1, events.PointerMove, 80, 80)
+	if last.Translation != transformPoint(20, 0) || last.Position != transformPoint(30, 35) {
+		t.Fatal("布局位移混入手指平移", last)
+	}
+	touchInput(t, win, 2, events.PointerDown, 140, 80)
+	if last.Scale != 1 || last.Translation != transformPoint(20, 0) {
+		t.Fatal("单指切双指跳变", last)
+	}
+	touchInput(t, win, 2, events.PointerUp, 140, 80)
+	touchInput(t, win, 1, events.PointerMove, 90, 80)
+	if last.Translation != transformPoint(30, 0) {
+		t.Fatal("双指恢复单指跳变", last)
+	}
+	touchInput(t, win, 1, events.PointerUp, 90, 80)
+}
+func TestTransformCannotPartiallyClaim(t *testing.T) {
+	win, child, _ := inputInfoFixture(t)
+	c := NewTransformEventController()
+	child.AddEventController(c)
+	blocker := NewDragEventController()
+	child.AddEventController(blocker)
+	transformInput(t, win, events.PointerDown, transformPoint(70, 80), transformPoint(150, 80))
+	transformInput(t, win, events.PointerMove, transformPoint(50, 80), transformPoint(170, 80))
+	if c.Active() {
+		t.Fatal("组合手势抢夺已有赢家")
+	}
+	for _, s := range win.dispatcher.touches {
+		if s.winner != nil && s.winner.controller == c {
+			t.Fatal("组合手势仅占用部分触点")
+		}
+	}
+	transformInput(t, win, events.PointerUp, transformPoint(50, 80), transformPoint(170, 80))
+}
+func TestTransformNativeIndirectRouting(t *testing.T) {
+	win, child, _ := inputInfoFixture(t)
+	c := NewTransformEventController()
+	child.AddEventController(c)
+	var updates []TransformInfo
+	ends := 0
+	c.ConnectUpdate(func(_ EventContext, i TransformInfo) { updates = append(updates, i) })
+	c.ConnectEnd(func(EventContext, TransformInfo) { ends++ })
+	send := func(phase events.GesturePhase, x float32) {
+		t.Helper()
+		e := events.NativeGestureEvent{Source: events.GestureSourceTouchpad, ID: 7, Phase: phase, Position: transformPoint(x, 80), Scale: 1}
+		if phase == events.GestureUpdate {
+			e.Scale = 1.2
+			e.Rotation = .1
+			e.Delta = transformPoint(2, 3)
+		}
+		if err := win.DispatchEvent(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(events.GestureBegin, 70)
+	send(events.GestureUpdate, 700)
+	send(events.GestureUpdate, 700)
+	send(events.GestureEnd, 700)
+	if len(updates) != 2 || ends != 1 || math.Abs(float64(updates[1].Scale-1.44)) > 1e-5 || updates[1].Translation != transformPoint(4, 6) || updates[1].Source != TransformTouchpad || len(win.dispatcher.nativeGestures) != 0 {
+		t.Fatal("原生间接手势路由或生命周期错误", updates, ends)
+	}
+}
+func TestTransformRotationUnwrapAndCoincidentPoints(t *testing.T) {
+	win, child, _ := inputInfoFixture(t)
+	c := NewTransformEventController()
+	child.AddEventController(c)
+	var last TransformInfo
+	c.ConnectUpdate(func(_ EventContext, i TransformInfo) { last = i })
+	transformInput(t, win, events.PointerDown, transformPoint(70, 100), transformPoint(150, 100))
+	for _, degrees := range []float64{90, 170, 190, 270, 350, 370} {
+		a := degrees * math.Pi / 180
+		dx, dy := float32(40*math.Cos(a)), float32(40*math.Sin(a))
+		transformInput(t, win, events.PointerMove, transformPoint(110-dx, 100-dy), transformPoint(110+dx, 100+dy))
+	}
+	if math.Abs(float64(last.Rotation)-370*math.Pi/180) > 1e-4 {
+		t.Fatal("角度跨越π时跳变", last)
+	}
+	transformInput(t, win, events.PointerUp, transformPoint(70, 100), transformPoint(150, 100))
+	transformInput(t, win, events.PointerDown, transformPoint(100, 100), transformPoint(100, 100))
+	transformInput(t, win, events.PointerMove, transformPoint(80, 100), transformPoint(120, 100))
+	if math.IsInf(float64(c.pending.Scale), 0) || math.IsNaN(float64(c.pending.Scale)) {
+		t.Fatal("重合触点产生非有限变换")
+	}
+}
+
+func transformPoint(x, y float32) geometry.Point { return geometry.Point{X: x, Y: y} }
+
+func TestTransformCallbackResetAndDetach(t *testing.T) {
+	for _, detach := range []bool{false, true} {
+		t.Run(fmt.Sprint(detach), func(t *testing.T) {
+			win, child, _ := inputInfoFixture(t)
+			c := NewTransformEventController()
+			child.AddEventController(c)
+			updates, cancels := 0, 0
+			c.ConnectBegin(func(EventContext, TransformInfo) {
+				if detach {
+					child.RemoveEventController(c)
+				} else {
+					c.Reset()
+				}
+			})
+			c.ConnectUpdate(func(EventContext, TransformInfo) { updates++ })
+			c.ConnectCanceled(func(GestureCancelReason) { cancels++ })
+			transformInput(t, win, events.PointerDown, transformPoint(70, 80), transformPoint(150, 80))
+			transformInput(t, win, events.PointerMove, transformPoint(50, 80), transformPoint(170, 80))
+			if updates != 0 || cancels != 1 || c.Active() {
+				t.Fatal("开始回调后继续过期更新", updates, cancels)
+			}
+			transformInput(t, win, events.PointerUp, transformPoint(50, 80), transformPoint(170, 80))
+		})
+	}
+}
+
+func TestTransformAtomicClaimChecksEveryContact(t *testing.T) {
+	win, child, _ := inputInfoFixture(t)
+	drag := NewDragEventController()
+	drag.SetThreshold(8)
+	child.AddEventController(drag)
+	transform := NewTransformEventController()
+	child.AddEventController(transform)
+	transformInput(t, win, events.PointerDown, transformPoint(70, 80), transformPoint(150, 80))
+	// 第二指先交付，先尝试整组认领；第一指仍有优先级更高的 Drag 候选。
+	points := []events.PointerEvent{
+		{PointerType: PointerTypeTouch, ID: 2, EventType: events.PointerMove, Position: transformPoint(180, 80)},
+		{PointerType: PointerTypeTouch, ID: 1, EventType: events.PointerMove, Position: transformPoint(40, 80)},
+	}
+	if err := win.DispatchEvent(events.PointerFrameEvent{Points: points}); err != nil {
+		t.Fatal(err)
+	}
+	if transform.Active() || !drag.Dragging() {
+		t.Fatal("整组检查没有让更高优先级的候选获胜")
+	}
+	for _, s := range win.dispatcher.touches {
+		if s.winner != nil && s.winner.controller == transform {
+			t.Fatal("先交付的触点被部分占用")
+		}
+	}
+	transformInput(t, win, events.PointerUp, transformPoint(40, 80), transformPoint(180, 80))
+}
+func TestTransformFrameCallbackReentryIsIndependent(t *testing.T) {
+	win, child, _ := inputInfoFixture(t)
+	c := NewTransformEventController()
+	c.SetMinTouches(1)
+	child.AddEventController(c)
+	begins, ends := 0, 0
+	var values []float32
+	c.ConnectBegin(func(EventContext, TransformInfo) { begins++ })
+	c.ConnectEnd(func(EventContext, TransformInfo) { ends++ })
+	c.ConnectUpdate(func(_ EventContext, i TransformInfo) {
+		values = append(values, i.Translation.X)
+		if len(values) == 1 {
+			touchInput(t, win, 1, events.PointerMove, 90, 80)
+		}
+	})
+	transformInput(t, win, events.PointerDown, transformPoint(50, 80))
+	transformInput(t, win, events.PointerMove, transformPoint(70, 80))
+	if !slices.Equal(values, []float32{20, 40}) || begins != 1 {
+		t.Fatal("重入输入被并入旧采样包或丢失", values, begins)
+	}
+	transformInput(t, win, events.PointerUp, transformPoint(90, 80))
+	if ends != 1 || len(win.dispatcher.touches) != 0 {
+		t.Fatal("重入后接触未结束")
+	}
+}
+
+func TestNativeTransformAppliesFinalSample(t *testing.T) {
+	win, child, _ := inputInfoFixture(t)
+	c := NewTransformEventController()
+	c.SetOperations(TransformScale)
+	child.AddEventController(c)
+	updates, ends := 0, 0
+	var result TransformInfo
+	c.ConnectUpdate(func(_ EventContext, i TransformInfo) { updates++; result = i })
+	c.ConnectEnd(func(_ EventContext, i TransformInfo) { ends++; result = i })
+	for _, e := range []events.NativeGestureEvent{
+		{ID: 3, Phase: events.GestureBegin, Position: transformPoint(70, 80), Scale: 1},
+		{ID: 3, Phase: events.GestureUpdate, Position: transformPoint(70, 80), Scale: 1, Rotation: .3},
+		{ID: 3, Phase: events.GestureUpdate, Position: transformPoint(70, 80), Scale: 2},
+		{ID: 3, Phase: events.GestureEnd, Position: transformPoint(70, 80), Scale: 1.5},
+	} {
+		if err := win.DispatchEvent(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if updates != 2 || ends != 1 || result.Scale != 3 || result.Rotation != 0 {
+		t.Fatal("无关分量触发认领或末次采样被丢弃", updates, ends, result)
+	}
+}
+
+func TestTransformOptionCancellationPreservesNewerChoice(t *testing.T) {
+	win, child, _ := inputInfoFixture(t)
+	c := NewTransformEventController()
+	child.AddEventController(c)
+	transformInput(t, win, events.PointerDown, transformPoint(70, 80), transformPoint(150, 80))
+	transformInput(t, win, events.PointerMove, transformPoint(40, 80), transformPoint(180, 80))
+	c.ConnectCanceled(func(GestureCancelReason) { c.SetOperations(TransformRotate) })
+	c.SetOperations(TransformScale)
+	if c.Operations() != TransformRotate {
+		t.Fatal("取消回调中更新的识别选项被较早setter覆盖")
 	}
 }

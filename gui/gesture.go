@@ -16,6 +16,13 @@ type GestureController interface {
 	GestureCanceled(GestureCancelReason)
 }
 
+// MultiGestureController explicitly allows one controller to join multiple direct
+// touch sequences. Mouse and native indirect gestures remain separate sessions.
+type MultiGestureController interface {
+	GestureController
+	MultiTouch() bool
+}
+
 type GestureCancelReason uint8
 
 const (
@@ -35,6 +42,7 @@ type GestureParticipation struct {
 	depth      int
 	order      int
 	state      gestureState
+	joint      *gestureClaim
 	delivered  uint64
 }
 
@@ -49,15 +57,25 @@ func JoinGesture(ctx EventContext) *GestureParticipation {
 	if !ok || c.event == nil {
 		return nil
 	}
-	e, ok := c.event.(events.PointerEvent)
-	if !ok || e.EventType != events.PointerDown {
+	var s *gestureSequence
+	switch e := c.event.(type) {
+	case events.PointerEvent:
+		if e.EventType != events.PointerDown {
+			return nil
+		}
+		s = c.sequence
+		if s == nil {
+			s = c.dispatcher.pointerSequence(e)
+		}
+	case events.NativeGestureEvent:
+		if e.Phase != events.GestureBegin {
+			return nil
+		}
+		s = c.sequence
+	default:
 		return nil
 	}
-	s := c.sequence
-	if s == nil {
-		s = c.dispatcher.pointerSequence(e)
-	}
-	if s == nil || !s.active || s.button != e.Button || s.host != c.host {
+	if s == nil || !s.active || s.host != c.host {
 		return nil
 	}
 	for _, p := range s.members {
@@ -112,6 +130,7 @@ const (
 )
 
 type gestureSequence struct {
+	native          *events.NativeGestureEvent
 	dispatcher      *EventDispatcher
 	host            EventTarget
 	button          events.PointerButton
@@ -138,7 +157,7 @@ func (s *gestureSequence) valid(p *GestureParticipation) bool {
 		return false
 	}
 	root := s.dispatcher.treeRoot(s.host.Widget(), p.widget)
-	return len(widgetPath(root, p.widget)) != 0 && (s.event.PointerType != events.PointerTypeTouch || s.pathValid(p.widget))
+	return len(widgetPath(root, p.widget)) != 0 && (s.mouse() || s.pathValid(p.widget))
 }
 
 func (s *gestureSequence) cancelMember(p *GestureParticipation, reason GestureCancelReason) {
@@ -148,7 +167,7 @@ func (s *gestureSequence) cancelMember(p *GestureParticipation, reason GestureCa
 	p.state = gestureEnded
 	if s.winner == p {
 		s.winner = nil
-		if s.event.PointerType == events.PointerTypeMouse {
+		if s.mouse() {
 			s.dispatcher.captureTarget = nil
 		}
 	}
@@ -171,7 +190,7 @@ func (s *gestureSequence) revalidate() {
 	if s == nil || !s.active {
 		return
 	}
-	if s.event.PointerType == events.PointerTypeTouch && len(s.path) > 0 && s.winner == nil && !s.pathValid(pathTarget(s.path)) {
+	if !s.mouse() && len(s.path) > 0 && s.winner == nil && !s.pathValid(pathTarget(s.path)) {
 		s.cancel(GestureDetached)
 		return
 	}
@@ -190,7 +209,7 @@ func (s *gestureSequence) revalidate() {
 			return
 		}
 	}
-	if s.event.PointerType == events.PointerTypeMouse {
+	if s.mouse() {
 		s.cancel(GestureRejected)
 	}
 }
@@ -215,6 +234,10 @@ func (s *gestureSequence) resolve() {
 	if winner == nil {
 		return
 	}
+	if winner.joint != nil {
+		winner.joint.resolve()
+		return
+	}
 	winner.state = gestureWon
 	s.winner = winner
 	for _, p := range slices.Clone(s.members) {
@@ -226,13 +249,13 @@ func (s *gestureSequence) resolve() {
 		s.cancelMember(winner, GestureDetached)
 		return
 	}
-	ctx := &eventContext{event: s.event, current: winner.widget, host: s.host, dispatcher: s.dispatcher, sequence: s, controller: winner.controller}
+	ctx := &eventContext{event: s.input(), current: winner.widget, host: s.host, dispatcher: s.dispatcher, sequence: s, controller: winner.controller}
 	winner.controller.GestureAccepted(ctx)
 	if s.active && s.current() && s.winner == winner && !s.valid(winner) {
 		s.cancelMember(winner, GestureDetached)
 	}
 	if s.active && s.winner == winner {
-		if s.event.PointerType == events.PointerTypeMouse {
+		if s.mouse() {
 			s.dispatcher.captureTarget = winner.widget
 		}
 	}
@@ -240,13 +263,13 @@ func (s *gestureSequence) resolve() {
 
 // takeOver finishes GUI routing before a synchronous native move or drag.
 func (s *gestureSequence) takeOver() {
-	if s == nil || !s.active || s.event.PointerType != events.PointerTypeMouse {
+	if s == nil || !s.active || !s.mouse() {
 		return
 	}
 	s.active = false
 	if s.current() {
 		s.dispatcher.gesture = nil
-		if s.event.PointerType == events.PointerTypeMouse {
+		if s.mouse() {
 			s.dispatcher.captureTarget = nil
 		}
 		s.dispatcher.suppressUp = s.button
@@ -257,6 +280,11 @@ func (s *gestureSequence) takeOver() {
 }
 
 func (d *EventDispatcher) finishGesture(s *gestureSequence, e events.PointerEvent) {
+	if d.frame != nil {
+		d.frame.finishes = append(d.frame.finishes, frameFinish{s, e, sSerial(s)})
+		return
+	}
+
 	if s == nil || !s.current() || !s.active {
 		return
 	}
@@ -302,7 +330,8 @@ func (d *EventDispatcher) deliverGestureRemainder(s *gestureSequence) {
 			continue
 		}
 		p.delivered = s.serial
-		ctx := &eventContext{event: s.event, current: p.widget, host: s.host, dispatcher: d, controller: p.controller, sequence: s}
+		ctx := &eventContext{event: s.input(), current: p.widget, host: s.host, dispatcher: d, controller: p.controller, sequence: s}
+		d.observeFrame(ctx, p.controller)
 		p.controller.HandleEvent(ctx)
 		if !s.current() || !s.active {
 			return
@@ -338,12 +367,28 @@ func (d *EventDispatcher) pointerSequence(e events.PointerEvent) *gestureSequenc
 	}
 	return d.gesture
 }
-func (s *gestureSequence) current() bool { return s.dispatcher.pointerSequence(s.event) == s }
+func (s *gestureSequence) mouse() bool {
+	return s.native == nil && s.event.PointerType == events.PointerTypeMouse
+}
+func (s *gestureSequence) input() events.Event {
+	if s.native != nil {
+		return *s.native
+	}
+	return s.event
+}
+func (s *gestureSequence) current() bool {
+	if s.native != nil {
+		return s.dispatcher.nativeGestures[s.native.ID] == s
+	}
+	return s.dispatcher.pointerSequence(s.event) == s
+}
 func (s *gestureSequence) forget() {
 	if !s.current() {
 		return
 	}
-	if s.event.PointerType == events.PointerTypeTouch {
+	if s.native != nil {
+		delete(s.dispatcher.nativeGestures, s.native.ID)
+	} else if s.event.PointerType == events.PointerTypeTouch {
 		delete(s.dispatcher.touches, s.event.ID)
 	} else {
 		s.dispatcher.gesture = nil
@@ -356,6 +401,9 @@ func (d *EventDispatcher) sequences() []*gestureSequence {
 		all = append(all, d.gesture)
 	}
 	for _, s := range d.touches {
+		all = append(all, s)
+	}
+	for _, s := range d.nativeGestures {
 		all = append(all, s)
 	}
 	return all
@@ -380,27 +428,34 @@ type pointerObserver struct {
 // Gesture controllers are admitted per contact before they can mutate state.
 // Raw controllers keep normal propagation and may observe several contacts.
 func (d *EventDispatcher) admit(ctx *eventContext, controller EventController) bool {
-	e, ok := ctx.event.(events.PointerEvent)
-	if !ok {
+	e, pointer := ctx.event.(events.PointerEvent)
+	native, indirect := ctx.event.(events.NativeGestureEvent)
+	if !pointer && !indirect {
 		return true
 	}
 	if g, ok := controller.(GestureController); ok {
 		for _, s := range d.sequences() {
 			for _, p := range s.members {
 				if p.controller == g && p.state != gestureEnded && s != ctx.sequence {
+					if multi, ok := g.(MultiGestureController); ok && multi.MultiTouch() && pointer && e.PointerType == events.PointerTypeTouch && s.native == nil && s.event.PointerType == events.PointerTypeTouch {
+						continue
+					}
 					return false
 				}
 			}
 		}
-		if e.PointerType == events.PointerTypeTouch && e.EventType != events.PointerDown {
+		if pointer && e.PointerType == events.PointerTypeTouch && e.EventType != events.PointerDown || indirect && native.Phase != events.GestureBegin {
 			for _, p := range ctx.sequence.members {
 				if p.controller == g {
+					if p.state != gestureEnded {
+						d.observeFrame(ctx, controller)
+					}
 					return p.state != gestureEnded
 				}
 			}
 			return false
 		}
-	} else if e.PointerType == events.PointerTypeTouch {
+	} else if pointer && e.PointerType == events.PointerTypeTouch {
 		observer := pointerObserver{ctx.current, controller}
 		if e.EventType == events.PointerDown && !slices.Contains(ctx.sequence.observers, observer) {
 			ctx.sequence.observers = append(ctx.sequence.observers, observer)
@@ -411,6 +466,7 @@ func (d *EventDispatcher) admit(ctx *eventContext, controller EventController) b
 			}
 		}
 	}
+	d.observeFrame(ctx, controller)
 	return true
 }
 
@@ -444,7 +500,7 @@ func cancelGestureSubtree(root Root, widget Widget) {
 	for _, s := range host.rootState().dispatcher.sequences() {
 		branch := widget
 		target := pathTarget(s.path)
-		if s.event.PointerType == events.PointerTypeTouch && s.winner != nil && s.winner.widget != nil && target != nil && target.base().isDescendant(target, widget) && !s.winner.widget.base().isDescendant(s.winner.widget, widget) {
+		if !s.mouse() && s.winner != nil && s.winner.widget != nil && target != nil && target.base().isDescendant(target, widget) && !s.winner.widget.base().isDescendant(s.winner.widget, widget) {
 			// A recycled shell may mount again under the same parent. Permanently
 			// prune the old descendant route before callbacks, rather than recognizing
 			// that shell as the original target when its address reappears.
@@ -459,7 +515,7 @@ func cancelGestureSubtree(root Root, widget Widget) {
 			continue
 		}
 		target = pathTarget(s.path)
-		if s.event.PointerType == events.PointerTypeTouch && s.winner == nil && target != nil && target.base().isDescendant(target, widget) {
+		if !s.mouse() && s.winner == nil && target != nil && target.base().isDescendant(target, widget) {
 			s.cancel(GestureDetached)
 			continue
 		}
@@ -527,7 +583,7 @@ func (d *EventDispatcher) deliverTouchReleases(s *gestureSequence) {
 			return
 		}
 		if s.observerAlive(o) {
-			o.controller.HandleEvent(&eventContext{event: s.event, current: o.widget, host: s.host})
+			o.controller.HandleEvent(&eventContext{event: s.input(), current: o.widget, host: s.host})
 		}
 	}
 }
@@ -540,4 +596,189 @@ func (s *gestureSequence) observerAlive(o pointerObserver) bool {
 		return false
 	}
 	return true
+}
+
+// ClaimTogether requests all-or-nothing ownership of direct contacts belonging
+// to this controller and host. Requests are resolved synchronously after input
+// propagation, including all changes in the current native sample.
+func (p *GestureParticipation) ClaimTogether(others ...*GestureParticipation) {
+	if p == nil {
+		return
+	}
+	all := append([]*GestureParticipation{p}, others...)
+	claim := &gestureClaim{}
+	delivering := false
+	for _, member := range all {
+		if member == nil || !member.sequence.valid(member) || member.controller != p.controller || member.sequence.host != p.sequence.host || member.sequence.native != nil || member.sequence.event.PointerType != events.PointerTypeTouch {
+			return
+		}
+		if member.sequence.winner != nil && member.sequence.winner != member {
+			return
+		}
+		if member.sequence.delivering {
+			delivering = true
+		}
+		if !slices.Contains(claim.members, member) {
+			claim.members = append(claim.members, member)
+		}
+	}
+	if !delivering {
+		return
+	}
+	for _, member := range claim.members {
+		member.joint = claim
+		if member.state == gesturePending {
+			member.state = gestureClaimed
+		}
+	}
+}
+
+type gestureClaim struct {
+	members   []*GestureParticipation
+	resolving bool
+}
+
+func (g *gestureClaim) resolve() {
+	if g.resolving {
+		return
+	}
+	g.resolving = true
+	defer func() { g.resolving = false }()
+	for _, p := range g.members {
+		if !p.sequence.valid(p) || p.state != gestureWon && p.state != gestureClaimed {
+			return
+		}
+		if p.sequence.winner != nil && p.sequence.winner != p {
+			return
+		}
+		for _, other := range p.sequence.members {
+			if other != p && other.state == gestureClaimed && p.sequence.valid(other) && (other.depth > p.depth || other.depth == p.depth && other.order < p.order) {
+				return
+			}
+		}
+	}
+	fresh := false
+	for _, p := range g.members {
+		if p.state != gestureWon {
+			fresh = true
+		}
+		p.state = gestureWon
+		p.sequence.winner = p
+	}
+	for _, p := range g.members {
+		for _, other := range slices.Clone(p.sequence.members) {
+			if other != p && other.state != gestureEnded {
+				p.sequence.cancelMember(other, GestureLost)
+			}
+		}
+	}
+	for _, p := range g.members {
+		if !p.sequence.valid(p) || p.sequence.winner != p {
+			return
+		}
+	}
+	if fresh {
+		p := g.members[0]
+		p.controller.GestureAccepted(&eventContext{event: p.sequence.input(), current: p.widget, host: p.sequence.host, dispatcher: p.sequence.dispatcher, sequence: p.sequence, controller: p.controller})
+	}
+}
+
+// A frame is one native sample, not an input queue or paint-time coalescer.
+type frameFinish struct {
+	sequence *gestureSequence
+	event    events.PointerEvent
+	serial   uint64
+}
+
+// PointerFrameController receives one synchronous notification after all
+// observed changes in a native sample, before gesture arbitration. It permits
+// combined recognition without retaining a borrowed EventContext across events.
+type PointerFrameController interface {
+	EventController
+	PointerFrameFinished(EventContext)
+}
+type pointerFrameCallback struct {
+	controller PointerFrameController
+	context    eventContext
+	serial     uint64
+}
+type pointerFrame struct {
+	finishes  []frameFinish
+	callbacks []pointerFrameCallback
+}
+
+func (d *EventDispatcher) observeFrame(ctx *eventContext, controller EventController) {
+	if d.frame == nil {
+		return
+	}
+	if _, ok := ctx.event.(events.PointerEvent); !ok {
+		return
+	}
+	c, ok := controller.(PointerFrameController)
+	if !ok {
+		return
+	}
+	for i, entry := range d.frame.callbacks {
+		if entry.controller == c {
+			d.frame.callbacks[i].context = *ctx
+			d.frame.callbacks[i].serial = sSerial(ctx.sequence)
+			return
+		}
+	}
+	d.frame.callbacks = append(d.frame.callbacks, pointerFrameCallback{c, *ctx, sSerial(ctx.sequence)})
+}
+
+func sSerial(s *gestureSequence) uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.serial
+}
+func (d *EventDispatcher) dispatchFrame(frame events.PointerFrameEvent, deliver func(events.Event) error) error {
+	parent := d.frame
+	f := &pointerFrame{}
+	d.frame = f
+	defer func() {
+		// External callbacks may synchronously dispatch independent input. They must
+		// not append work to the native sample whose callbacks are now being drained.
+		d.frame = nil
+		defer func() { d.frame = parent }()
+		for _, entry := range f.callbacks {
+			ctx := entry.context
+			if ctx.current == nil || ctx.current.base().destroyed || !slices.Contains(ctx.current.EventControllers(), EventController(entry.controller)) {
+				continue
+			}
+			if ctx.sequence != nil && (!ctx.sequence.active || !ctx.sequence.current() || ctx.sequence.serial != entry.serial) {
+				continue
+			}
+			if gesture, ok := entry.controller.(GestureController); ok && ctx.sequence != nil {
+				valid := false
+				for _, p := range ctx.sequence.members {
+					if p.controller == gesture && ctx.sequence.valid(p) {
+						valid = true
+						break
+					}
+				}
+				if !valid {
+					continue
+				}
+			}
+			widget, root, revision := ctx.current, ctx.current.Root(), ctx.current.base().enabledRevision
+			ctx.alive = func() bool {
+				return !widget.base().destroyed && widget.Root() == root && widget.base().enabledRevision == revision && IsEnabled(widget) && visibleInTree(widget) && (ctx.sequence == nil || ctx.sequence.active && ctx.sequence.current() && ctx.sequence.serial == entry.serial && (ctx.sequence.mouse() || ctx.sequence.pathValid(widget)))
+			}
+			entry.controller.PointerFrameFinished(&ctx)
+		}
+		for _, finish := range f.finishes {
+			if finish.sequence == nil || finish.sequence.serial == finish.serial {
+				d.finishGesture(finish.sequence, finish.event)
+			}
+		}
+	}()
+	for _, e := range frame.Points {
+		if err := deliver(e); err != nil {
+			return err
+		}
+	}
+	return nil
 }
