@@ -3,26 +3,28 @@ package android
 import "github.com/goexlib/cgo"
 
 var (
-	libandroid                      = cgo.NewLazyLibrary("libandroid.so")
-	aNativeWindowGetWidth           = libandroid.NewSymbol("ANativeWindow_getWidth")
-	aNativeWindowGetHeight          = libandroid.NewSymbol("ANativeWindow_getHeight")
-	aNativeWindowSetBuffersGeometry = libandroid.NewSymbol("ANativeWindow_setBuffersGeometry")
-	aNativeWindowUnlockAndPost      = libandroid.NewSymbol("ANativeWindow_unlockAndPost")
-	aNativeWindowAcquire            = libandroid.NewSymbol("ANativeWindow_acquire")
-	aNativeWindowRelease            = libandroid.NewSymbol("ANativeWindow_release")
-	aLooperForThread                = libandroid.NewSymbol("ALooper_forThread")
-	aLooperAddFd                    = libandroid.NewSymbol("ALooper_addFd")
-	aLooperRemoveFd                 = libandroid.NewSymbol("ALooper_removeFd")
-	aConfigurationNew               = libandroid.NewSymbol("AConfiguration_new")
-	aConfigurationFromAssetManager  = libandroid.NewSymbol("AConfiguration_fromAssetManager")
-	aConfigurationGetDensity        = libandroid.NewSymbol("AConfiguration_getDensity")
-	aConfigurationDelete            = libandroid.NewSymbol("AConfiguration_delete")
-	aInputQueuePreDispatchEvent     = libandroid.NewSymbol("AInputQueue_preDispatchEvent")
-	aInputQueueFinishEvent          = libandroid.NewSymbol("AInputQueue_finishEvent")
-	aInputQueueAttachLooper         = libandroid.NewSymbol("AInputQueue_attachLooper")
-	aInputQueueDetachLooper         = libandroid.NewSymbol("AInputQueue_detachLooper")
-	aNativeWindowLock               = libandroid.NewSymbol("ANativeWindow_lock")
-	aInputQueueGetEvent             = libandroid.NewSymbol("AInputQueue_getEvent")
+	libandroid                        = cgo.NewLazyLibrary("libandroid.so")
+	aChoreographerGetInstance         = libandroid.NewSymbol("AChoreographer_getInstance")
+	aChoreographerPostFrameCallback64 = libandroid.NewSymbol("AChoreographer_postFrameCallback64")
+	aNativeWindowGetWidth             = libandroid.NewSymbol("ANativeWindow_getWidth")
+	aNativeWindowGetHeight            = libandroid.NewSymbol("ANativeWindow_getHeight")
+	aNativeWindowSetBuffersGeometry   = libandroid.NewSymbol("ANativeWindow_setBuffersGeometry")
+	aNativeWindowUnlockAndPost        = libandroid.NewSymbol("ANativeWindow_unlockAndPost")
+	aNativeWindowAcquire              = libandroid.NewSymbol("ANativeWindow_acquire")
+	aNativeWindowRelease              = libandroid.NewSymbol("ANativeWindow_release")
+	aLooperForThread                  = libandroid.NewSymbol("ALooper_forThread")
+	aLooperAddFd                      = libandroid.NewSymbol("ALooper_addFd")
+	aLooperRemoveFd                   = libandroid.NewSymbol("ALooper_removeFd")
+	aConfigurationNew                 = libandroid.NewSymbol("AConfiguration_new")
+	aConfigurationFromAssetManager    = libandroid.NewSymbol("AConfiguration_fromAssetManager")
+	aConfigurationGetDensity          = libandroid.NewSymbol("AConfiguration_getDensity")
+	aConfigurationDelete              = libandroid.NewSymbol("AConfiguration_delete")
+	aInputQueuePreDispatchEvent       = libandroid.NewSymbol("AInputQueue_preDispatchEvent")
+	aInputQueueFinishEvent            = libandroid.NewSymbol("AInputQueue_finishEvent")
+	aInputQueueAttachLooper           = libandroid.NewSymbol("AInputQueue_attachLooper")
+	aInputQueueDetachLooper           = libandroid.NewSymbol("AInputQueue_detachLooper")
+	aNativeWindowLock                 = libandroid.NewSymbol("ANativeWindow_lock")
+	aInputQueueGetEvent               = libandroid.NewSymbol("AInputQueue_getEvent")
 )
 
 func NativeWindowGetWidth(window uintptr) int32 {
@@ -90,4 +92,14 @@ func NativeWindowLock(window uintptr, buffer *WindowBuffer, dirty *Rect) int32 {
 func InputQueueGetEvent(queue uintptr) (event uintptr, status int32) {
 	status = cgo.CallRet[int32](aInputQueueGetEvent.Addr(), queue, &event)
 	return
+}
+
+func ChoreographerGetInstance() uintptr {
+	return cgo.CallRet[uintptr](aChoreographerGetInstance.Addr())
+}
+
+// ChoreographerPostFrameCallback64 retains callback and opaque data until the
+// one-shot callback on this Choreographer's owning Looper thread (API 29+).
+func ChoreographerPostFrameCallback64(choreographer, callback, data uintptr) {
+	cgo.Call(aChoreographerPostFrameCallback64.Addr(), choreographer, callback, data)
 }

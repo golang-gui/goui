@@ -4,17 +4,23 @@ import (
 	"image"
 	"sync/atomic"
 
+	"github.com/goexlib/cgo"
 	native "github.com/golang-gui/goui/platform/android/libs/android"
 	"github.com/golang-gui/goui/platform/events"
+	"github.com/golang-gui/goui/platform/internal/frame"
 	"github.com/golang-gui/goui/platform/internal/mobile"
 )
 
 // Window owns the logical adapter independently of Activity/target replacement.
 type Window struct {
 	*mobile.Window
-	application *nativeApplication
-	loop        *EventLoop
-	visible     atomic.Bool
+	application   *nativeApplication
+	loop          *EventLoop
+	visible       atomic.Bool
+	choreographer uintptr
+	paintToken    uintptr
+	paintCallback func()
+	paintPacer    frame.Pacer
 }
 
 // drawingTarget contains borrowed native facts. Generation belongs to the
@@ -150,4 +156,55 @@ func (h *nativeApplication) applyVisibility() {
 	if h.activity == a && h.bound == w && w != nil {
 		w.Source().Visible(a.started && shown)
 	}
+}
+
+// Choreographer has no removal API. Integer tokens carry no Go/native pointer;
+// cancelling deletes ownership immediately, and the later callback is harmless.
+var paintTokens = map[uintptr]*Window{}
+var nextPaintToken uintptr
+var choreographerCallback = cgo.NewCallback(func(_ int64, token uintptr) {
+	withNativeThread(func() {
+		w := paintTokens[token]
+		delete(paintTokens, token)
+		if w == nil || w.paintToken != token {
+			return
+		}
+		fn := w.paintCallback
+		w.paintToken, w.paintCallback = 0, nil
+		if fn != nil {
+			w.loop.Deliver(fn)
+		}
+	})
+})
+
+func (a windowHost) SchedulePaint(paint func()) {
+	w := a.window
+	w.paintCallback = paint
+	if w.paintToken != 0 {
+		return
+	}
+	if w.choreographer == 0 {
+		w.choreographer = native.ChoreographerGetInstance()
+	}
+	if w.choreographer == 0 {
+		w.paintPacer.Request(frame.Interval(0), w.loop.Post, func() {
+			w.paintPacer.Painted(frame.Interval(0))
+			fn := w.paintCallback
+			w.paintCallback = nil
+			if fn != nil {
+				fn()
+			}
+		})
+		return
+	}
+	nextPaintToken++
+	w.paintToken = nextPaintToken
+	paintTokens[w.paintToken] = w
+	native.ChoreographerPostFrameCallback64(w.choreographer, choreographerCallback, w.paintToken)
+}
+func (a windowHost) CancelPaint() {
+	w := a.window
+	delete(paintTokens, w.paintToken)
+	w.paintToken, w.paintCallback = 0, nil
+	w.paintPacer.Reset()
 }
