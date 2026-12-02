@@ -1066,3 +1066,21 @@ func TestLabelStylePartScopeAndState(t *testing.T) {
 		t.Fatal("Part没有使用Label状态")
 	}
 }
+
+func TestSelectableLabelTouchTapDoesNotStartDragSelection(t *testing.T) {
+	label, win, _ := labelSelectionFixture(t, "hello world")
+	touchInput(t, win, 1, events.PointerDown, 24, 8)
+	if label.Selection() != (TextSelection{}) {
+		t.Fatal("触摸按下立即修改选区")
+	}
+	touchInput(t, win, 1, events.PointerMove, 54, 8)
+	touchInput(t, win, 1, events.PointerUp, 54, 8)
+	if label.Selection() != (TextSelection{}) {
+		t.Fatal("触摸滑动错误地选字")
+	}
+	touchInput(t, win, 2, events.PointerDown, 24, 8)
+	touchInput(t, win, 2, events.PointerUp, 24, 8)
+	if label.Selection() != (TextSelection{Anchor: 2, Caret: 2}) {
+		t.Fatal("触摸轻点没有定位", label.Selection())
+	}
+}

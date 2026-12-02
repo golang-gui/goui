@@ -362,14 +362,15 @@ func (s *labelSelection) paint(p Painter) {
 
 type labelSelectionController struct {
 	EventControllerBase
-	state     *labelSelection
-	gesture   *GestureParticipation
-	dragging  bool
-	lastDown  time.Time
-	lastPoint geometry.Point
-	now       func() time.Time
-	desiredX  float32
-	vertical  bool
+	state      *labelSelection
+	gesture    *GestureParticipation
+	dragging   bool
+	lastDown   time.Time
+	lastPoint  geometry.Point
+	touchStart geometry.Point
+	now        func() time.Time
+	desiredX   float32
+	vertical   bool
 }
 
 func (c *labelSelectionController) resetGesture() {
@@ -400,6 +401,15 @@ func (c *labelSelectionController) GestureAccepted(ctx EventContext) {
 	double := !c.lastDown.IsZero() && now.Sub(c.lastDown) <= gestureClickInterval && !gestureMoved(point, c.lastPoint, gestureDefaultDistance)
 	c.lastDown, c.lastPoint, c.dragging, c.vertical = now, point, true, false
 	ctx.StopPropagation()
+	n := newInputNotification(ctx, nil)
+	focusTouchTap(ctx)
+	if !n.valid() {
+		return
+	}
+	if e.PointerType == events.PointerTypeTouch {
+		c.dragging = false
+		c.gesture = nil
+	}
 	if double {
 		c.lastDown = time.Time{}
 		r := textedit.WordAt(s.label.PlainText(), pos.Offset)
@@ -421,10 +431,18 @@ func (c *labelSelectionController) HandleEvent(ctx EventContext) {
 			if primaryPointer(e) {
 				if p := JoinGesture(ctx); p != nil {
 					c.gesture = p
+					if e.PointerType == events.PointerTypeTouch {
+						c.touchStart = e.Position
+						return
+					}
 					p.Claim()
 				}
 			}
 		case events.PointerMove:
+			if e.PointerType == events.PointerTypeTouch && c.gesture != nil && gestureMoved(e.Position, c.touchStart, gestureTouchDistance) {
+				c.gesture.Reject()
+				return
+			}
 			if c.dragging {
 				if point, ok := ctx.Position(); ok && s.normalize() {
 					if gestureMoved(point, c.lastPoint, gestureDefaultDistance) {
@@ -437,6 +455,14 @@ func (c *labelSelectionController) HandleEvent(ctx EventContext) {
 				}
 			}
 		case events.PointerUp:
+			if e.PointerType == events.PointerTypeTouch && c.gesture != nil {
+				if !touchTapEligible(ctx, c.touchStart) {
+					c.gesture.Reject()
+					return
+				}
+				c.gesture.Claim()
+				return
+			}
 			if e.Button == events.PointerButtonLeft && c.dragging {
 				c.gesture, c.dragging = nil, false
 				ctx.StopPropagation()

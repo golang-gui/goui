@@ -1858,3 +1858,170 @@ func TestScrollViewRoundedFramePixels(t *testing.T) {
 		})
 	}
 }
+
+func TestScrollViewTouchCancelsChildAndSurvivesRowRecycle(t *testing.T) {
+	sv := NewScrollView()
+	sv.SetDirection(ScrollVertical)
+	content := &mockWidget{size: geometry.Size{Width: 100, Height: 600}}
+	row := newTestWidget()
+	content.WidgetBase.AddChild(content, row)
+	click := NewClickEventController()
+	row.AddEventController(click)
+	row.Arrange(geometry.Rect(0, 0, 90, 90))
+	row.SetFocusable(true)
+	clicked, canceled, released := 0, 0, 0
+	click.ConnectClicked(func(EventContext, ClickInfo) { clicked++ })
+	click.ConnectCanceled(func(GestureCancelReason) { canceled++ })
+	click.ConnectReleased(func(EventContext, ClickInfo) { released++ })
+	sv.SetChild(content)
+	win := testWindowWithSurface(&window{})
+	win.SetWidget(sv)
+	t.Cleanup(win.Destroy)
+	sv.Measure(layout.Tight(geometry.Size{Width: 100, Height: 100}))
+	sv.Arrange(geometry.Rect(0, 0, 100, 100))
+	touchInput(t, win, 1, events.PointerDown, 20, 60)
+	if !click.Pressed() || win.FocusedWidget() != nil {
+		t.Fatal("轻点候选缺少反馈或提前聚焦")
+	}
+	touchInput(t, win, 1, events.PointerMove, 20, 20)
+	if sv.ScrollY() != 40 || canceled != 1 || released != 0 || clicked != 0 {
+		t.Fatalf("首段位移或竞争错误：scroll=%v cancel=%d", sv.ScrollY(), canceled)
+	}
+	content.WidgetBase.RemoveChild(row)
+	touchInput(t, win, 1, events.PointerMove, 20, 0)
+	if sv.ScrollY() != 60 {
+		t.Fatal("原始行回收取消了已获胜的 ScrollView", sv.ScrollY())
+	}
+	touchInput(t, win, 1, events.PointerUp, 20, 0)
+	if len(win.dispatcher.touches) != 0 || win.FocusedWidget() != nil {
+		t.Fatal("滚动残留路由或转移焦点")
+	}
+}
+
+func TestScrollViewTouchNestedDirectionAndOwnership(t *testing.T) {
+	for _, innerRange := range []bool{false, true} {
+		t.Run(fmt.Sprint(innerRange), func(t *testing.T) {
+			outer, inner := NewScrollView(), NewScrollView()
+			outer.SetDirection(ScrollVertical)
+			inner.SetDirection(ScrollVertical)
+			content := &mockWidget{size: geometry.Size{Width: 100, Height: 600}}
+			content.WidgetBase.AddChild(content, inner)
+			height := float32(30)
+			if innerRange {
+				height = 500
+			}
+			inner.SetChild(&mockWidget{size: geometry.Size{Width: 80, Height: height}})
+			outer.SetChild(content)
+			win := testWindowWithSurface(&window{})
+			win.SetWidget(outer)
+			t.Cleanup(win.Destroy)
+			outer.Measure(layout.Tight(geometry.Size{Width: 100, Height: 100}))
+			outer.Arrange(geometry.Rect(0, 0, 100, 100))
+			inner.Measure(layout.Tight(geometry.Size{Width: 80, Height: 90}))
+			inner.Arrange(geometry.Rect(0, 0, 80, 90))
+			touchInput(t, win, 1, events.PointerDown, 20, 70)
+			touchInput(t, win, 1, events.PointerMove, 20, 40)
+			if innerRange {
+				if inner.ScrollY() != 30 || outer.ScrollY() != 0 {
+					t.Fatal("内层没有优先获得滚动")
+				}
+			} else {
+				if outer.ScrollY() != 30 || inner.ScrollY() != 0 {
+					t.Fatal("无范围内层阻断父滚动")
+				}
+			}
+			if innerRange {
+				inner.SetScrollY(10000)
+				touchInput(t, win, 1, events.PointerMove, 20, -1000)
+				if outer.ScrollY() != 0 {
+					t.Fatal("获胜后在边界转移了所有权")
+				}
+			}
+			touchInput(t, win, 1, events.PointerUp, 20, 40)
+		})
+	}
+}
+
+func TestScrollViewTouchCancelAndDrawableReplacement(t *testing.T) {
+	sv := NewScrollView()
+	sv.SetChild(&mockWidget{size: geometry.Size{Width: 400, Height: 500}})
+	win := testWindowWithSurface(&window{})
+	win.SetWidget(sv)
+	t.Cleanup(win.Destroy)
+	sv.Measure(layout.Tight(geometry.Size{Width: 100, Height: 100}))
+	sv.Arrange(geometry.Rect(0, 0, 100, 100))
+	touchInput(t, win, 1, events.PointerDown, 60, 60)
+	touchInput(t, win, 1, events.PointerMove, 40, 30)
+	if sv.ScrollX() != 20 || sv.ScrollY() != 30 {
+		t.Fatal("二维触摸滚动丢失位移")
+	}
+	if err := win.DispatchEvent(events.SurfaceEvent{}); err != nil {
+		t.Fatal(err)
+	}
+	touchInput(t, win, 1, events.PointerMove, 30, 20)
+	if sv.ScrollX() != 30 || sv.ScrollY() != 40 {
+		t.Fatal("绘制目标撤销错误地取消触摸")
+	}
+	touchInput(t, win, 1, events.PointerCancel, 30, 20)
+	touchInput(t, win, 1, events.PointerMove, 0, 0)
+	if sv.ScrollX() != 30 || sv.ScrollY() != 40 {
+		t.Fatal("原生取消后继续滚动")
+	}
+}
+
+func TestScrollViewTouchButtonTap(t *testing.T) {
+	setTestApplication(t, &editorTypography{})
+	sv := NewScrollView()
+	content := NewLinearBox(layout.DirectionVertical)
+	button := NewButton()
+	button.SetMinSize(geometry.Size{Height: 48})
+	button.SetChild(NewLabel("Tap"))
+	content.AddChild(button)
+	filler := &mockWidget{size: geometry.Size{Width: 80, Height: 500}}
+	content.AddChild(filler)
+	sv.SetChild(content)
+	win := testWindowWithSurface(&window{})
+	win.SetWidget(sv)
+	t.Cleanup(win.Destroy)
+	sv.Measure(layout.Tight(geometry.Size{Width: 100, Height: 100}))
+	sv.Arrange(geometry.Rect(0, 0, 100, 100))
+	clicks := 0
+	button.ConnectClicked(func() { clicks++ })
+	p := button.Snapshot().Bounds.Center()
+	touchInput(t, win, 1, events.PointerDown, p.X, p.Y)
+	touchInput(t, win, 1, events.PointerUp, p.X, p.Y)
+	if clicks != 1 {
+		t.Fatalf("ScrollView 中 Button 轻点失败：clicked=%d button=%v target=%T", clicks, button.Snapshot(), win.dispatcher.pick(sv, p))
+	}
+}
+
+func TestScrollViewTouchIndependentViewports(t *testing.T) {
+	root := NewFixed()
+	views := [2]*ScrollView{NewScrollView(), NewScrollView()}
+	for i, sv := range views {
+		sv.SetMinSize(geometry.Size{Width: 100, Height: 100})
+		sv.SetMaxSize(geometry.Size{Width: 100, Height: 100})
+		sv.SetDirection(ScrollVertical)
+		sv.SetChild(&mockWidget{size: geometry.Size{Width: 90, Height: 600}})
+		root.AddChild(sv)
+		root.SetChildPosition(sv, geometry.Point{X: float32(i * 150)})
+	}
+	win := testWindowWithSurface(&window{})
+	win.SetWidget(root)
+	t.Cleanup(win.Destroy)
+	root.Measure(layout.Tight(geometry.Size{Width: 250, Height: 100}))
+	root.Arrange(geometry.Rect(0, 0, 250, 100))
+	touchInput(t, win, 1, events.PointerDown, 20, 70)
+	touchInput(t, win, 2, events.PointerDown, 170, 70)
+	touchInput(t, win, 1, events.PointerMove, 20, 40)
+	touchInput(t, win, 2, events.PointerMove, 170, 20)
+	if views[0].ScrollY() != 30 || views[1].ScrollY() != 50 {
+		t.Fatal("独立视口抢占或串扰")
+	}
+	touchInput(t, win, 1, events.PointerCancel, 20, 40)
+	touchInput(t, win, 2, events.PointerMove, 170, 0)
+	touchInput(t, win, 2, events.PointerUp, 170, 0)
+	if views[0].ScrollY() != 30 || views[1].ScrollY() != 70 || len(win.dispatcher.touches) != 0 {
+		t.Fatal("取消一个视口影响了另一触点")
+	}
+}

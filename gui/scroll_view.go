@@ -193,6 +193,7 @@ func NewScrollView() *ScrollView {
 		sv.SetScrollY(sv.ScrollY() + sv.wheelDelta(dy, e.Mode))
 	})
 	sv.AddEventController(sv.wheel)
+	sv.AddEventController(&scrollTouchController{EventControllerBase: NewEventControllerBase(PhaseBubble), owner: sv})
 	sv.dragMotion = NewDragMotionEventController()
 	sv.dragMotion.passive = true
 	sv.AddEventController(sv.dragMotion)
@@ -1044,5 +1045,93 @@ func (sv *ScrollView) clampScroll() {
 	}
 	if sv.scrollX < 0 {
 		sv.scrollX = 0
+	}
+}
+
+// scrollTouchController interprets direct touch; wheel and external scrolling
+// retain their existing paths. Ownership never transfers after acceptance.
+type scrollTouchController struct {
+	EventControllerBase
+	owner                *ScrollView
+	gesture              *GestureParticipation
+	start, offset        geometry.Point
+	dragging             bool
+	horizontal, vertical bool
+}
+
+func (c *scrollTouchController) Reset() {
+	g := c.gesture
+	c.gesture = nil
+	c.dragging = false
+	g.Reject()
+}
+func (c *scrollTouchController) GestureCanceled(GestureCancelReason) {
+	c.gesture = nil
+	c.dragging = false
+}
+func (c *scrollTouchController) GestureAccepted(ctx EventContext) { c.dragging = true; c.apply(ctx) }
+func (c *scrollTouchController) apply(ctx EventContext) {
+	e := ctx.Event().(events.PointerEvent)
+	g := c.gesture
+	valid := func() bool { return g != nil && c.gesture == g && g.sequence.valid(g) }
+	if c.horizontal {
+		c.owner.SetScrollX(c.offset.X + c.start.X - e.Position.X)
+	}
+	if valid() && c.vertical {
+		c.owner.SetScrollY(c.offset.Y + c.start.Y - e.Position.Y)
+	}
+}
+func (c *scrollTouchController) HandleEvent(ctx EventContext) {
+	e, ok := ctx.Event().(events.PointerEvent)
+	if !ok || e.PointerType != events.PointerTypeTouch {
+		return
+	}
+	switch e.EventType {
+	case events.PointerDown:
+		extent := c.owner.scrollRange()
+		if extent.Width <= 0 && extent.Height <= 0 {
+			return
+		}
+		g := JoinGesture(ctx)
+		if g == nil {
+			return
+		}
+		c.gesture = g
+		c.start = e.Position
+		c.offset = geometry.Point{X: c.owner.ScrollX(), Y: c.owner.ScrollY()}
+	case events.PointerMove:
+		if c.gesture == nil {
+			return
+		}
+		if c.dragging {
+			c.apply(ctx)
+			return
+		}
+		if !gestureMoved(e.Position, c.start, gestureTouchDistance) {
+			return
+		}
+		dx, dy := e.Position.X-c.start.X, e.Position.Y-c.start.Y
+		if dx < 0 {
+			dx = -dx
+		}
+		if dy < 0 {
+			dy = -dy
+		}
+		extent := c.owner.scrollRange()
+		c.horizontal = extent.Width > 0
+		c.vertical = extent.Height > 0
+		if dx > dy && !c.horizontal || dy >= dx && !c.vertical {
+			c.gesture.Reject()
+			return
+		}
+		c.gesture.Claim()
+	case events.PointerUp:
+		if c.gesture != nil && !c.dragging {
+			c.gesture.Reject()
+		}
+		c.gesture = nil
+		c.dragging = false
+	case events.PointerCancel:
+		c.Reset()
 	}
 }
