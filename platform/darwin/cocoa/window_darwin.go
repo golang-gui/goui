@@ -8,6 +8,7 @@ import (
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/platform/common"
+	darwinframe "github.com/golang-gui/goui/platform/darwin/internal/frame"
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/internal/frame"
@@ -28,7 +29,7 @@ type Window struct {
 	view             NSView
 	trackingArea     NSTrackingArea
 	onEvent          events.EventHandler
-	displayLink      frame.DisplayLink
+	displayLink      darwinframe.DisplayLink
 	displayLinkTried bool
 	paintPacer       frame.Pacer
 	paintQueued      bool // one native invalidation awaiting the main run loop
