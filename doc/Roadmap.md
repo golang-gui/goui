@@ -236,6 +236,16 @@ ListModel 保留原接口，可选精确范围通知让 ListView 保持未受影
 仍正常结束编辑，复杂排序不承诺完整移动保留。设计与验证见
 [DesignListUpdates](DesignListUpdates.md)和 [TableView 第19节](DesignTableView.md#19-增量行更新与连续编辑2026-11-10)。
 
+## 基础触摸与单接触手势（2026-12-02）
+
+已接入 Android/iOS 原生触摸、逐 ID 路由、控制器接触隔离和取消；Click/Drag/Motion
+回调暴露来源与 ID。ScrollView 内容滑动复用已有范围，按钮/文字与滚动竞争；
+虚拟行回收保留获胜祖先，Switch 分方向，TabBar 手指滚动不启动原生重排。
+鼠标即时输入及现有阈值语义保持。设计见 [DesignTouchInput](DesignTouchInput.md)，
+实际验证与未验收项见 [Plan](Plan.md#基础触摸与单接触手势2026-12-02)。
+原生 IME、安全区域、移动弹窗、长按、惯性、笔及联合多指仍按独立专题推进。
+以下 2026-11-09 项目保留为历史阶段记录，不再表示需要等待触摸设计开始。
+
 ## 当前优先：稳固移动平台（2026-11-09）
 
 先复核 Android/iOS 已有绑定、原生线程、系统宿主、绘制目标和资源生命周期，

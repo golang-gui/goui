@@ -4,53 +4,13 @@
 > 适用范围：Pointer、Wheel、Key 后续迭代\
 > 核心原则：每一步只实现当前阶段必须验证的语义，不提前扩大事件结构和平台查询范围。
 
-## 1. Pointer 命名与触摸支持
+## 1. Pointer 与触摸
 
-当前事件名使用 `PointerEnter`、`PointerLeave`、`PointerMove`、`PointerDown`、`PointerUp` 是合适的。`Pointer` 比 `Mouse` 更适合作为长期公共命名，因为它可以覆盖鼠标、触摸和笔等指针类输入。
-
-但现在不应提前加入触摸字段，例如：
-
-- `PointerID`
-- `PointerKind`
-- `Primary`
-- 压力、倾斜、接触面积
-- 多点触控状态
-
-原因：
-
-- 第一阶段只验证鼠标输入；
-- 触摸和笔的原生模型与鼠标差异较大；
-- 过早加入字段会让测试范围扩大，但暂时没有平台映射验证；
-- 多点触控还需要 GUI 层明确 capture、gesture、hit-test 和 cancel 语义。
-
-当前 `PointerEvent` 保持鼠标可用的最小结构：
-
-```go
-type PointerEvent struct {
-    EventType EventType
-    Position  geometry.Point
-    Button    PointerButton
-    Buttons   PointerButtons
-    Modifiers Modifiers
-}
-```
-
-后续真正实现触摸时，再评估是否扩展为：
-
-```go
-type PointerEvent struct {
-    EventType EventType
-    PointerID PointerID
-    Kind      PointerKind
-    Primary   bool
-    Position  geometry.Point
-    Button    PointerButton
-    Buttons   PointerButtons
-    Modifiers Modifiers
-}
-```
-
-这个扩展应和触摸平台映射、GUI capture、cancel 和 gesture 设计一起提交，不在鼠标 Pointer 阶段提前加入。
+2026-12-02 已扩展 PointerEvent：PointerType、ID 和 PointerCancel；Android/iOS
+原生直接触摸与 GUI 逐接触路由已实现。零值保持鼠标语义，不合成鼠标左键/hover。
+旧版“触摸字段暂不增加”的阶段约束已完成，当前契约见
+[DesignTouchInput](DesignTouchInput.md)。笔、原生触摸板手势、联合多指、惯性和
+采样时间继续按独立需求推进，不把基础直接触摸等同于完整移动输入支持。
 
 ## 2. Pointer 阶段的修饰键来源
 
