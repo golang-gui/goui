@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/appkit"
+	. "github.com/golang-gui/goui/platform/darwin/frameworks/core_graphics"
 	"github.com/golang-gui/goui/platform/darwin/frameworks/iokit"
 	"github.com/golang-gui/goui/platform/events"
 )
@@ -112,6 +113,32 @@ func TestNativeModifierMapping(t *testing.T) {
 		if key != tt.key || location != tt.location || modifierForKey(key) != tt.modifier {
 			t.Fatalf("keycode %d: key=%v location=%v modifier=%v", tt.code, key, location, modifierForKey(key))
 		}
+	}
+}
+
+// 两轴按视口偏移方向解释；只有精确点距离受逻辑倍率影响，不查询 AppKit。
+func TestMacScrollDeltas(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		dx, dy, scale CGFloat
+		precise       bool
+		wantX, wantY  float32
+		mode          events.WheelDeltaMode
+	}{
+		{"向左上", 2, 3, 1, true, -2, -3, events.WheelDeltaPixel},
+		{"向右下", -2, -3, 1, true, 2, 3, events.WheelDeltaPixel},
+		{"双轴小数", .125, -.25, 1, true, -.125, .25, events.WheelDeltaPixel},
+		{"放大逻辑单位", 2, -3, 2, true, -1, 1.5, events.WheelDeltaPixel},
+		{"缩小逻辑单位", 2, -3, .5, true, -4, 6, events.WheelDeltaPixel},
+		{"步进不缩放", 2, -3, 2, false, -2, 3, events.WheelDeltaStep},
+		{"空阶段", 0, 0, 1, true, 0, 0, events.WheelDeltaPixel},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dx, dy, mode := scrollDeltas(tc.dx, tc.dy, tc.precise, tc.scale)
+			if dx != tc.wantX || dy != tc.wantY || mode != tc.mode {
+				t.Fatalf("位移=(%g,%g) mode=%v，期望=(%g,%g) mode=%v", dx, dy, mode, tc.wantX, tc.wantY, tc.mode)
+			}
+		})
 	}
 }
 

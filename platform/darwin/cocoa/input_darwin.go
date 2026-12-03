@@ -9,6 +9,7 @@ import (
 	"github.com/golang-gui/goui/platform/events"
 
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/appkit"
+	. "github.com/golang-gui/goui/platform/darwin/frameworks/core_graphics"
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/foundation"
 )
 
@@ -129,13 +130,7 @@ func otherMouseUp(self NSView, event NSEvent) {
 
 func scrollWheel(self NSView, event NSEvent) {
 	if window := windowForView(self); window != nil {
-		mode := events.WheelDeltaStep
-		dx, dy := event.ScrollingDeltaX(), -event.ScrollingDeltaY()
-		if event.HasPreciseScrollingDeltas() {
-			mode = events.WheelDeltaPixel
-			scale := pointsPerLogicalUnit(self.Window())
-			dx, dy = dx/scale, dy/scale
-		}
+		dx, dy, mode := scrollDeltas(event.ScrollingDeltaX(), event.ScrollingDeltaY(), event.HasPreciseScrollingDeltas(), pointsPerLogicalUnit(self.Window()))
 		phase, momentum := scrollPhase(event.Phase()), scrollPhase(event.MomentumPhase())
 		continuity := events.WheelContinuityUnknown
 		if phase != events.ScrollNone || momentum != events.ScrollNone {
@@ -146,13 +141,24 @@ func scrollWheel(self NSView, event NSEvent) {
 			Phase:         phase,
 			MomentumPhase: momentum,
 			Position:      positionInView(self, event),
-			DeltaX:        float32(dx),
-			DeltaY:        float32(dy),
+			DeltaX:        dx,
+			DeltaY:        dy,
 			Mode:          mode,
 			Buttons:       window.buttons,
 			Modifiers:     modifiersFromFlags(event.ModifierFlags()),
 		})
 	}
+}
+
+// AppKit deltas describe content movement; wheel deltas describe viewport
+// offsets. Precise deltas are in points, while relative steps are scale-free.
+func scrollDeltas(dx, dy CGFloat, precise bool, pointsPerUnit CGFloat) (float32, float32, events.WheelDeltaMode) {
+	mode := events.WheelDeltaStep
+	if precise {
+		mode = events.WheelDeltaPixel
+		dx, dy = dx/pointsPerUnit, dy/pointsPerUnit
+	}
+	return -float32(dx), -float32(dy), mode
 }
 
 // AppKit phase bits have different values from the platform event flags.

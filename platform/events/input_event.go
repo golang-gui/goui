@@ -234,7 +234,8 @@ const (
 const ScrollNone ScrollPhase = 0
 
 type WheelEvent struct {
-	Position   geometry.Point
+	Position geometry.Point
+	// Positive deltas increase the viewport offset: right and down.
 	DeltaX     float32
 	DeltaY     float32
 	Mode       WheelDeltaMode
