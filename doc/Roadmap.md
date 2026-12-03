@@ -8,6 +8,13 @@ C 平滑呈现及 D 惯性单独推进；不伪造原生像素距离，不重复
 Software 性能暂缓，后续运动复用按需帧调度。
 设计与阶段边界见 [DesignScrolling](DesignScrolling.md)，进度见 [Plan](Plan.md#滚动输入与位置精度2026-12-03)。
 
+## 触摸友好控件预设设想（2026-12-03）
+
+记录候选 touch 构造入口：复用 gui／widgets 实现，显式提供适合触摸的默认几何
+与能力组合，同时保持键鼠可用、主题独立。当前仅为待评估设想，包路径、控件范围、
+默认值及移动可用性验收标准未定；未创建包或修改 API，不作为滚动运动的前置条件。
+讨论记录见 [DesignTouchWidgets](DesignTouchWidgets.md)。
+
 ## 平台按需帧调度（2026-12-02）
 
 RequestPaint 保留为唯一绘制请求入口，GUI 不再固定限频到 60 Hz。

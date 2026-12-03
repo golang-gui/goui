@@ -9,6 +9,9 @@
 [呈现宿主](DesignPresentationHosts.md)、[移动平台复核](PlanMobileAPI.md)、
 [IME](DesignIME.md)。进度与实际验收范围见 [Plan](Plan.md)。
 
+触摸友好控件构造入口的候选方向另见 [讨论记录](DesignTouchWidgets.md)，
+尚未决定新增包、预设值或移动可用性承诺；它不改变本文已实现的输入契约。
+
 ## 1. 分层与事件
 
 platform 只解码输入事实；gui 负责路由、竞争、按压、点击、滚动和焦点；ui
