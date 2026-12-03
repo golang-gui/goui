@@ -4,7 +4,7 @@
 > 2026-11-21 补充外部 GUI 绑定、PageSize 与 TableView；2026-11-22 声明式入口
 > 收敛为 Target／ScrollBar，GUI 协议命名为 ScrollClient／BindScroll。
 > 完整契约、实施进度与验证范围见 Plan。
-> 2026-12-03：输入适配与小数位置已实现；平滑呈现、惯性单独推进，见
+> 2026-12-03：输入适配、小数位置、可选步进平滑呈现和直接触摸惯性已实现，见
 > [DesignScrolling](DesignScrolling.md)。逻辑位置不再按整数 DIP 量化。
 
 ## 1. 目标与边界

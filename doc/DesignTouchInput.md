@@ -1,9 +1,10 @@
 # 触摸输入与 GUI 手势
 
-状态（2026-12-02）：基础直接触摸和组合变换已实现。Android/iOS、Windows
+状态（2026-12-03）：基础直接触摸和组合变换已实现。Android/iOS、Windows
 和 X11 接入原生触点；AppKit 接入直接触摸识别器和原生缩放/旋转。桌面支持
 取决于系统、服务器和设备实际能力，不将声明式重建、鼠标模拟或目标编译视作
-原生触摸验收。各平台实测范围见 Plan；笔、长按、惯性和原生 IME 仍另行推进。
+原生触摸验收。原生采样时间与直接触摸惯性已接入，详见[滚动设计](DesignScrolling.md#12-d直接触摸惯性)；
+各平台实测范围见Plan，笔、长按和原生IME仍另行推进。
 
 关联：[手势竞争](DesignGesture.md)、[输入回调](DesignInputCallbacks.md)、
 [呈现宿主](DesignPresentationHosts.md)、[移动平台复核](PlanMobileAPI.md)、
@@ -29,6 +30,7 @@ const (
 type PointerID uint64
 
 type PointerEvent struct {
+    Timestamp   time.Duration
     PointerType PointerType
     ID          PointerID
     EventType   EventType
@@ -51,8 +53,8 @@ type PointerEvent struct {
 - 原生输入到达后立即处理。绘制失效由既有 RequestPaint/帧调度合并，不节流输入、
   不等待绘制帧，也不为可能发生的双击延迟第一次点击。
 
-旧草案的 Timestamp 后移到速度/惯性专题。基础轻点和阈值拖动不需要它；届时
-必须明确原生采样时间、时钟域、单位和缺失行为，不能混用墙上时间及 GUI 到达时间。
+Timestamp已由速度／惯性专题接入：原生采样时间、零表示未知，只在同一输入流内
+比较差值，不能混用墙上时间、帧时间和GUI到达时间。基础轻点和阈值拖动不依赖它。
 本次不改变既有 Click.Count 的即时计数目标，不引入公共 ClickSequence。
 
 ## 2. 路由与手势归属
@@ -133,7 +135,8 @@ Pan 容器。超过 8 DIP 后按允许轴和位移方向申请；接受时立即
 
 嵌套同向内层存在范围时优先；内层无该方向范围则父层可识别。即使内层到边界
 也保持既有范围归属，获胜后不接力、不反复转移；与当前 Wheel 归属一致。
-首轮不增加惯性、回弹、刷新或平台滚动物理模型。
+首轮仅处理直接跟手；后续已增加默认开启的TouchInertia，Up结束原手势后独立减速，
+再次轻点只停止惯性，继续移动可拖动。回弹、刷新和通用Physics API仍不在范围内。
 
 | 控件 | 基础策略 |
 | --- | --- |
@@ -189,7 +192,7 @@ Android AInputQueue 和 UIKit 回调都归属原生 UI 主线程。先提取原�
 `tests/window/gui/touch`，包含实际控件、可见反馈及可断言报告。桌面自动场景
 注入 Touch 走正常 DispatchEvent，只验证 GUI，不冒充原生触摸验收。
 
-后续独立推进：原生 IME、长按/文字选择、惯性/采样时间和 Pen。Claim 只在
+后续独立推进：原生IME、长按／文字选择和Pen；采样时间与惯性见滚动设计。Claim 只在
 输入交付期生效，包括同步采样完成通知；长按不能仅添加 Timer，须先明确
 超时认领与回调值的生命周期，不能保存借用的 EventContext。
 

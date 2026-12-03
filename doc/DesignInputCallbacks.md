@@ -21,6 +21,7 @@ EventContext 仅在同步回调内有效，不保存为异步输入响应。
 
 ```go
 type ClickInfo struct {
+    Timestamp time.Duration
     PointerType PointerType
     ID          PointerID
     Position    geometry.Point
@@ -53,7 +54,7 @@ Count 在 Down 时确定，并由对应的 Released／Clicked 沿用；其他输
 序列信息，不是平台事实：同一按钮相邻按下相隔不超过 500 ms，宿主局部位置的
 欧氏距离不超过 4 DIP 时递增；超时、时间回退、距离超限或按钮变化从 1 开始。
 取消、Reset、失败释放等沿既有清理路径复位。计数依据 GUI 处理输入时的单调时间，
-本轮不新增原生事件时间戳，也不声称还原原生队列中尚未分发的时间间隔。
+原生Timestamp另用于速度估算，当前不改变此计数规则，也不声称还原尚未分发的时间间隔。
 
 通用计数可为 1、2、3、4……，第二击后不自动清空；已经完成的第一击立即通知，
 不会因未来多击被撤回。需要“单击与双击绝对互斥”的业务仍不能直接据此实现。
@@ -77,7 +78,10 @@ Button 等 Widget 的无参数业务点击信号保持现状；其内部改为�
 | ContextMenu.ConnectRequest | func(EventContext, ContextMenuInfo) |
 | ui.OnContextMenu | 薄转发同一 EventContext 与 ContextMenuInfo，保留声明式连接替换及卸载清理 |
 
-Drag Begin 报告原 Down 的位置、Buttons、Modifiers；阈值触发的当前 Move 仍在同一次
+ClickInfo、DragInfo、MotionInfo的Timestamp透传原生采样时间：零表示未知，只比较
+同一输入流内差值，不与帧或墙上时间比较。取消不伪造新采样。
+
+Drag Begin报告原Down的位置、Buttons、Modifiers及Timestamp；阈值触发的当前 Move 仍在同一次
 分发紧接着产生 Update，不丢失越过阈值的位移。Update／End 报告当前输入；Button
 对鼠标始终标识驱动拖动的按钮，不能因为 Move 的原始 Button=None 而丢失来源；
 Touch 的实际按钮始终是 None，来源由 PointerType/ID 表达。

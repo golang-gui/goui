@@ -1,5 +1,41 @@
 # Plan
 
+## 滚动平滑呈现与触摸惯性（2026-12-03）
+
+- [x] ScrollView增加SmoothWheel（默认false）、TouchInertia（默认true）；TableView
+  转发内部宿主配置，ui／widgets-ui薄封装在省略声明时恢复默认，保持Widget与模型身份。
+- [x] 步进目标按120 ms EaseOutCubic呈现，同向累加／反向清债；Pixel、Continuous
+  与系统阶段直接交付。实际几何、命中、语义及内外滚动条只使用实际位置。
+- [x] PointerEvent与GUI按压／拖动／移动信息保留原生采样时间。X11／Windows消费
+  毫秒事实，Apple消费原生秒值，Android消费NDK纳秒值；不查询处理时刻补齐未知数据。
+  未改变XI2订阅、事件过滤、原生抓取和已有鼠标／窗口拖动／拖放交付。
+- [x] 近期多样本估速、停住后释放、无效时间／坐标、速度上限、逐轴边界与按时间
+  指数减速；Up结束原手势，不保留捕获或伪造Move。惯性中轻点只停止，继续拖动可接管。
+- [x] setter／Reveal／外部ScrollClient、生命周期和回调重入清理旧运动；文本重排
+  校正平移基准，不取消动画或变成速度。范围缩小到起点以内后恢复也不重放已丢弃距离。
+  虚拟行Reveal、实际文本重排、语义位置、60／120／144 Hz与帧申请失败已有回归。
+- [x] Linux amd64／Go 1.25.8，独立X11／Xfwm4：
+  `go test -json ./... -count=1`全仓通过（88个测试包，6,812项测试／子测试，
+  零失败、零测试跳过；170个无测试包）。`go test -race ./gui ./ui ./widgets ./widgets/ui ./platform/internal/input ./platform/linux/x11`及相关vet通过。
+- [x] Linux 1×：Software／OpenGL的GUI、UI运动场景与原有触摸竞争窗口通过；
+  OpenGL的GUI／UI再连续重复10次通过。原生鼠标1×／1.25×／2×、GUI回调、
+  标题栏／标签栏空白拖动、原生跨窗口拖放连续成功／Esc取消／重试通过。
+  新窗口用例曾在首帧后根控件仍为零宽时发输入；已改为等待实际根／视口／目标
+  边界有效，不以绘制次数或固定等待代替可命中布局。
+- [x] Windows 10 amd64／Direct2D 1×：普通鼠标三键／带键移动／滚轮及原生时间
+  通过；GUI／UI以系统Touch Injection验证真实采样时间、释放后运动和轻点停止。
+  注入用例遵守Up沿用上一Update坐标，按实际输入及位置条件推进。
+- [x] macOS 15.7.7 arm64／OpenGL 1×：GUI／UI运动场景通过；AppKit普通鼠标
+  三键／移动／滚轮及原生时间通过。合成Touch不代表物理触控板或直接触屏。
+- [x] Windows amd64／macOS arm64受影响包及窗口入口交叉构建通过。
+  `cmd/goui build`规定流程生成Android ARM64开发签名APK与iOS ARM64模拟器App
+  （未签名），未将构建当作移动交互验收。直接CGO_ENABLED=0的移动构建被purego
+  的目标要求拒绝；改用预置移动基座的标准流程后通过。
+- [ ] 物理触屏／触控板、Android／iOS本轮真实设备交互与实际手感仍待验收。
+  Windows系统Touch Injection及GUI DispatchEvent模拟均不视为物理设备验收。
+
+设计、原生契约及参考框架版本见[DesignScrolling](DesignScrolling.md#11-c步进滚轮的平滑呈现)。
+
 ## X11 鼠标接管回归与验收补齐（2026-12-03）
 
 - [x] 确认首轮 XI2 Motion／Button 订阅会取代对应核心交付，原实现仅解析滚轮，
@@ -57,8 +93,8 @@
   未修改控件、删除断言或添加跳过；相关滚动／文本回归独立通过。
 - [ ] XI 连续滚动轴的物理设备、macOS 触控板阶段／系统惯性与不同驱动仍待实测；
   Android／iOS 本轮未重跑真机交互，合成触摸不代替设备验收。
-- [ ] C：独立设计平滑呈现，不以每次固定缓动增加连续输入的跟手延迟。
-- [ ] D：独立设计惯性，区分系统惯性与 GUI 计算，不重复叠加或伪造输入事件。
+- [x] C：可选步进平滑呈现已实现，连续和系统阶段输入保持直接；见本页运动行为进度。
+- [x] D：直接触摸惯性已实现，原生时间估速、释放后独立活动，不重复叠加系统惯性；见本页运动行为进度。
 
 ## UI 附属声明类型命名（2026-12-02）
 

@@ -1,6 +1,6 @@
 # 滚动输入、位置精度与运动行为
 
-状态（2026-12-03）：A 输入事实与 B 小数位置已实现；C 平滑呈现和 D 惯性待设计。
+状态（2026-12-03）：A 输入事实、B 小数位置、C 步进平滑呈现与 D 直接触摸惯性已实现。
 逻辑、窗口验收及物理连续设备缺口见 [Plan](Plan.md#滚动输入与位置精度2026-12-03)。
 
 关联：[滚动条与外部控制](DesignScrollBars.md)、[触摸输入](DesignTouchInput.md)、
@@ -43,7 +43,7 @@
 
 C／D 复用 Root 的按需帧机会和真实时间，不增加固定 60 FPS 定时器；平台不为
 统一形式伪造滚动会话或惯性。公开开关、运动算法、弹性越界、软件绘制性能优化
-均不混入 A／B。本轮实现前两项，后两项保留为独立后续工作。
+均不混入 A／B。A／B先独立落地，C／D的最终契约见第11、12节。
 
 ## 3. 实施前基线与差距
 
@@ -398,7 +398,7 @@ Direct2D；不因 Software 较慢而跳过它的正确性，也不在本阶段�
   新实现通过对应断言。窗口入口显示实际偏移并检查布局与范围，不以启动算验收。
 - 实际验证范围、既有失败和未执行项集中记录在 Plan；物理 XI 连续设备、
   AppKit 原生触控板阶段／惯性、移动端真机及不同驱动仍需硬件验收。
-  本轮没有实现插值、GUI 惯性或软件绘制性能优化。
+  A／B轮次未实现插值或GUI惯性；后续C／D见第11、12节，Software性能仍暂缓。
 
 
 ## 10. 普通鼠标回归复盘（2026-12-03）
@@ -421,3 +421,97 @@ X server 的事件选择和抓取。`go test ./...` 只编译独立窗口程序�
 离开累计数量。既有 GUI 回调用例检查真实点击、拖动、右键、滚轮与释放状态；
 chrome_layout 检查标题栏、标签栏空白处移动和普通按钮；dragdrop 检查 Prepare、
 Begin、数据校验、Drop、End 与再次拖动。执行结果及尚未覆盖的设备见 Plan。
+
+## 11. C：步进滚轮的平滑呈现
+
+`ScrollView.SmoothWheel()`／`SetSmoothWheel(bool)` 默认 false；声明式为
+`.SmoothWheel(bool)`，省略时恢复 false。TableView 包装自己的内部 ScrollView，
+提供同名接口；ListView、TreeView、TextView 在外层 ScrollView 上配置，不复制状态。
+
+仅 Step 且未明确报告 Continuous、普通阶段或系统惯性阶段的样本进入目标过渡。
+Pixel、连续 Step 和任何带阶段的输入直接更新实际位置，零位移阶段也能取消旧运动。
+系统惯性不再插值，不根据 Unknown／None 反推设备和惯性能力。
+
+- 目标按照既有步长和方向换算；同向输入累加尚未完成的目标，反向输入仅清除
+  对应轴的未完成距离，再从实际位置计算新目标。边界钳制丢弃的距离不在范围恢复后重放。
+- 初始参数为 120 ms EaseOutCubic，由已有按需帧机会按经过时间求值，不新增计时器
+  或固定帧率；暂不公开曲线、时长和通用 Physics 接口。参数是 GOUI 的策略，
+  不是平台事实，也不是其他框架对手感的保证。
+- ScrollX／ScrollY 始终是唯一实际位置。布局、命中、Snapshot、内外 ScrollClient
+  读取当前实际值，不提前发布目标位置，不增加第二份声明式位置状态。
+- 有效 SetScrollX/Y、滚动条请求和显式 Reveal 立即接管旧运动；即使设置值等于
+  当前值，也会取消旧目标。关闭 SmoothWheel 时立即完成当前滚轮目标。
+- 文本重排产生的浏览锚点校正平移当前位置、运动基准和目标，不当成用户导航或
+  速度。同步嵌套的显式请求仍是新意图，旧校正不能在回调返回后覆盖它。
+- 隐藏、禁用、卸载、宿主暂停、内容替换或方向改变取消运动并断开帧连接。
+  鼠标按下、键盘操作、新的连续输入也能接管；正常输入仍立即分发。
+  回调可能替换内容、主动滚动或销毁窗口，旧帧在外部调用后检查活动修订号。
+
+## 12. D：直接触摸惯性
+
+### 12.1 采样时间
+
+`events.PointerEvent.Timestamp time.Duration` 表示原生采样时间。零表示未知；其
+时钟原点不公开，只比较同一输入流内的差值，不能与 `time.Time` 或帧时间相减。
+GUI 的 ClickInfo、DragInfo、MotionInfo 透传它，Drag Begin 保留原始按下时间。
+点击次数沿用原来的即时识别时钟，本轮不改变多击规则或延迟输入分发。
+
+| 平台路径 | 原生事实及处理 |
+| --- | --- |
+| Android | AMotionEvent_getEventTime 的纳秒值；在归还原生事件前复制 |
+| UIKit | 每个 UITouch.timestamp 的秒值；不以批次处理时间代替每指采样 |
+| AppKit | NSEvent.timestamp 的秒值，转换 Duration；不伪造触控板手指 |
+| X11 | 核心与 XI 事件的服务器毫秒时间；适配层展开32位回绕，保留重复／倒序事实 |
+| Windows | 鼠标 GetMessageTime、触摸 POINTER_INFO.dwTime 的毫秒事实；dwTime为0时保持未知，不用查询处理时刻补齐 |
+
+Windows 当前消费毫秒时间，不引入 QPC 校准；仅提供 PerformanceCount 而未提供
+有效 dwTime 的输入仍可直接拖动，但不据此生成本地惯性。生命周期合成 Cancel
+没有新采样，Timestamp 清零；真实原生 Cancel 可以保留自己的时间。
+
+### 12.2 速度、活动与接管
+
+`ScrollView.TouchInertia()`／`SetTouchInertia(bool)` 默认 true；声明式为
+`.TouchInertia(bool)`，省略时恢复 true。TableView 同样转发。关闭它只停止或禁止
+GOUI 的直接触摸惯性，不禁用系统交付的触控板 momentum。
+
+- 仅正常获胜的直接触摸滚动在 Up 后估算速度。Cancel、失败竞争、缺少有效时间
+  或不足采样不启动惯性。Up 完成最后实际位置更新后结束原手势；后续活动不保留
+  指针捕获、不伪造 Move、不向父视口交接速度。
+- 最近100 ms最多保留16个样本，以时间和原始指针位置做线性拟合；至少3个不同
+  时间样本且跨度达到12 ms。未知、重复、倒序或非有限位置会重置历史；无效坐标
+  同时终止当前滚动手势，不能污染位置。重新获得足够有效样本后可恢复估算。
+- 连续相同位置至少50 ms，或释放前已没有近期移动时不甩动。两轴最大初速低于
+  40 DIP/s不启动，向量速度上限8000 DIP/s；本阶段不把原生历史批次补成虚构样本。
+- 减速采用 `v(t)=v0*exp(-6*t)`、`p(t)=p0+v0/6*(1-exp(-6*t))`，t单位为秒。
+  按两轴最大初速下降到10 DIP/s的时刻有限终止，末帧精确到达截断目标；相同
+  经过时间与不同帧率产生相同距离。到边界独立停止对应轴，无弹性、吸附和回弹。
+- 惯性中再次 Touch Down 立即停止本视口运动并认领此接触，轻点只停止、不触发
+  子项点击；继续移动可从当前实际位置拖动。之后新的普通轻点恢复正常点击。
+  触摸控制器在捕获阶段加入现有竞争，仍由深度和既有竞争规则决定胜者，不修改
+  EventDispatcher 的命中、输入订阅或原生抓取规则。
+- 新的鼠标按下、键盘操作、滚轮、外部位置请求、配置关闭及生命周期变化停止
+  本地运动。布局校正平移基准而不形成速度；范围缩小强制钳制的轴不恢复旧债务。
+  请求帧失败时滚轮完成目标，惯性停在实际位置，均断开旧活动连接。
+
+本阶段不增加触摸专用控件包，不优化 Software，不做连续输入重采样、越界弹性
+或平台手感完全一致的承诺。移动真机的实际采样频率和手感继续单独验收。
+
+### 12.3 参考与采用范围
+
+- GTK **4.18.0** [gtkkineticscrolling.c](https://github.com/GNOME/gtk/blob/4.18.0/gtk/gtkkineticscrolling.c)
+  源码以时间解析求解普通减速，并独立处理越界。GOUI采用时间解析求值，不引入
+  其越界振子或照搬参数；这是源码行为，不是本项目的性能对照结果。
+- Flutter **3.29.0** 的 [VelocityTracker](https://github.com/flutter/flutter/blob/3.29.0/packages/flutter/lib/src/gestures/velocity_tracker.dart)
+  使用近期带时间位置历史；[滚动活动](https://github.com/flutter/flutter/blob/3.29.0/packages/flutter/lib/src/widgets/scroll_position_with_single_context.dart)
+  区分直接拖动与释放后活动。GOUI采用相同职责边界，但仅实现私有运动状态与简单
+  线性拟合，不引入其活动继承体系或完整 Physics API。
+- Qt **6.8** [QScroller.handleInput](https://doc.qt.io/qt-6.8/qscroller.html#handleInput)
+  的输入包含时间、位置与阶段。GOUI继续走现有 PointerEvent／手势竞争，不建立
+  独立滚动输入通路。以上框架均不能证明本轮具体参数在物理设备上的手感。
+- 原生时间契约：[Android NDK](https://developer.android.com/ndk/reference/group/input#amotionevent_geteventtime)、
+  [UITouch.timestamp](https://developer.apple.com/documentation/uikit/uitouch/timestamp)、
+  [NSEvent.timestamp](https://developer.apple.com/documentation/appkit/nsevent/timestamp)、
+  [POINTER_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-pointer_info)、
+  [GetMessageTime](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getmessagetime)。
+  Windows 自动用例还遵守 [InjectTouchInput](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-injecttouchinput)
+  的 Up 必须沿用上一 Update 坐标、时间不可混用等约束；注入成功不等于物理屏幕验收。
