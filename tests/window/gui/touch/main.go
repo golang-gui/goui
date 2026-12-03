@@ -2,7 +2,8 @@
 // 环境：Android API29+ ARM64、iOS ARM64 Simulator/device，或桌面独立会话。
 // 启动：桌面 go run ./tests/window/gui/touch [-auto] [-ui]；移动通过本目录
 // goui.toml 构建，-X main.viewMode=ui 切换声明式；-X main.painterName=opengl
-// 选择 GLES/OpenGL。默认 Software。支持时以 GOUI_PLAT_SCALE 检查不同倍率。
+// 选择 GLES/OpenGL。默认跟随平台与已有 GOUI_PLAT_PAINTER 配置；显式 -painter
+// 或构建时 -X 才覆盖并核对实际后端。支持时以 GOUI_PLAT_SCALE 检查不同倍率。
 // 初始：Count: 0、输入框、Tap 按钮、Switch 和可滚动的行按钮。
 // 操作及预期：轻点 Tap 仅抬起后计数；从 Tap/输入框上纵向滑动只滚动，不点击、
 // 不改变选区；Switch 横向拖动切换、纵向滑动滚动。两指分别操作不同控件互不覆盖。
@@ -46,7 +47,7 @@ import (
 	wui "github.com/golang-gui/goui/widgets/ui"
 )
 
-var painterName = "software"
+var painterName string
 var viewMode = "gui"
 
 func must(err error) {
@@ -60,6 +61,24 @@ func require(ok bool, message string) {
 	}
 }
 func mobile() bool { return runtime.GOOS == "android" || runtime.GOOS == "ios" }
+
+// 只有命令行/构建参数明确指定后端时，才将平台回退视为验收失败。
+func checkPainter(backend string) {
+	if painterName == "" || backend == "" {
+		return
+	}
+	want := ""
+	switch painterName {
+	case "software":
+		want = "Software"
+	case "opengl":
+		want = "OpenGL"
+	case "direct2d":
+		want = "Direct2D"
+	}
+	require(want != "", "未知绘制后端："+painterName)
+	require(backend == want, "绘制后端意外降级：期望"+want+"，实际"+backend)
+}
 
 type scenario struct {
 	capture                  *diagnostics.Capture
@@ -89,7 +108,7 @@ type scenario struct {
 }
 
 func main() {
-	flag.StringVar(&painterName, "painter", painterName, "绘制后端")
+	flag.StringVar(&painterName, "painter", painterName, "绘制后端（默认跟随平台配置）")
 	auto := flag.Bool("auto", false, "通过正常分发注入触摸并退出")
 	uiMode := flag.Bool("ui", false, "使用声明式 UI")
 	transform := flag.Bool("transform", false, "双指变换画布")
@@ -98,7 +117,9 @@ func main() {
 	fractional := flag.Bool("fractional", false, "小数行高和连续位移绘制验收")
 	motion := flag.Bool("motion", false, "验证平滑滚轮、触摸惯性和轻点接管后退出")
 	flag.Parse()
-	must(os.Setenv("GOUI_PLAT_PAINTER", painterName))
+	if painterName != "" {
+		must(os.Setenv("GOUI_PLAT_PAINTER", painterName))
+	}
 	dir := filepath.Join(os.TempDir(), "goui-touch")
 	if runtime.GOOS == "ios" {
 		home, err := os.UserHomeDir()
@@ -275,15 +296,8 @@ func (a *scenario) tick() {
 			a.backend = r.Backend
 		}
 	}
-	if a.frames > 0 && a.backend != "" {
-		want := "Software"
-		if painterName == "opengl" {
-			want = "OpenGL"
-		}
-		if painterName == "direct2d" {
-			want = "Direct2D"
-		}
-		require(a.backend == want, "绘制后端意外降级："+a.backend)
+	if a.frames > 0 {
+		checkPainter(a.backend)
 	}
 	if a.fractional {
 		a.exerciseFractional()
@@ -333,7 +347,7 @@ func (a *scenario) exercise() {
 		require(input.Selection() == before && scroll.ScrollY() == 30, "编辑器抢占滚动或更改选区")
 		a.verified = true
 		a.save()
-		fmt.Println("TOUCH PASS", viewMode, painterName)
+		fmt.Println("TOUCH PASS", viewMode, a.backend)
 		a.app.Quit()
 	}
 }
@@ -467,7 +481,7 @@ func (a *scenario) exerciseMotion() {
 		require(!scroll.TouchInertia(), "触摸惯性配置无效")
 		a.verified = true
 		a.save()
-		fmt.Println("MOTION PASS", viewMode, painterName, "native=", a.nativeMotion)
+		fmt.Println("MOTION PASS", viewMode, a.backend, "native=", a.nativeMotion)
 		a.app.Quit()
 	}
 }
@@ -510,7 +524,7 @@ func (a *scenario) exerciseFractional() {
 		}
 		require(a.rows == 1, "连续小数滚动后鼠标未命中实际行")
 		a.verified = true
-		fmt.Println("FRACTIONAL PASS", viewMode, painterName, "geometry and hit testing")
+		fmt.Println("FRACTIONAL PASS", viewMode, a.backend, "geometry and hit testing")
 		a.app.Quit()
 		return
 	}
@@ -555,10 +569,10 @@ func (a *scenario) compareFractionalPixels(row gui.Widget) {
 		}
 		if match {
 			if a.stage == 10 {
-				fmt.Println("FRACTIONAL PIXELS PASS", viewMode, painterName, "scale=", scale)
+				fmt.Println("FRACTIONAL PIXELS PASS", viewMode, a.backend, "scale=", scale)
 			}
 			return
 		}
 	}
-	panic(fmt.Sprintf("小数滚动发生局部跳动或重采样：frame=%d backend=%s scale=%g", a.stage, painterName, scale))
+	panic(fmt.Sprintf("小数滚动发生局部跳动或重采样：frame=%d backend=%s scale=%g", a.stage, a.backend, scale))
 }

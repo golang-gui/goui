@@ -23,6 +23,10 @@
 - [x] `go test ./...`及全仓非缓存JSON回归通过，相关共享包与SDK/Direct2D的vet
   通过。Windows win32的vet仍报告既有unsafe.Pointer绑定诊断；本次新增回调改为
   类型化指针，未新增此类诊断，不把该命令算作通过。
+- [x] touch用例默认不覆盖平台/环境后端，仅显式`-painter`或构建时`-X`才覆盖并
+  核对，成功输出记录实际后端。Linux／X11／Xfwm4 1x独立窗口12组通过，覆盖
+  默认GUI/UI、环境保留、CLI/构建覆盖、滚动/变换及不匹配负对照；全仓测试与
+  用例vet通过，Windows amd64/macOS arm64入口交叉编译通过，未追加远端运行。
 - [ ] 实体精确触控板的系统惯性与手感由用户实际设备验收；原生Touch Injection、
   COM探针与离屏图像均不等同于实体触控板验收。移动真机本轮未重新运行。
 - 契约和取舍见[DesignScrolling §13](DesignScrolling.md#13-原生触控板惯性与连续绘制2026-12-03)。

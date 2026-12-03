@@ -192,6 +192,9 @@ func (a *transformScenario) tick() {
 	for _, root := range a.capture.Snapshot().Roots {
 		a.backend = root.Backend
 	}
+	if a.frames > 0 {
+		checkPainter(a.backend)
+	}
 	if a.auto {
 		require(time.Now().Before(a.deadline), "组合手势场景超时")
 	}
@@ -221,7 +224,7 @@ func (a *transformScenario) tick() {
 		case 4:
 			if a.frames > 0 {
 				a.save()
-				fmt.Println("TRANSFORM PASS", viewMode, painterName, "native", a.native)
+				fmt.Println("TRANSFORM PASS", viewMode, a.backend, "native", a.native)
 				a.app.Quit()
 				return
 			}
