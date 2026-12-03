@@ -11,8 +11,10 @@ go run ./tests/window/gui/touch -auto
 go run ./tests/window/gui/touch -auto -ui -painter opengl
 ```
 
-`-painter software/opengl/direct2d` 按平台选择实际后端，诊断报告核对实际 Backend，
-不得将回显的偏好当作已使用该后端。`GOUI_PLAT_SCALE=1/2` 检查布局和像素倍率。
+默认跟随平台选择，保留已有 `GOUI_PLAT_PAINTER` 环境配置。需要绘制对照时再使用
+`-painter software/opengl/direct2d` 覆盖配置；显式指定后核对实际 Backend，降级则失败。
+成功输出与报告的 `backend` 均记录实际后端，`painter` 只记录显式请求（默认空）。
+`GOUI_PLAT_SCALE=1/2` 检查布局和像素倍率。
 自动场景等待有效布局、绘制和宿主焦点，20 秒超时；成功输出 TOUCH PASS 并退出。
 场景验证有效轻点、按钮上的滑动与输入框上的滑动不误触业务动作/选区，UI 的
 计数标签在后续协调后正确更新。桌面自动输入是合成 Touch，不是原生触屏支持。
@@ -28,7 +30,7 @@ go run ./cmd/goui build -config tests/window/gui/touch/goui.toml -target android
 go run ./cmd/goui build -config tests/window/gui/touch/goui.toml -target ios/arm64 -variant simulator -package app -unsigned -o /tmp/Touch.app
 ```
 
-构建 UI 模式追加 `-ldflags '-X main.viewMode=ui'`；GLES 追加
+移动端同样默认跟随平台选择。构建 UI 模式追加 `-ldflags '-X main.viewMode=ui'`；GLES 追加
 `-ldflags '-X main.viewMode=ui -X main.painterName=opengl'`。目标模拟器只提供 ES2 时按其
 实际能力在启动模拟器时使用 `-feature GLESDynamicVersion`，不把无提示降级当作 GLES 通过。
 设备包另行签名后安装，模拟器结果不代表物理触屏、Pencil 或系统键盘通过。
