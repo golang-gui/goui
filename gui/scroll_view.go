@@ -315,6 +315,7 @@ func (sv *ScrollView) SetDirection(direction ScrollDirection) {
 	if sv.direction == direction {
 		return
 	}
+	sv.cancelWheelSequence()
 	sv.stopScrollMotion()
 	sv.direction = direction
 	if !sv.canScrollX() {
@@ -349,6 +350,7 @@ func (sv *ScrollView) SetChild(content Widget) {
 	if sv.content == content {
 		return
 	}
+	sv.cancelWheelSequence()
 	sv.stopScrollMotion()
 	sv.disconnectReveal()
 	if sv.content != nil {
@@ -423,6 +425,7 @@ func (sv *ScrollView) scrollIntoView(rect geometry.Rectangle, correction bool) {
 		return // An explicit request wins over a layout refinement.
 	}
 	if !correction {
+		sv.cancelWheelSequence()
 		sv.stopScrollMotion()
 	}
 	sv.scrollIntent++
@@ -551,6 +554,7 @@ func (sv *ScrollView) SetScrollY(y float32) {
 	if sv.destroyed || !sv.canScrollY() || math.IsNaN(float64(y)) || math.IsInf(float64(y), 0) {
 		return
 	}
+	sv.cancelWheelSequence()
 	sv.stopScrollMotion()
 	sv.cancelReveal()
 	sv.applyScrollPosition(geometry.Point{X: sv.scrollX, Y: y})
@@ -567,9 +571,18 @@ func (sv *ScrollView) SetScrollX(x float32) {
 	if sv.destroyed || !sv.canScrollX() || math.IsNaN(float64(x)) || math.IsInf(float64(x), 0) {
 		return
 	}
+	sv.cancelWheelSequence()
 	sv.stopScrollMotion()
 	sv.cancelReveal()
 	sv.applyScrollPosition(geometry.Point{X: x, Y: sv.scrollY})
+}
+
+func (sv *ScrollView) cancelWheelSequence() {
+	if host, ok := sv.Root().(interface{ rootState() *rootBase }); ok {
+		if s := host.rootState().dispatcher.wheel; s != nil && s.target == sv {
+			s.cancel()
+		}
+	}
 }
 
 // applyScrollPosition is shared by direct input and frame-driven movement.
