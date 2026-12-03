@@ -81,3 +81,30 @@ func TestMouseCheckRejectsUnpairedOrStaleButtons(t *testing.T) {
 		}
 	}
 }
+
+func TestTouchpadCheckRequiresMomentumAndRestart(t *testing.T) {
+	var check touchpadCheck
+	event := func(delta float32, phase, momentum events.ScrollPhase) events.WheelEvent {
+		return events.WheelEvent{DeltaY: delta, Mode: events.WheelDeltaPixel, Continuity: events.WheelContinuityContinuous, Phase: phase, MomentumPhase: momentum}
+	}
+	for _, e := range []events.WheelEvent{event(.25, events.ScrollBegin, 0), event(.5, events.ScrollUpdate, 0), event(0, events.ScrollEnd, events.ScrollBegin), event(.25, 0, events.ScrollUpdate), event(0, 0, events.ScrollEnd)} {
+		if err := check.wheel(e); err != nil {
+			t.Fatal(err)
+		}
+		if check.complete {
+			t.Fatal("尚未重新开始就误报通过")
+		}
+	}
+	if !check.ended {
+		t.Fatal("缺少完整的首段原生惯性")
+	}
+	if err := check.wheel(event(.25, events.ScrollBegin, 0)); err != nil || !check.complete {
+		t.Fatal("未识别第二次交互", err)
+	}
+	for _, bad := range []events.WheelEvent{{Mode: events.WheelDeltaStep, DeltaY: 1}, event(0, events.ScrollCancel, 0)} {
+		var c touchpadCheck
+		if c.wheel(bad) == nil {
+			t.Fatal("兼容轮或取消被当作原生验收")
+		}
+	}
+}
