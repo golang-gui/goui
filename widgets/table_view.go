@@ -44,7 +44,7 @@ type TableView struct {
 	list                          *gui.ListView
 	body                          *tableBody
 	scroll                        *gui.ScrollView
-	headerViewport                *gui.WidgetBase
+	headerViewport                *tableHeaderViewport
 	headerRow                     *gui.WidgetBase
 	headers                       map[*TableColumn]*tableHeader
 	realized                      map[string]*tableRow
@@ -66,7 +66,7 @@ func NewTableView() *TableView {
 		headers: make(map[*TableColumn]*tableHeader), realized: make(map[string]*tableRow)}
 	v.SetFocusable(true)
 	v.SetMainWeight(1)
-	v.headerViewport, v.headerRow = new(gui.WidgetBase), new(gui.WidgetBase)
+	v.headerViewport, v.headerRow = &tableHeaderViewport{view: v}, new(gui.WidgetBase)
 	v.headerViewport.SetLayoutManager(layout.NewFillLayout())
 	v.headerViewport.AddChild(v.headerViewport, v.headerRow)
 	v.headerRow.SetLayoutManager(&tableHeaderLayout{view: v})
@@ -882,6 +882,19 @@ type tableHeader struct {
 	column *TableColumn
 	label  *gui.Label
 	handle *tableResizeHandle
+}
+
+// The independently clipped header shares the body's horizontal paint grid.
+type tableHeaderViewport struct {
+	gui.WidgetBase
+	view *TableView
+}
+
+func (v *tableHeaderViewport) ChildPaintOffset() (geometry.Point, geometry.Point) {
+	// Match the body's window-space anchor even when the scroll frame has
+	// fractional insets. Both independently clipped subtrees move together.
+	bodyX := v.view.scroll.Rect().X + v.view.scroll.ScrollGeometry().Viewport.X
+	return v.view.headerRow.Rect().Pos, geometry.Point{X: v.view.columnWidth + bodyX - v.Rect().X}
 }
 
 func newTableHeader(v *TableView, c *TableColumn) *tableHeader {
