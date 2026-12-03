@@ -286,8 +286,8 @@ func parseWheelDeltaMode(name string) (events.WheelDeltaMode, error) {
 	switch token(name) {
 	case "", "pixel", "pixels":
 		return events.WheelDeltaPixel, nil
-	case "line", "lines":
-		return events.WheelDeltaLine, nil
+	case "step", "steps", "line", "lines":
+		return events.WheelDeltaStep, nil
 	default:
 		return 0, fmt.Errorf("unknown wheel delta mode %q", name)
 	}
