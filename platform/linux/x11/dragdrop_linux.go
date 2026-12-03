@@ -713,8 +713,14 @@ func (d *dragService) beginSource(id uint64, data *dragdrop.Data, actions dragdr
 		preview:  visual, cursors: make(map[dragdrop.Action]xlib.Cursor),
 		wire: wire, types: types, x: int(press.event.XRoot), y: int(press.event.YRoot),
 		stamp: press.event.Time, state: press.event.State}
-	// The current press has an implicit grab owned by this client. An explicit
-	// grab replaces it so motion and release continue to arrive outside us.
+	// XGrabPointer cannot replace an implicit XI2 grab with a core grab:
+	// the server rejects grabs of a different protocol kind as AlreadyGrabbed,
+	// even for the same client. Release our XI2 grab before acquiring the
+	// existing core XDND stream; both requests use the native sample time.
+	// Core input retains the same-protocol implicit-to-explicit replacement.
+	if d.window.xiScroll {
+		p.display.UngrabPointer(press.event.Time)
+	}
 	const mask = xlib.EventMaskPointerMotion | xlib.EventMaskButtonRelease
 	if status := p.display.GrabPointer(d.window.wid, false, mask, s.cursor(0), press.event.Time); status != 0 {
 		s.destroyVisuals()

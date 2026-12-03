@@ -27,87 +27,73 @@ func (w *Window) emitEvent(event events.Event) {
 }
 
 func (w *Window) handlePointerMove(event *xlib.MotionEvent) {
-	moveResizePress = nativePress{}
-	w.buttons = buttonsFromState(event.State, w.buttons)
-	if w.dragPress && event.Window == w.wid && event.SendEvent == 0 && event.SameScreen != 0 && w.buttons&events.PointerButtonLeftDown != 0 {
-		moveResizePress = nativePress{window: w, motion: true, event: xlib.ButtonEvent{
-			Window: event.Window, Root: event.Root, Time: event.Time, XRoot: event.XRoot, YRoot: event.YRoot, Button: xlib.Button1,
-		}}
-	}
-	defer func() { moveResizePress = nativePress{} }()
-	if w.wid == 0 {
-		return
-	}
-	w.onEvent(events.PointerEvent{
-		EventType: events.PointerMove,
-		Position:  point(event.X, event.Y),
-		Button:    events.PointerButtonNone,
-		Buttons:   w.buttons,
-		Modifiers: modifiersFromState(event.State),
-	})
+	w.dispatchMouse(events.PointerEvent{
+		EventType: events.PointerMove, Position: point(event.X, event.Y),
+		Buttons: buttonsFromState(event.State, w.buttons), Modifiers: modifiersFromState(event.State),
+	}, xlib.ButtonEvent{Type: xlib.MotionNotify, Window: event.Window, Root: event.Root, Time: event.Time,
+		XRoot: event.XRoot, YRoot: event.YRoot, State: event.State, Button: xlib.Button1, SendEvent: event.SendEvent, SameScreen: event.SameScreen})
 }
 
 func (w *Window) handlePointerCrossing(eventType events.EventType, event *xlib.CrossingEvent) {
-	w.buttons = buttonsFromState(event.State, w.buttons)
-	w.emitEvent(events.PointerEvent{
-		EventType: eventType,
-		Position:  point(event.X, event.Y),
-		Button:    events.PointerButtonNone,
-		Buttons:   w.buttons,
-		Modifiers: modifiersFromState(event.State),
-	})
+	// Scroll axes may have advanced outside our windows. Keep crossings on the
+	// core route and refresh their cumulative baselines on native entry.
+	if w.xiScroll && eventType == events.PointerEnter && event.SendEvent == 0 {
+		platform.refreshScrollDevices()
+	}
+	w.dispatchMouse(events.PointerEvent{
+		EventType: eventType, Position: point(event.X, event.Y),
+		Buttons: buttonsFromState(event.State, w.buttons), Modifiers: modifiersFromState(event.State),
+	}, xlib.ButtonEvent{})
 }
 
 func (w *Window) handleButton(eventType events.EventType, event *xlib.ButtonEvent) {
-	moveResizePress = nativePress{}
-	if event.Type == xlib.ButtonPress {
+	if event.Type == xlib.ButtonPress && !w.xiScroll {
 		if wheel, ok := wheelEvent(event, buttonsFromState(event.State, w.buttons)); ok {
 			w.emitEvent(wheel)
 			return
 		}
 	}
-	if event.Button == xlib.Button1 {
-		w.dragPress = eventType == events.PointerDown && event.SendEvent == 0 && event.Window == w.wid
-		if eventType == events.PointerDown {
-			w.moveResize = false
-		} else if w.moveResize {
-			// Release can race the WM's grab. EWMH requires cancellation when
-			// the client receives that release instead of the WM.
-			w.moveResize = false
-			w.sendMoveResize(event, 11)
-		}
-	}
-
 	button := pointerButton(event.Button)
 	if button == events.PointerButtonNone {
 		return
 	}
-
 	buttons := buttonsFromState(event.State, w.buttons)
-	buttonFlag := pointerButtonFlag(button)
+	flag := pointerButtonFlag(button)
 	if eventType == events.PointerDown {
-		buttons |= buttonFlag
+		buttons |= flag
 	} else {
-		buttons &^= buttonFlag
+		buttons &^= flag
 	}
-	w.buttons = buttons
+	w.dispatchMouse(events.PointerEvent{EventType: eventType, Position: point(event.X, event.Y),
+		Button: button, Buttons: buttons, Modifiers: modifiersFromState(event.State)}, *event)
+}
 
-	pointer := events.PointerEvent{
-		EventType: eventType,
-		Position:  point(event.X, event.Y),
-		Button:    button,
-		Buttons:   buttons,
-		Modifiers: modifiersFromState(event.State),
+// Core and XI2 delivery are alternatives, not duplicate streams. Share their
+// mouse state and synchronous native-action lifetime without narrowing XI2 DIP
+// positions. The ButtonEvent value is only the native move/drag context; it is
+// never dispatched as a synthetic core event or passed through XIM.
+func (w *Window) dispatchMouse(pointer events.PointerEvent, native xlib.ButtonEvent) {
+	moveResizePress = nativePress{}
+	w.buttons = pointer.Buttons
+	original := native.Window == w.wid && native.SendEvent == 0 && native.SameScreen != 0
+	if pointer.Button == events.PointerButtonLeft {
+		w.dragPress = pointer.EventType == events.PointerDown && original
+		if pointer.EventType == events.PointerDown {
+			w.moveResize = false
+		} else if w.moveResize {
+			// The WM may consume the release after taking over an implicit grab.
+			w.moveResize = false
+			w.sendMoveResize(&native, 11)
+		}
 	}
-	if w.wid == 0 {
-		return
-	}
-	if eventType == events.PointerDown && event.Type == xlib.ButtonPress &&
-		event.Button == xlib.Button1 && event.Window == w.wid && event.SendEvent == 0 && event.SameScreen != 0 {
-		moveResizePress = nativePress{window: w, event: *event}
+	if original && (pointer.EventType == events.PointerDown && pointer.Button == events.PointerButtonLeft && native.Type == xlib.ButtonPress ||
+		pointer.EventType == events.PointerMove && w.dragPress && pointer.Buttons&events.PointerButtonLeftDown != 0) {
+		moveResizePress = nativePress{window: w, event: native, motion: pointer.EventType == events.PointerMove}
 	}
 	defer func() { moveResizePress = nativePress{} }()
-	w.onEvent(pointer)
+	if w.wid != 0 {
+		w.onEvent(pointer)
+	}
 }
 
 func (w *Window) handleKey(eventType events.EventType, event *xlib.KeyEvent, repeat bool) {
@@ -166,10 +152,11 @@ func keyboardGroup(state uint32) uint32 { return (state >> 13) & 3 }
 
 func wheelEvent(event *xlib.ButtonEvent, buttons events.PointerButtons) (events.WheelEvent, bool) {
 	wheel := events.WheelEvent{
-		Position:  point(event.X, event.Y),
-		Mode:      events.WheelDeltaLine,
-		Buttons:   buttons,
-		Modifiers: modifiersFromState(event.State),
+		Position:   point(event.X, event.Y),
+		Mode:       events.WheelDeltaStep,
+		Continuity: events.WheelContinuityDiscrete,
+		Buttons:    buttons,
+		Modifiers:  modifiersFromState(event.State),
 	}
 	switch event.Button {
 	case xlib.Button4:

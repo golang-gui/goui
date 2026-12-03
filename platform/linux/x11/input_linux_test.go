@@ -1,8 +1,13 @@
 package x11
 
 import (
+	"github.com/golang-gui/goui/platform/linux/libs/xi"
+	"math"
+	"slices"
 	"testing"
+	"unsafe"
 
+	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/linux/libs/xlib"
 )
@@ -317,5 +322,205 @@ func TestX11ModifierSnapshotAndFiltering(t *testing.T) {
 	handleEvent(snapshot)
 	if w.modifierKeys != [32]byte{} || other.modifierKeys != [32]byte{} {
 		t.Fatal("empty snapshot did not replace modifier state")
+	}
+}
+
+func TestXIScrollClassesAndBaselines(t *testing.T) {
+	v := xi.ValuatorClass{Type: xi.ValuatorClassType, SourceID: 12, Number: 11, Value: 40}
+	first := xi.ScrollClass{Type: xi.ScrollClassType, SourceID: 12, Number: 3, ScrollType: xi.ScrollVertical, Increment: 1}
+	preferred := xi.ScrollClass{Type: xi.ScrollClassType, SourceID: 12, Number: 11, ScrollType: xi.ScrollVertical, Increment: 8, Flags: xi.ScrollPreferred}
+	invalid := xi.ScrollClass{Type: xi.ScrollClassType, Number: 4, ScrollType: xi.ScrollHorizontal}
+	classes := []*xi.AnyClass{(*xi.AnyClass)(unsafe.Pointer(&first)), nil, (*xi.AnyClass)(unsafe.Pointer(&v)), (*xi.AnyClass)(unsafe.Pointer(&preferred)), (*xi.AnyClass)(unsafe.Pointer(&invalid))}
+	axes := scrollAxes(classes)
+	if len(axes) != 1 || axes[0].number != 11 || !axes[0].valid || axes[0].delta(42) != .25 || axes[0].delta(41) != -.125 {
+		t.Fatal("Preferred轴或原生increment丢失", axes)
+	}
+	if axes[0].delta(math.NaN()) != 0 || axes[0].valid || axes[0].delta(900) != 0 || axes[0].delta(902) != .25 {
+		t.Fatal("无效／重新建立基准发生跳动")
+	}
+	// 没有 Valuator 首值时不能把零当基准；复制结果不受原生 class 后续改变影响。
+	axes = scrollAxes(classes[:1])
+	first.Increment = 200
+	if len(axes) != 1 || axes[0].valid || axes[0].delta(200) != 0 || axes[0].delta(201) != 1 {
+		t.Fatal("首样本或原生内存所有权错误")
+	}
+}
+
+func TestXIScrollSparseValuesAndPerAxisFallback(t *testing.T) {
+	p := &Platform{scrollDevices: map[int32][]scrollAxis{
+		10: {{number: 3, direction: xi.ScrollVertical, increment: 8, value: 40, valid: true}},
+		11: {{number: 3, direction: xi.ScrollVertical, increment: 2, value: 100, valid: true}, {number: 11, direction: xi.ScrollHorizontal, increment: -4, value: 12, valid: true}},
+	}}
+	w := &Window{}
+	mask := []byte{1<<0 | 1<<3, 1 << 3}
+	values := []float64{999, 42, 11}
+	buttons := []byte{1 << 2, 1<<0 | 1<<1}
+	w.buttons = events.PointerButtonLeftDown
+	e := xi.DeviceEvent{Buttons: xi.ButtonState{MaskLen: 2, Mask: &buttons[0]}, SourceID: 10, Valuators: xi.ValuatorState{MaskLen: 2, Mask: &mask[0], Values: &values[0]}, Mods: xi.ModifierState{Effective: int32(xlib.ShiftMask)}}
+	wheel, ok := p.xiWheel(w, xi.Motion, e)
+	if !ok || wheel.DeltaY != .25 || wheel.DeltaX != 0 || wheel.Mode != events.WheelDeltaStep || wheel.Continuity != events.WheelContinuityContinuous || wheel.Modifiers != events.ModifierShift || wheel.Buttons != events.PointerButtonMiddleDown|events.PointerButtonBackDown|events.PointerButtonForwardDown {
+		t.Fatal(wheel, ok)
+	}
+	// 切换来源独立计算，两个方向同时更新；稀疏mask中的非滚动轴仍须消耗值。
+	e.SourceID = 11
+	values[1] = 101
+	wheel, ok = p.xiWheel(w, xi.Motion, e)
+	if !ok || wheel.DeltaY != .5 || wheel.DeltaX != .25 {
+		t.Fatal(wheel, ok)
+	}
+	// 仅纵轴连续时，横向XI按钮仍生效；纵向兼容按钮不能重复滚动。
+	e.SourceID = 10
+	e.Detail = 5
+	if _, ok = p.xiWheel(w, xi.ButtonPress, e); ok {
+		t.Fatal("连续纵轴重复消费兼容按钮")
+	}
+	e.Detail = 7
+	wheel, ok = p.xiWheel(w, xi.ButtonPress, e)
+	if !ok || wheel.DeltaX != 1 || wheel.Continuity != events.WheelContinuityDiscrete {
+		t.Fatal("缺失横轴按钮回退", wheel)
+	}
+	e.SourceID = 99
+	e.Detail = 4
+	wheel, ok = p.xiWheel(w, xi.ButtonPress, e)
+	if !ok || wheel.DeltaY != -1 {
+		t.Fatal("普通轮设备缺少按钮回退", wheel)
+	}
+	if _, ok = p.xiWheel(w, xi.ButtonRelease, e); ok {
+		t.Fatal("释放重复生成滚动")
+	}
+	delete(p.scrollDevices, 10)
+	e.SourceID = 10
+	e.Detail = 5
+	if _, ok = p.xiWheel(w, xi.ButtonPress, e); !ok {
+		t.Fatal("设备撤销后保留了旧轴能力")
+	}
+}
+
+func TestXIWheelMaskAndCoreFallback(t *testing.T) {
+	for _, minor := range []int32{1, 2, 4} {
+		p := &Platform{xiMinor: minor}
+		all, fallback := p.masterEvents(true), p.masterEvents(false)
+		if !slices.Contains(all, int32(xi.Motion)) || !slices.Contains(all, int32(xi.ButtonPress)) || !slices.Contains(all, int32(xi.ButtonRelease)) {
+			t.Fatal("XI2.1滚动被触摸版本门槛限制")
+		}
+		if slices.Contains(all, int32(xi.Enter)) || slices.Contains(all, int32(xi.Leave)) {
+			t.Fatal("XI2重复订阅核心进入/离开通知")
+		}
+		if slices.Contains(all, int32(xi.GesturePinchBegin)) != (minor >= 4) || slices.Contains(fallback, int32(xi.GesturePinchBegin)) != (minor >= 4) || slices.Contains(fallback, int32(xi.Motion)) {
+			t.Fatal("订阅合并／回滚覆盖其他能力", all, fallback)
+		}
+	}
+	count := 0
+	w := &Window{wid: 1, onEvent: func(event events.Event) {
+		if _, ok := event.(events.WheelEvent); ok {
+			count++
+		}
+	}}
+	e := xlib.ButtonEvent{Type: xlib.ButtonPress, Button: xlib.Button5}
+	w.handleButton(events.PointerDown, &e)
+	w.xiScroll = true
+	w.handleButton(events.PointerDown, &e)
+	w.xiScroll = false
+	w.handleButton(events.PointerDown, &e)
+	if count != 2 {
+		t.Fatal("核心回退／XI去重错误", count)
+	}
+}
+
+func TestXIMouseDeliverySharesCoreStateAndNativeLifetime(t *testing.T) {
+	oldPlatform, oldWindows := platform, windowMap
+	t.Cleanup(func() { platform, windowMap = oldPlatform, oldWindows; moveResizePress = nativePress{} })
+	p := &Platform{}
+	platform = p
+	mask := []byte{0, 1} // 后退键已按住；当前主按钮的变化由事件detail表达。
+	scale := float64(currentScale())
+	e := xi.DeviceEvent{Event: 7, Root: 1, EventX: 12.125 * scale, EventY: 20.25 * scale, RootX: 200.75, RootY: -.25, Time: 123,
+		Detail: 1, Buttons: xi.ButtonState{MaskLen: 2, Mask: &mask[0]}, Mods: xi.ModifierState{Effective: int32(xlib.ControlMask)}}
+	var received []events.PointerEvent
+	w := &Window{wid: 7}
+	windowMap = map[xlib.Window]*Window{7: w}
+	w.onEvent = func(value events.Event) {
+		pointer := value.(events.PointerEvent)
+		received = append(received, pointer)
+		if pointer.EventType == events.PointerDown || pointer.EventType == events.PointerMove {
+			if moveResizePress.window != w || moveResizePress.event.Time != 123 || moveResizePress.event.XRoot != 200 || moveResizePress.event.YRoot != -1 || moveResizePress.motion != (pointer.EventType == events.PointerMove) {
+				t.Fatal("XI2丢失原生移动/拖放上下文", moveResizePress)
+			}
+			// 重入任何原生分发后不能继续使用外层按压授权。
+			handleEvent(xlib.Event{})
+			if moveResizePress.window != nil {
+				t.Fatal("嵌套分发后保留外层按压")
+			}
+		} else if moveResizePress.window != nil {
+			t.Fatal("释放保留原生授权")
+		}
+	}
+	for _, kind := range []int32{xi.ButtonPress, xi.Motion, xi.ButtonRelease} {
+		if kind == xi.Motion {
+			mask[0] = 1 << 1
+		}
+		pointer, native, ok := p.xiPointer(w, kind, e)
+		if !ok {
+			t.Fatal("普通鼠标输入丢失", kind)
+		}
+		w.dispatchMouse(pointer, native)
+		if moveResizePress.window != nil {
+			t.Fatal("回调结束后仍保留原生授权")
+		}
+	}
+	if len(received) != 3 || received[0].EventType != events.PointerDown || received[1].EventType != events.PointerMove || received[2].EventType != events.PointerUp || w.dragPress {
+		t.Fatal(received)
+	}
+	for i, event := range received {
+		want := events.PointerButtonBackDown
+		if i < 2 {
+			want |= events.PointerButtonLeftDown
+		}
+		if event.Position != (geometry.Point{X: 12.125, Y: 20.25}) || event.Buttons != want || event.Modifiers != events.ModifierControl {
+			t.Fatal(i, event)
+		}
+	}
+	// SendEvent不能冒充真实按压来授权窗口移动/原生拖放。
+	w.onEvent = func(events.Event) {
+		if moveResizePress.window != nil {
+			t.Fatal("合成按压取得原生操作授权")
+		}
+	}
+	e.SendEvent = 1
+	pointer, native, _ := p.xiPointer(w, xi.ButtonPress, e)
+	w.dispatchMouse(pointer, native)
+	if w.dragPress {
+		t.Fatal("合成按压保留可拖动标记")
+	}
+}
+
+func TestXIMouseButtonsAndScrollOnlyMotion(t *testing.T) {
+	p := &Platform{scrollDevices: map[int32][]scrollAxis{10: {{number: 3, direction: xi.ScrollVertical, increment: 1, value: 0, valid: true}}}}
+	w := &Window{wid: 7}
+	mask := []byte{1 << 3}
+	e := xi.DeviceEvent{Event: 7, Root: 1, SourceID: 10, Valuators: xi.ValuatorState{MaskLen: 1, Mask: &mask[0]}}
+	if _, _, ok := p.xiPointer(w, xi.Motion, e); ok {
+		t.Fatal("纯滚动轴伪造鼠标移动")
+	}
+	mask[0] |= 1
+	if pointer, _, ok := p.xiPointer(w, xi.Motion, e); !ok || pointer.EventType != events.PointerMove {
+		t.Fatal("混合滚动/移动丢失指针分量")
+	}
+	for number, button := range map[int32]events.PointerButton{1: events.PointerButtonLeft, 2: events.PointerButtonMiddle, 3: events.PointerButtonRight, 8: events.PointerButtonBack, 9: events.PointerButtonForward} {
+		e.Detail = number
+		down, _, ok := p.xiPointer(w, xi.ButtonPress, e)
+		if !ok || down.Button != button || down.Buttons&pointerButtonFlag(button) == 0 {
+			t.Fatal("按下未更新原生按钮状态", number, down)
+		}
+		up, _, ok := p.xiPointer(w, xi.ButtonRelease, e)
+		if !ok || up.Button != button || up.Buttons&pointerButtonFlag(button) != 0 {
+			t.Fatal("释放未清理按钮状态", number, up)
+		}
+	}
+	for _, number := range []int32{4, 5, 6, 7} {
+		e.Detail = number
+		if _, _, ok := p.xiPointer(w, xi.ButtonPress, e); ok {
+			t.Fatal("轮按钮重复交付PointerDown", number)
+		}
 	}
 }
