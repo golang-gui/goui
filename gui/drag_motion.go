@@ -1,7 +1,6 @@
 package gui
 
 import (
-	"math"
 	"slices"
 	"time"
 
@@ -212,10 +211,10 @@ func (b *rootBase) dragScrollAxes() (x, y *ScrollView, vx, vy float32) {
 		}
 		dx, dy := dragScrollVelocity(p.X-area.X, area.Width), dragScrollVelocity(p.Y-area.Y, area.Height)
 		extent := sv.scrollRange()
-		if x == nil && sv.canScrollX() && (dx < 0 && sv.scrollX > 0 || dx > 0 && sv.scrollX < float32(math.Floor(float64(extent.Width)))) {
+		if x == nil && sv.canScrollX() && (dx < 0 && sv.scrollX > 0 || dx > 0 && sv.scrollX < extent.Width) {
 			x, vx = sv, dx
 		}
-		if y == nil && sv.canScrollY() && (dy < 0 && sv.scrollY > 0 || dy > 0 && sv.scrollY < float32(math.Floor(float64(extent.Height)))) {
+		if y == nil && sv.canScrollY() && (dy < 0 && sv.scrollY > 0 || dy > 0 && sv.scrollY < extent.Height) {
 			y, vy = sv, dy
 		}
 	}

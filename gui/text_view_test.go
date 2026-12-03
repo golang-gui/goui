@@ -764,7 +764,7 @@ func (c *fractionalEditorTypography) NewTextLayout(text string, format typograph
 	return p, nil
 }
 
-func TestTextViewResizeKeepsAnchorRoundedAboveParagraph(t *testing.T) {
+func TestTextViewResizeKeepsFractionalParagraphAnchor(t *testing.T) {
 	setTestApplication(t, &fractionalEditorTypography{factor: 1.0125})
 	editor := NewTextView()
 	editor.SetModel(NewTextModel(strings.Repeat(strings.Repeat("x", 80)+"\n", 100)))
@@ -782,11 +782,12 @@ func TestTextViewResizeKeepsAnchorRoundedAboveParagraph(t *testing.T) {
 	}
 	arrange(220)
 	// 每行 20.25 DIP；第一段四行高 81 DIP，锚点是第二段首字节 81。
-	scroll.SetScrollY(81)
-	for _, step := range []struct{ width, want float32 }{{320, 61}, {820, 20}, {220, 81}, {820, 20}, {220, 81}} {
+	factor := float32(1.0125)
+	top := func(lines int) float32 { return float32(20*lines) * factor } // 按替身的整段原始高度换算。
+	scroll.SetScrollY(top(4))
+	for _, step := range []struct{ width, want float32 }{{320, top(3)}, {820, top(1)}, {220, top(4)}, {820, top(1)}, {220, top(4)}} {
 		arrange(step.width)
-		// 宽 820 时段顶为 20.25 DIP，宿主取整为 20，落在上一段内。
-		// 仍应保留第二段的字符；改锚定上一段会使后续调宽丢失整段位置。
+		// 宽 820 时保留约 20.25 DIP 的真实段顶，往返宽度不应丢失字符锚点。
 		if scroll.ScrollY() != step.want || editor.anchor.offset != 81 || editor.anchor.within != 0 || !editor.anchor.valid {
 			t.Fatalf("width=%g scroll=%g want=%g anchor=%+v", step.width, scroll.ScrollY(), step.want, editor.anchor)
 		}
@@ -795,9 +796,9 @@ func TestTextViewResizeKeepsAnchorRoundedAboveParagraph(t *testing.T) {
 		}
 	}
 	// 主动滚动 1 DIP 仍须重新采样，不能锁死保留的行内偏移。
-	scroll.SetScrollY(82)
+	scroll.SetScrollY(top(4) + 1)
 	arrange(820)
-	if scroll.ScrollY() != 21 || editor.anchor.offset != 81 || editor.anchor.within != 1 {
+	if scroll.ScrollY() != top(1)+1 || editor.anchor.offset != 81 || editor.anchor.within != 1 {
 		t.Fatalf("主动滚动未替换锚点：scroll=%g anchor=%+v", scroll.ScrollY(), editor.anchor)
 	}
 }
@@ -819,7 +820,7 @@ func TestTextViewFractionalAnchorSettles(t *testing.T) {
 		}
 	}
 	arrange(220)
-	for offset := float32(100); offset < 130; offset++ {
+	for offset := float32(100.125); offset < 130; offset += .25 {
 		scroll.SetScrollY(offset)
 		for _, width := range []float32{320, 220} {
 			arrange(width)
@@ -845,8 +846,8 @@ func TestTextViewFractionalRevealEndSettles(t *testing.T) {
 		win.layoutContent()
 	}
 	// 101 rows of 20.5 DIP plus two 4 DIP padding edges, minus 108 DIP:
-	// 保留整数DIP偏移，末端范围向外取整为ceil(1970.5)=1971，完整显示内容。
-	if scroll.ScrollY() != 1971 || editor.offset.Y != 1971 || editor.revealCaret || editor.anchorPending || scroll.revealPending || win.layoutDirty {
+	// 真实范围为 1970.5 DIP，不额外留白，完整显示内容。
+	if scroll.ScrollY() != 1970.5 || editor.offset.Y != 1970.5 || editor.revealCaret || editor.anchorPending || scroll.revealPending || win.layoutDirty {
 		t.Fatalf("fractional reveal did not settle: host=%g editor=%g pending=%t/%t/%t/%t", scroll.ScrollY(), editor.offset.Y, editor.revealCaret, editor.anchorPending, scroll.revealPending, win.layoutDirty)
 	}
 }

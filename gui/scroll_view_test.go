@@ -6,7 +6,6 @@ import (
 	"math"
 	"testing"
 
-	"github.com/goexlib/mathx"
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/layout"
@@ -646,7 +645,7 @@ func TestScrollViewNestedWheelPropagation(t *testing.T) {
 		{name: "vertical", content: geometry.Size{Width: 50, Height: 500}, delta: geometry.Point{Y: 12}, wantInner: geometry.Point{Y: 12}},
 		{name: "bottom", content: geometry.Size{Width: 50, Height: 500}, initial: geometry.Point{Y: 400}, delta: geometry.Point{Y: 12}, wantInner: geometry.Point{Y: 400}},
 		{name: "top", content: geometry.Size{Width: 50, Height: 500}, delta: geometry.Point{Y: -12}},
-		{name: "fractional", content: geometry.Size{Width: 50, Height: 500}, delta: geometry.Point{Y: 0.2}},
+		{name: "fractional", content: geometry.Size{Width: 50, Height: 500}, delta: geometry.Point{Y: 0.2}, wantInner: geometry.Point{Y: 0.2}},
 		{name: "horizontal", content: geometry.Size{Width: 500, Height: 50}, delta: geometry.Point{X: 12}, wantInner: geometry.Point{X: 12}},
 		{name: "right", content: geometry.Size{Width: 500, Height: 50}, initial: geometry.Point{X: 400}, delta: geometry.Point{X: 12}, wantInner: geometry.Point{X: 400}},
 		{name: "left", content: geometry.Size{Width: 500, Height: 50}, delta: geometry.Point{X: -12}},
@@ -730,16 +729,12 @@ func TestScrollViewWheel(t *testing.T) {
 		t.Fatalf("pixel wheel should scroll 30, got %v", got)
 	}
 
-	// Line mode: DeltaY * lineHeight, rounded to whole pixels.
+	// Step 模式保留既有步长，不取整逻辑位置。
 	before := sv.ScrollY()
 	sv.wheel.HandleEvent(&eventContext{event: events.WheelEvent{DeltaY: 2, Mode: events.WheelDeltaLine}})
-	want := mathx.Round(before + 2*sv.lineHeightPx())
+	want := before + 2*sv.lineHeightPx()
 	if got := sv.ScrollY(); got != want {
 		t.Fatalf("line wheel should scroll to %v, got %v", want, got)
-	}
-	// Scroll offsets are always whole pixels (text bitmaps stay crisp).
-	if sv.ScrollY() != mathx.Round(sv.ScrollY()) {
-		t.Fatalf("scrollY should be a whole pixel, got %v", sv.ScrollY())
 	}
 
 	// Clamp at the end.
@@ -1373,16 +1368,22 @@ func TestScrollViewExternalClients(t *testing.T) {
 	}
 	y.value = 10.4 // 模拟先改变自身显示值的数值控件。
 	y.change.Emit(10.4)
-	if sv.ScrollY() != 10 || y.value != 10 || other.value != 10 || x.value != 0 {
+	if sv.ScrollY() != 10.4 || y.value != 10.4 || other.value != 10.4 || x.value != 0 {
 		t.Fatal("请求没有回传实际值或串扰其他轴")
+	}
+	// 同一实际位置的请求仍需纠正客户端自己提前显示的值。
+	y.value = 99
+	y.change.Emit(10.4)
+	if y.value != 10.4 || sv.ScrollY() != 10.4 {
+		t.Fatal("位置未改变时没有纠正客户端")
 	}
 	y.value = 10.2
 	y.change.Emit(10.2)
-	if y.value != 10 {
-		t.Fatal("位置未改变时没有纠正客户端")
+	if y.value != 10.2 || other.value != 10.2 {
+		t.Fatal("不足1 DIP的更新没有同步其他客户端")
 	}
 	y.change.Emit(float32(math.NaN()))
-	if y.value != 10 {
+	if y.value != 10.2 {
 		t.Fatal("非有限请求污染实际状态")
 	}
 	x.change.Emit(9999)
@@ -1583,7 +1584,7 @@ func TestScrollViewFractionalEndIsReachable(t *testing.T) {
 							continue
 						}
 						end := float64(axis.offset) + float64(axis.viewport)
-						if end < float64(axis.content) || end-float64(axis.content) >= 1 || axis.offset != float32(math.Trunc(float64(axis.offset))) || axis.offset != axis.reported || axis.offset != axis.barMax || axis.offset != axis.barValue {
+						if end < float64(axis.content) || end-float64(axis.content) >= float64(math.Nextafter32(axis.offset, float32(math.Inf(1)))-axis.offset) || axis.offset != axis.reported || axis.offset != axis.barMax || axis.offset != axis.barValue {
 							t.Fatalf("末端被裁切、过量留白或范围不一致：%+v", axis)
 						}
 					}
@@ -1599,7 +1600,7 @@ func TestScrollViewSubDIPOverflowRemainsReachable(t *testing.T) {
 	sv.SetChild(&mockWidget{size: geometry.Size{Width: 20, Height: 100.25}})
 	sv.Arrange(geometry.Rect(0, 0, 80, 100))
 	sv.SetScrollY(1000)
-	if sv.ScrollY() != 1 || sv.Snapshot().MaxScrollY != 1 || sv.vbar.max != 1 {
+	if sv.ScrollY() != .25 || sv.Snapshot().MaxScrollY != .25 || sv.vbar.max != .25 {
 		t.Fatal("不足1 DIP的溢出仍被向下取整成不可滚动")
 	}
 }
@@ -2023,5 +2024,99 @@ func TestScrollViewTouchIndependentViewports(t *testing.T) {
 	touchInput(t, win, 2, events.PointerUp, 170, 0)
 	if views[0].ScrollY() != 30 || views[1].ScrollY() != 70 || len(win.dispatcher.touches) != 0 {
 		t.Fatal("取消一个视口影响了另一触点")
+	}
+}
+
+func TestScrollViewFractionalInputAndGeometry(t *testing.T) {
+	sv := NewScrollView()
+	content := &mockWidget{size: geometry.Size{Width: 200.5, Height: 300.25}}
+	sv.SetChild(content)
+	win := testWindowWithSurface(&window{})
+	win.width, win.height = 100, 100
+	win.SetWidget(sv)
+	defer win.Destroy()
+	win.layoutContent()
+	var local geometry.Point
+	motion := NewMotionEventController()
+	motion.ConnectMotion(func(_ EventContext, info MotionInfo) { local = info.Position })
+	content.AddEventController(motion)
+	sv.SetScrollX(.125)
+	sv.SetScrollY(.25)
+	if content.Rect().X != -.125 || content.Rect().Y != -.25 || content.Snapshot().Bounds.Y != -.25 {
+		t.Fatal("布局或语义重新量化位置", content.Rect(), content.Snapshot().Bounds)
+	}
+	if err := win.DispatchEvent(events.PointerEvent{EventType: events.PointerMove, Position: geometry.Point{X: 10, Y: 20}}); err != nil {
+		t.Fatal(err)
+	}
+	if local != (geometry.Point{X: 10.125, Y: 20.25}) {
+		t.Fatal("命中与实际偏移不一致", local)
+	}
+	send := func(e events.WheelEvent) {
+		t.Helper()
+		e.Position = geometry.Point{X: 10, Y: 20}
+		if err := win.DispatchEvent(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 8 {
+		send(events.WheelEvent{DeltaY: .125})
+	}
+	if sv.ScrollY() != 1.25 {
+		t.Fatal("细分距离没有逐次累积", sv.ScrollY())
+	}
+	sv.SetLineHeight(2.5)
+	send(events.WheelEvent{DeltaY: .125, Mode: events.WheelDeltaStep, Continuity: events.WheelContinuityContinuous})
+	if sv.ScrollY() != 1.5625 {
+		t.Fatal("连续Step误作Pixel或丢失小数", sv.ScrollY())
+	}
+	send(events.WheelEvent{DeltaY: .25, Modifiers: events.ModifierShift})
+	if sv.ScrollX() != .375 {
+		t.Fatal("Shift转向量化", sv.ScrollX())
+	}
+	send(events.WheelEvent{DeltaY: 1, Phase: events.ScrollEnd, MomentumPhase: events.ScrollBegin})
+	if sv.ScrollY() != 2.5625 {
+		t.Fatal("双阶段重复累计位移")
+	}
+	for _, e := range []events.WheelEvent{{Phase: events.ScrollEnd}, {DeltaY: 50, Phase: events.ScrollCancel}, {DeltaY: 50, MomentumPhase: events.ScrollCancel}, {DeltaY: float32(math.NaN())}, {DeltaY: float32(math.Inf(1))}} {
+		send(e)
+	}
+	if sv.ScrollY() != 2.5625 {
+		t.Fatal("空阶段／取消／无效样本改变位置")
+	}
+	sv.SetScrollY(float32(math.NaN()))
+	sv.SetScrollY(float32(math.Inf(1)))
+	if sv.ScrollY() != 2.5625 {
+		t.Fatal("非有限setter污染位置")
+	}
+	send(events.WheelEvent{DeltaY: math.MaxFloat32, Mode: events.WheelDeltaStep})
+	if sv.ScrollY() != 208.25 || sv.vbar.value != 208.25 {
+		t.Fatal("有限大步长溢出或条状态不一致", sv.ScrollY())
+	}
+	sv.ScrollIntoView(geometry.Rect(.125, 2.125, .25, .25))
+	if sv.ScrollY() != 2.125 || sv.ScrollX() != .125 {
+		t.Fatal("Reveal没有保留目标小数", sv.ScrollX(), sv.ScrollY())
+	}
+}
+
+func TestScrollViewTouchRetainsSubDIPMotion(t *testing.T) {
+	sv := NewScrollView()
+	sv.SetDirection(ScrollVertical)
+	sv.SetChild(&mockWidget{size: geometry.Size{Width: 80, Height: 500}})
+	win := testWindowWithSurface(&window{})
+	win.width, win.height = 100, 100
+	win.SetWidget(sv)
+	defer win.Destroy()
+	win.layoutContent()
+	touchInput(t, win, 1, events.PointerDown, 20, 80)
+	touchInput(t, win, 1, events.PointerMove, 20, 60.125)
+	for _, y := range []float32{60, 59.875, 59.75, 60, 60.25} {
+		touchInput(t, win, 1, events.PointerMove, 20, y)
+		if sv.ScrollY() != 80-y {
+			t.Fatal("慢速触摸丢失小数或反向位移", y, sv.ScrollY())
+		}
+	}
+	touchInput(t, win, 1, events.PointerUp, 20, 60.25)
+	if sv.ScrollY() != 19.75 || len(win.dispatcher.touches) != 0 {
+		t.Fatal("结束残留或生成额外位移")
 	}
 }

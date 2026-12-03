@@ -76,7 +76,7 @@ type ScrollBar struct {
 	pageSize     float32 // viewport length, independent of this control's track
 	grabOffset   float32 // press-to-thumb-start offset (keeps the thumb from jumping to the pointer center)
 	thumbHovered bool
-	change       signal.Signal1[float32] // requested new value; the consumer clamps/rounds
+	change       signal.Signal1[float32] // requested new value; the consumer clamps
 	drag         *DragEventController    // mounted on this widget (no start predicate: the bar rect IS the trough)
 	motion       *MotionEventController  // thumb hover state
 }
@@ -158,7 +158,7 @@ func (b *ScrollBar) SetThumbThickness(value float32) {
 }
 
 // SetValue sets the current scroll offset. The owning ScrollView calls this
-// after clamping/rounding to sync the bar's visual.
+// after clamping to sync the bar's visual.
 func (b *ScrollBar) SetValue(v float32) {
 	if b.Destroyed() || b.value == v {
 		return
@@ -202,7 +202,7 @@ func (b *ScrollBar) SetPageSize(size float32) {
 }
 
 // ConnectChange subscribes to value requests produced by thumb dragging or
-// track jumping. The receiver is responsible for clamping/rounding the value
+// track jumping. The receiver is responsible for clamping the value
 // and calling SetValue to sync the bar back.
 func (b *ScrollBar) ConnectChange(fn func(value float32)) signal.Handle {
 	return b.change.Connect(fn)
@@ -393,7 +393,7 @@ func (b *ScrollBar) finishDrag() {
 
 // emitValueFromPos computes the scroll value implied by the pointer position
 // (using grabOffset so the thumb follows the pointer without centering) and
-// emits it as a change request. The consumer clamps/rounds.
+// emits it as a change request. The consumer clamps.
 func (b *ScrollBar) emitValueFromPos(pos geometry.Point) {
 	if b.max <= 0 {
 		return

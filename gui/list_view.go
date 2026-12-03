@@ -291,16 +291,10 @@ func (lv *ListView) revealItem() {
 	y, h := bounds.Y, bounds.Height
 	row, realized := lv.items[index]
 	exact := realized && row.base().measureValid
-	visible := y >= lv.scrollY && y+h <= lv.scrollY+lv.viewport.Height
-	// ScrollView floors its maximum offset. A fractional final content edge
-	// cannot be revealed further; accept only that host-imposed sub-DIP remainder.
-	if index == lv.ItemsCount()-1 && y >= lv.scrollY && y+h-lv.scrollY-lv.viewport.Height < 1 {
-		visible = true
-	}
+	visible := float64(y) >= float64(lv.scrollY) && float64(y)+float64(h) <= float64(lv.scrollY)+float64(lv.viewport.Height)
 	if h > lv.viewport.Height {
-		visible = float32(math.Floor(float64(y))) == lv.scrollY
+		visible = y == lv.scrollY
 	}
-	// ScrollView rounds leading/trailing offsets to whole DIP.
 	if exact && visible {
 		lv.revealPending = false
 		lv.revealed.Emit(index)

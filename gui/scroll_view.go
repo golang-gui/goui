@@ -4,7 +4,6 @@ import (
 	"math"
 	"slices"
 
-	"github.com/goexlib/mathx"
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/layout"
@@ -80,7 +79,7 @@ type ScrollView struct {
 	scrollX        float32 // horizontal scroll offset
 	contentWidth   float32 // committed content extent at the allocated viewport
 	contentHeight  float32 // Measure must not overwrite the current scroll geometry
-	lineHeight     float32 // WheelDeltaLine height; 0 = default text line height
+	lineHeight     float32 // WheelDeltaStep distance; 0 = default text line height
 	wheel          *WheelEventController
 	vbar           *ScrollBar // vertical scrollbar (right column)
 	hbar           *ScrollBar // horizontal scrollbar (bottom row)
@@ -178,6 +177,9 @@ func NewScrollView() *ScrollView {
 
 	sv.wheel = NewWheelEventController()
 	sv.wheel.ConnectScroll(func(ctx EventContext, e WheelInfo) {
+		if (e.Phase|e.MomentumPhase)&events.ScrollCancel != 0 {
+			return
+		}
 		dx, dy := e.DeltaX, e.DeltaY
 		if dy != 0 && e.Modifiers&events.ModifierShift != 0 {
 			dx, dy = dy, 0
@@ -187,10 +189,13 @@ func NewScrollView() *ScrollView {
 			return
 		}
 		// Own the whole event whenever a requested axis has a scroll range,
-		// even at its boundary or when rounding leaves the offset unchanged.
+		// even at its boundary or below the position's representable precision.
 		ctx.StopPropagation()
-		sv.SetScrollX(sv.ScrollX() + sv.wheelDelta(dx, e.Mode))
-		sv.SetScrollY(sv.ScrollY() + sv.wheelDelta(dy, e.Mode))
+		sv.SetScrollX(sv.wheelOffset(sv.ScrollX(), dx, e.Mode, extent.Width))
+		if sv.Destroyed() {
+			return
+		}
+		sv.SetScrollY(sv.wheelOffset(sv.ScrollY(), dy, e.Mode, extent.Height))
 	})
 	sv.AddEventController(sv.wheel)
 	sv.AddEventController(&scrollTouchController{EventControllerBase: NewEventControllerBase(PhaseBubble), owner: sv})
@@ -424,10 +429,10 @@ func (sv *ScrollView) flushReveal() {
 func revealOffset(offset, viewport, start, size float32) float32 {
 	first, last := float64(start), float64(start)+float64(size)
 	if first < float64(offset) {
-		return floorScrollCoordinate(math.Floor(first))
+		return floorScrollCoordinate(first)
 	}
 	if last > float64(offset)+float64(viewport) {
-		return ceilScrollCoordinate(math.Ceil(min(first, last-float64(viewport))))
+		return ceilScrollCoordinate(min(first, last-float64(viewport)))
 	}
 	return offset
 }
@@ -470,8 +475,8 @@ func (sv *ScrollView) SetStyleName(name string) {
 	sv.hbar.SetStyleName(name)
 }
 
-// SetLineHeight sets the line height used by WheelDeltaLine wheel events.
-// 0 (default) uses the default text line height.
+// SetLineHeight sets the DIP distance per WheelDeltaStep unit.
+// 0 (default) uses the default text line height. Pixel deltas are unchanged.
 func (sv *ScrollView) SetLineHeight(h float32) {
 	if sv.lineHeight == h {
 		return
@@ -486,21 +491,25 @@ func (sv *ScrollView) lineHeightPx() float32 {
 	return textLineHeight(defaultFontSize)
 }
 
-func (sv *ScrollView) wheelDelta(delta float32, mode events.WheelDeltaMode) float32 {
-	if mode == events.WheelDeltaLine {
-		return delta * sv.lineHeightPx()
+// Use float64 until clamping so a large finite step cannot overflow to Inf.
+func (sv *ScrollView) wheelOffset(offset, delta float32, mode events.WheelDeltaMode, extent float32) float32 {
+	if math.IsNaN(float64(delta)) || math.IsInf(float64(delta), 0) {
+		return offset
 	}
-	return delta
+	distance := float64(delta)
+	if mode == events.WheelDeltaStep {
+		distance *= float64(sv.lineHeightPx())
+	}
+	return float32(min(float64(extent), max(0, float64(offset)+distance)))
 }
 
-// SetScrollY sets the vertical scroll offset, rounded to whole logical pixels.
+// SetScrollY sets the vertical scroll offset in DIP, preserving fractions.
 // A valid request cancels any older pending ScrollIntoView, even at the same offset.
 func (sv *ScrollView) SetScrollY(y float32) {
 	if sv.destroyed || !sv.canScrollY() || math.IsNaN(float64(y)) || math.IsInf(float64(y), 0) {
 		return
 	}
 	sv.cancelReveal()
-	y = mathx.Round(y)
 	if sv.scrollY == y {
 		return
 	}
@@ -515,14 +524,13 @@ func (sv *ScrollView) ScrollY() float32 {
 	return sv.scrollY
 }
 
-// SetScrollX sets the horizontal scroll offset, rounded to whole logical pixels.
+// SetScrollX sets the horizontal scroll offset in DIP, preserving fractions.
 // A valid request cancels any older pending ScrollIntoView, even at the same offset.
 func (sv *ScrollView) SetScrollX(x float32) {
 	if sv.destroyed || !sv.canScrollX() || math.IsNaN(float64(x)) || math.IsInf(float64(x), 0) {
 		return
 	}
 	sv.cancelReveal()
-	x = mathx.Round(x)
 	if sv.scrollX == x {
 		return
 	}
@@ -539,7 +547,7 @@ func (sv *ScrollView) ScrollX() float32 {
 
 // BindScroll associates an independently owned client with one scroll axis.
 // It immediately supplies the current metrics without forcing layout. Requests
-// use normal scrolling and always receive the actual, rounded and clamped value.
+// use normal scrolling and always receive the actual, clamped value.
 // Binding does not change built-in bar options, client layout, style or ownership.
 // Disconnect is idempotent. Block suspends both directions; the final Unblock
 // supplies current metrics. Host destruction disconnects all clients; callers
@@ -661,11 +669,11 @@ func (sv *ScrollView) scrollRange() geometry.Size {
 	return extent
 }
 
-// scrollExtent contains the far edge on the whole-DIP scroll lattice. Directed
-// narrowing to float32 also preserves containment at large coordinates.
+// scrollExtent contains the far edge with directed float32 conversion, without
+// quantizing logical offsets to a DIP or physical-pixel lattice.
 // Editors which own or constrain an offset use the same range as ScrollView.
 func scrollExtent(content, viewport float32) float32 {
-	return ceilScrollCoordinate(math.Ceil(max(0, float64(content)-float64(viewport))))
+	return ceilScrollCoordinate(max(0, float64(content)-float64(viewport)))
 }
 
 // contentAreaRect returns the content area in ScrollView-local coordinates.
@@ -1029,7 +1037,6 @@ func (sv *ScrollView) scrollBindingAvailable() bool {
 }
 
 // clampScroll keeps offsets within the outward, representable scroll range.
-// Whole-DIP boundaries keep ordinary content off fractional coordinates.
 func (sv *ScrollView) clampScroll() {
 	extent := sv.scrollRange()
 	maxY := extent.Height
