@@ -114,3 +114,19 @@ func TestNativeModifierMapping(t *testing.T) {
 		}
 	}
 }
+
+func TestMacScrollPhases(t *testing.T) {
+	for _, tc := range []struct {
+		native NSEventPhase
+		want   events.ScrollPhase
+	}{
+		{0, events.ScrollNone}, {1, events.ScrollBegin}, {2, events.ScrollStationary},
+		{4, events.ScrollUpdate}, {8, events.ScrollEnd}, {16, events.ScrollCancel},
+		{32, events.ScrollMayBegin}, {1 | 4, events.ScrollBegin | events.ScrollUpdate},
+		{8 | 16, events.ScrollEnd | events.ScrollCancel}, {64, events.ScrollNone},
+	} {
+		if got := scrollPhase(tc.native); got != tc.want {
+			t.Fatalf("原生阶段 %d: %v，期望 %v", tc.native, got, tc.want)
+		}
+	}
+}
