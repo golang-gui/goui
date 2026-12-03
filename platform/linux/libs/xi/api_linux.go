@@ -47,21 +47,57 @@ type DeviceInfo struct {
 }
 type AnyClass struct{ Type, SourceID int32 }
 type TouchClass struct{ Type, SourceID, Mode, NumTouches int32 }
+type ScrollClass struct {
+	Type, SourceID, Number, ScrollType int32
+	Increment                          float64
+	Flags                              int32
+}
+type ValuatorClass struct {
+	Type, SourceID, Number int32
+	Label                  xlib.Atom
+	Min, Max, Value        float64
+	Resolution, Mode       int32
+}
+
+// QueryDevice returns native storage owned by the caller until FreeDeviceInfo.
+func QueryDevice(d xlib.Display, device int32) (*DeviceInfo, int32) {
+	var count int32
+	ptr := cgo.CallRet[*DeviceInfo](queryDevice.Addr(), d, device, &count)
+	return ptr, count
+}
+func FreeDeviceInfo(info *DeviceInfo) { cgo.Call(freeDeviceInfo.Addr(), info) }
+
+const (
+	AllDevices        = 0
+	MasterPointer     = 1
+	MasterKeyboard    = 2
+	ValuatorClassType = 2
+	ScrollClassType   = 3
+	TouchClassType    = 8
+	ScrollVertical    = 1
+	ScrollHorizontal  = 2
+	ScrollPreferred   = 1 << 1
+	ButtonPress       = 4
+	ButtonRelease     = 5
+	Motion            = 6
+	Enter             = 7
+	Leave             = 8
+	PointerEmulated   = 1 << 16
+)
 
 func DirectTouchDevices(d xlib.Display) []int32 {
-	var count int32
-	ptr := cgo.CallRet[*DeviceInfo](queryDevice.Addr(), d, int32(0), &count)
+	ptr, count := QueryDevice(d, AllDevices)
 	if ptr == nil {
 		return nil
 	}
-	defer cgo.Call(freeDeviceInfo.Addr(), ptr)
+	defer FreeDeviceInfo(ptr)
 	var result []int32
 	for _, info := range unsafe.Slice(ptr, int(count)) {
-		if info.Use == 1 || info.Use == 2 || info.Enabled == 0 {
+		if info.Use == MasterPointer || info.Use == MasterKeyboard || info.Enabled == 0 {
 			continue
 		}
 		for _, class := range unsafe.Slice(info.Classes, int(info.NumClasses)) {
-			if class != nil && class.Type == 8 && (*TouchClass)(unsafe.Pointer(class)).Mode == 1 {
+			if class != nil && class.Type == TouchClassType && (*TouchClass)(unsafe.Pointer(class)).Mode == 1 {
 				result = append(result, info.DeviceID)
 				break
 			}
@@ -95,6 +131,7 @@ type DeviceEvent struct {
 	Valuators                    ValuatorState
 	Mods, Group                  ModifierState
 }
+
 type PinchEvent struct {
 	Type                                                            int32
 	Serial                                                          uintptr

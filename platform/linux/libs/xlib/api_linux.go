@@ -19,6 +19,7 @@ var (
 	xPending                 = libx11.NewSymbol("XPending")
 	xQLength                 = libx11.NewSymbol("XQLength")
 	xFlush                   = libx11.NewSymbol("XFlush")
+	xSync                    = libx11.NewSymbol("XSync")
 	xSendEvent               = libx11.NewSymbol("XSendEvent")
 	xNextEvent               = libx11.NewSymbol("XNextEvent")
 	xPeekEvent               = libx11.NewSymbol("XPeekEvent")
@@ -169,6 +170,9 @@ func (d Display) InternAtom(name string, onlyIfExists bool) Atom {
 	runtime.KeepAlive(cName)
 	return Atom(ret)
 }
+
+// Sync waits for earlier requests and optionally discards queued events.
+func (d Display) Sync(discard bool) { cgo.Call(xSync.Addr(), d, cgo.CBool(discard)) }
 
 func (d Display) Flush() {
 	xFlush.CallRaw(uintptr(d))

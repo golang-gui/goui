@@ -31,6 +31,7 @@ import (
 type Platform struct {
 	xiOpcode, xiMinor, xiError int32
 	touchDevices               map[int32]bool
+	scrollDevices              map[int32][]scrollAxis
 	appId                      string
 	instanceName               string
 	display                    xlib.Display
@@ -159,7 +160,7 @@ func NewPlatform(appId string) (_ *Platform, err error) {
 	p.atoms.clipboardAtomPair = p.display.InternAtom("ATOM_PAIR", false)
 	p.initDragAtoms()
 
-	p.initTouch()
+	p.initXInput()
 	p.defScreen = p.display.DefaultScreenOfDisplay()
 	if base, ok := xrandr.QueryExtension(p.display); ok {
 		if major, minor, valid := xrandr.QueryVersion(p.display); valid && (major > 1 || major == 1 && minor >= 3) {

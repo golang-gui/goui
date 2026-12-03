@@ -30,6 +30,7 @@ import (
 
 type Window struct {
 	touches          input.Touches
+	xiScroll         bool
 	inputRevision    uint64
 	gestureID        uint64
 	nativePinches    map[int32]nativePinch
@@ -152,7 +153,7 @@ func newNativeWindow(onEvent events.EventHandler, overrideRedirect bool, width, 
 		return nil, errors.New("create x11 window failed")
 	}
 
-	win.selectTouch()
+	win.selectXInput()
 	windowMap[win.wid] = win
 	return win, nil
 }
@@ -470,7 +471,9 @@ func (p *Platform) recordUserTime(event *xlib.Event) {
 
 // TODO: process window event
 func handleEvent(event xlib.Event) {
-	if platform != nil && platform.handleTouch(&event) {
+	// Any nested native dispatch expires the previous move/drag authorization.
+	moveResizePress = nativePress{}
+	if platform != nil && platform.handleXInput(&event) {
 		return
 	}
 	// Capture actual user activity before XIM or drag handling consumes it.
@@ -519,8 +522,6 @@ func handleEvent(event xlib.Event) {
 			platform.xsettings.handleEvent(&event)
 		}
 	}
-	// Entering a nested native dispatch expires any previous press context.
-	moveResizePress = nativePress{}
 	if event.Type == xlib.FocusOut {
 		// A keyboard grab can hide releases without changing X input focus.
 		if w := windowMap[event.AnyEvent().Window]; w != nil {
