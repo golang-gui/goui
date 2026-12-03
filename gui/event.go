@@ -82,6 +82,7 @@ func (b *EventControllerBase) HandleCrossing(ctx CrossingContext) {}
 type eventContext struct {
 	dispatcher       *EventDispatcher
 	sequence         *gestureSequence
+	wheel            *wheelSequence
 	host             EventTarget
 	controller       EventController
 	alive            func() bool
@@ -106,7 +107,66 @@ func (c *eventContext) Position() (geometry.Point, bool) {
 }
 
 func (c *eventContext) StopPropagation() {
+	if !c.stopped && c.wheel != nil && c.dispatcher != nil && c.current != nil && c.controller != nil {
+		if e, ok := c.event.(events.WheelEvent); ok && (e.DeltaX != 0 || e.DeltaY != 0) && c.wheel.target == nil && !c.wheel.canceled && c.dispatcher.wheel == c.wheel {
+			c.wheel.target, c.wheel.controller = c.current, c.controller
+		}
+	}
 	c.stopped = true
+}
+
+// One phased native wheel sequence belongs to the first consumer, rather than
+// to the potentially recycled leaf originally under the pointer. An ended
+// contact retains its route for the OS momentum that may immediately follow.
+// Canceled sequences keep a tombstone until a new native Begin.
+type wheelSequence struct {
+	host       EventTarget
+	root       Widget
+	target     Widget
+	controller EventController
+	modal      uint64
+	canceled   bool
+}
+
+func (s *wheelSequence) cancel() {
+	if s != nil {
+		s.canceled = true
+		s.root, s.target, s.controller = nil, nil, nil
+	}
+}
+
+func (d *EventDispatcher) prepareWheel(host EventTarget, root Widget, event events.Event) *wheelSequence {
+	e, ok := event.(events.WheelEvent)
+	if !ok {
+		switch e := event.(type) {
+		case events.PointerEvent:
+			if e.EventType == events.PointerDown {
+				d.wheel.cancel()
+			}
+		case events.KeyEvent:
+			if e.EventType == events.KeyDown {
+				d.wheel.cancel()
+			}
+		case events.NativeGestureEvent:
+			if e.Phase == events.GestureBegin {
+				d.wheel.cancel()
+			}
+		}
+		return nil
+	}
+	if e.Phase == events.ScrollNone && e.MomentumPhase == events.ScrollNone {
+		d.wheel.cancel()
+		return nil
+	}
+	if d.wheel == nil || e.Phase&(events.ScrollBegin|events.ScrollMayBegin) != 0 {
+		d.wheel.cancel()
+		d.wheel = &wheelSequence{host: host, root: root, modal: modalRevision(host)}
+	}
+	s := d.wheel
+	if s.host != host || s.root != root || s.modal != modalRevision(host) {
+		s.cancel()
+	}
+	return s
 }
 
 func (c *eventContext) PropagationStopped() bool {
@@ -153,11 +213,13 @@ type EventDispatcher struct {
 	gesture        *gestureSequence
 	touches        map[events.PointerID]*gestureSequence
 	nativeGestures map[uint64]*gestureSequence
+	wheel          *wheelSequence
 	frame          *pointerFrame
 	suppressUp     events.PointerButton // native takeover may consume the matching release
 }
 
 func (d *EventDispatcher) cancelInput(reason GestureCancelReason) {
+	d.wheel.cancel()
 	all := d.sequences()
 	d.captureTarget = nil
 	d.suppressUp = events.PointerButtonNone
@@ -195,6 +257,15 @@ func (d *EventDispatcher) DispatchEvent(host EventTarget, event events.Event) er
 	}
 
 	root := host.Widget()
+	wheel := d.prepareWheel(host, root, event)
+	if wheel != nil {
+		defer func() {
+			e := event.(events.WheelEvent)
+			if d.wheel == wheel && (e.MomentumPhase&events.ScrollEnd != 0 || (e.Phase|e.MomentumPhase)&events.ScrollCancel != 0) {
+				wheel.cancel()
+			}
+		}()
+	}
 	var sequence *gestureSequence
 	if e, ok := event.(events.NativeGestureEvent); ok {
 		sequence = d.nativeGestures[e.ID]
@@ -407,11 +478,12 @@ func (d *EventDispatcher) DispatchEvent(host EventTarget, event events.Event) er
 	ctx := &eventContext{
 		dispatcher: d,
 		sequence:   sequence,
+		wheel:      wheel,
 		host:       host,
 		event:      event,
 		target:     target,
 		alive: func() bool {
-			return (sequence == nil || sequence.active && sequence.current() && sequence.serial == serial) && liveRoot(root) != nil && !target.base().destroyed && IsEnabled(target) &&
+			return (wheel == nil || d.wheel == wheel && !wheel.canceled) && (sequence == nil || sequence.active && sequence.current() && sequence.serial == serial) && liveRoot(root) != nil && !target.base().destroyed && IsEnabled(target) &&
 				modalRevision(host) == revision && modalInputAllowed(host, target) &&
 				target.base().enabledRevision == enabledRevision && visibleInTree(target) &&
 				(host.Widget() == root || d.decoration == root) && len(widgetPath(root, target)) != 0
@@ -529,6 +601,20 @@ func (d *EventDispatcher) target(host EventTarget, root Widget, event events.Eve
 		}
 		return target
 	case events.WheelEvent:
+		if event.Phase != events.ScrollNone || event.MomentumPhase != events.ScrollNone {
+			if s := d.wheel; s != nil {
+				if s.canceled {
+					return nil
+				}
+				if s.target != nil {
+					if visibleInTree(s.target) && IsEnabled(s.target) && modalInputAllowed(host, s.target) && slices.Contains(s.target.EventControllers(), s.controller) && len(widgetPath(s.root, s.target)) != 0 {
+						return s.target
+					}
+					s.cancel()
+					return nil
+				}
+			}
+		}
 		target := enabledAncestor(d.pick(root, event.Position))
 		if target != nil && modalInputAllowed(host, target) {
 			return target

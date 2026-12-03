@@ -2744,3 +2744,109 @@ func TestScrollViewInertiaCorrectionBeyondRangeDoesNotReplay(t *testing.T) {
 		t.Fatal("范围外布局校正的已终止轴在扩容后重放", before, sv.ScrollY())
 	}
 }
+
+func TestScrollViewNativeWheelKeepsConsumer(t *testing.T) {
+	root := newTestWidget()
+	left, right := NewScrollView(), NewScrollView()
+	for _, s := range []*ScrollView{left, right} {
+		s.SetChild(&mockWidget{size: geometry.Size{Width: 80, Height: 600}})
+		s.SetSmoothWheel(true)
+	}
+	root.AddChild(left)
+	root.AddChild(right)
+	win := testWindowWithSurface(&window{})
+	win.SetWidget(root)
+	t.Cleanup(win.Destroy)
+	root.Arrange(geometry.Rect(0, 0, 240, 120))
+	left.Measure(layout.Tight(geometry.Size{Width: 100, Height: 100}))
+	left.Arrange(geometry.Rect(0, 0, 100, 100))
+	right.Measure(layout.Tight(geometry.Size{Width: 100, Height: 100}))
+	right.Arrange(geometry.Rect(120, 0, 100, 100))
+	send := func(x, dy float32, phase, momentum events.ScrollPhase) {
+		t.Helper()
+		if err := win.DispatchEvent(events.WheelEvent{Position: geometry.Point{X: x, Y: 20}, DeltaY: dy, Mode: events.WheelDeltaPixel, Continuity: events.WheelContinuityContinuous, Phase: phase, MomentumPhase: momentum}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(20, .25, events.ScrollBegin, 0)
+	// 回收最初命中的内容壳，真正消费滚动的 ScrollView 保持挂载。
+	left.viewport.WidgetBase.RemoveChild(left.content)
+	left.viewport.WidgetBase.AddChild(left.viewport, left.content)
+	send(140, .5, events.ScrollUpdate, 0)
+	send(140, 0, events.ScrollEnd, events.ScrollBegin)
+	send(140, .75, 0, events.ScrollUpdate)
+	if left.ScrollY() != 1.5 || right.ScrollY() != 0 || left.motion.kind != scrollMotionIdle {
+		t.Fatal("原生位移丢失、重定向或重复添加本地运动", left.ScrollY(), right.ScrollY())
+	}
+	send(140, 0, 0, events.ScrollEnd)
+	send(140, 3, 0, events.ScrollUpdate)
+	if left.ScrollY() != 1.5 || right.ScrollY() != 0 {
+		t.Fatal("已结束的惯性重新命中")
+	}
+	send(140, 2, events.ScrollBegin, 0)
+	if right.ScrollY() != 2 {
+		t.Fatal("新序列未重新命中")
+	}
+}
+
+func TestScrollViewNativeWheelCancellation(t *testing.T) {
+	for _, operation := range []string{"hide", "disable", "detach", "controller", "set", "reveal", "replace", "direction", "key", "pointer", "focus"} {
+		t.Run(operation, func(t *testing.T) {
+			s := NewScrollView()
+			s.SetChild(&mockWidget{size: geometry.Size{Width: 400, Height: 600}})
+			win := testWindowWithSurface(&window{})
+			win.SetWidget(s)
+			t.Cleanup(win.Destroy)
+			s.Measure(layout.Tight(geometry.Size{Width: 100, Height: 100}))
+			s.Arrange(geometry.Rect(0, 0, 100, 100))
+			send := func(phase, momentum events.ScrollPhase, delta float32) {
+				t.Helper()
+				if err := win.DispatchEvent(events.WheelEvent{Position: geometry.Point{X: 20, Y: 20}, DeltaY: delta, Mode: events.WheelDeltaPixel, Continuity: events.WheelContinuityContinuous, Phase: phase, MomentumPhase: momentum}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			send(events.ScrollBegin, 0, 10)
+			if s.ScrollY() != 10 {
+				t.Fatal("首样本未交付")
+			}
+			switch operation {
+			case "hide":
+				s.SetVisible(false)
+				s.SetVisible(true)
+			case "disable":
+				s.SetEnabled(false)
+				s.SetEnabled(true)
+			case "detach":
+				win.SetWidget(nil)
+				win.SetWidget(s)
+			case "controller":
+				s.RemoveEventController(s.wheel)
+				s.AddEventController(s.wheel)
+			case "set":
+				s.SetScrollY(s.ScrollY())
+			case "reveal":
+				s.ScrollIntoView(geometry.Rect(0, 10, 1, 1))
+			case "replace":
+				s.SetChild(&mockWidget{size: geometry.Size{Width: 400, Height: 600}})
+			case "direction":
+				s.SetDirection(ScrollVertical)
+			case "key":
+				_ = win.DispatchEvent(events.KeyEvent{EventType: events.KeyDown, Key: events.KeyA})
+			case "pointer":
+				_ = win.DispatchEvent(events.PointerEvent{EventType: events.PointerDown, Button: events.PointerButtonLeft, Position: geometry.Point{X: 20, Y: 20}})
+			case "focus":
+				_ = win.DispatchEvent(events.FocusEvent{Focused: false})
+			}
+			before := s.ScrollY()
+			send(events.ScrollEnd, events.ScrollBegin, 0)
+			send(0, events.ScrollUpdate, 25)
+			if s.ScrollY() != before {
+				t.Fatal("取消后旧惯性重新驱动内容", s.ScrollY(), before)
+			}
+			send(events.ScrollBegin, 0, 1)
+			if s.ScrollY() != before+1 {
+				t.Fatal("取消后新序列不能开始", s.ScrollY(), before)
+			}
+		})
+	}
+}

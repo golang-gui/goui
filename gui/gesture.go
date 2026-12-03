@@ -497,6 +497,9 @@ func cancelGestureSubtree(root Root, widget Widget) {
 	if !ok || widget == nil {
 		return
 	}
+	if s := host.rootState().dispatcher.wheel; s != nil && s.target != nil && s.target.base().isDescendant(s.target, widget) {
+		s.cancel()
+	}
 	for _, s := range host.rootState().dispatcher.sequences() {
 		branch := widget
 		target := pathTarget(s.path)
@@ -536,6 +539,9 @@ func cancelGestureController(root Root, controller EventController) {
 	host, ok := root.(interface{ rootState() *rootBase })
 	if !ok {
 		return
+	}
+	if s := host.rootState().dispatcher.wheel; s != nil && s.controller == controller {
+		s.cancel()
 	}
 	for _, s := range host.rootState().dispatcher.sequences() {
 		for _, p := range slices.Clone(s.members) {
