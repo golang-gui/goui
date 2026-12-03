@@ -1,10 +1,13 @@
 package gui
 
 import (
+	"errors"
 	"fmt"
 	"image/color"
 	"math"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/core/signal"
@@ -2118,5 +2121,626 @@ func TestScrollViewTouchRetainsSubDIPMotion(t *testing.T) {
 	touchInput(t, win, 1, events.PointerUp, 20, 60.25)
 	if sv.ScrollY() != 19.75 || len(win.dispatcher.touches) != 0 {
 		t.Fatal("结束残留或生成额外位移")
+	}
+}
+
+// 使用已有帧时钟验证实际分发和逐帧几何，不依赖等待或原生桌面。
+func scrollMotionFixture(t *testing.T) (*ScrollView, *window, *time.Time, func(time.Duration)) {
+	t.Helper()
+	now := time.Unix(100, 0)
+	app := &application{timers: newTimerScheduler(func(func()) {}, func() time.Time { return now })}
+	w := testWindowWithSurface(&window{surfaceBase: surfaceBase{rootBase: rootBase{app: app}, platformWindow: &showTestWindow{}}})
+	w.width, w.height = 100, 100
+	sv := NewScrollView()
+	sv.SetChild(&mockWidget{size: geometry.Size{Width: 1000, Height: 2000}})
+	sv.SetLineHeight(40)
+	w.SetWidget(sv)
+	w.layoutContent()
+	t.Cleanup(w.Destroy)
+	advance := func(delta time.Duration) {
+		t.Helper()
+		now = now.Add(delta)
+		if !w.beginFrame() {
+			t.Fatal("帧源拒绝测试帧")
+		}
+		w.endFrame()
+	}
+	return sv, w, &now, advance
+}
+
+func sendScrollWheel(t *testing.T, w *window, e events.WheelEvent) {
+	t.Helper()
+	e.Position = geometry.Point{X: 20, Y: 20}
+	if err := w.DispatchEvent(e); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestScrollViewSmoothWheelTargetsAndGeometry(t *testing.T) {
+	sv, w, _, advance := scrollMotionFixture(t)
+	if sv.SmoothWheel() {
+		t.Fatal("默认改变了即时滚轮行为")
+	}
+	sv.SetSmoothWheel(true)
+	send := func(delta float32) {
+		sendScrollWheel(t, w, events.WheelEvent{DeltaY: delta, Mode: events.WheelDeltaStep})
+	}
+	send(1)
+	send(1)
+	if sv.ScrollY() != 0 || sv.motion.target.Y != 80 {
+		t.Fatal("尚未绘制就提前提交目标，或同向累计丢失", sv.ScrollY(), sv.motion.target)
+	}
+	advance(60 * time.Millisecond)
+	// EaseOutCubic 在一半时刻完成7/8距离；各观察者必须仍看到实际70 DIP。
+	if sv.ScrollY() != 70 || sv.Child().Rect().Y != -70 || sv.Snapshot().ScrollY != 70 || sv.vbar.value != 70 {
+		t.Fatal("实际位置、布局、语义或滚动条不同步", sv.ScrollY(), sv.Child().Rect())
+	}
+	send(-.25)
+	if sv.motion.target.Y != 60 || sv.ScrollY() != 70 {
+		t.Fatal("反向输入沿旧目标继续前进", sv.motion.target, sv.ScrollY())
+	}
+	advance(120 * time.Millisecond)
+	if sv.ScrollY() != 60 || sv.motion.kind != scrollMotionIdle || sv.motion.frame != nil || sv.motion.context != nil {
+		t.Fatal("目标未精确到达或残留连接")
+	}
+	send(1)
+	sv.SetSmoothWheel(false)
+	if sv.ScrollY() != 100 || sv.motion.kind != scrollMotionIdle {
+		t.Fatal("关闭平滑没有落实未完成目标")
+	}
+}
+
+func TestScrollViewSmoothWheelDirectInputAndEmptyPhases(t *testing.T) {
+	for _, sample := range []events.WheelEvent{
+		{DeltaY: .25, Mode: events.WheelDeltaPixel},
+		{DeltaY: .25, Mode: events.WheelDeltaStep, Continuity: events.WheelContinuityContinuous},
+		{DeltaY: .25, Mode: events.WheelDeltaStep, Phase: events.ScrollUpdate},
+		{DeltaY: .25, Mode: events.WheelDeltaStep, MomentumPhase: events.ScrollUpdate},
+		{Phase: events.ScrollBegin}, {Phase: events.ScrollCancel}, {MomentumPhase: events.ScrollEnd},
+	} {
+		t.Run(fmt.Sprintf("%+v", sample), func(t *testing.T) {
+			sv, w, _, _ := scrollMotionFixture(t)
+			sv.SetSmoothWheel(true)
+			sendScrollWheel(t, w, events.WheelEvent{DeltaY: 1, Mode: events.WheelDeltaStep})
+			sendScrollWheel(t, w, sample)
+			want := sample.DeltaY
+			if sample.Mode == events.WheelDeltaStep {
+				want *= 40
+			}
+			if sv.ScrollY() != want || sv.motion.kind != scrollMotionIdle {
+				t.Fatal("连续输入被插值、继承旧目标或空阶段未终止运动", sv.ScrollY(), sv.motion)
+			}
+		})
+	}
+}
+
+func TestScrollViewSmoothWheelExplicitTakeoverAndLifecycle(t *testing.T) {
+	for _, operation := range []string{"same", "reveal", "hide", "disable", "host", "detach", "replace", "direction", "press"} {
+		t.Run(operation, func(t *testing.T) {
+			sv, w, _, advance := scrollMotionFixture(t)
+			sv.SetSmoothWheel(true)
+			sendScrollWheel(t, w, events.WheelEvent{DeltaY: 1, Mode: events.WheelDeltaStep})
+			switch operation {
+			case "same":
+				sv.SetScrollY(0)
+			case "reveal":
+				sv.ScrollIntoView(geometry.Rect(0, 150, 1, 1))
+			case "hide":
+				sv.SetVisible(false)
+			case "disable":
+				sv.SetEnabled(false)
+			case "host":
+				_ = w.DispatchEvent(events.VisibilityEvent{Visible: false})
+			case "detach":
+				w.SetWidget(nil)
+			case "replace":
+				sv.SetChild(&mockWidget{size: geometry.Size{Width: 500, Height: 500}})
+			case "direction":
+				sv.SetDirection(ScrollHorizontal)
+			case "press":
+				editorPointer(t, w, events.PointerDown, geometry.Point{X: 20, Y: 20}, 0)
+			}
+			if sv.motion.kind != scrollMotionIdle || sv.motion.frame != nil || sv.motion.context != nil {
+				t.Fatal("接管或生命周期变化保留了旧运动")
+			}
+			before := sv.ScrollY()
+			if operation == "host" {
+				_ = w.DispatchEvent(events.VisibilityEvent{Visible: true})
+			}
+			advance(time.Second)
+			if sv.ScrollY() != before {
+				t.Fatal("旧帧覆盖了接管后的实际位置")
+			}
+		})
+	}
+}
+
+func TestScrollViewSmoothWheelRefinementAndRange(t *testing.T) {
+	sv, w, _, advance := scrollMotionFixture(t)
+	sv.SetSmoothWheel(true)
+	sendScrollWheel(t, w, events.WheelEvent{DeltaY: 2, Mode: events.WheelDeltaStep})
+	advance(60 * time.Millisecond)
+	// 模拟排版将浏览锚点下移10 DIP；当前和后续目标必须一起平移。
+	sv.scrollIntoView(geometry.Rect(0, sv.ScrollY()+10, 92, 92), true)
+	if sv.motion.kind != scrollMotionWheel || sv.motion.from.Y != 10 || sv.motion.target.Y != 90 || sv.ScrollY() != 80 {
+		t.Fatal("布局校正被当成显式导航或未修正运动基准", sv.ScrollY(), sv.motion)
+	}
+	advance(60 * time.Millisecond)
+	if sv.ScrollY() != 90 {
+		t.Fatal("下一帧撤销了锚点校正", sv.ScrollY())
+	}
+	sendScrollWheel(t, w, events.WheelEvent{DeltaY: 100, Mode: events.WheelDeltaStep})
+	content := sv.Child().(*mockWidget)
+	content.size.Height = 200
+	content.RequestLayout()
+	sv.Arrange(sv.Rect())
+	if sv.motion.target.Y != 108 {
+		t.Fatal("范围收缩未钳制目标", sv.motion.target)
+	}
+	content.size.Height = 2000
+	content.RequestLayout()
+	sv.Arrange(sv.Rect())
+	advance(120 * time.Millisecond)
+	if sv.ScrollY() != 108 {
+		t.Fatal("范围恢复后重放了已丢弃的滚动距离")
+	}
+}
+
+func TestScrollViewSmoothWheelClientReentry(t *testing.T) {
+	for _, destroy := range []bool{false, true} {
+		t.Run(fmt.Sprint(destroy), func(t *testing.T) {
+			sv, w, now, advance := scrollMotionFixture(t)
+			sv.SetSmoothWheel(true)
+			client := &scrollClientProbe{}
+			h := sv.BindScroll(layout.DirectionVertical, client)
+			defer h.Disconnect()
+			client.onSet = func(property string) {
+				if property != "value" || client.value == 0 {
+					return
+				}
+				client.onSet = nil
+				if destroy {
+					w.Destroy()
+				} else {
+					sv.SetScrollY(7)
+				}
+			}
+			sendScrollWheel(t, w, events.WheelEvent{DeltaY: 1, Mode: events.WheelDeltaStep})
+			*now = now.Add(60 * time.Millisecond)
+			if w.beginFrame() {
+				w.endFrame()
+			}
+			if sv.motion.kind != scrollMotionIdle || sv.motion.frame != nil || !destroy && sv.ScrollY() != 7 {
+				t.Fatal("旧帧覆盖了同步客户端的接管", sv.ScrollY(), sv.motion)
+			}
+			if !destroy {
+				advance(time.Second)
+				if sv.ScrollY() != 7 {
+					t.Fatal("残留帧再次写入位置")
+				}
+			}
+		})
+	}
+}
+
+func TestScrollViewSmoothWheelFrameCadence(t *testing.T) {
+	for _, cadence := range []time.Duration{time.Second / 60, time.Second / 120, time.Second / 144, 500 * time.Millisecond} {
+		t.Run(cadence.String(), func(t *testing.T) {
+			sv, w, _, advance := scrollMotionFixture(t)
+			sv.SetSmoothWheel(true)
+			sendScrollWheel(t, w, events.WheelEvent{DeltaY: 2, Mode: events.WheelDeltaStep})
+			previous := float32(0)
+			for elapsed := time.Duration(0); elapsed < 120*time.Millisecond; {
+				delta := min(cadence, 120*time.Millisecond-elapsed)
+				advance(delta)
+				elapsed += delta
+				if sv.ScrollY() < previous || sv.ScrollY() > 80 {
+					t.Fatal("不同帧间隔造成反向或越界")
+				}
+				previous = sv.ScrollY()
+			}
+			if sv.ScrollY() != 80 || sv.motion.kind != scrollMotionIdle {
+				t.Fatal("帧率影响最终距离或终止")
+			}
+		})
+	}
+}
+
+func timedScrollTouch(t *testing.T, w *window, id events.PointerID, kind events.EventType, at time.Duration, x, y float32) {
+	t.Helper()
+	if err := w.DispatchEvent(events.PointerEvent{Timestamp: at, PointerType: events.PointerTypeTouch, ID: id, EventType: kind, Position: geometry.Point{X: x, Y: y}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func flingScrollFixture(t *testing.T, sv *ScrollView, w *window) {
+	t.Helper()
+	timedScrollTouch(t, w, 1, events.PointerDown, time.Second, 80, 80)
+	timedScrollTouch(t, w, 1, events.PointerMove, time.Second+20*time.Millisecond, 70, 60)
+	timedScrollTouch(t, w, 1, events.PointerMove, time.Second+40*time.Millisecond, 60, 40)
+	timedScrollTouch(t, w, 1, events.PointerUp, time.Second+60*time.Millisecond, 50, 20)
+	if sv.ScrollX() != 30 || sv.ScrollY() != 60 || sv.motion.kind != scrollMotionInertia {
+		t.Fatal("正常触摸释放未开始惯性", sv.ScrollX(), sv.ScrollY(), sv.motion)
+	}
+	if len(w.dispatcher.touches) != 0 || w.dispatcher.captureTarget != nil || sv.touch.gesture != nil {
+		t.Fatal("惯性保留了原始触摸会话／捕获")
+	}
+}
+
+func TestScrollViewTouchInertiaMotionAndCadence(t *testing.T) {
+	for _, cadence := range []time.Duration{time.Second / 60, time.Second / 120, time.Second / 144, time.Second} {
+		t.Run(cadence.String(), func(t *testing.T) {
+			sv, w, _, advance := scrollMotionFixture(t)
+			if !sv.TouchInertia() {
+				t.Fatal("默认未启用触摸惯性")
+			}
+			flingScrollFixture(t, sv, w)
+			duration := sv.motion.duration
+			var previous float32 = 60
+			for elapsed := time.Duration(0); elapsed < duration; {
+				dt := min(cadence, duration-elapsed)
+				advance(dt)
+				elapsed += dt
+				want := float32(60 + 1000.0/6*(1-math.Exp(-6*elapsed.Seconds())))
+				if math.Abs(float64(sv.ScrollY()-want)) > .001 || sv.ScrollY() < previous || sv.Child().Rect().Y != -sv.ScrollY() || sv.vbar.value != sv.ScrollY() || sv.Child().Snapshot().Bounds.Y != -sv.ScrollY() {
+					t.Fatal("惯性不按真实时间／统一几何前进", elapsed, sv.ScrollY(), want)
+				}
+				previous = sv.ScrollY()
+			}
+			if sv.motion.kind != scrollMotionIdle || sv.motion.frame != nil || math.Abs(float64(sv.ScrollY()-225)) > .001 {
+				t.Fatal("惯性未终止或帧率改变总距离", sv.ScrollY(), sv.motion)
+			}
+		})
+	}
+}
+
+func TestScrollViewTouchInertiaSamplingAndCancellation(t *testing.T) {
+	for _, mode := range []string{"unknown", "duplicate", "backwards", "held", "cancel", "disabled", "few", "invalid"} {
+		t.Run(mode, func(t *testing.T) {
+			sv, w, _, advance := scrollMotionFixture(t)
+			if mode == "disabled" {
+				sv.SetTouchInertia(false)
+			}
+			times := []time.Duration{time.Second, time.Second + 20*time.Millisecond, time.Second + 40*time.Millisecond, time.Second + 60*time.Millisecond}
+			if mode == "unknown" {
+				times = []time.Duration{0, 0, 0, 0}
+			}
+			if mode == "duplicate" {
+				times[2] = times[1]
+			}
+			if mode == "backwards" {
+				times[2] = times[1] - time.Millisecond
+			}
+			if mode == "held" {
+				times[3] = times[2] + 150*time.Millisecond
+			}
+			timedScrollTouch(t, w, 1, events.PointerDown, times[0], 80, 80)
+			timedScrollTouch(t, w, 1, events.PointerMove, times[1], 80, 60)
+			if mode != "few" {
+				timedScrollTouch(t, w, 1, events.PointerMove, times[2], 80, 40)
+			}
+			kind, y := events.PointerUp, float32(20)
+			if mode == "held" {
+				y = 40
+			}
+			if mode == "cancel" {
+				kind = events.PointerCancel
+			}
+			if mode == "invalid" {
+				y = float32(math.NaN())
+			}
+			if mode == "few" {
+				times[3] = 0
+			}
+			timedScrollTouch(t, w, 1, kind, times[3], 80, y)
+			before := sv.ScrollY()
+			advance(time.Second)
+			if sv.motion.kind != scrollMotionIdle || sv.ScrollY() != before || math.IsNaN(float64(before)) {
+				t.Fatal("无效／取消释放产生惯性", sv.ScrollY(), sv.motion)
+			}
+		})
+	}
+	var tracker touchScrollVelocity
+	for i := range 4 {
+		tracker.add(events.PointerEvent{Timestamp: time.Second + time.Duration(i)*10*time.Millisecond, Position: geometry.Point{X: float32(i) * 10000, Y: float32(i) * 10000}})
+	}
+	speed := tracker.estimate()
+	if math.Hypot(float64(speed.X), float64(speed.Y)) > scrollInertiaMaxSpeed+.001 {
+		t.Fatal("速度没有上限", speed)
+	}
+}
+
+func TestScrollViewTouchInertiaTakeoverAndLifecycle(t *testing.T) {
+	for _, mode := range []string{"same-setter", "reveal", "hide", "disable", "host-hide", "detach", "replace", "direction", "mouse", "key", "wheel", "option"} {
+		t.Run(mode, func(t *testing.T) {
+			sv, w, _, advance := scrollMotionFixture(t)
+			flingScrollFixture(t, sv, w)
+			advance(50 * time.Millisecond)
+			switch mode {
+			case "same-setter":
+				sv.SetScrollY(sv.ScrollY())
+			case "reveal":
+				sv.ScrollIntoView(geometry.Rect(0, 0, 10, 10))
+			case "hide":
+				sv.SetVisible(false)
+			case "disable":
+				sv.SetEnabled(false)
+			case "host-hide":
+				w.suspendFrames()
+				w.frameSuspended = false
+			case "detach":
+				w.SetWidget(nil)
+			case "replace":
+				sv.SetChild(&mockWidget{size: geometry.Size{Width: 1000, Height: 2000}})
+			case "direction":
+				sv.SetDirection(ScrollVertical)
+			case "mouse":
+				_ = w.DispatchEvent(events.PointerEvent{EventType: events.PointerDown, Button: events.PointerButtonLeft, Position: geometry.Point{X: 30, Y: 30}})
+			case "key":
+				sv.SetFocusable(true)
+				w.SetFocusedWidget(sv)
+				_ = w.DispatchEvent(events.KeyEvent{EventType: events.KeyDown, Key: events.KeyArrowDown})
+			case "wheel":
+				sendScrollWheel(t, w, events.WheelEvent{DeltaY: 1})
+			case "option":
+				sv.SetTouchInertia(false)
+			}
+			before := sv.ScrollY()
+			advance(time.Second)
+			if sv.motion.kind != scrollMotionIdle || sv.motion.frame != nil || sv.ScrollY() != before {
+				t.Fatal("接管／生命周期未停止惯性", mode, sv.ScrollY(), before, sv.motion)
+			}
+		})
+	}
+}
+
+func TestScrollViewTouchStopsInertiaWithoutClick(t *testing.T) {
+	sv, w, _, advance := scrollMotionFixture(t)
+	content := sv.Child()
+	click := NewClickEventController()
+	content.AddEventController(click)
+	clicks := 0
+	click.ConnectClicked(func(EventContext, ClickInfo) { clicks++ })
+	flingScrollFixture(t, sv, w)
+	advance(20 * time.Millisecond)
+	timedScrollTouch(t, w, 2, events.PointerDown, 2*time.Second, 50, 50)
+	if sv.motion.kind != scrollMotionIdle || !sv.touch.dragging {
+		t.Fatal("触摸未立即接管惯性")
+	}
+	before := sv.ScrollY()
+	timedScrollTouch(t, w, 2, events.PointerUp, 2*time.Second+20*time.Millisecond, 50, 50)
+	advance(time.Second)
+	if clicks != 0 || sv.ScrollY() != before || len(w.dispatcher.touches) != 0 {
+		t.Fatal("停止惯性的轻点触发子项或保留会话", clicks)
+	}
+	// 第二次普通轻点恢复点击；新的按下后继续拖动仍能滚动。
+	timedScrollTouch(t, w, 3, events.PointerDown, 3*time.Second, 50, 50)
+	timedScrollTouch(t, w, 3, events.PointerUp, 3*time.Second+20*time.Millisecond, 50, 50)
+	if clicks != 1 {
+		t.Fatal("停止后普通轻点失效", clicks)
+	}
+	sv.startTouchInertia(geometry.Point{Y: 1000})
+	timedScrollTouch(t, w, 4, events.PointerDown, 4*time.Second, 50, 70)
+	timedScrollTouch(t, w, 4, events.PointerMove, 4*time.Second+20*time.Millisecond, 50, 40)
+	timedScrollTouch(t, w, 4, events.PointerUp, 4*time.Second+40*time.Millisecond, 50, 10)
+	if sv.ScrollY() != before+60 || sv.motion.kind != scrollMotionInertia || clicks != 1 {
+		t.Fatal("接管后继续拖动／释放失效")
+	}
+}
+
+func TestScrollViewTouchInertiaBoundsAndRangeGrowth(t *testing.T) {
+	sv, w, _, advance := scrollMotionFixture(t)
+	flingScrollFixture(t, sv, w)
+	content := sv.Child().(*mockWidget)
+	content.size = geometry.Size{Width: 132, Height: 2000}
+	content.RequestLayout()
+	sv.Arrange(sv.Rect())
+	advance(30 * time.Millisecond)
+	if sv.ScrollX() != 40 || sv.ScrollY() <= 60 || sv.motion.kind != scrollMotionInertia {
+		t.Fatal("单轴到边界终止另一轴", sv.ScrollX(), sv.ScrollY())
+	}
+	content.size.Width = 1000
+	content.RequestLayout()
+	sv.Arrange(sv.Rect())
+	advance(time.Second)
+	if sv.ScrollX() != 40 || sv.ScrollY() <= 100 {
+		t.Fatal("范围恢复重放越界债务或丢失另一轴")
+	}
+}
+
+func TestScrollViewTouchInertiaReentry(t *testing.T) {
+	sv, w, _, advance := scrollMotionFixture(t)
+	client := &scrollClientProbe{}
+	handle := sv.BindScroll(layout.DirectionVertical, client)
+	defer handle.Disconnect()
+	flingScrollFixture(t, sv, w)
+	client.onSet = func(property string) {
+		if property == "value" {
+			client.onSet = nil
+			sv.SetScrollY(7)
+		}
+	}
+	advance(20 * time.Millisecond)
+	advance(time.Second)
+	if sv.ScrollY() != 7 || sv.motion.kind != scrollMotionIdle {
+		t.Fatal("旧惯性覆盖客户端接管")
+	}
+}
+
+func TestScrollViewSmoothWheelTextReflowKeepsMotion(t *testing.T) {
+	sv, w, _, advance := scrollMotionFixture(t)
+	typo := &editorTypography{}
+	setTestApplication(t, typo)
+	w.app.typo = typo
+	text := NewTextView()
+	text.SetWrapMode(WrapWordChar)
+	text.Model().SetText(strings.Repeat("abcdefghij abcdefghij abcdefghij\n", 200))
+	sv.SetDirection(ScrollVertical)
+	sv.SetChild(text)
+	w.width = 220
+	w.layoutContent()
+	sv.SetScrollY(400)
+	sv.SetSmoothWheel(true)
+	sendScrollWheel(t, w, events.WheelEvent{DeltaY: 2, Mode: events.WheelDeltaStep})
+	advance(30 * time.Millisecond)
+	before := sv.ScrollY()
+	target := sv.motion.target.Y
+	w.width = 160
+	w.layoutContent()
+	correction := sv.ScrollY() - before
+	if correction == 0 || sv.motion.kind != scrollMotionWheel || abs32(sv.motion.target.Y-(target+correction)) > .001 {
+		t.Fatal("真实文本重排取消了运动或未平移目标", before, sv.ScrollY(), target, sv.motion)
+	}
+	advance(90 * time.Millisecond)
+	if sv.motion.kind != scrollMotionIdle || abs32(sv.ScrollY()-(target+correction)) > .001 {
+		t.Fatal("重排后的帧撤销锚点修正", sv.ScrollY())
+	}
+}
+
+func TestScrollViewMotionRangeShrinksPastOrigin(t *testing.T) {
+	for _, inertia := range []bool{false, true} {
+		t.Run(fmt.Sprint(inertia), func(t *testing.T) {
+			sv, w, _, advance := scrollMotionFixture(t)
+			sv.SetScrollY(200)
+			if inertia {
+				sv.startTouchInertia(geometry.Point{Y: 1000})
+			} else {
+				sv.SetSmoothWheel(true)
+				sendScrollWheel(t, w, events.WheelEvent{DeltaY: 10, Mode: events.WheelDeltaStep})
+			}
+			advance(30 * time.Millisecond)
+			content := sv.Child().(*mockWidget)
+			content.size.Height = 142
+			content.RequestLayout()
+			sv.Arrange(sv.Rect())
+			if sv.ScrollY() != 50 {
+				t.Fatal("缩小范围未钳制实际位置")
+			}
+			content.size.Height = 2000
+			content.RequestLayout()
+			sv.Arrange(sv.Rect())
+			advance(time.Second)
+			if sv.ScrollY() != 50 || sv.motion.kind != scrollMotionIdle {
+				t.Fatal("范围恢复重放了越界运动", sv.ScrollY(), sv.motion)
+			}
+		})
+	}
+}
+
+func TestScrollViewTextCorrectionReentryKeepsExplicitIntent(t *testing.T) {
+	sv, w, _, _ := scrollMotionFixture(t)
+	typo := &editorTypography{}
+	setTestApplication(t, typo)
+	w.app.typo = typo
+	text := NewTextView()
+	text.Model().SetText(strings.Repeat("line\n", 100))
+	// 先注册用户回调，保证嵌套请求发生在宿主收到外层校正之前。
+	once := true
+	text.ConnectScrollIntoView(func(geometry.Rectangle) {
+		if once {
+			once = false
+			text.emitReveal(geometry.Rect(0, 600, 10, 10))
+		}
+	})
+	sv.SetChild(text)
+	w.layoutContent()
+	sv.SetSmoothWheel(true)
+	sendScrollWheel(t, w, events.WheelEvent{DeltaY: 2, Mode: events.WheelDeltaStep})
+	text.emitLayoutScrollCorrection(geometry.Rect(0, 10, 92, 92))
+	if sv.motion.kind != scrollMotionIdle || text.layoutScrollCorrection() || sv.ScrollY() != 610-sv.contentAreaSize().Height {
+		t.Fatal("嵌套显式请求被当成布局校正")
+	}
+}
+
+type scrollFrameFailureWindow struct{ showTestWindow }
+
+func (*scrollFrameFailureWindow) RequestPaint() error { return errors.New("测试帧申请失败") }
+
+func TestScrollViewMotionFrameRequestFailure(t *testing.T) {
+	for _, inertia := range []bool{false, true} {
+		t.Run(fmt.Sprint(inertia), func(t *testing.T) {
+			sv, w, _, _ := scrollMotionFixture(t)
+			w.platformWindow = &scrollFrameFailureWindow{}
+			w.framePending = false
+			if inertia {
+				sv.startTouchInertia(geometry.Point{Y: 1000})
+			} else {
+				sv.SetSmoothWheel(true)
+				sendScrollWheel(t, w, events.WheelEvent{DeltaY: 2, Mode: events.WheelDeltaStep})
+			}
+			want := float32(80)
+			if inertia {
+				want = 0
+			}
+			if sv.motion.kind != scrollMotionIdle || sv.motion.frame != nil || sv.motion.context != nil || sv.ScrollY() != want {
+				t.Fatal("帧失败未清理活动或兜底位置错误", sv.ScrollY(), sv.motion)
+			}
+		})
+	}
+}
+
+func TestScrollViewTouchReleaseCallbackTakesOver(t *testing.T) {
+	sv, w, _, advance := scrollMotionFixture(t)
+	client := &scrollClientProbe{}
+	handle := sv.BindScroll(layout.DirectionVertical, client)
+	defer handle.Disconnect()
+	client.onSet = func(property string) {
+		if property == "value" && client.value == 60 {
+			client.onSet = nil
+			sv.SetScrollY(7)
+		}
+	}
+	timedScrollTouch(t, w, 1, events.PointerDown, time.Second, 80, 80)
+	timedScrollTouch(t, w, 1, events.PointerMove, time.Second+20*time.Millisecond, 80, 60)
+	timedScrollTouch(t, w, 1, events.PointerMove, time.Second+40*time.Millisecond, 80, 40)
+	timedScrollTouch(t, w, 1, events.PointerUp, time.Second+60*time.Millisecond, 80, 20)
+	advance(time.Second)
+	if sv.motion.kind != scrollMotionIdle || sv.ScrollY() != 7 || len(w.dispatcher.touches) != 0 {
+		t.Fatal("释放回调接管后重新启动旧惯性", sv.ScrollY(), sv.motion)
+	}
+}
+
+func TestScrollViewMotionVirtualizedRowsUseActualPosition(t *testing.T) {
+	sv, w, _, advance := scrollMotionFixture(t)
+	lv := NewListView()
+	lv.SetModel(NewSliceListModel(make([]int, 1000)))
+	d := newMockListDelegate(make(map[int]float32))
+	for i := range 1000 {
+		d.heights[i] = 20
+	}
+	lv.SetDelegate(d)
+	sv.SetChild(lv)
+	w.layoutContent()
+	sv.SetSmoothWheel(true)
+	sendScrollWheel(t, w, events.WheelEvent{DeltaY: 10, Mode: events.WheelDeltaStep})
+	if lv.scrollY != 0 {
+		t.Fatal("虚拟化提前使用目标位置")
+	}
+	advance(60 * time.Millisecond)
+	if sv.ScrollY() != 350 || lv.scrollY != 350 || lv.items[17] == nil || lv.items[17].Snapshot().Bounds.Y != -10 {
+		t.Fatal("虚拟行／语义与实际小数位置不同步", sv.ScrollY(), lv.scrollY)
+	}
+	lv.Reveal(100)
+	w.layoutContent()
+	before := sv.ScrollY()
+	advance(time.Second)
+	if sv.motion.kind != scrollMotionIdle || sv.ScrollY() != before || lv.items[100] == nil {
+		t.Fatal("虚拟行Reveal未接管运动")
+	}
+}
+
+func TestScrollViewInertiaCorrectionBeyondRangeDoesNotReplay(t *testing.T) {
+	sv, _, _, advance := scrollMotionFixture(t)
+	sv.startTouchInertia(geometry.Point{Y: 1000})
+	advance(30 * time.Millisecond)
+	sv.scrollIntoView(geometry.Rect(0, 5000, 92, 92), true)
+	before := sv.ScrollY()
+	content := sv.Child().(*mockWidget)
+	content.size.Height = 10000
+	content.RequestLayout()
+	sv.Arrange(sv.Rect())
+	advance(30 * time.Millisecond)
+	if sv.ScrollY() != before {
+		t.Fatal("范围外布局校正的已终止轴在扩容后重放", before, sv.ScrollY())
 	}
 }
