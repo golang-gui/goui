@@ -515,3 +515,130 @@ GOUI 的直接触摸惯性，不禁用系统交付的触控板 momentum。
   [GetMessageTime](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getmessagetime)。
   Windows 自动用例还遵守 [InjectTouchInput](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-injecttouchinput)
   的 Up 必须沿用上一 Update 坐标、时间不可混用等约束；注入成功不等于物理屏幕验收。
+
+## 13. 原生触控板惯性与连续绘制（2026-12-03）
+
+### 13.1 惯性的负责方
+
+确定原则：**系统已提供惯性，就直接使用；由 GOUI 处理原始拖动时，才由 GOUI
+补充惯性。** 这是 GOUI 的取舍，不声称所有框架均采用同一策略。
+
+- 带原生惯性阶段的连续位移直接更新实际位置，不再估速、延长减速或叠加
+  SmoothWheel。TouchInertia 只控制 PointerEvent 原始触摸拖动后的本地活动。
+- 精确距离、连续性和惯性是不同事实。没有阶段不代表没有惯性；不根据设备名、
+  小数步长或超时给未知滚轮流追加一次甩动。普通步进输入仍按 SmoothWheel 配置处理。
+- 输入同步交付，布局、命中、Snapshot 与 ScrollClient 仍共享实际小数位置。
+  帧合并不改变输入事件的语义，也不新增 GUI 固定帧率限制。
+
+### 13.2 Windows 精确触控板
+
+Win32 在 DM_POINTERHITTEST 查询 GetPointerType，仅对 PT_TOUCHPAD 接触调用
+DirectManipulation viewport.SetContact。窗口第一次遇到这类接触时才创建资源；
+初始化或 SetContact 失败时保留 Windows 兼容滚轮交付，不影响窗口创建。
+不全局过滤 WM_MOUSEWHEEL/HWHEEL，不改变普通鼠标、原始触摸、窗口移动或 OLE
+拖放的订阅与捕获。成功 SetContact 后由 Windows 接管该触控板接触，避免重复消费。
+
+- Window 拥有 Manager、UpdateManager、Viewport、事件注册和回调对象；遵守窗口
+  STA 线程。AddEventHandler 指定 HWND，两个回调接口共享同一 IUnknown 身份，
+  保持到最终 Release 的固定内存和 Go 根引用；失败路径同样释放资源。
+- MANUALUPDATE viewport 开启双轴平移、原生平移惯性、轴向 rails 和缩放识别。
+  活跃时复用 RequestPaint/Pacer，在原生绘制机会调用 Update；结束停止申请。
+  Update 与 SetContact 各自持有调用期间引用，允许同步回调销毁窗口。
+- 累计内容变换相减得到小数位移，再按窗口倍率换为 DIP，并反转为滚动偏移方向。
+  发出 Pixel/Continuous WheelEvent；RUNNING→INERTIA 交付普通 End 与 Momentum
+  Begin，惯性增量及最终 End 不丢失；零位移阶段照常交付。
+- 使用接触开始时的窗口局部鼠标位置作为锚点，不伪造触控板手指。缩放改走已有
+  NativeGestureEvent，Source 为 Touchpad，不把缩放噪声同时当滚动。
+- READY 后将 viewport 恢复为单位变换，内部复位的状态与内容更新不泄漏为输入。
+  失焦、隐藏、最小化、取消或尺寸/倍率改变终止旧交互；销毁先解除回调 owner，
+  再移除注册、Abandon、Deactivate 及释放引用，禁止销毁后继续访问窗口。
+
+### 13.3 连续滚动的接收对象
+
+EventDispatcher 为有原生阶段的滚动保留窗口内序列。首次实际消费非零位移的
+控件成为接收者，后续阶段及系统惯性沿其正常传播路径交付；不锁定可回收的命中叶子。
+零位移 Begin 可先进行普通分发，第一份被消费的位移才确定接收者。
+
+- 普通 End 保留接收路径以等待随后可能到来的 Momentum Begin；最终 Momentum
+  End 或 Cancel 结束它。新 Begin/MayBegin 重建序列，不依赖超时判断手指是否离开。
+- 无阶段滚轮仍逐次命中。新的按下、按键或原生变换手势中断旧序列。
+- 接收者隐藏、禁用、卸载、控制器移除、宿主取消输入或模态范围改变后，旧序列
+  不重新命中其他控件。恢复同一个控件也不能复活旧输入，新的 Begin 才重新建立关系。
+- 有效 SetScrollX/Y、外部滚动条请求、显式 Reveal、方向或内容替换同样接管旧序列；
+  文本布局锚点校正仍保留它。到边界不把同一段系统惯性交给相邻或父视口。
+
+### 13.4 连续内容的绘制
+
+逐个 TextLayout、矩形边缘和原尺寸图片分别取整，会在共同的小数位移中先后跨过
+像素阈值。两行相距40.5物理像素时，独立吸附可能使实际间距在40与41之间交替。
+保留 ScrollX/Y 小数只是几何前提，还需要一致的绘制策略。
+
+曾尝试关闭整个滚动子树的像素吸附，并在Direct2D改用NATURAL_SYMMETRIC。
+原生及离屏质心指标有改善，但实际使用反馈静止和滚动时都变模糊，不能作为修复。
+该绘制实现、通用吸附开关及自动作用域均已撤回，不将实验API作为交付接口。
+普通ScrollView及TableView不切换文字抗锯齿模式，不对内容进行图片重采样。
+
+最终改为在GUI绘制遍历中对共同的子内容位移建立设备像素网格，保留既有字形、
+hinting、原尺寸图片和图元路径。不增加Painter开关；Software/OpenGL保留原有实现。Direct2D保留默认字形hinting
+与抗锯齿参数，DrawTextLayout使用NO_SNAP关闭其额外的布局基线吸附。
+实测默认基线吸附在1.25x下，即使共同内容移动一个物理像素，也会改变部分字形像素；
+NO_SNAP与共同位移组合消除此变化。它不等于NATURAL_SYMMETRIC，也不关闭图元
+或原尺寸图片对齐。1x用例的静止整幅图与原生默认选项逐像素相同；不承诺所有
+字体、字号、小数位置下的基线位置均与旧版本相同。
+
+容器可实现 `ChildPaintOffset() (offset, anchor geometry.Point)`。两个值均为本地DIP：
+offset 是已经体现在子项布局中的当前位移，anchor 是未平移时的固定参考点。
+遍历只为子树绘制追加校正：
+
+```text
+alignedOffset = Snap(anchor + offset) - Snap(anchor)
+paintCorrection = alignedOffset - offset
+```
+
+Snap复用已有底层SnapRect，包含最终窗口位置与倍率。这样零位移保持原有画面，
+后续内容按共同的整数物理像素移动，各行不再分别跨过取整阈值；位移不经过图片
+插值，也不改变DirectWrite原生字形或抗锯齿模式。一个物理像素在2x为0.5 DIP，
+在1.25x为0.8 DIP；逻辑输入及滚动状态仍可以小于这些值，不按整数DIP跳过像素。
+这是清晰度优先的呈现选择，不宣称具有可见的任意子像素位移。
+
+- ScrollView视口提供负实际偏移和内容末端参考点，布局、Snapshot、命中与
+  ScrollClient保持原有小数值。末端参考使最后一行/列仍能沿视口边界完整呈现，
+  避免只对原点取最近整数时，在半像素末端把整条底线挤出裁剪区。
+- 参考点先按物理像素取相位并移至近零位置再查询；相减后恢复整数物理像素位移，
+  避免大数相减吞掉小位移，或在1.25x等小数倍率留下非整数物理像素残差。
+- 独立表头使用相同内容宽度及正文的窗口空间参考，包含框架内部间距/内缩，
+  因而表头和正文的水平移动保持同步。
+- 容器自身绘制和视口裁剪保持原位；只平移子树的绘制位置。父子/兄弟作用域、
+  局部Transform及Save/Restore沿用既有隔离，嵌套视口各自量化共同位移。
+- 输入、惯性和静止采用同一网格，不根据超时切换渲染参数。固定区域不受影响。
+  普通物理像素对齐会使可见边缘与逻辑边界存在像素覆盖差异，事件与语义仍走既有
+  实际几何路径，不增加另一份可写布局状态。
+
+验收同时检查字重、清晰度、相邻行、停止瞬间、固定表头、末端边线和裁剪。
+GUI逻辑像素回归要求整个内容块与初始图像只相差整数物理像素平移；真实文字窗口
+对照容许每通道1/255的覆盖率量化差异，不能为局部跳动或重采样放宽成整像素容差。
+
+### 13.5 参考及采用边界
+
+- Chromium **140.0.7339.27** Windows [helper](https://github.com/chromium/chromium/blob/140.0.7339.27/content/browser/renderer_host/direct_manipulation_helper_win.cc)
+  与 [handler](https://github.com/chromium/chromium/blob/140.0.7339.27/content/browser/renderer_host/direct_manipulation_event_handler_win.cc)
+  使用手动更新的原生 viewport，并消费系统惯性位移。GOUI采用其资源边界与原生
+  惯性职责；位移保留 float32 DIP，不照搬该版本部分整数偏移处理。
+- Flutter **3.29.0** Windows [DirectManipulation](https://github.com/flutter/flutter/blob/3.29.0/engine/src/flutter/shell/platform/windows/direct_manipulation.cc)
+  过滤原生惯性中的 PanZoom 更新，由其手势/滚动物理体系接管。这说明系统惯性可被
+  框架主动替换；GOUI当前选择直接使用，避免重复驱动，不引入完整 Physics 体系。
+- GTK **4.18.0** [Scroll controller](https://github.com/GNOME/gtk/blob/4.18.0/gtk/gtkeventcontrollerscroll.c)
+  在连续滚动结束后可估速发出 decelerate，ScrolledWindow 据此本地减速；精确输入
+  不自动等同于已含惯性。Qt Quick **6.8.0** [Flickable](https://github.com/qt/qtdeclarative/blob/v6.8.0/src/quick/items/qquickflickable.cpp)
+  分别处理 ScrollMomentum 与本地 flick；这些是对应路径的源码行为，不是全平台承诺。
+- Microsoft [文字选项](https://learn.microsoft.com/en-us/windows/win32/api/d2d1/ne-d2d1-d2d1_draw_text_options)
+  建议动画文字使用 NO_SNAP；[渲染模式](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ne-dwrite-dwrite_rendering_mode)
+  区分单向与双向抗锯齿。仅NO_SNAP而无共同内容网格时仍有整像素间距变化，不能将它
+  单独作为完整修复；最终只采用该选项配合共同内容位移，保留原生默认渲染模式。Qt Quick **6.8** [Text](https://doc.qt.io/qt-6.8/qml-qtquick-text.html#renderType-prop)
+  也说明原生文字与变换的取舍；GOUI保持即时绘制和原生文字路径，不引入距离场引擎。
+
+- Qt Quick **6.8** [Flickable.pixelAligned](https://doc.qt.io/qt-6.8/qml-qtquick-flickable.html#pixelAligned-prop)
+  明确区分高对比文字/细线的清晰度与动画质量，默认false；不把它解释为默认选择
+  与GOUI相同。Avalonia **11.3.9** [Layoutable](https://github.com/AvaloniaUI/Avalonia/blob/11.3.9/src/Avalonia.Base/Layout/Layoutable.cs)
+  默认开启UseLayoutRounding，[ScrollContentPresenter](https://github.com/AvaloniaUI/Avalonia/blob/11.3.9/src/Avalonia.Controls/Presenters/ScrollContentPresenter.cs)
+  通过共同内容承载滚动。GOUI仅采用共同坐标参考和设备像素粒度，不复制其布局属性体系。

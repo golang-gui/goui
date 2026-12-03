@@ -120,6 +120,18 @@ GUI 的 Icon／Image 无须调用 SnapRect 或声明专用选项。具体规则�
 替换资源时直接 Destroy。Icon 从已准备资源获取图像，不通过 Painter 或 App.Post
 发送渲染错误通知；Post 不表示 GPU 已完成，也不用来释放绘制资源。
 
+### 滚动内容的共同绘制位移（2026-12-03）
+
+容器可实现ChildPaintOffset() (offset, anchor geometry.Point)，请求把已有子项位移
+作为一个整体对齐。GUI遍历通过底层SnapRect计算Snap(anchor+offset)-Snap(anchor)，
+只对后续子树绘制追加与原位移的差值。自身绘制及视口clip不移动，不改Widget.Rect、
+命中或Snapshot；离开子树恢复父状态。零位移与原有画面相同。
+
+ScrollView及TableView独立表头使用这项能力，保留字体hinting和图片采样。
+Direct2D只通过NO_SNAP关闭重复的布局基线吸附，不改变原生字形抗锯齿模式。可见移动以物理像素为粒度，逻辑位置保留小数；不将物理像素对齐等同于
+整数DIP滚动或任意子像素呈现。末端参考、超长列表及验证边界见
+[滚动设计](DesignScrolling.md#134-连续内容的绘制)。
+
 ## 3. Widget 的使用方式
 
 ### 兄弟顺序与相对重排
