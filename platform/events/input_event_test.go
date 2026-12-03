@@ -163,3 +163,17 @@ func TestInputCompatibilityAliases(t *testing.T) {
 		t.Fatal("兼容入口与共享类型的值不一致")
 	}
 }
+
+func TestWheelFactsCompatibility(t *testing.T) {
+	if WheelDeltaPixel != 0 || WheelDeltaStep != 1 || WheelDeltaLine != WheelDeltaStep {
+		t.Fatal("滚轮单位破坏既有数值或别名")
+	}
+	var empty WheelEvent
+	if empty.Mode != WheelDeltaPixel || empty.Continuity != WheelContinuityUnknown || empty.Phase != ScrollNone || empty.MomentumPhase != ScrollNone {
+		t.Fatal("旧构造的零值语义改变")
+	}
+	event := WheelEvent{Mode: WheelDeltaStep, DeltaY: .125, Continuity: WheelContinuityContinuous, Phase: ScrollEnd, MomentumPhase: ScrollBegin | ScrollUpdate}
+	if event.DeltaY != .125 || event.Phase != ScrollEnd || event.MomentumPhase != ScrollBegin|ScrollUpdate {
+		t.Fatal(event)
+	}
+}

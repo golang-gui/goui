@@ -194,17 +194,51 @@ func (e PointerEvent) isEvent() {}
 type WheelDeltaMode uint8
 
 const (
+	// WheelDeltaPixel expresses a distance in host-local DIP.
 	WheelDeltaPixel WheelDeltaMode = iota
-	WheelDeltaLine
+	// WheelDeltaStep expresses native relative scroll units, including fractions.
+	WheelDeltaStep
 )
 
+// Deprecated: Use WheelDeltaStep instead.
+const WheelDeltaLine = WheelDeltaStep
+
+// WheelContinuity describes native delivery, independently of delta units or device type.
+type WheelContinuity uint8
+
+const (
+	WheelContinuityUnknown WheelContinuity = iota
+	WheelContinuityDiscrete
+	WheelContinuityContinuous
+)
+
+// ScrollPhase preserves optional native phase flags. None means no phase was
+// reported for this event, not that the platform cannot supply momentum.
+type ScrollPhase uint8
+
+const (
+	ScrollBegin ScrollPhase = 1 << iota
+	ScrollUpdate
+	ScrollEnd
+	ScrollCancel
+	ScrollMayBegin
+	ScrollStationary
+)
+
+const ScrollNone ScrollPhase = 0
+
 type WheelEvent struct {
-	Position  geometry.Point
-	DeltaX    float32
-	DeltaY    float32
-	Mode      WheelDeltaMode
-	Buttons   PointerButtons
-	Modifiers Modifiers
+	Position   geometry.Point
+	DeltaX     float32
+	DeltaY     float32
+	Mode       WheelDeltaMode
+	Buttons    PointerButtons
+	Modifiers  Modifiers
+	Continuity WheelContinuity
+	// Phase and MomentumPhase independently preserve ordinary and system
+	// momentum flags. Phase-only samples may have zero deltas.
+	Phase         ScrollPhase
+	MomentumPhase ScrollPhase
 }
 
 func (e WheelEvent) Type() EventType {

@@ -847,6 +847,16 @@ type NSEventType NSUInteger
 
 type NSEventPhase NSUInteger
 
+const (
+	NSEventPhaseNone       NSEventPhase = 0
+	NSEventPhaseBegan      NSEventPhase = 1
+	NSEventPhaseStationary NSEventPhase = 2
+	NSEventPhaseChanged    NSEventPhase = 4
+	NSEventPhaseEnded      NSEventPhase = 8
+	NSEventPhaseCancelled  NSEventPhase = 16
+	NSEventPhaseMayBegin   NSEventPhase = 32
+)
+
 // AddLocalMonitor installs a monitor for this process's NSApplication events.
 // The handler returns the event to dispatch, or zero to discard the event.
 // RemoveMonitor must be called on the main thread before releasing the handler.

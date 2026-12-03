@@ -128,22 +128,51 @@ func otherMouseUp(self NSView, event NSEvent) {
 
 func scrollWheel(self NSView, event NSEvent) {
 	if window := windowForView(self); window != nil {
-		mode := events.WheelDeltaLine
+		mode := events.WheelDeltaStep
 		dx, dy := event.ScrollingDeltaX(), -event.ScrollingDeltaY()
 		if event.HasPreciseScrollingDeltas() {
 			mode = events.WheelDeltaPixel
 			scale := pointsPerLogicalUnit(self.Window())
 			dx, dy = dx/scale, dy/scale
 		}
+		phase, momentum := scrollPhase(event.Phase()), scrollPhase(event.MomentumPhase())
+		continuity := events.WheelContinuityUnknown
+		if phase != events.ScrollNone || momentum != events.ScrollNone {
+			continuity = events.WheelContinuityContinuous
+		}
 		window.emitEvent(events.WheelEvent{
-			Position:  positionInView(self, event),
-			DeltaX:    float32(dx),
-			DeltaY:    float32(dy),
-			Mode:      mode,
-			Buttons:   window.buttons,
-			Modifiers: modifiersFromFlags(event.ModifierFlags()),
+			Continuity:    continuity,
+			Phase:         phase,
+			MomentumPhase: momentum,
+			Position:      positionInView(self, event),
+			DeltaX:        float32(dx),
+			DeltaY:        float32(dy),
+			Mode:          mode,
+			Buttons:       window.buttons,
+			Modifiers:     modifiersFromFlags(event.ModifierFlags()),
 		})
 	}
+}
+
+// AppKit phase bits have different values from the platform event flags.
+func scrollPhase(native NSEventPhase) events.ScrollPhase {
+	var phase events.ScrollPhase
+	for _, flag := range []struct {
+		native NSEventPhase
+		phase  events.ScrollPhase
+	}{
+		{NSEventPhaseBegan, events.ScrollBegin},
+		{NSEventPhaseStationary, events.ScrollStationary},
+		{NSEventPhaseChanged, events.ScrollUpdate},
+		{NSEventPhaseEnded, events.ScrollEnd},
+		{NSEventPhaseCancelled, events.ScrollCancel},
+		{NSEventPhaseMayBegin, events.ScrollMayBegin},
+	} {
+		if native&flag.native != 0 {
+			phase |= flag.phase
+		}
+	}
+	return phase
 }
 
 func keyDown(self NSView, event NSEvent) {

@@ -76,7 +76,7 @@ func (w *Window) handleWheel(horizontal bool, wParam winapi.WPARAM, lParam winap
 	delta := float32(int16(highWord(uintptr(wParam)))) / float32(winapi.WHEEL_DELTA)
 	event := events.WheelEvent{
 		Position:  position,
-		Mode:      events.WheelDeltaLine,
+		Mode:      events.WheelDeltaStep,
 		Buttons:   pointerButtons(wParam),
 		Modifiers: pointerModifiers(wParam, winapi.GetKeyState),
 	}
