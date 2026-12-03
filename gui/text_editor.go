@@ -213,6 +213,7 @@ func (c *textParagraphCache) splice(start, removed, inserted int) {
 // textEditor is private state and operations, not a Widget. Its owner is the
 // sole tree node and input target. Each control has independent resources.
 type textEditor struct {
+	scrollCorrection bool
 	textParagraphCache
 	replacedParagraphs []*textParagraph
 	replacedBytes      int
@@ -251,7 +252,8 @@ type textEditor struct {
 	changeSignal      signal.Signal1[TextChange]
 	submitSignal      signal.Signal0
 	selectSignal      signal.Signal1[TextSelection]
-	revealSignal      signal.Signal1[geometry.Rectangle]
+	revealSignal      signal.Signal2[uint64, geometry.Rectangle]
+	revealRevision    uint64
 	revealCaret       bool
 	revealingCaret    bool
 	im                IMContext
@@ -525,7 +527,11 @@ func (t *textEditor) connectSelection(fn func(TextSelection)) signal.Handle {
 	return t.selectSignal.Connect(fn)
 }
 func (t *textEditor) connectScrollIntoView(fn func(geometry.Rectangle)) signal.Handle {
-	return t.revealSignal.Connect(fn)
+	return t.revealSignal.Connect(func(revision uint64, rect geometry.Rectangle) {
+		if revision == t.revealRevision && !t.owner.base().destroyed {
+			fn(rect)
+		}
+	})
 }
 
 func (t *textEditor) modelChanged(change TextChange) {
@@ -1241,7 +1247,7 @@ func (t *textEditor) layoutVisible(viewport geometry.Size, offset geometry.Point
 	}
 	if t.offset != originalOffset {
 		model, epoch := t.model, t.mountEpoch
-		t.emitReveal(geometry.Rect(t.offset.X, t.offset.Y, viewport.Width, viewport.Height))
+		t.emitLayoutScrollCorrection(geometry.Rect(t.offset.X, t.offset.Y, viewport.Width, viewport.Height))
 		if t.owner.base().destroyed || t.suspended || t.model != model || t.mountEpoch != epoch {
 			return
 		}
@@ -1596,11 +1602,25 @@ func (t *textEditor) layoutSingleLine(size geometry.Size) {
 	t.syncBlink(false)
 }
 
+// layoutScrollCorrection identifies a synchronous refinement of the browsing
+// anchor, without changing the public explicit-reveal notification signature.
+func (t *textEditor) layoutScrollCorrection() bool { return t.scrollCorrection }
+
+func (t *textEditor) emitLayoutScrollCorrection(rect geometry.Rectangle) {
+	t.emitScrollReveal(rect, true)
+}
+
 // A multiline view asks its ScrollView host; a single-line field owns only
 // a horizontal offset. Both paths receive the same caret/drag requests.
-func (t *textEditor) emitReveal(rect geometry.Rectangle) {
+func (t *textEditor) emitReveal(rect geometry.Rectangle) { t.emitScrollReveal(rect, false) }
+
+func (t *textEditor) emitScrollReveal(rect geometry.Rectangle, correction bool) {
 	if !t.singleLine {
-		t.revealSignal.Emit(rect)
+		previous := t.scrollCorrection
+		t.scrollCorrection = correction
+		defer func() { t.scrollCorrection = previous }()
+		t.revealRevision++
+		t.revealSignal.Emit(t.revealRevision, rect)
 		return
 	}
 	x := revealOffset(t.offset.X, t.viewport.Width, rect.X, rect.Width)

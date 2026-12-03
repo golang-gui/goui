@@ -485,6 +485,9 @@ func (b *rootBase) suspendFrames() {
 	b.frameSuspended = true
 	b.screenClipValid = false
 	b.framePending = false
+	// Suspension changes the host's effective interaction context as well as
+	// its frame eligibility. Observers release transient activity synchronously.
+	b.contextChanged.Emit()
 }
 
 func (b *rootBase) resumeFrames(native paintRequester) {

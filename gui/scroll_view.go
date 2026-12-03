@@ -3,7 +3,9 @@ package gui
 import (
 	"math"
 	"slices"
+	"time"
 
+	"github.com/golang-gui/goui/animation"
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/layout"
@@ -72,34 +74,39 @@ const (
 // corner decorates only the intersection of two visible bars, excluding gaps.
 type ScrollView struct {
 	WidgetBase
-	content        Widget
-	viewport       *scrollViewport
-	direction      ScrollDirection
-	scrollY        float32
-	scrollX        float32 // horizontal scroll offset
-	contentWidth   float32 // committed content extent at the allocated viewport
-	contentHeight  float32 // Measure must not overwrite the current scroll geometry
-	lineHeight     float32 // WheelDeltaStep distance; 0 = default text line height
-	wheel          *WheelEventController
-	vbar           *ScrollBar // vertical scrollbar (right column)
-	hbar           *ScrollBar // horizontal scrollbar (bottom row)
-	hOptions       ScrollBarOptions
-	vOptions       ScrollBarOptions
-	geometry       ScrollGeometry
-	revealHandle   signal.Handle
-	revealRect     geometry.Rectangle
-	revealPending  bool
-	scrollIntent   uint64 // invalidates requests across external content callbacks
-	layoutDepth    int
-	revealing      bool
-	dragAutoScroll bool
-	dragMotion     *DragMotionEventController
-	frameInset     float32
-	clientBindings []*scrollClientBinding
-	barRevision    uint64
-	barStates      [2]scrollAxisState
-	barSyncing     bool
-	barPending     bool
+	content          Widget
+	viewport         *scrollViewport
+	direction        ScrollDirection
+	scrollY          float32
+	scrollX          float32 // horizontal scroll offset
+	contentWidth     float32 // committed content extent at the allocated viewport
+	contentHeight    float32 // Measure must not overwrite the current scroll geometry
+	lineHeight       float32 // WheelDeltaStep distance; 0 = default text line height
+	smoothWheel      bool
+	touchInertia     bool
+	motion           scrollMotion
+	touch            *scrollTouchController
+	wheel            *WheelEventController
+	vbar             *ScrollBar // vertical scrollbar (right column)
+	hbar             *ScrollBar // horizontal scrollbar (bottom row)
+	hOptions         ScrollBarOptions
+	vOptions         ScrollBarOptions
+	geometry         ScrollGeometry
+	revealHandle     signal.Handle
+	revealRect       geometry.Rectangle
+	revealPending    bool
+	revealCorrection bool
+	scrollIntent     uint64 // invalidates requests across external content callbacks
+	layoutDepth      int
+	revealing        bool
+	dragAutoScroll   bool
+	dragMotion       *DragMotionEventController
+	frameInset       float32
+	clientBindings   []*scrollClientBinding
+	barRevision      uint64
+	barStates        [2]scrollAxisState
+	barSyncing       bool
+	barPending       bool
 }
 
 // scrollViewport gives scrolling content a real structural clipping boundary.
@@ -158,7 +165,7 @@ func (sv *ScrollView) setScrollBarOptions(bar *ScrollBar, current *ScrollBarOpti
 // NewScrollView creates a viewport with MainWeight 1 so it shares a linear
 // parent's remaining space. SetMainWeight(0) opts out of that allocation.
 func NewScrollView() *ScrollView {
-	sv := &ScrollView{dragAutoScroll: true}
+	sv := &ScrollView{dragAutoScroll: true, touchInertia: true}
 	sv.hOptions, sv.vOptions = (ScrollBarOptions{}).normalized(), (ScrollBarOptions{}).normalized()
 	sv.SetMainWeight(1)
 
@@ -178,9 +185,19 @@ func NewScrollView() *ScrollView {
 	sv.wheel = NewWheelEventController()
 	sv.wheel.ConnectScroll(func(ctx EventContext, e WheelInfo) {
 		if (e.Phase|e.MomentumPhase)&events.ScrollCancel != 0 {
+			sv.stopScrollMotion()
 			return
 		}
+		if e.Continuity == events.WheelContinuityContinuous || e.Phase != events.ScrollNone || e.MomentumPhase != events.ScrollNone {
+			sv.stopScrollMotion()
+		}
 		dx, dy := e.DeltaX, e.DeltaY
+		if math.IsNaN(float64(dx)) || math.IsInf(float64(dx), 0) {
+			dx = 0
+		}
+		if math.IsNaN(float64(dy)) || math.IsInf(float64(dy), 0) {
+			dy = 0
+		}
 		if dy != 0 && e.Modifiers&events.ModifierShift != 0 {
 			dx, dy = dy, 0
 		}
@@ -191,19 +208,24 @@ func NewScrollView() *ScrollView {
 		// Own the whole event whenever a requested axis has a scroll range,
 		// even at its boundary or below the position's representable precision.
 		ctx.StopPropagation()
-		sv.SetScrollX(sv.wheelOffset(sv.ScrollX(), dx, e.Mode, extent.Width))
-		if sv.Destroyed() {
-			return
+		if sv.smoothWheel && e.Mode == events.WheelDeltaStep && e.Continuity != events.WheelContinuityContinuous && e.Phase == events.ScrollNone && e.MomentumPhase == events.ScrollNone {
+			sv.smoothWheelScroll(dx, dy)
+		} else {
+			sv.stopScrollMotion()
+			sv.cancelReveal()
+			sv.applyScrollPosition(geometry.Point{X: sv.wheelOffset(sv.scrollX, dx, e.Mode, extent.Width), Y: sv.wheelOffset(sv.scrollY, dy, e.Mode, extent.Height)})
 		}
-		sv.SetScrollY(sv.wheelOffset(sv.ScrollY(), dy, e.Mode, extent.Height))
 	})
 	sv.AddEventController(sv.wheel)
-	sv.AddEventController(&scrollTouchController{EventControllerBase: NewEventControllerBase(PhaseBubble), owner: sv})
+	sv.touch = &scrollTouchController{EventControllerBase: NewEventControllerBase(PhaseCapture), owner: sv}
+	sv.AddEventController(sv.touch)
+	sv.AddEventController(&scrollMotionController{EventControllerBase: NewEventControllerBase(PhaseCapture), owner: sv})
 	sv.dragMotion = NewDragMotionEventController()
 	sv.dragMotion.passive = true
 	sv.AddEventController(sv.dragMotion)
 	sv.ConnectMount(sv.connectReveal)
 	sv.ConnectUnmount(sv.disconnectReveal)
+	sv.ConnectUnmount(sv.stopScrollMotion)
 	sv.ConnectUnmount(func() {
 		// Surface destruction detaches its root before destroying widgets.
 		if !sv.scrollBindingAvailable() {
@@ -293,6 +315,7 @@ func (sv *ScrollView) SetDirection(direction ScrollDirection) {
 	if sv.direction == direction {
 		return
 	}
+	sv.stopScrollMotion()
 	sv.direction = direction
 	if !sv.canScrollX() {
 		sv.scrollX = 0
@@ -326,6 +349,7 @@ func (sv *ScrollView) SetChild(content Widget) {
 	if sv.content == content {
 		return
 	}
+	sv.stopScrollMotion()
 	sv.disconnectReveal()
 	if sv.content != nil {
 		sv.viewport.WidgetBase.RemoveChild(sv.content)
@@ -353,7 +377,11 @@ func (sv *ScrollView) connectReveal() {
 	if requester, ok := content.(ScrollIntoViewRequester); ok {
 		sv.revealHandle = requester.ConnectScrollIntoView(func(rect geometry.Rectangle) {
 			if !sv.destroyed && sv.content == content {
-				sv.ScrollIntoView(rect)
+				correction := false
+				if source, ok := content.(interface{ layoutScrollCorrection() bool }); ok {
+					correction = source.layoutScrollCorrection()
+				}
+				sv.scrollIntoView(rect, correction)
 			}
 		})
 	}
@@ -379,6 +407,10 @@ func (sv *ScrollView) cancelReveal() {
 // A later valid SetScrollX/Y cancels an older request, even at the same offset.
 // Large coordinate conversions round toward keeping the target visible.
 func (sv *ScrollView) ScrollIntoView(rect geometry.Rectangle) {
+	sv.scrollIntoView(rect, false)
+}
+
+func (sv *ScrollView) scrollIntoView(rect geometry.Rectangle, correction bool) {
 	if sv.destroyed || sv.content == nil || rect.Width < 0 || rect.Height < 0 {
 		return
 	}
@@ -387,8 +419,14 @@ func (sv *ScrollView) ScrollIntoView(rect geometry.Rectangle) {
 			return
 		}
 	}
+	if correction && sv.revealPending && !sv.revealCorrection {
+		return // An explicit request wins over a layout refinement.
+	}
+	if !correction {
+		sv.stopScrollMotion()
+	}
 	sv.scrollIntent++
-	sv.revealRect, sv.revealPending = rect, true
+	sv.revealRect, sv.revealPending, sv.revealCorrection = rect, true, correction
 	sv.flushReveal()
 }
 
@@ -409,7 +447,7 @@ func (sv *ScrollView) flushReveal() {
 		}
 		sv.syncBars()
 	}()
-	intent, rect := sv.scrollIntent, sv.revealRect
+	intent, rect, correction := sv.scrollIntent, sv.revealRect, sv.revealCorrection
 	extentChanged := sv.refreshContentSize()
 	if sv.destroyed || sv.content == nil || intent != sv.scrollIntent {
 		return
@@ -420,6 +458,9 @@ func (sv *ScrollView) flushReveal() {
 	sv.scrollX = revealOffset(oldX, area.Width, rect.X, rect.Width)
 	sv.scrollY = revealOffset(oldY, area.Height, rect.Y, rect.Height)
 	sv.clampScroll()
+	if correction {
+		sv.correctScrollMotion(geometry.Point{X: sv.scrollX - oldX, Y: sv.scrollY - oldY})
+	}
 	if extentChanged || oldX != sv.scrollX || oldY != sv.scrollY {
 		sv.Arrange(sv.Rect())
 		sv.RequestPaint()
@@ -504,20 +545,15 @@ func (sv *ScrollView) wheelOffset(offset, delta float32, mode events.WheelDeltaM
 }
 
 // SetScrollY sets the vertical scroll offset in DIP, preserving fractions.
-// A valid request cancels any older pending ScrollIntoView, even at the same offset.
+// A valid request cancels current motion and any older pending ScrollIntoView,
+// even at the same offset.
 func (sv *ScrollView) SetScrollY(y float32) {
 	if sv.destroyed || !sv.canScrollY() || math.IsNaN(float64(y)) || math.IsInf(float64(y), 0) {
 		return
 	}
+	sv.stopScrollMotion()
 	sv.cancelReveal()
-	if sv.scrollY == y {
-		return
-	}
-	sv.scrollY = y
-	sv.clampScroll()
-	sv.arrangeContent()
-	sv.syncBars()
-	sv.RequestPaint()
+	sv.applyScrollPosition(geometry.Point{X: sv.scrollX, Y: y})
 }
 
 func (sv *ScrollView) ScrollY() float32 {
@@ -525,16 +561,24 @@ func (sv *ScrollView) ScrollY() float32 {
 }
 
 // SetScrollX sets the horizontal scroll offset in DIP, preserving fractions.
-// A valid request cancels any older pending ScrollIntoView, even at the same offset.
+// A valid request cancels current motion and any older pending ScrollIntoView,
+// even at the same offset.
 func (sv *ScrollView) SetScrollX(x float32) {
 	if sv.destroyed || !sv.canScrollX() || math.IsNaN(float64(x)) || math.IsInf(float64(x), 0) {
 		return
 	}
+	sv.stopScrollMotion()
 	sv.cancelReveal()
-	if sv.scrollX == x {
+	sv.applyScrollPosition(geometry.Point{X: x, Y: sv.scrollY})
+}
+
+// applyScrollPosition is shared by direct input and frame-driven movement.
+// Callers decide whether this is a new intent or a sample of an existing one.
+func (sv *ScrollView) applyScrollPosition(position geometry.Point) {
+	if sv.destroyed || position == (geometry.Point{X: sv.scrollX, Y: sv.scrollY}) {
 		return
 	}
-	sv.scrollX = x
+	sv.scrollX, sv.scrollY = position.X, position.Y
 	sv.clampScroll()
 	sv.arrangeContent()
 	sv.syncBars()
@@ -1039,6 +1083,7 @@ func (sv *ScrollView) scrollBindingAvailable() bool {
 // clampScroll keeps offsets within the outward, representable scroll range.
 func (sv *ScrollView) clampScroll() {
 	extent := sv.scrollRange()
+	oldX, oldY := sv.scrollX, sv.scrollY
 	maxY := extent.Height
 	if sv.scrollY > maxY {
 		sv.scrollY = maxY
@@ -1053,6 +1098,258 @@ func (sv *ScrollView) clampScroll() {
 	if sv.scrollX < 0 {
 		sv.scrollX = 0
 	}
+	if sv.motion.kind != scrollMotionIdle {
+		sv.motion.target.X = min(maxX, max(0, sv.motion.target.X))
+		sv.motion.target.Y = min(maxY, max(0, sv.motion.target.Y))
+		if sv.motion.kind == scrollMotionInertia {
+			// A shrinking range that forces an axis to its boundary ends that axis;
+			// growing it again must not replay the discarded outward movement.
+			if sv.scrollX != oldX {
+				sv.motion.from.X, sv.motion.target.X, sv.motion.velocity.X = sv.scrollX, sv.scrollX, 0
+			}
+			if sv.scrollY != oldY {
+				sv.motion.from.Y, sv.motion.target.Y, sv.motion.velocity.Y = sv.scrollY, sv.scrollY, 0
+			}
+		} else {
+			sv.motion.from.X = min(maxX, max(0, sv.motion.from.X))
+			sv.motion.from.Y = min(maxY, max(0, sv.motion.from.Y))
+		}
+	}
+}
+
+const smoothWheelDuration = 120 * time.Millisecond
+
+type scrollMotionKind uint8
+
+const (
+	scrollMotionIdle scrollMotionKind = iota
+	scrollMotionWheel
+	scrollMotionInertia
+)
+
+// scrollMotion owns only a pending movement. ScrollView's offsets remain the
+// single source of actual geometry for content, hit testing and scroll clients.
+type scrollMotion struct {
+	kind           scrollMotionKind
+	from, target   geometry.Point
+	velocity       geometry.Point
+	duration       time.Duration
+	started        time.Time
+	revision       uint64
+	root           Root
+	frame, context signal.Handle
+}
+
+// TouchInertia reports whether a completed direct-touch scroll decelerates.
+// It is initially true and does not control momentum delivered by the OS.
+func (sv *ScrollView) TouchInertia() bool { return sv.touchInertia }
+
+// SetTouchInertia changes direct-touch release behavior. Disabling it stops
+// local inertia immediately without moving the current scroll position.
+func (sv *ScrollView) SetTouchInertia(enabled bool) {
+	if sv.destroyed || sv.touchInertia == enabled {
+		return
+	}
+	sv.touchInertia = enabled
+	if !enabled && sv.motion.kind == scrollMotionInertia {
+		sv.stopScrollMotion()
+	}
+}
+
+// SmoothWheel reports whether unphased, non-continuous Step input animates.
+// It is initially false. Pixel, continuous and native phase input stays direct.
+func (sv *ScrollView) SmoothWheel() bool { return sv.smoothWheel }
+
+// SetSmoothWheel changes the wheel presentation policy. Turning it off finishes
+// an outstanding wheel target immediately; it does not change native deltas.
+func (sv *ScrollView) SetSmoothWheel(enabled bool) {
+	if sv.destroyed || sv.smoothWheel == enabled {
+		return
+	}
+	sv.smoothWheel = enabled
+	if !enabled && sv.motion.kind == scrollMotionWheel {
+		target := sv.motion.target
+		sv.stopScrollMotion()
+		sv.applyScrollPosition(target)
+	}
+}
+
+func (sv *ScrollView) scrollMotionAllowed(root Root) bool {
+	if root == nil || sv.destroyed || sv.Root() != root || !visibleInTree(sv) || !IsEnabled(sv) {
+		return false
+	}
+	if host, ok := root.(interface{ rootState() *rootBase }); ok {
+		state := host.rootState()
+		if state.frameDestroyed || state.frameSuspended {
+			return false
+		}
+	}
+	if host, ok := root.(EventTarget); ok && !modalInputAllowed(host, sv) {
+		return false
+	}
+	return true
+}
+
+func (sv *ScrollView) scrollMotionNow() time.Time {
+	if host, ok := sv.Root().(interface{ rootState() *rootBase }); ok {
+		return host.rootState().frameNow()
+	}
+	return time.Now()
+}
+
+func (sv *ScrollView) stopScrollMotion() {
+	m := &sv.motion
+	m.revision++
+	m.kind, m.root = scrollMotionIdle, nil
+	if m.frame != nil {
+		m.frame.Disconnect()
+		m.frame = nil
+	}
+	if m.context != nil {
+		m.context.Disconnect()
+		m.context = nil
+	}
+}
+
+func (sv *ScrollView) smoothWheelScroll(dx, dy float32) {
+	actual := geometry.Point{X: sv.scrollX, Y: sv.scrollY}
+	base := actual
+	if sv.motion.kind == scrollMotionWheel {
+		base = sv.motion.target
+		if float64(dx)*float64(base.X-actual.X) < 0 {
+			base.X = actual.X
+		}
+		if float64(dy)*float64(base.Y-actual.Y) < 0 {
+			base.Y = actual.Y
+		}
+	}
+	extent := sv.scrollRange()
+	target := geometry.Point{X: sv.wheelOffset(base.X, dx, events.WheelDeltaStep, extent.Width), Y: sv.wheelOffset(base.Y, dy, events.WheelDeltaStep, extent.Height)}
+	sv.stopScrollMotion()
+	sv.cancelReveal()
+	root := sv.Root()
+	if !sv.scrollMotionAllowed(root) {
+		sv.applyScrollPosition(target)
+		return
+	}
+	if target == actual {
+		return
+	}
+	m := &sv.motion
+	m.kind, m.from, m.target, m.started, m.root = scrollMotionWheel, actual, target, sv.scrollMotionNow(), root
+	sv.connectScrollMotion()
+}
+
+func (sv *ScrollView) connectScrollMotion() {
+	m := &sv.motion
+	root := m.root
+	target := m.target
+	revision := m.revision
+	m.frame = root.ConnectFrame(func(now time.Time) {
+		if m.revision == revision {
+			sv.advanceScrollMotion(now)
+		}
+	})
+	if host, ok := root.(interface{ rootState() *rootBase }); ok {
+		m.context = host.rootState().contextChanged.Connect(func() {
+			if m.revision == revision && !sv.scrollMotionAllowed(root) {
+				sv.stopScrollMotion()
+			}
+		})
+	}
+	if err := root.RequestPaint(); err != nil && m.revision == revision {
+		kind := m.kind
+		sv.stopScrollMotion()
+		if kind == scrollMotionWheel {
+			sv.applyScrollPosition(target)
+		}
+	}
+}
+
+func (sv *ScrollView) advanceScrollMotion(now time.Time) {
+	m := &sv.motion
+	if m.kind == scrollMotionIdle {
+		return
+	}
+	if !sv.scrollMotionAllowed(m.root) {
+		sv.stopScrollMotion()
+		return
+	}
+	revision := m.revision
+	duration := smoothWheelDuration
+	if m.kind == scrollMotionInertia {
+		duration = m.duration
+	}
+	elapsed := max(time.Duration(0), now.Sub(m.started))
+	progress := min(1, float64(elapsed)/float64(duration))
+	t := animation.EaseOutCubic(progress)
+	next := geometry.Point{X: float32(float64(m.from.X) + (float64(m.target.X)-float64(m.from.X))*t), Y: float32(float64(m.from.Y) + (float64(m.target.Y)-float64(m.from.Y))*t)}
+	if m.kind == scrollMotionInertia {
+		seconds := min(elapsed, m.duration).Seconds()
+		distance := (1 - math.Exp(-scrollInertiaFriction*seconds)) / scrollInertiaFriction
+		clampAxis := func(from, target, speed float32) float32 {
+			value := from + float32(float64(speed)*distance)
+			return min(max(from, target), max(min(from, target), value))
+		}
+		next = geometry.Point{X: clampAxis(m.from.X, m.target.X, m.velocity.X), Y: clampAxis(m.from.Y, m.target.Y, m.velocity.Y)}
+	}
+	if progress == 1 {
+		next = m.target
+	}
+	sv.applyScrollPosition(next)
+	if m.revision != revision {
+		return // Content/client callbacks may replace or cancel this movement.
+	}
+	if progress == 1 || (geometry.Point{X: sv.scrollX, Y: sv.scrollY}) == m.target {
+		sv.stopScrollMotion()
+	} else if err := m.root.RequestPaint(); err != nil && m.revision == revision {
+		target, kind := m.target, m.kind
+		sv.stopScrollMotion()
+		if kind == scrollMotionWheel {
+			sv.applyScrollPosition(target)
+		}
+	}
+}
+
+func (sv *ScrollView) correctScrollMotion(delta geometry.Point) {
+	if sv.motion.kind != scrollMotionIdle {
+		sv.motion.from = sv.motion.from.Add(delta)
+		sv.motion.target = sv.motion.target.Add(delta)
+		if sv.motion.kind == scrollMotionInertia {
+			if sv.motion.velocity.X == 0 {
+				sv.motion.from.X, sv.motion.target.X = sv.scrollX, sv.scrollX
+			}
+			if sv.motion.velocity.Y == 0 {
+				sv.motion.from.Y, sv.motion.target.Y = sv.scrollY, sv.scrollY
+			}
+		}
+		sv.clampScroll()
+	}
+	if sv.touch != nil && sv.touch.dragging {
+		sv.touch.offset = sv.touch.offset.Add(delta)
+	}
+}
+
+type scrollMotionController struct {
+	EventControllerBase
+	owner *ScrollView
+}
+
+func (c *scrollMotionController) HandleEvent(ctx EventContext) {
+	switch event := ctx.Event().(type) {
+	case events.PointerEvent:
+		if event.EventType == events.PointerDown && event.PointerType != events.PointerTypeTouch {
+			c.owner.stopScrollMotion()
+		}
+	case events.KeyEvent:
+		if event.EventType == events.KeyDown {
+			c.owner.stopScrollMotion()
+		}
+	case events.NativeGestureEvent:
+		if event.Phase == events.GestureBegin {
+			c.owner.stopScrollMotion()
+		}
+	}
 }
 
 // scrollTouchController interprets direct touch; wheel and external scrolling
@@ -1064,37 +1361,55 @@ type scrollTouchController struct {
 	start, offset        geometry.Point
 	dragging             bool
 	horizontal, vertical bool
+	velocity             touchScrollVelocity
 }
 
 func (c *scrollTouchController) Reset() {
 	g := c.gesture
 	c.gesture = nil
 	c.dragging = false
+	c.velocity = touchScrollVelocity{}
 	g.Reject()
 }
 func (c *scrollTouchController) GestureCanceled(GestureCancelReason) {
 	c.gesture = nil
 	c.dragging = false
+	c.velocity = touchScrollVelocity{}
 }
 func (c *scrollTouchController) GestureAccepted(ctx EventContext) { c.dragging = true; c.apply(ctx) }
 func (c *scrollTouchController) apply(ctx EventContext) {
 	e := ctx.Event().(events.PointerEvent)
 	g := c.gesture
 	valid := func() bool { return g != nil && c.gesture == g && g.sequence.valid(g) }
+	if !valid() {
+		return
+	}
+	next := geometry.Point{X: c.owner.ScrollX(), Y: c.owner.ScrollY()}
 	if c.horizontal {
-		c.owner.SetScrollX(c.offset.X + c.start.X - e.Position.X)
+		next.X = c.offset.X + c.start.X - e.Position.X
 	}
-	if valid() && c.vertical {
-		c.owner.SetScrollY(c.offset.Y + c.start.Y - e.Position.Y)
+	if c.vertical {
+		next.Y = c.offset.Y + c.start.Y - e.Position.Y
 	}
+	c.owner.cancelReveal()
+	c.owner.applyScrollPosition(next)
 }
 func (c *scrollTouchController) HandleEvent(ctx EventContext) {
 	e, ok := ctx.Event().(events.PointerEvent)
 	if !ok || e.PointerType != events.PointerTypeTouch {
 		return
 	}
+	if math.IsNaN(float64(e.Position.X)) || math.IsNaN(float64(e.Position.Y)) || math.IsInf(float64(e.Position.X), 0) || math.IsInf(float64(e.Position.Y), 0) {
+		c.Reset()
+		return
+	}
 	switch e.EventType {
 	case events.PointerDown:
+		interrupted := c.owner.motion.kind == scrollMotionInertia
+		c.owner.stopScrollMotion()
+		if c.gesture != nil {
+			return
+		}
 		extent := c.owner.scrollRange()
 		if extent.Width <= 0 && extent.Height <= 0 {
 			return
@@ -1106,10 +1421,17 @@ func (c *scrollTouchController) HandleEvent(ctx EventContext) {
 		c.gesture = g
 		c.start = e.Position
 		c.offset = geometry.Point{X: c.owner.ScrollX(), Y: c.owner.ScrollY()}
+		c.velocity = touchScrollVelocity{}
+		c.velocity.add(e)
+		if interrupted {
+			c.horizontal, c.vertical = extent.Width > 0, extent.Height > 0
+			g.Claim() // This contact stops inertia; a tap must not activate its child.
+		}
 	case events.PointerMove:
 		if c.gesture == nil {
 			return
 		}
+		c.velocity.add(e)
 		if c.dragging {
 			c.apply(ctx)
 			return
@@ -1133,12 +1455,151 @@ func (c *scrollTouchController) HandleEvent(ctx EventContext) {
 		}
 		c.gesture.Claim()
 	case events.PointerUp:
-		if c.gesture != nil && !c.dragging {
+		if c.gesture == nil {
+			return
+		}
+		dragging, gesture, revision := c.dragging, c.gesture, c.owner.motion.revision
+		if dragging {
+			c.apply(ctx)
+		}
+		// Applying the final position can synchronously detach or destroy the host.
+		if c.gesture != gesture {
+			return
+		}
+		c.velocity.add(e)
+		velocity := c.velocity.estimate()
+		if !c.horizontal {
+			velocity.X = 0
+		}
+		if !c.vertical {
+			velocity.Y = 0
+		}
+		if !dragging {
 			c.gesture.Reject()
 		}
-		c.gesture = nil
-		c.dragging = false
+		c.gesture, c.dragging = nil, false
+		c.velocity = touchScrollVelocity{}
+		if dragging && c.owner.motion.revision == revision {
+			c.owner.startTouchInertia(velocity)
+		}
 	case events.PointerCancel:
 		c.Reset()
 	}
+}
+
+// Direct-touch motion is analytical in frame time. Sampling uses only native
+// pointer time; the two clock domains never need a shared epoch.
+const (
+	scrollInertiaFriction  = 6.0
+	scrollInertiaMinSpeed  = 40.0
+	scrollInertiaStopSpeed = 10.0
+	scrollInertiaMaxSpeed  = 8000.0
+)
+
+func (sv *ScrollView) startTouchInertia(velocity geometry.Point) {
+	root := sv.Root()
+	if !sv.TouchInertia() || !sv.scrollMotionAllowed(root) {
+		return
+	}
+	actual := geometry.Point{X: sv.scrollX, Y: sv.scrollY}
+	extent := sv.scrollRange()
+	if actual.X <= 0 && velocity.X < 0 || actual.X >= extent.Width && velocity.X > 0 {
+		velocity.X = 0
+	}
+	if actual.Y <= 0 && velocity.Y < 0 || actual.Y >= extent.Height && velocity.Y > 0 {
+		velocity.Y = 0
+	}
+	speed := math.Max(math.Abs(float64(velocity.X)), math.Abs(float64(velocity.Y)))
+	if speed < scrollInertiaMinSpeed {
+		return
+	}
+	duration := time.Duration(math.Log(speed/scrollInertiaStopSpeed) / scrollInertiaFriction * float64(time.Second))
+	distance := (1 - math.Exp(-scrollInertiaFriction*duration.Seconds())) / scrollInertiaFriction
+	target := geometry.Point{X: min(extent.Width, max(0, actual.X+float32(float64(velocity.X)*distance))), Y: min(extent.Height, max(0, actual.Y+float32(float64(velocity.Y)*distance)))}
+	if target == actual {
+		return
+	}
+	sv.stopScrollMotion()
+	sv.cancelReveal()
+	m := &sv.motion
+	m.kind, m.root, m.from, m.target, m.velocity, m.duration, m.started = scrollMotionInertia, root, actual, target, velocity, duration, sv.scrollMotionNow()
+	sv.connectScrollMotion()
+}
+
+type touchScrollSample struct {
+	at    time.Duration
+	point geometry.Point
+}
+
+type touchScrollVelocity struct {
+	samples [16]touchScrollSample
+	count   int
+}
+
+func (v *touchScrollVelocity) add(e events.PointerEvent) {
+	if e.Timestamp <= 0 || math.IsNaN(float64(e.Position.X)) || math.IsNaN(float64(e.Position.Y)) || math.IsInf(float64(e.Position.X), 0) || math.IsInf(float64(e.Position.Y), 0) {
+		v.count = 0
+		return
+	}
+	if v.count > 0 && e.Timestamp <= v.samples[v.count-1].at {
+		v.count = 0
+	}
+	first := 0
+	for first < v.count && e.Timestamp-v.samples[first].at > 100*time.Millisecond {
+		first++
+	}
+	if first > 0 {
+		v.count = copy(v.samples[:], v.samples[first:v.count])
+	}
+	if v.count == len(v.samples) {
+		v.count = copy(v.samples[:], v.samples[1:])
+	}
+	v.samples[v.count] = touchScrollSample{at: e.Timestamp, point: e.Position}
+	v.count++
+}
+
+func (v *touchScrollVelocity) estimate() geometry.Point {
+	if v.count < 3 {
+		return geometry.Point{}
+	}
+	points := v.samples[:v.count]
+	last := points[len(points)-1]
+	if last.at-points[0].at < 12*time.Millisecond {
+		return geometry.Point{}
+	}
+	// A held finger does not preserve an earlier fling velocity on release.
+	moved := len(points) - 1
+	for moved > 0 && points[moved-1].point == last.point {
+		moved--
+	}
+	if last.at-points[moved].at >= 50*time.Millisecond {
+		return geometry.Point{}
+	}
+	var mt, mx, my float64
+	for _, p := range points {
+		mt += (p.at - last.at).Seconds()
+		mx += float64(p.point.X)
+		my += float64(p.point.Y)
+	}
+	n := float64(len(points))
+	mt /= n
+	mx /= n
+	my /= n
+	var variance, cx, cy float64
+	for _, p := range points {
+		dt := (p.at - last.at).Seconds() - mt
+		variance += dt * dt
+		cx += dt * (float64(p.point.X) - mx)
+		cy += dt * (float64(p.point.Y) - my)
+	}
+	if variance <= 0 {
+		return geometry.Point{}
+	}
+	x, y := -cx/variance, -cy/variance
+	speed := math.Hypot(x, y)
+	if speed > scrollInertiaMaxSpeed {
+		x *= scrollInertiaMaxSpeed / speed
+		y *= scrollInertiaMaxSpeed / speed
+	}
+	return geometry.Point{X: float32(x), Y: float32(y)}
 }
