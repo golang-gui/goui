@@ -8,8 +8,16 @@
 //     当前按钮、按住按钮集合和 modifiers，累计至少六个事件后自动退出。
 //  2. -kind=key -count=4：窗口激活后按下并释放两枚按键；日志包含 KeyDown/Up、
 //     key、原生 code、左右位置、重复状态和 modifiers。完成四个事件后自动退出。
-//  3. -kind=wheel -count=1：在客户区滚动；日志包含坐标、双轴增量、单位、按钮和 modifiers。
-//  4. -kind=focus -count=3：点击本窗口/其他窗口/本窗口；获取/失去/获取各计一次，
+//  3. -kind=wheel -count=1：在客户区滚动；日志包含坐标、双轴增量、单位、按钮、
+//     modifiers、continuity、phase 和 momentum。普通滚轮按格检查仅交付一份增量；
+//     连续设备缓慢往返检查小数 Step／Pixel；macOS 检查零位移结束、系统惯性阶段。
+//     Windows WM_MOUSEWHEEL 保持未知连续性和空阶段，不能从小数步长猜设备。
+//     无连续设备时仅验收普通轮路径，不将模拟轮事件算作物理触控板验收。
+//  4. -kind=mouse：移入客户区，左键按住移动后释放，右键／中键各单击一次，
+//     滚轮滚动，再移出客户区。必须同时收到Enter、带左键的Move、三键各一对
+//     Down/Up、非零Wheel及最后的Leave才通过；启动期间的Enter/Leave不能凑数通过。
+//     适合具备三键的鼠标或独立原生输入注入，不替代触控板／触屏验收。
+//  5. -kind=focus -count=3：点击本窗口/其他窗口/本窗口；获取/失去/获取各计一次，
 //     原生重复通知仍记录，但相同焦点状态不重复计数。
 //
 // 以上是独立运行场景；达到指定数量才 PASS/0，超时或提前关闭非零退出。
@@ -21,6 +29,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"time"
 
@@ -30,7 +39,7 @@ import (
 )
 
 func main() {
-	kind := flag.String("kind", "pointer", "pointer, key, wheel or focus")
+	kind := flag.String("kind", "pointer", "pointer, mouse, key, wheel or focus")
 	count := flag.Int("count", 6, "所需事件数量")
 	timeout := flag.Duration("timeout", 15*time.Second, "等待期限")
 	flag.Parse()
@@ -43,7 +52,7 @@ func main() {
 
 func run(kind string, count int, timeout time.Duration) error {
 	switch kind {
-	case "pointer", "key", "wheel", "focus":
+	case "pointer", "mouse", "key", "wheel", "focus":
 	default:
 		return fmt.Errorf("unknown kind %q", kind)
 	}
@@ -61,14 +70,19 @@ func run(kind string, count int, timeout time.Duration) error {
 	}
 	defer loop.Destroy()
 	seen := 0
+	var mouse mouseCheck
+	var mouseErr error
 	haveFocus, lastFocus := false, false
 	window, err := plat.NewWindow(geometry.Size{Width: 800, Height: 600}, func(event platform.Event) {
 		matched := false
 		switch e := event.(type) {
 		case events.PointerEvent:
-			if kind == "pointer" {
+			if kind == "pointer" || kind == "mouse" {
 				matched = true
 				fmt.Printf("pointer type=%s pos=%v button=%s buttons=%s modifiers=%s\n", pointerEventTypeName(e.Type()), e.Position, pointerButtonName(e.Button), pointerButtonsName(e.Buttons), modifiersName(e.Modifiers))
+			}
+			if kind == "mouse" && mouseErr == nil {
+				mouseErr = mouse.pointer(e)
 			}
 		case events.KeyEvent:
 			if kind == "key" {
@@ -76,9 +90,12 @@ func run(kind string, count int, timeout time.Duration) error {
 				fmt.Printf("key type=%s key=%s code=%v location=%s repeat=%t modifiers=%s\n", keyEventTypeName(e.Type()), keyName(e.Key), e.Code, keyLocationName(e.Location), e.Repeat, modifiersName(e.Modifiers))
 			}
 		case events.WheelEvent:
-			if kind == "wheel" {
+			if kind == "wheel" || kind == "mouse" {
 				matched = true
-				fmt.Printf("wheel pos=%v delta=%g,%g mode=%s buttons=%s modifiers=%s\n", e.Position, e.DeltaX, e.DeltaY, wheelDeltaModeName(e.Mode), pointerButtonsName(e.Buttons), modifiersName(e.Modifiers))
+				fmt.Printf("wheel pos=%v delta=%g,%g mode=%s buttons=%s modifiers=%s continuity=%d phase=%d momentum=%d\n", e.Position, e.DeltaX, e.DeltaY, wheelDeltaModeName(e.Mode), pointerButtonsName(e.Buttons), modifiersName(e.Modifiers), e.Continuity, e.Phase, e.MomentumPhase)
+			}
+			if kind == "mouse" && !math.IsNaN(float64(e.DeltaX)) && !math.IsNaN(float64(e.DeltaY)) && !math.IsInf(float64(e.DeltaX), 0) && !math.IsInf(float64(e.DeltaY), 0) && (e.DeltaX != 0 || e.DeltaY != 0) {
+				mouse.wheel = true
 			}
 		case events.FocusEvent:
 			if kind == "focus" {
@@ -93,7 +110,7 @@ func run(kind string, count int, timeout time.Duration) error {
 		}
 		if matched {
 			seen++
-			if seen >= count {
+			if mouseErr != nil || seen >= count && (kind != "mouse" || mouse.complete) {
 				loop.Quit()
 			}
 		}
@@ -114,13 +131,64 @@ func run(kind string, count int, timeout time.Duration) error {
 		return err
 	}
 	loop.Post(func() {
-		if seen >= count {
+		if mouseErr != nil || seen >= count && (kind != "mouse" || mouse.complete) {
 			loop.Quit()
 		}
 	})
 	loop.Run()
+	if mouseErr != nil {
+		return mouseErr
+	}
+	if kind == "mouse" && !mouse.complete {
+		return fmt.Errorf("missing mouse interaction: %+v", mouse)
+	}
 	if seen < count {
 		return fmt.Errorf("window closed or timed out: received %d/%d %s events", seen, count, kind)
+	}
+	return nil
+}
+
+// 必须发生实际点击、带键移动和滚轮；窗口进入/离开本身不能证明鼠标可用。
+type mouseCheck struct {
+	pressed, paired                   events.PointerButtons
+	entered, dragged, wheel, complete bool
+}
+
+func (c *mouseCheck) pointer(e events.PointerEvent) error {
+	flag := events.PointerButtons(0)
+	switch e.Button {
+	case events.PointerButtonLeft:
+		flag = events.PointerButtonLeftDown
+	case events.PointerButtonMiddle:
+		flag = events.PointerButtonMiddleDown
+	case events.PointerButtonRight:
+		flag = events.PointerButtonRightDown
+	}
+	switch e.EventType {
+	case events.PointerEnter:
+		c.entered = true
+	case events.PointerDown:
+		if flag != 0 {
+			if e.Buttons&flag == 0 || c.pressed&flag != 0 {
+				return fmt.Errorf("invalid mouse press: %+v", e)
+			}
+			c.pressed |= flag
+		}
+	case events.PointerUp:
+		if flag != 0 {
+			if e.Buttons&flag != 0 || c.pressed&flag == 0 {
+				return fmt.Errorf("invalid mouse release: %+v", e)
+			}
+			c.pressed &^= flag
+			c.paired |= flag
+		}
+	case events.PointerMove:
+		if c.pressed&events.PointerButtonLeftDown != 0 && e.Buttons&events.PointerButtonLeftDown != 0 {
+			c.dragged = true
+		}
+	case events.PointerLeave:
+		want := events.PointerButtonLeftDown | events.PointerButtonRightDown | events.PointerButtonMiddleDown
+		c.complete = c.entered && c.dragged && c.wheel && c.paired&want == want && c.pressed == 0
 	}
 	return nil
 }

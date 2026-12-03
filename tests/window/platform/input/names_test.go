@@ -24,3 +24,60 @@ func TestPlatformKeyNames(t *testing.T) {
 		}
 	}
 }
+
+func TestMouseCheckRejectsCrossingOnly(t *testing.T) {
+	var check mouseCheck
+	for range 20 {
+		if err := check.pointer(events.PointerEvent{EventType: events.PointerEnter}); err != nil {
+			t.Fatal(err)
+		}
+		if err := check.pointer(events.PointerEvent{EventType: events.PointerLeave}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if check.complete {
+		t.Fatal("进入/离开凑够事件数量，却没有验证任何点击或拖动")
+	}
+	for _, button := range []struct {
+		button events.PointerButton
+		flag   events.PointerButtons
+	}{
+		{events.PointerButtonLeft, events.PointerButtonLeftDown},
+		{events.PointerButtonRight, events.PointerButtonRightDown},
+		{events.PointerButtonMiddle, events.PointerButtonMiddleDown},
+	} {
+		if err := check.pointer(events.PointerEvent{EventType: events.PointerDown, Button: button.button, Buttons: button.flag}); err != nil {
+			t.Fatal(err)
+		}
+		if button.button == events.PointerButtonLeft {
+			if err := check.pointer(events.PointerEvent{EventType: events.PointerMove, Buttons: button.flag}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := check.pointer(events.PointerEvent{EventType: events.PointerUp, Button: button.button}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = check.pointer(events.PointerEvent{EventType: events.PointerLeave})
+	if check.complete {
+		t.Fatal("没有滚轮，不能证明与鼠标指针共存")
+	}
+	check.wheel = true
+	_ = check.pointer(events.PointerEvent{EventType: events.PointerLeave})
+	if !check.complete {
+		t.Fatal("完整输入序列未被识别")
+	}
+}
+
+func TestMouseCheckRejectsUnpairedOrStaleButtons(t *testing.T) {
+	for _, event := range []events.PointerEvent{
+		{EventType: events.PointerDown, Button: events.PointerButtonLeft},
+		{EventType: events.PointerUp, Button: events.PointerButtonLeft},
+		{EventType: events.PointerUp, Button: events.PointerButtonLeft, Buttons: events.PointerButtonLeftDown},
+	} {
+		var check mouseCheck
+		if err := check.pointer(event); err == nil {
+			t.Fatal("错误的按钮配对或快照被接受", event)
+		}
+	}
+}
