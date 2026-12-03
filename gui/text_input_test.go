@@ -1241,6 +1241,164 @@ func TestTextEditorMultiClickResetsAfterInterruption(t *testing.T) {
 	}
 }
 
+// 第二次按下后，原地和词内轻微移动不能把整词退回按字符选择。
+// 固定排版为10 DIP字格；输入经正常分发，预期为独立的UTF-8字节范围。
+func TestTextEditorDoubleClickDragPreservesWord(t *testing.T) {
+	for _, single := range []bool{false, true} {
+		t.Run(map[bool]string{false: "TextView", true: "TextInput"}[single], func(t *testing.T) {
+			e, win, _ := multiclickFixture(t, single)
+			e.model.SetText("one two three")
+			e.owner.Arrange(geometry.Rect(0, 0, 240, 108))
+			point := geometry.Point{X: 64, Y: 20}
+			textSelectionClick(t, win, point)
+			editorPointer(t, win, events.PointerDown, point, 0)
+			changes := 0
+			e.connectSelection(func(TextSelection) { changes++ })
+			for i, step := range []struct {
+				x    float32
+				want TextSelection
+			}{
+				{64, TextSelection{Anchor: 4, Caret: 7}},
+				{65, TextSelection{Anchor: 4, Caret: 7}},
+				{44, TextSelection{Anchor: 4, Caret: 7}},
+				{74, TextSelection{Anchor: 4, Caret: 7}},
+				{104, TextSelection{Anchor: 4, Caret: 13}},
+				{14, TextSelection{Anchor: 7, Caret: 0}},
+				{64, TextSelection{Anchor: 4, Caret: 7}},
+			} {
+				editorPointer(t, win, events.PointerMove, geometry.Point{X: step.x, Y: 20}, 0)
+				if e.selection != step.want || e.owner.Snapshot().TextEditing.Selection != step.want {
+					t.Fatalf("步骤%d选区=%+v，预期%+v", i, e.selection, step.want)
+				}
+				if i < 4 && changes != 0 {
+					t.Fatal("词内重复输入发出了选区改变")
+				}
+			}
+			editorPointer(t, win, events.PointerUp, point, 0)
+			if e.input.CapturingPointer() || win.dispatcher.captureTarget != nil || e.model.Text() != "one two three" {
+				t.Fatal("拖选后捕获未释放或修改了正文")
+			}
+		})
+	}
+}
+
+func TestTextEditorDoubleClickUnicodeAndObscuredWords(t *testing.T) {
+	for _, single := range []bool{false, true} {
+		for _, tc := range []struct {
+			name, text string
+			x, next    float32
+			end, total int
+		}{
+			{"多字节", "one café two", 64, 114, 9, 13},
+			{"组合字符", "one e\u0301 two", 54, 94, 7, 11},
+			{"emoji", "one 👩‍💻 two", 64, 104, 15, 19},
+		} {
+			t.Run(fmt.Sprintf("single=%t/%s", single, tc.name), func(t *testing.T) {
+				e, win, _ := multiclickFixture(t, single)
+				e.model.SetText(tc.text)
+				e.owner.Arrange(geometry.Rect(0, 0, 260, 108))
+				point := geometry.Point{X: tc.x, Y: 20}
+				textSelectionClick(t, win, point)
+				editorPointer(t, win, events.PointerDown, point, 0)
+				for _, step := range []struct {
+					x    float32
+					want TextSelection
+				}{
+					{tc.x, TextSelection{Anchor: 4, Caret: tc.end}},
+					{tc.next, TextSelection{Anchor: 4, Caret: tc.total}},
+					{14, TextSelection{Anchor: tc.end, Caret: 0}},
+					{tc.x, TextSelection{Anchor: 4, Caret: tc.end}},
+				} {
+					editorPointer(t, win, events.PointerMove, geometry.Point{X: step.x, Y: 20}, 0)
+					if e.selection != step.want {
+						t.Fatalf("x=%g选区=%+v，预期%+v", step.x, e.selection, step.want)
+					}
+				}
+				editorPointer(t, win, events.PointerUp, point, 0)
+			})
+		}
+	}
+	for _, mode := range []string{"只读", "遮蔽"} {
+		t.Run(mode, func(t *testing.T) {
+			v, win, _ := newInputFixture(t, "one two")
+			v.Arrange(geometry.Rect(0, 0, 240, 40))
+			v.SetReadOnly(mode == "只读")
+			v.SetObscured(mode == "遮蔽")
+			point := geometry.Point{X: 24, Y: 20}
+			textSelectionClick(t, win, point)
+			editorPointer(t, win, events.PointerDown, point, 0)
+			want := TextSelection{Caret: 3}
+			if mode == "遮蔽" {
+				want.Caret = 7
+			}
+			editorPointer(t, win, events.PointerMove, point, 0)
+			if v.Selection() != want {
+				t.Fatal("微动改变了选词/遮蔽范围", v.Selection(), want)
+			}
+			editorPointer(t, win, events.PointerUp, point, 0)
+		})
+	}
+}
+
+func TestTextEditorDoubleClickAutoScrollKeepsWholeWords(t *testing.T) {
+	v, scroll, win, q, _ := timedEditorFixture(t)
+	v.input.now = q.s.now
+	point := geometry.Point{X: 14, Y: 28}
+	textSelectionClick(t, win, point)
+	editorPointer(t, win, events.PointerDown, point, 0)
+	if v.Selection() != (TextSelection{Anchor: 4, Caret: 7}) {
+		t.Fatal("双击没有选中第二行row", v.Selection())
+	}
+	editorPointer(t, win, events.PointerMove, geometry.Point{X: 14, Y: 160}, 0)
+	before := v.Selection().Caret
+	for range 4 {
+		q.advance(textScrollInterval)
+		q.dispatch(t)
+	}
+	if scroll.ScrollY() <= 0 || v.Selection().Anchor != 4 || v.Selection().Caret <= before || v.Selection().Caret%4 != 3 {
+		t.Fatal("自动滚动未保留初始词或未按词扩选", scroll.ScrollY(), v.Selection())
+	}
+	editorPointer(t, win, events.PointerUp, point, 0)
+	if v.input.CapturingPointer() || v.scrollTimer.Active() {
+		t.Fatal("释放后按词自动滚动仍在运行")
+	}
+}
+
+func TestTextEditorDoubleClickSelectionCallbackInvalidation(t *testing.T) {
+	for _, action := range []string{"卸载", "禁用后恢复", "模型替换", "正文修改"} {
+		t.Run(action, func(t *testing.T) {
+			e, win, _ := multiclickFixture(t, false)
+			point := geometry.Point{X: 24, Y: 8}
+			textSelectionClick(t, win, point)
+			called := false
+			e.connectSelection(func(s TextSelection) {
+				if called || s != (TextSelection{Caret: 3}) {
+					return
+				}
+				called = true
+				switch action {
+				case "卸载":
+					win.SetWidget(nil)
+				case "禁用后恢复":
+					e.owner.SetEnabled(false)
+					e.owner.SetEnabled(true)
+				case "模型替换":
+					e.setModel(NewTextModel("new"))
+				case "正文修改":
+					e.model.SetText("changed")
+				}
+			})
+			editorPointer(t, win, events.PointerDown, point, 0)
+			selection := e.selection
+			editorPointer(t, win, events.PointerMove, geometry.Point{X: 44, Y: 48}, 0)
+			editorPointer(t, win, events.PointerUp, point, 0)
+			if !called || e.selection != selection || e.input.CapturingPointer() || win.dispatcher.captureTarget != nil {
+				t.Fatal("回调使旧词选区失效后仍继续拖选", e.selection, selection)
+			}
+		})
+	}
+}
+
 func TestTextEditorTripleClickLineDragPreservesAnchor(t *testing.T) {
 	v, win, _ := newEditorFixture(t, "aa\nbb\ncc\ndd")
 	point := geometry.Point{X: 14, Y: 28}

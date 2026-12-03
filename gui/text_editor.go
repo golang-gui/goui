@@ -2221,6 +2221,14 @@ func (t *textEditor) imContext() IMContext {
 	return t.im
 }
 
+type textSelectionUnit uint8
+
+const (
+	textSelectCharacter textSelectionUnit = iota
+	textSelectWord
+	textSelectLine
+)
+
 // textEditController only interprets events delivered by EventDispatcher; it
 // does not own hit testing, focus routing or a separate input dispatch path.
 type textEditController struct {
@@ -2234,10 +2242,10 @@ type textEditController struct {
 	model     *TextModel
 	revision  uint64
 
-	touchStart    geometry.Point
-	lineSelection bool
-	lineAnchor    TextRange
-	dragPoint     geometry.Point
+	touchStart      geometry.Point
+	selectionUnit   textSelectionUnit
+	selectionAnchor TextRange
+	dragPoint       geometry.Point
 }
 
 func (c *textEditController) CapturingPointer() bool { return c.dragging }
@@ -2248,7 +2256,7 @@ func (c *textEditController) Reset() {
 	c.dragging = false
 	c.resetClicks()
 	c.model = nil
-	c.lineSelection = false
+	c.selectionUnit, c.selectionAnchor = textSelectCharacter, TextRange{}
 	if c.view.scrollTimer != nil {
 		c.view.scrollTimer.Stop()
 	}
@@ -2300,7 +2308,7 @@ func (c *textEditController) GestureCanceled(GestureCancelReason) {
 	c.dragging = false
 	c.resetClicks()
 	c.model = nil
-	c.lineSelection = false
+	c.selectionUnit, c.selectionAnchor = textSelectCharacter, TextRange{}
 	if c.view.scrollTimer != nil {
 		c.view.scrollTimer.Stop()
 	}
@@ -2337,16 +2345,17 @@ func (c *textEditController) beginSelection(ctx EventContext, event events.Point
 	count := c.sequence.pressPointer(c.now(), event.Position, event)
 	c.lastPoint, c.dragging = event.Position, true
 	c.model, c.revision = model, revision
-	c.lineSelection = count == 3
+	c.selectionUnit, c.selectionAnchor = textSelectCharacter, TextRange{}
 	c.dragPoint = point
 	ctx.StopPropagation()
 	switch count {
 	case 3:
-		c.lineAnchor = t.logicalLineAt(position.Offset)
-		t.setSelection(TextSelection{Anchor: c.lineAnchor.Start, Caret: c.lineAnchor.End}, false, true)
+		c.selectionUnit, c.selectionAnchor = textSelectLine, t.logicalLineAt(position.Offset)
+		t.setSelection(TextSelection{Anchor: c.selectionAnchor.Start, Caret: c.selectionAnchor.End}, false, true)
 	case 2:
 		rng := t.wordAt(position.Offset)
 		if current() {
+			c.selectionUnit, c.selectionAnchor = textSelectWord, rng
 			t.setSelection(TextSelection{Anchor: rng.Start, Caret: rng.End}, false, true)
 		}
 	default:
@@ -2366,7 +2375,8 @@ func (t *textEditor) logicalLineAt(offset int) TextRange {
 }
 
 // Pointer movement and timer-driven scrolling share the same selection unit.
-// The original triple-clicked line always remains part of a line selection.
+// The original double-clicked word or triple-clicked line stays selected,
+// including when a repeated or slightly moved pointer sample arrives.
 func (c *textEditController) updateSelection() {
 	t := c.view
 	current := func() bool {
@@ -2381,14 +2391,25 @@ func (c *textEditController) updateSelection() {
 	if !current() {
 		return
 	}
-	if !c.lineSelection {
+	if c.selectionUnit == textSelectCharacter {
 		t.moveTo(position, true)
 		return
 	}
-	rng := t.logicalLineAt(position.Offset)
-	selection := TextSelection{Anchor: c.lineAnchor.Start, Caret: max(c.lineAnchor.End, rng.End)}
-	if rng.Start < c.lineAnchor.Start {
-		selection = TextSelection{Anchor: c.lineAnchor.End, Caret: rng.Start}
+	anchor := c.selectionAnchor
+	var rng TextRange
+	if c.selectionUnit == textSelectLine {
+		rng = t.logicalLineAt(position.Offset)
+	} else if position.Offset >= anchor.Start && position.Offset <= anchor.End {
+		rng = anchor
+	} else {
+		rng = t.wordAt(position.Offset)
+	}
+	if !current() {
+		return
+	}
+	selection := TextSelection{Anchor: anchor.Start, Caret: max(anchor.End, rng.End)}
+	if rng.Start < anchor.Start {
+		selection = TextSelection{Anchor: anchor.End, Caret: rng.Start}
 	}
 	t.setSelection(selection, false, true)
 }
