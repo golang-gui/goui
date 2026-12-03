@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/golang-gui/goui/core/geometry"
+	native "github.com/golang-gui/goui/platform/android/libs/android"
 	"github.com/golang-gui/goui/platform/common"
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/graphics"
@@ -151,13 +152,30 @@ func (p *Platform) offerWindow() {
 func (*Platform) NewTypography() (typography.Context, error) { return androidtext.NewContext() }
 
 func (p *Platform) NewPainter(surface common.Surface) (graphics.Painter, error) {
-	if p.destroyed || surface == nil || surface != p.window {
+	if p.destroyed || p.window == nil || p.window.Destroyed() || surface == nil || surface != p.window {
 		return nil, common.ErrUnavailable
 	}
-	// Software supports construction before the native target is attached.
-	// An explicit GPU request never silently selects another backend.
+	// Prefer GPU rendering automatically; explicit choices never change backend.
 	switch common.GetPreferPainter() {
-	case "", "software":
+	case "":
+		if painter, err := opengl.NewPainter(p.window); err == nil {
+			return painter, nil
+		}
+		// EGL may have changed the target's buffer format before failing.
+		// Restore the software format after the GPU resources are released.
+		if p.window.SurfaceState().Ready {
+			target, err := p.window.AcquireTarget()
+			if err != nil {
+				return nil, err
+			}
+			status := native.NativeWindowSetBuffersGeometry(target.NativeHandle(), 0, 0, native.WindowFormatRGBX8888)
+			target.Release()
+			if status != 0 {
+				return nil, fmt.Errorf("android: restore software buffer format: %d", status)
+			}
+		}
+		return software.NewPainter(surface)
+	case "software":
 		return software.NewPainter(surface)
 	case "opengl":
 		return opengl.NewPainter(p.window)
