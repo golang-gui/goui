@@ -4,6 +4,8 @@
 > 2026-11-21 补充外部 GUI 绑定、PageSize 与 TableView；2026-11-22 声明式入口
 > 收敛为 Target／ScrollBar，GUI 协议命名为 ScrollClient／BindScroll。
 > 完整契约、实施进度与验证范围见 Plan。
+> 2026-12-03：输入适配与小数位置已实现；平滑呈现、惯性单独推进，见
+> [DesignScrolling](DesignScrolling.md)。逻辑位置不再按整数 DIP 量化。
 
 ## 1. 目标与边界
 
@@ -248,7 +250,7 @@ ScrollBar 的实现断言放在 gui/scroll_bar.go。现有 *ScrollBar 保持为�
 ### 6.1 状态与请求
 
 绑定时立即同步 Max、PageSize、最终 Value；三个 setter 不回发位置请求。
-ConnectChange 表达用户位置请求，统一进入 ScrollView 的有限值检查、取整、
+ConnectChange 表达用户位置请求，统一进入 ScrollView 的有限值检查、小数位置保存、
 钳制与正常内容更新路径，再回传实际位置。非有限请求不进入布局。
 
 范围或视口改变，即使位置不变也同步；Direction、SetChild(nil)、Reveal、

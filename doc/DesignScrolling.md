@@ -1,0 +1,423 @@
+# 滚动输入、位置精度与运动行为
+
+状态（2026-12-03）：A 输入事实与 B 小数位置已实现；C 平滑呈现和 D 惯性待设计。
+逻辑、窗口验收及物理连续设备缺口见 [Plan](Plan.md#滚动输入与位置精度2026-12-03)。
+
+关联：[滚动条与外部控制](DesignScrollBars.md)、[触摸输入](DesignTouchInput.md)、
+[帧调度](DesignAnimation.md)、[绘制与单位](DesignWidgetPainter.md)。
+
+## 1. 已确认的职责划分
+
+| 方向 | 回答的问题 | 所属层 |
+| --- | --- | --- |
+| 输入适配 | 收到了什么增量，单位是什么，系统提供了哪些阶段和来源事实？ | platform；gui 解释为内容滚动 |
+| 位置精度 | 如何累计、钳制、布局、命中和反馈小数滚动位置？ | gui；绘制后端处理最终像素覆盖 |
+| 平滑呈现 | 如何在时间上呈现从当前位置到目标位置的变化？ | gui，复用现有帧调度 |
+| 惯性行为 | 用户结束操作后是否继续减速运动，速度与距离由谁计算？ | 系统原生事实或 gui 策略 |
+
+四者分别设计与验收，不用一个笼统的“平滑滚动”开关承载全部含义。
+单位、连续性、输入设备和惯性阶段是不同事实，不能从 Line／Pixel 或增量大小
+推断另一个维度；高分辨率鼠标也可能提供小数步长。
+
+普通滚轮可以每格对应固定距离，并平滑到达该距离，而不产生惯性。
+连续精确输入也可以进行必要的帧同步或重采样，但不强制为每次更新附加固定
+时长缓动，避免累积跟手延迟。系统已经交付的惯性增量不能再叠加一份 GUI 惯性。
+
+逻辑滚动状态保留小数，不以整数 DIP 量化代替像素对齐。绘制后端的设备像素
+对齐不能反写逻辑位置，绘制、命中、语义快照与外部滚动控制须使用一致的几何。
+
+用户反馈 Android 15 真机的 GUI touch 用例切换 OpenGL 后拖动明显改善；本阶段
+不优化 Software 性能，也不把这一体验对照视为定量性能基准。缓慢拖动的量化
+跳动与缺少惯性分别按以下阶段推进。
+
+## 2. 阶段与边界
+
+1. **A：输入适配。** 核对桌面原生滚动单位、连续增量与可用阶段，补齐必要的
+   平台事实和 GUI 透传；不在平台层插值、计算惯性或依据设备名称猜测能力。
+2. **B：位置精度。** 统一小数位置、最大范围、Reveal、滚动条、外部绑定、
+   虚拟化、文本锚点、表头与内容同步；不改变输入对应的总距离。
+3. **C：平滑呈现。** A／B 稳定后，独立设计离散目标过渡与连续输入的帧同步。
+   程序 SetScrollX/Y 保持立即生效；动画 API、默认策略和配置届时再确认。
+4. **D：惯性。** 区分系统惯性与 GUI 计算，明确采样时间、释放速度、取消、
+   边界及再次按下时的接管。触摸 Up 仍正常结束原手势，不伪造后续 Move。
+
+C／D 复用 Root 的按需帧机会和真实时间，不增加固定 60 FPS 定时器；平台不为
+统一形式伪造滚动会话或惯性。公开开关、运动算法、弹性越界、软件绘制性能优化
+均不混入 A／B。本轮实现前两项，后两项保留为独立后续工作。
+
+## 3. 实施前基线与差距
+
+以下描述 A／B 实施前的基线；最终契约见第 4、5 节。
+
+- WheelEvent 已有 WheelDeltaLine／WheelDeltaPixel，DeltaX/Y 为 float32。
+- Windows 把 WM_MOUSEWHEEL／WM_MOUSEHWHEEL 的 delta 除以 120 后按 Line
+  上报；保留小数步长，但步长、系统行数和精确距离的语义仍需区分。
+- X11 普通滚动仍来自核心 Button 4～7；XI2 已接入直接触摸和 Pinch，但尚未
+  接入普通连续滚动 valuator。连续 valuator 不保证是可靠的屏幕像素距离。
+- AppKit 已区分非精确和精确增量；WheelEvent 尚未保留 phase／momentumPhase。
+- ScrollView.SetScrollX/Y 对位置取整；scrollExtent 与 Reveal 也使用整 DIP
+  边界，文本布局校正及 ListView 可见性仍有依赖这一约定的路径。
+- 本文后续详细方案以保持现有事件分发、对象归属、信号连接和语义模型为前提，
+  不新增滚动框架或第二份声明式滚动状态。
+
+## 4. A：输入适配
+
+### 4.1 继续使用 WheelEvent
+
+不另建 ScrollEvent，不把触摸屏的 PointerEvent 改装成 WheelEvent，也不改变
+Window.DispatchEvent → EventDispatcher → WheelEventController 的同步交付路径。
+既有 ConnectScroll(EventContext, WheelInfo) 透传新增事实，不为同一输入并列添加
+一套 Begin／End 信号。ui 不直接导入 platform，不增加 Root／BuildContext 特例。
+带字段名的事件构造和既有回调签名保留；公开结构新增字段仍可能影响无字段名
+的完整字面量，不能宣称无条件源码兼容。构建与迁移检查须覆盖实际消费代码。
+
+单位名称澄清为 Step，保持常量数值和旧名称别名：
+
+```go
+type WheelDeltaMode uint8
+
+const (
+    WheelDeltaPixel WheelDeltaMode = iota
+    WheelDeltaStep
+)
+
+// Deprecated: Use WheelDeltaStep instead.
+const WheelDeltaLine = WheelDeltaStep
+```
+
+- Pixel 保留既有零值，表示宿主逻辑像素，即 DIP 距离，允许小数；不是物理像素。
+- Step 是原生相对步进量，允许小数，不表示已测量的文字行高。Windows 的
+  WHEEL_DELTA、XInput 的 increment 和 AppKit 的非精确增量各有原生基准；
+  不承诺所有设备一次物理操作都恰好产生 1 Step。
+- 旧 Line 常量比较与 Mode 数值继续兼容；此别名澄清当前模型的实际含义，
+  不新增第三种单位，也不把旧应用的行高乘数移进平台。结构体新增字段的
+  无字段名字面量例外见上，不因保留常量别名而宣称全部构造都无需迁移。
+- 本阶段保留 SetLineHeight 对步进距离的既有效果，Pixel 不乘行高。系统每格
+  行数／字符数、按页偏好与应用步长之间的策略单独记录，不在本轮静默改变
+  默认每格距离，或为取这个值临时扩充 Settings 接口。
+
+gui/dev 继续接受已有 mode="line"，可增加同义的 "step" 输入；不借改名新增绕过
+事件分发的滚动动作，也不使用 DevServer 代替原生验收。
+
+正 DeltaX／DeltaY 表示请求增加对应滚动偏移；原生自然滚动方向只换算一次。
+Position 始终为宿主 DIP；HiDPI 只作用于原生距离／位置换算，不缩放 Step。
+
+### 4.2 连续性与阶段独立表达
+
+WheelEvent 及 GUI 的 WheelInfo 包含以下可选事实，原字段保持：
+
+```go
+type WheelContinuity uint8
+
+const (
+    WheelContinuityUnknown WheelContinuity = iota
+    WheelContinuityDiscrete
+    WheelContinuityContinuous
+)
+
+type ScrollPhase uint8
+
+const (
+    ScrollBegin ScrollPhase = 1 << iota
+    ScrollUpdate
+    ScrollEnd
+    ScrollCancel
+    ScrollMayBegin
+    ScrollStationary
+)
+
+const ScrollNone ScrollPhase = 0
+
+// Additional fields in WheelEvent and WheelInfo:
+// Continuity   WheelContinuity
+// Phase        ScrollPhase
+// MomentumPhase ScrollPhase
+```
+
+- Continuity 描述原生交付方式，不表示设备类型或是否应该使用动画。连续的
+  Step 合法，Pixel 也不自动证明正在进行连续接触。不能根据小数、频率或名称猜测。
+- Phase 和 MomentumPhase 分别保留普通滚动及系统惯性阶段，使用位集合以免
+  丢失原生组合标记；可以同时报告普通 End 与惯性 Begin，不压成一个互斥状态。
+  各平台按标记含义显式映射，不能将 AppKit 的原生位值直接强转为新枚举。
+- None 表示此事件没有报告相应阶段；不表示系统承诺“没有惯性”，也不能据此
+  在普通 End 后自动启动 GUI 惯性。MayBegin／Stationary 保留为事实，不冒充位移。
+- 阶段事件允许两个 delta 都为零，仍须交付；一次输入的 delta 只能累计一次，
+  不因有两种阶段就交付两次。取消不能被解释为正常释放或惯性起点。
+  WheelEventController 透传事实；ScrollView 不应用取消样本的位移。开始／结束
+  样本如带有效位移仍按单位消费一次，阶段标志本身不额外制造位移。
+- 来源或阶段不可得时保持 Unknown／None，不用超时、预测下一事件或读取设备
+  名称伪造它们。A 不建立 GUI 滚动会话路由；C／D 再明确阶段对应的活动归属。
+- 本阶段不新增公开设备枚举、全局设备注册表或统一采样时钟。时间字段、原生
+  历史采样与速度计算在 C／D 有具体消费需求时设计；不以处理时刻冒充采样时间。
+
+ScrollPhase 是可选原生滚动事实，与现有直接触摸手势认领、NativeGestureEvent
+的缩放／旋转会话分开。平台不能为弥补帧率或驱动能力而制造这些阶段。
+
+### 4.3 三平台映射
+
+| 原生路径 | 单位与精度 | 连续性与阶段 |
+| --- | --- | --- |
+| Windows WM_MOUSEWHEEL／WM_MOUSEHWHEEL | delta / 120，Step，保留小数；沿用现有方向约定 | 消息本身不保证设备类型、滚动会话或惯性，保持 Unknown／None |
+| X11 核心 Button 4～7 回退 | ±1 Step | 离散交付；不制造阶段 |
+| X11 XI 2.1+ ScrollClass + Motion valuator | 按对应轴 increment 归一化为小数 Step，不能标成 Pixel | 原生连续 valuator 路径；没有阶段则保持 None |
+| AppKit 非精确 scrollingDelta | 保留原生相对量为 Step，GUI 再乘步长 | 不从单位推断连续性；原生提供阶段时据事实填充 |
+| AppKit 精确 scrollingDelta | 原生 points 换算宿主 DIP，一次换算，保留小数 | 保留 phase／momentumPhase；没有阶段时不猜设备或会话 |
+
+Windows 的稳定滚轮消息可以表达小数步长，但不因此变成精确 DIP 距离。
+独立的精确触控板／Direct Manipulation 路径必须先核实可用契约、资源和真实
+设备行为，再另行接入；不为统一表格引入预览 API 或伪造距离。若 WM_GESTURE
+等另外交付原生 Pan，也不能与兼容 Wheel 流重复消费；本轮不扩大其已有契约。
+
+Android／iOS 本阶段继续直接 Touch → GUI 滚动，B 同样适用。现有直接触摸接入
+不代表外接鼠标／触控板滚动已经支持；Android ACTION_SCROLL 与 UIKit 间接滚动
+需要各自原生入口的独立核对，不用桌面 Wheel 表格代替移动端能力声明。
+
+AppKit 保留已有 HasPreciseScrollingDeltas 判断及 pointsPerLogicalUnit 换算。
+不同时交付一份距离和一份估算步长，不套用其他框架对像素／角度的经验比例。
+普通结束和惯性开始之间可能存在事件间隔；不窥探后续事件队列来合并或吞掉
+当前 End，交给后续 GUI 运动设计解释。阶段投影保留原生已有的组合位。
+
+### 4.4 X11 连续滚动的接入重点
+
+1. XI 2.1 连续滚动、2.2 触摸、2.4 Pinch 分别判断能力；不能继续用“至少 2.2”
+   作为整个 XInput 接入的共同开关。扩展既有 libs/xi 绑定，不另建动态库入口。
+2. 读取 ScrollClass／ValuatorClass 的轴号、increment、首值与有效性；优先级
+   遵循原生 Preferred 事实，不根据轴标签字符串估算像素比例。按 source device
+   和轴保留基准，不把一次 XI_Motion 当成所有轴都有更新。
+3. QueryDevice、GenericEvent Cookie 的指针值先复制再释放，再进入应用回调。
+   首值不可用时首个样本只建立基准；换源、class 更新、热插拔、禁用、attachment
+   改变及重新启用时清理旧基准，避免重接后产生大幅跳动。
+4. 每个窗口合并既有 XI 事件掩码，由同一接入所有者提交，不能让滚动订阅覆盖
+   Touch／Pinch 订阅。Master 的 XI Motion／Button 被交付后，对应核心事件不会再
+   交付，必须完整解释所选事件中的普通鼠标分量，不能只提取滚轮后丢弃其余内容。
+   核心 Enter／Leave 与 XI crossing 可以独立交付，保留已有核心 crossing 路径，
+   不额外订阅 XI Enter／Leave；在真实进入时更新滚动轴基准，避免重复 Hover。
+5. 启用 XI 滚动的窗口使用 XI_Motion 与 XI_Button 的完整滚动选择：有滚动
+   valuator 的源轴使用 valuator；其他源轴用 XI 的旧式轮按钮。对应核心轮按钮
+   在这条路径中不再消费。只有窗口未成功启用该路径时才整体回退核心按钮。
+   不能全局关闭旧式轮按钮，或用短时间／坐标相同的启发式过滤重复事件。
+6. 重复过滤按 source device 和轴能力工作：一个源只有纵向 valuator 时，其
+   横向旧式轮按钮仍可用。PointerEmulated 等标志只按 XI 原生契约解释，不把
+   所有模拟按钮一概丢弃；单个普通滚轮操作最终只能产生一份 GUI 滚动增量。
+7. 预期的设备撤销竞争沿用既有 X error 捕获范围；不新增每事件 XSync。
+   选择失败不能留下同类事件“一半 XI、一半核心”的重复或丢失路径，须回滚并明确回退。
+8. 普通鼠标、标题栏移动、原生拖放共享鼠标状态及按压上下文；小数位置直接
+   转成宿主 DIP，原生上下文仅保存协议操作需要的时间、坐标与修饰状态，不把
+   XI 输入伪造成核心 XEvent 再送入 XIM。嵌套分发立即使外层原生操作授权失效。
+9. XI2 隐式抓取与核心显式抓取属于不同协议类别，XGrabPointer 不能直接替换。
+   沿用现有核心 XDND 路径时，先释放本客户端的 XI2 隐式抓取，再申请核心抓取；
+   使用原生样本时间并正常处理申请失败，不通过重试或延时掩盖协议不匹配。
+
+连续 Step 先解决采样细分丢失。XInput 不能提供可靠像素距离时，就不承诺触控板
+手指移动与 DIP 距离的一比一映射。Wayland 和设备专属属性映射不属于本阶段。
+
+## 5. B：小数滚动位置
+
+### 5.1 一个位置模型
+
+ScrollView 继续拥有 float32 的 scrollX／scrollY，不新增第二份显示偏移或整数
+偏移。SetScrollX/Y 去掉整数 DIP Round，保留有限值检查、取消旧 Reveal、钳制、
+内容更新、滚动条同步和 RequestPaint；仍同步生效，不隐式启动动画。
+
+- 整数请求保持原结果，小数请求在范围内按 float32 可表达精度保留。
+- 滚轮的 Step → DIP、Pixel、直接 Touch、滚动条、外部 ScrollClient、程序
+  设置和自动滚动共享同一实际位置，不能为不同来源维护不同取整规则。
+- 计算中可用 float64 避免中间消减与溢出，最后在既有 float32 边界写回。
+  不借此把全仓布局、几何和公共滚动 API 改为 float64。
+- Snapshot、LayoutVisible、表头／内容、内外滚动条和 hit-test 使用同一值。
+  本阶段不增加“目标位置”属性；C 引入过渡时再明确其与当前位置的关系。
+
+### 5.2 最大范围与端点可达
+
+不能只移除 setter 的 Round 而保留 scrollExtent 的整 DIP Ceil。统一计算：
+
+```text
+exact = max(0, float64(content) - float64(viewport))
+maxOffset = the smallest float32 value that is >= exact
+```
+
+复用现有 ceilScrollCoordinate 的定向窄化，移除 math.Ceil(exact)。它只补偿
+float32 转换误差，不制造完整 1 DIP 的滚动格点。普通范围使用真实小数差，
+大坐标下最多向外到下一个可表达 float32，误差界按该处 ULP 说明。
+
+例如内容 100.25、视口 100，最大偏移为 0.25，不能为 0 或 1。最后一行／列
+须完整可见；不能通过放宽“可见”断言掩盖裁切，也不能保留固定不足 1 DIP 的
+额外空白。滚动条 Max、Snapshot.MaxScroll 与实际钳制使用相同函数。
+
+### 5.3 Reveal 与文本锚点
+
+- Reveal 保持最小必要位移，分别对目标起点和“目标末端减视口”做必要的定向
+  float32 转换，不再对逻辑坐标做整 DIP Floor／Ceil。
+- 文本 LayoutVisible 校正、宽度重排、异步段落测量和 saveViewportAnchor
+  不得重新 Round。锚点使用原有字符及行内位置，不能在每轮校正后用已量化的
+  视口重新选择另一个锚点。只有模型、宽度或测量事实变化才请求新的校正。
+- 宿主与内容必须按同一转换与钳制约定往返；相同测量结果重复布局应达到固定
+  位置，不产生 offset → Reveal → layout 的无限反馈。
+- 普通浏览保留当前位置；已有“位于旧末端时随估计范围增长保持末端”的规则
+  保留，但比较与新位置采用真实范围，而不是旧的整数范围。
+- TextInput 的文本／光标局部绘制策略与单行内部居中不机械改动，只修改依赖
+  ScrollView 位置契约的路径。绘制用像素对齐不能覆盖保存的字符锚点。
+
+### 5.4 虚拟化、表格与自动滚动
+
+- ListView／TreeView 按真实 offset 寻找可见行并安排几何，行回收仍保留已获胜
+  的祖先滚动手势。移除专门容忍“最后不足 1 DIP 裁切”的旧补偿，改为核对真实
+  末端与可表达误差；超高行的起点 Reveal 不再取整。
+- 按需加载、估计行高、滚动范围动态更新继续使用原模型和通知，不把这次修复
+  扩大为预估总量 API 或新的虚拟化模型。
+- TableView 的表头、单元格、网格与紧包围轮廓取同一水平／垂直实际偏移；不
+  独立取整表头或最后一行。列宽分配中的防溢出舍入并非滚动状态，不机械删除。
+- 内置和外部 ScrollBar 保留小数 Value／Max，不回写取整值；GUI 同步仍遵守
+  代次、阻塞、反馈抑制和外部回调可销毁对象的契约。
+- 拖放边缘自动滚动的轴可用性不能再用 Floor(maxOffset)，否则不足 1 DIP 的
+  末段会被跳过。原有按真实帧间隔推进及余量机制逐项审视，不顺带重写。
+
+### 5.5 绘制与命中
+
+普通内容仍在 -offset 处布局，Scrollable 内容仍接收 LayoutVisible 的小数偏移，
+命中与语义边界沿现有坐标链换算。Widget 不新增 SnapRect 调用或 Android 偏移
+补丁；各后端继续遵守既有 Transform、Clip 和设备像素契约。
+
+有限物理像素下，相邻采样可以得到相同光栅结果，这不等于事件丢失。验收要求
+消除的是整数 DIP 在高倍率下跳过多个物理像素的量化；不承诺每个任意小数输入
+都必须改变屏幕像素。若发现后端违反现有小数坐标契约，另立后端修复与回归。
+
+不增加保留旧整数格点的兼容开关。公共参数／返回类型不变，整数调用不受影响；
+依赖旧 Round 行为的应用如确需整步，应显式传入整数。新行为作为精度修正说明，
+不能把改变 float32 表达精度上限或全部绘制抗锯齿作为本阶段承诺。
+
+## 6. 实现位置与验证设计
+
+| 范围 | 主要文件／已有主题 | 修改与验证重点 |
+| --- | --- | --- |
+| 共享输入事实 | platform/events/input_event.go、gui/input_info.go、gui/input_controller.go | 常量兼容、字段透传、零位移阶段、同步借用、回调重入 |
+| Windows | platform/windows/win32/input_windows.go、既有 WinAPI 输入绑定 | ±120、±15 等小数步长、横纵方向、DPI 不改变 Step、不虚构阶段 |
+| X11 | platform/linux/libs/xi、x11/input_linux.go、xinput_linux.go、既有平台初始化 | XI 2.1 能力、轴／基准、掩码共存、逐源逐轴去重和回退、热插拔 |
+| AppKit | platform/darwin/frameworks/appkit/appkit_darwin.go、cocoa/input_darwin.go | points／DIP、小数精度、普通／惯性阶段组合与零位移事件，不重复增量 |
+| ScrollView／条 | gui/scroll_view.go、scroll_bar.go、既有 scroll_view_test.go | 小数 setter、Step／Pixel 累计、边界、外部绑定、重复同步和销毁重入 |
+| 文本／虚拟化 | text_editor.go、list_view.go 与已有文本／列表测试 | 锚点稳定、Reveal 收敛、可见性、回收中触摸、增量模型及末端 |
+| 表格与自动滚动 | widgets/table_view.go、gui/drag_motion.go 与已有主题 | 头体网格同步、紧包围与滚动条、完整末段、同帧位移一致 |
+| UI／窗口用例 | 既有 ui／widgets-ui 主题及 tests/window 的输入／滚动／touch 入口 | 薄透传和源码兼容；可见位置／增量／阶段反馈、真实事件路径 |
+
+逻辑验证至少包括：
+
+1. 旧 WheelDeltaLine 与新 Step 的常量数值、零值 Pixel、旧构造与回调签名兼容；
+   连续 Step 不被当成 Pixel，未知连续性不被猜成离散。源字段和额外包装不混入。
+2. 0.125／0.25／0.5 等位移逐次累计、正反向、双轴、Shift 转向；NaN／Inf
+   不进入布局，巨大有限输入的计算避免中间溢出后反而失去滚动。
+3. `content=100.25, viewport=100` 的 max／offset 为 0.25；整数范围、无范围、
+   大坐标和 float32 边界有独立预期。原先“端点必须是整数”的断言改为真实
+   包含关系与 ULP 界，保留末行完整、范围一致、无过量空白的有效覆盖。
+4. 不同可见状态和尺寸下的 Reveal；文本多次宽度往返、行高修正、延迟布局、
+   caret／选区／滚动锚点；同一测量重复布局无反馈振荡。
+5. 外部 ScrollClient 小数请求及回传、解绑／Block／重入销毁；表格表头与行的
+   offset 相同，虚拟行回收不取消滚动，自动滚动到达不足 1 DIP 的末段。
+
+窗口验收覆盖 Android／iOS 的原生直接触摸、macOS 精确与普通滚动及系统惯性
+阶段、Windows 普通及高分辨率滚轮、X11 XI2 连续与核心回退路径。各平台缺少的
+硬件或协议能力单独记录；鼠标模拟不代替触控板或多点设备验收。
+
+位置／绘制验证选 1×、分数倍率和 2×／3×，比较整数与小数位置的边框、文字、
+裁剪、滚动末端、命中及相邻内容。共享契约同时审视 Software、OpenGL／GLES、
+Direct2D；不因 Software 较慢而跳过它的正确性，也不在本阶段开展性能优化。
+
+以上列出验收要求，不表示每个平台、设备和场景均已通过。已执行的全仓测试、
+平台包测试、交叉编译、原生窗口操作及剩余缺口以 Plan 的记录为准。
+
+## 7. 实施划分与后续入口
+
+1. 共享事实与 GUI 透传：保留旧常量兼容，不先加入动画和设备判定策略。
+2. X11 与 AppKit 分平台接入及原生回归；Windows 核对并保留其真实步进契约。
+   不把没有精确距离输入的后端伪装为已提供 Pixel。
+3. 小数位置核心与 ScrollClient；关联的端点、Reveal、文本锚点和虚拟化修正
+   保持可收敛，避免仅交付 setter 移除 Round 而留下内部相互取整。
+4. 表格、自动滚动及已有窗口入口的回归；UI 仅在公开事实需要时补薄适配。
+
+每批按可独立审查的功能／层次提交，相关单元回归随实现。A／B 必须有完整
+正确性验收后再宣称后续“平滑”或“惯性”已解决。C 的插值算法、默认开关、
+连续输入重采样及 D 的采样时间、速度／减速、系统惯性识别与接管另行设计。
+
+## 8. 参考依据
+
+- GTK **4.24.1** [GdkScrollUnit](https://docs.gtk.org/gdk4/enum.ScrollUnit.html)
+  分开 wheel click 与 surface logical pixel；
+  [EventControllerScroll](https://docs.gtk.org/gtk4/class.EventControllerScroll.html)
+  分开离散／连续输入、开始／结束及 decelerate。
+- Qt **6.8** [QWheelEvent](https://doc.qt.io/qt-6.8/qwheelevent.html)
+  分开 angleDelta、pixelDelta 与 phase，明确 X11 的 pixelDelta 具有驱动差异。
+- Flutter **3.29.0** [ScrollPosition](https://github.com/flutter/flutter/blob/3.29.0/packages/flutter/lib/src/widgets/scroll_position.dart)
+  使用浮点逻辑位置；
+  [ScrollPositionWithSingleContext](https://github.com/flutter/flutter/blob/3.29.0/packages/flutter/lib/src/widgets/scroll_position_with_single_context.dart)
+  分开直接拖动与 ballistic 活动。
+
+以上用于比较契约，不表示 GOUI 已实现相应能力。平台 API、源码依据与实际
+验收结果须分别记录；编译、鼠标模拟或系统设置查询不代替原生连续滚动验收。
+
+原生契约与实现证据：
+
+- Windows [WM_MOUSEWHEEL](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-mousewheel)
+  与 WM_MOUSEHWHEEL 的 WHEEL_DELTA／小数增量契约。步长不是屏幕像素。
+- [XI 2.x 协议](https://www.x.org/releases/current/doc/inputproto/XI2proto.txt)
+  的 2.1 ScrollClass、increment、valuator 与轮按钮兼容语义；2.2／2.4 能力独立。
+- Qt **6.8.3** [XCB 接入源码](https://github.com/qt/qtbase/blob/v6.8.3/src/plugins/platforms/xcb/qxcbconnection_xi2.cpp)
+  的 xi2SetupDevice／xi2HandleScrollEvent：按轴保存 increment 和基准，区分
+  valuator 与旧式按钮。GOUI 采用这一职责划分，不照搬驱动相关像素估计。
+- Xorg 源码快照 **fc625fe1** 的
+  [事件交付与 GrabDevice](https://github.com/mirror/xserver/blob/fc625fe172d9f6a149a594b5214364bedf680239/dix/events.c)：
+  core／XI crossing 分别交付；GrabDevice 在现有抓取的协议类别不同时返回
+  AlreadyGrabbed，即使抓取者为同一客户端。Linux X11 原生窗口回归另行验证此交接。
+- AppKit [scrollingDeltaY](https://developer.apple.com/documentation/appkit/nsevent/scrollingdeltay)、
+  [hasPreciseScrollingDeltas](https://developer.apple.com/documentation/appkit/nsevent/hasprecisescrollingdeltas)、
+  [phase](https://developer.apple.com/documentation/appkit/nsevent/phase) 与
+  [momentumPhase](https://developer.apple.com/documentation/appkit/nsevent/momentumphase)
+  的单位和阶段事实。精确单位不等于设备类型。
+- Qt **6.8.3** [Cocoa 接入源码](https://github.com/qt/qtbase/blob/v6.8.3/src/plugins/platforms/cocoa/qnsview_mouse.mm)
+  的 scrollWheel 实现包含普通 End 与惯性衔接的队列预看、估算像素／角度及
+  设备推断。GOUI 选择分别保留原生阶段，不采用这些归一化策略。
+
+
+## 9. 实现说明与验收边界（2026-12-03）
+
+- XInput 的触摸接入文件合并命名为 `xinput_linux.go`，同一所有者合并滚轮与
+  Pinch 的 master mask；直接触摸仍单独选择原生 slave，不接管间接触摸。
+  XISelectEvents 的错误仅在订阅变化时用 XSync 确认，逐次滚动不增加往返。
+  核心 Enter、DeviceChanged、HierarchyChanged 重新查询并替换轴基准，避免在窗口外
+  滚动或切换来源后沿用旧值；Preferred 轴优先，不从名称估算像素距离。
+- XI2 的 Motion／Button 与核心回退共用鼠标状态更新及同步原生操作上下文；
+  Enter／Leave 保留核心交付。纯滚动轴不制造 PointerMove，混合样本保留两个
+  分量；复制并释放 Cookie 后才调用应用，回调销毁／隐藏宿主则停止旧样本后续交付。
+- AppKit 原生位集合显式映射；普通与惯性阶段各保存一次，不预看或合并事件。
+  Windows 仅改用 Step 正名，保留既有 /120、方向及 DPI 转换位置。
+- 小数偏移在实际位置、范围、Reveal、文本校正、虚拟行、ScrollClient、布局、
+  命中和语义间保持一致。表头已有使用实际偏移的路径，未另加取整或补偿。
+- 原生排版回归的参考按段落测量范围、行矩形与内容裁剪的交集判断首行；
+  原生字体行矩形可能越过段落测量边界，不能用这部分作为浏览锚点。绘制提交的
+  第一个 TextLayout 可能已完全位于裁剪区上方，不能把它当成可见字符锚点。
+  保留字符位置、原断言容差和宽度往返检查，增加小数偏移覆盖。
+- 回归分别证明旧实现会丢失小数布局／触摸位移，并把 0.25 DIP 的尾段扩为 1 DIP；
+  新实现通过对应断言。窗口入口显示实际偏移并检查布局与范围，不以启动算验收。
+- 实际验证范围、既有失败和未执行项集中记录在 Plan；物理 XI 连续设备、
+  AppKit 原生触控板阶段／惯性、移动端真机及不同驱动仍需硬件验收。
+  本轮没有实现插值、GUI 惯性或软件绘制性能优化。
+
+
+## 10. 普通鼠标回归复盘（2026-12-03）
+
+首轮实现误把 XI2 接入当作核心鼠标流旁的一条滚轮通路。实际订阅 master 的
+Motion／Button 会接替对应核心交付；接入代码取得 Cookie 后只解析滚轮，随后
+返回“已处理”，普通移动、按下、释放没有进入 GUI。仅保留旧核心 handler 并不
+代表旧功能仍然可用。进一步检查发现，XI2 的隐式抓取也不能直接被既有核心
+XDND 抓取替换，这属于同一协议切换的影响范围。
+
+首轮单元测试直接验证轴差值、字段投影，GUI 测试直接构造事件，并未经过
+X server 的事件选择和抓取。`go test ./...` 只编译独立窗口程序，不执行其 main。
+当时 Linux 窗口验收实际执行了滚轮与键盘定位，未运行鼠标点击、带键移动、
+标题栏及原生拖放，不能以其通过替代已有输入的回归。这是协议影响分析和验收
+执行的遗漏，普通鼠标检查不需要等待物理触控板等额外硬件。
+
+本轮保留普通输入共用处理，增加鼠标状态、原生按压授权／重入、纯滚动与混合
+分量的单元覆盖；在既有平台 input 程序增加 `-kind=mouse`。该场景必须实际收到
+进入、左键按住移动、左／右／中键配对、非零滚轮及最后离开，不能仅靠进入／
+离开累计数量。既有 GUI 回调用例检查真实点击、拖动、右键、滚轮与释放状态；
+chrome_layout 检查标题栏、标签栏空白处移动和普通按钮；dragdrop 检查 Prepare、
+Begin、数据校验、Drop、End 与再次拖动。执行结果及尚未覆盖的设备见 Plan。

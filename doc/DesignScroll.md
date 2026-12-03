@@ -137,8 +137,10 @@ ScrollView 持有偏移、视口和内容范围；内部 viewport 是内容的�
 两个 ScrollBar 是其后置兄弟。Child／SetChild 管理唯一业务内容，不把滚动条
 暴露成应用内容槽；Children 是 Widget 的真实子树接口，Snapshot 可过滤结构节点。
 
-SetScrollX／SetScrollY 将偏移取整到整数 DIP，并钳制至实际范围，变化时沿正常
-布局／绘制失效路径更新。SetLineHeight 提供 WheelDeltaLine 的步进。
+SetScrollX／SetScrollY 保留小数 DIP 偏移，并钳制至实际范围，变化时沿正常
+布局／绘制失效路径同步更新。SetLineHeight 提供 WheelDeltaStep 的既有距离乘数，
+WheelDeltaLine 保留为兼容别名；Pixel 不乘步长。位置精度及原生事实见
+[DesignScrolling](DesignScrolling.md)。
 滚动槽与滑块默认都为 8 DIP，没有额外间距或两侧留白，最短 thumb 为 20 DIP。逐轴 Options
 控制轨道、滑块、间距及 Auto/Always/Hidden，颜色、边框和圆角继续属于样式。
 组合控件读取 ScrollGeometry 的实际槽位，不以滚动范围或固定宽度猜测占位。
