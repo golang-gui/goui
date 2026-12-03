@@ -82,3 +82,16 @@ Windows 交互桌面可追加 `-native`，改由 InitializeTouchInjection/Inject
 发送真实系统消息；它不同于物理屏幕验收。不要在无交互桌面的服务会话运行此
 场景。Linux 需要提供直接触摸能力的 X server/设备；XTest 鼠标输入不能验证 XI2
 触摸。macOS 的旧系统触控板与 macOS 27 的直接触摸分别记录验收，不互相替代。
+
+## 平滑滚轮与触摸惯性
+
+`go run ./tests/window/gui/touch -motion -painter opengl`（可加 `-ui`）通过正常
+DispatchEvent输入验证滚轮中间帧、触摸释放后继续滚动、再次轻点停止而不激活行。
+成功输出 `MOTION PASS` 并退出；等待有效布局／焦点／位置，20秒超时非零退出。
+普通自动场景仍使用未知时间，保留“没有足够采样则不产生惯性”的原有竞争断言。
+
+Windows追加 `-native -painter direct2d`，以系统Touch Injection取得真实采样时间，
+不将处理时间写成原生时间；注入Up沿用上一Update坐标。其他平台不伪造原生注入。
+此场景通过不等于物理设备手感验收。手工还应检查停住再松手、边界、惯性中继续
+拖动、禁用／隐藏与内容替换。键鼠应继续可用，系统触控板momentum不受本地
+TouchInertia开关影响。滚轮平滑用例明确设置40 DIP步长，避免系统字体差异改变目标。

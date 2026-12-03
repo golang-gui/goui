@@ -12,6 +12,10 @@
 // 报告含边界、计数、滚动和选区，便于独立断言，不以启动或截图作为通过。
 // 副作用：仅测试窗口及自己的报告；不启动键盘、访问剪贴板或修改系统配置。
 // 复位：重启并清理报告。退出：窗口关闭或报告目录创建 stop；移动也可系统终止。
+// 运动验收：-motion（可加 -ui）验证滚轮经过中间帧再到80 DIP；正常Up后偏移继续增加；
+// 再次轻点只停止惯性、不激活行。20秒超时非零退出，成功输出MOTION PASS。
+// Windows 加 -native 通过系统注入验证原生采样时间；未加时是GUI分发模拟，不算设备验收。
+// 手工：快速滑动后松手应减速，停住再松手不滑行；惯性中再次按下并继续拖动应跟手。
 package main
 
 import (
@@ -50,18 +54,23 @@ func require(ok bool, message string) {
 func mobile() bool { return runtime.GOOS == "android" || runtime.GOOS == "ios" }
 
 type scenario struct {
-	capture                 *diagnostics.Capture
-	backend                 string
-	app                     gui.Application
-	host                    gui.Surface
-	timer                   *gui.Timer
-	dir                     string
-	count, rows, frames     int
-	down, up, cancel        int
-	stage                   int
-	auto, stopped, verified bool
-	deadline                time.Time
-	value                   ui.State[int]
+	capture                  *diagnostics.Capture
+	backend                  string
+	app                      gui.Application
+	host                     gui.Surface
+	timer                    *gui.Timer
+	dir                      string
+	count, rows, frames      int
+	motionAuto, nativeMotion bool
+	releaseOffset            float32
+	motionPoint              geometry.Point
+	sampledTime              time.Duration
+	nativeSamples            int
+	down, up, cancel         int
+	stage                    int
+	auto, stopped, verified  bool
+	deadline                 time.Time
+	value                    ui.State[int]
 }
 
 func main() {
@@ -70,6 +79,7 @@ func main() {
 	uiMode := flag.Bool("ui", false, "使用声明式 UI")
 	transform := flag.Bool("transform", false, "双指变换画布")
 	native := flag.Bool("native", false, "系统原生触摸注入")
+	motion := flag.Bool("motion", false, "验证平滑滚轮、触摸惯性和轻点接管后退出")
 	flag.Parse()
 	must(os.Setenv("GOUI_PLAT_PAINTER", painterName))
 	dir := filepath.Join(os.TempDir(), "goui-touch")
@@ -79,7 +89,7 @@ func main() {
 		dir = filepath.Join(home, "Documents", "Touch")
 	}
 	must(os.MkdirAll(dir, 0700))
-	a := &scenario{dir: dir, auto: *auto, deadline: time.Now().Add(20 * time.Second), value: ui.MakeState(0)}
+	a := &scenario{dir: dir, auto: *auto, motionAuto: *motion, nativeMotion: *native, deadline: time.Now().Add(20 * time.Second), value: ui.MakeState(0)}
 	fmt.Println("TOUCH reports:", dir)
 	if *uiMode {
 		viewMode = "ui"
@@ -202,7 +212,11 @@ func (a *scenario) start(app gui.Application, host gui.Surface) {
 	})
 	a.timer = app.NewTimer()
 	a.timer.ConnectTimeout(a.tick)
-	must(a.timer.Start(50 * time.Millisecond))
+	interval := 50 * time.Millisecond
+	if a.motionAuto {
+		interval = 10 * time.Millisecond
+	}
+	must(a.timer.Start(interval))
 }
 
 type observer struct {
@@ -212,6 +226,13 @@ type observer struct {
 
 func (o *observer) HandleEvent(ctx gui.EventContext) {
 	if e, ok := ctx.Event().(events.PointerEvent); ok && e.PointerType == events.PointerTypeTouch {
+		if o.owner.motionAuto && o.owner.nativeMotion {
+			fmt.Printf("MOTION native type=%v time=%s pos=%v\n", e.EventType, e.Timestamp, e.Position)
+		}
+		if e.Timestamp > 0 {
+			o.owner.sampledTime = e.Timestamp
+			o.owner.nativeSamples++
+		}
 		switch e.EventType {
 		case events.PointerDown:
 			o.owner.down++
@@ -245,7 +266,9 @@ func (a *scenario) tick() {
 		}
 		require(a.backend == want, "绘制后端意外降级："+a.backend)
 	}
-	if a.auto {
+	if a.motionAuto {
+		a.exerciseMotion()
+	} else if a.auto {
 		a.exercise()
 	}
 	a.save()
@@ -257,7 +280,7 @@ func (a *scenario) exercise() {
 	}
 	button := gui.FindWidget(a.host, "action")
 	scroll := gui.FindWidget(a.host, "scroll").(*gui.ScrollView)
-	if button.Snapshot().Bounds.Height <= 0 || scroll.Snapshot().MaxScrollY <= 0 {
+	if button.Snapshot().Bounds.Width <= 0 || button.Snapshot().Bounds.Height <= 0 || a.host.Widget().Rect().Width <= 0 || scroll.Snapshot().MaxScrollY <= 0 {
 		return
 	}
 	switch a.stage {
@@ -315,9 +338,115 @@ func (a *scenario) save() {
 	if w := gui.FindWidget(a.host, "switch"); w != nil {
 		checked = w.(*widgets.Switch).Checked()
 	}
-	data, err := json.MarshalIndent(map[string]any{"pid": os.Getpid(), "focused": a.host.Focused(), "view": viewMode, "painter": painterName, "backend": a.backend, "auto": a.auto, "verified": a.verified, "stopped": a.stopped, "count": a.count, "rows": a.rows, "frames": a.frames, "down": a.down, "up": a.up, "cancel": a.cancel, "bounds": bounds, "scroll": scroll, "selection": selection, "checked": checked, "visible": a.host.Visible()}, "", "  ")
+	data, err := json.MarshalIndent(map[string]any{"pid": os.Getpid(), "focused": a.host.Focused(), "view": viewMode, "painter": painterName, "backend": a.backend, "auto": a.auto || a.motionAuto, "motion": a.motionAuto, "stage": a.stage, "sampleTime": a.sampledTime.String(), "samples": a.nativeSamples, "verified": a.verified, "stopped": a.stopped, "count": a.count, "rows": a.rows, "frames": a.frames, "down": a.down, "up": a.up, "cancel": a.cancel, "bounds": bounds, "scroll": scroll, "selection": selection, "checked": checked, "visible": a.host.Visible()}, "", "  ")
 	must(err)
 	path := filepath.Join(a.dir, "touch.json")
 	must(os.WriteFile(path+".tmp", data, 0600))
 	must(os.Rename(path+".tmp", path))
+}
+
+// 仅 Windows 的原生注入入口替换此函数；其他平台不伪装成原生触摸。
+var nativeScrollInput = func(gui.Surface, geometry.Point, events.EventType) error {
+	return fmt.Errorf("本平台没有原生触摸注入入口")
+}
+
+func (a *scenario) motionTouch(kind events.EventType, position geometry.Point, at time.Duration) {
+	if a.nativeMotion {
+		must(nativeScrollInput(a.host, position, kind))
+		return
+	}
+	must(a.host.DispatchEvent(events.PointerEvent{Timestamp: at, PointerType: gui.PointerTypeTouch, ID: 2001, EventType: kind, Position: position}))
+}
+
+func (a *scenario) exerciseMotion() {
+	require(time.Now().Before(a.deadline), fmt.Sprintf("滚动运动自动场景超时，stage=%d", a.stage))
+	if a.frames == 0 || !a.host.Focused() {
+		return
+	}
+	scroll := gui.FindWidget(a.host, "scroll").(*gui.ScrollView)
+	bounds, viewport := scroll.Snapshot().Bounds, scroll.ScrollGeometry().Viewport
+	if a.host.Widget().Rect().Width <= 0 || a.host.Widget().Rect().Height <= 0 || bounds.Width <= 0 || bounds.Height <= 0 || viewport.Width <= 0 || viewport.Height <= 0 || scroll.Snapshot().MaxScrollY < 300 {
+		return
+	}
+	switch a.stage {
+	case 0:
+		scroll.SetLineHeight(40)
+		scroll.SetSmoothWheel(true)
+		a.motionPoint = scroll.Snapshot().Bounds.Center()
+		must(a.host.DispatchEvent(events.WheelEvent{Position: a.motionPoint, DeltaY: 2, Mode: events.WheelDeltaStep}))
+		require(scroll.ScrollY() == 0, "平滑滚轮提前跳到目标")
+		a.stage = 1
+	case 1:
+		if scroll.ScrollY() == 0 {
+			return
+		}
+		require(scroll.ScrollY() < 80, "未观察到滚轮过渡帧")
+		fmt.Printf("MOTION wheel intermediate=%g\n", scroll.ScrollY())
+		a.stage = 2
+	case 2:
+		if scroll.ScrollY() != 80 {
+			return
+		}
+		scroll.SetScrollY(0)
+		a.motionPoint = scroll.Snapshot().Bounds.Center()
+		a.motionTouch(events.PointerDown, a.motionPoint, time.Second)
+		a.stage = 3
+	case 3:
+		if a.down < 1 {
+			return
+		}
+		a.motionPoint.Y -= 30
+		a.motionTouch(events.PointerMove, a.motionPoint, time.Second+25*time.Millisecond)
+		a.stage = 4
+	case 4:
+		if scroll.ScrollY() < 29 {
+			return
+		}
+		a.motionPoint.Y -= 30
+		a.motionTouch(events.PointerMove, a.motionPoint, time.Second+50*time.Millisecond)
+		a.stage = 5
+	case 5:
+		if scroll.ScrollY() < 59 {
+			return
+		}
+		a.motionPoint.Y -= 30
+		a.motionTouch(events.PointerMove, a.motionPoint, time.Second+75*time.Millisecond)
+		a.stage = 6
+	case 6: // 等待最后Move已交付，再以相同坐标Up，符合Windows注入契约。
+		if scroll.ScrollY() < 89 {
+			return
+		}
+		a.motionTouch(events.PointerUp, a.motionPoint, time.Second+100*time.Millisecond)
+		a.stage = 7
+	case 7:
+		if a.up < 1 || scroll.ScrollY() <= 91 {
+			return
+		}
+		require(a.count == 0 && a.rows == 0, "触摸滚动误触子项")
+		if a.nativeMotion {
+			require(a.nativeSamples >= 4 && a.sampledTime > 0, "原生触摸缺少采样时间")
+		}
+		fmt.Printf("MOTION inertia offset=%g native=%t sampled=%s\n", scroll.ScrollY(), a.nativeMotion, a.sampledTime)
+		a.motionPoint = scroll.Snapshot().Bounds.Center()
+		a.motionTouch(events.PointerDown, a.motionPoint, 2*time.Second)
+		a.stage = 8
+	case 8:
+		if a.down < 2 {
+			return
+		}
+		a.releaseOffset = scroll.ScrollY()
+		a.motionTouch(events.PointerUp, a.motionPoint, 2*time.Second+25*time.Millisecond)
+		a.stage = 9
+	case 9:
+		if a.up < 2 {
+			return
+		}
+		require(scroll.ScrollY() == a.releaseOffset && a.count == 0 && a.rows == 0, "停止惯性的轻点移动了内容或触发点击")
+		scroll.SetTouchInertia(false)
+		require(!scroll.TouchInertia(), "触摸惯性配置无效")
+		a.verified = true
+		a.save()
+		fmt.Println("MOTION PASS", viewMode, painterName, "native=", a.nativeMotion)
+		a.app.Quit()
+	}
 }
