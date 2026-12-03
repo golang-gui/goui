@@ -25,6 +25,8 @@ import (
 )
 
 type Window struct {
+	touchpad          *touchpadInput
+	touchpadTried     bool
 	nativeGesture     legacyGesture
 	inputClock        input.MillisecondClock
 	touches           input.Touches
@@ -442,6 +444,10 @@ func windowProc(hwnd winapi.HWND, message winapi.UINT, wParam winapi.WPARAM, lPa
 			return 0
 		}
 		window.closed = true
+		if window.touchpad != nil {
+			window.touchpad.destroy()
+			window.touchpad = nil
+		}
 		window.cancelTouches()
 		window.paintPacer.Reset()
 		cancelFileDialogs(window)
@@ -502,13 +508,23 @@ func windowProc(hwnd winapi.HWND, message winapi.UINT, wParam winapi.WPARAM, lPa
 			winapi.CloseGestureInfoHandle(winapi.HANDLE(lParam))
 			return 0
 		}
+	case winapi.DM_POINTERHITTEST:
+		if window.handleTouchpadHitTest(uint32(wParam & 0xffff)) {
+			return 0
+		}
 	case winapi.WM_POINTERDOWN, winapi.WM_POINTERUPDATE, winapi.WM_POINTERUP, winapi.WM_POINTERENTER, winapi.WM_POINTERLEAVE, winapi.WM_POINTERCAPTURECHANGED:
 		if window.handleTouch(message, wParam) {
 			return 0
 		}
 	case winapi.WM_CANCELMODE:
+		if window.touchpad != nil {
+			window.touchpad.cancel()
+		}
 		window.cancelTouches()
 	case winapi.WM_KILLFOCUS:
+		if window.touchpad != nil {
+			window.touchpad.cancel()
+		}
 		window.cancelTouches()
 		if window.hwnd == 0 {
 			return 0
@@ -542,6 +558,12 @@ func windowProc(hwnd winapi.HWND, message winapi.UINT, wParam winapi.WPARAM, lPa
 		ph := float32((lParam & 0xFFFF0000) >> 16)
 		scale := window.scaleFactor()
 		window.scale = scale
+		if window.touchpad != nil {
+			window.touchpad.resize(pw, ph, scale)
+		}
+		if window.closed || window.hwnd == 0 {
+			return 0
+		}
 		window.onEvent(events.SizeEvent{
 			Width:       pw / scale,
 			Height:      ph / scale,
@@ -567,6 +589,9 @@ func windowProc(hwnd winapi.HWND, message winapi.UINT, wParam winapi.WPARAM, lPa
 
 	case winapi.WM_SHOWWINDOW:
 		if wParam == 0 {
+			if window.touchpad != nil {
+				window.touchpad.cancel()
+			}
 			window.paintPacer.Reset()
 		}
 	case winapi.WM_ERASEBKGND:
@@ -578,7 +603,12 @@ func windowProc(hwnd winapi.HWND, message winapi.UINT, wParam winapi.WPARAM, lPa
 		var ps winapi.PAINTSTRUCT
 		winapi.BeginPaint(hwnd, &ps)
 		window.paintPacer.Painted(window.framePeriod())
-		window.onEvent(events.PaintEvent{})
+		if window.touchpad != nil {
+			window.touchpad.update()
+		}
+		if !window.closed {
+			window.onEvent(events.PaintEvent{})
+		}
 		winapi.EndPaint(hwnd, &ps)
 		return 0
 
@@ -1529,7 +1559,13 @@ func (w *Window) RequestState(state common.WindowState) error {
 func (w *Window) notifyState() {
 	state := w.State()
 	if state == common.WindowStateHidden || state == common.WindowStateMinimized {
+		if w.touchpad != nil {
+			w.touchpad.cancel()
+		}
 		w.cancelTouches()
+	}
+	if w.closed {
+		return
 	}
 	if state != w.state {
 		w.state = state

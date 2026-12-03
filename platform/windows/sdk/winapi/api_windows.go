@@ -74,6 +74,7 @@ var (
 	procGetGestureInfo           = user32Dll.NewProc("GetGestureInfo")
 	procCloseGestureInfoHandle   = user32Dll.NewProc("CloseGestureInfoHandle")
 	procGetPointerInfo           = user32Dll.NewProc("GetPointerInfo")
+	procGetPointerType           = user32Dll.NewProc("GetPointerType")
 	procGetPointerFrameInfo      = user32Dll.NewProc("GetPointerFrameInfo")
 
 	// DPI
@@ -971,6 +972,10 @@ func EnumDisplaySettings(device *uint16, mode DWORD, settings *DEVMODEW) bool {
 // GetPointerInfo copies the current message's pointer facts.
 func GetPointerInfo(id uint32, info *POINTER_INFO) bool {
 	return cgo.CallRet[BOOL](procGetPointerInfo.Addr(), id, info) != FALSE
+}
+
+func GetPointerType(id uint32, kind *uint32) bool {
+	return cgo.CallRet[BOOL](procGetPointerType.Addr(), id, kind) != FALSE
 }
 
 // GetPointerFrameInfo copies a native sample; nil requests its contact count.

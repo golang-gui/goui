@@ -1101,6 +1101,7 @@ type POINTER_INFO struct {
 
 const (
 	PT_TOUCH               = 2
+	PT_TOUCHPAD            = 5
 	POINTER_FLAG_INCONTACT = 0x4
 	POINTER_FLAG_CANCELED  = 0x8000
 	POINTER_FLAG_DOWN      = 0x10000
