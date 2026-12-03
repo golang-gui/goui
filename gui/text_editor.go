@@ -1227,11 +1227,8 @@ func (t *textEditor) layoutVisible(viewport geometry.Size, offset geometry.Point
 		t.offset.Y = max(0, offset.Y+delta)
 	}
 	if t.offset.Y != originalOffset.Y {
-		// Match SetScrollY/clampScroll independently of the previous offset.
-		// Directional floor/ceil would alternate forever around fractional
-		// native line metrics; the maximum offset must also be integral.
-		t.offset.Y = min(scrollExtent(t.contentSize().Height, viewport.Height),
-			mathx.Round(t.offset.Y))
+		// Match the host's fractional range without quantizing native metrics.
+		t.offset.Y = min(scrollExtent(t.contentSize().Height, viewport.Height), max(0, t.offset.Y))
 	}
 	if t.offset == originalOffset {
 		t.anchorPending = false
@@ -1542,11 +1539,9 @@ func (t *textEditor) saveViewportAnchor() {
 				g, baseY = &frame.Geometry, frame.Y
 			}
 			rect := g.Caret(textedit.Position{Offset: t.anchor.offset - rng.Start})
-			// Keep the original character while it explains the rounded
-			// viewport. Rounding a paragraph top down may put the offset in
-			// the preceding paragraph; sampling that paragraph first would
-			// replace the anchor and make subsequent width changes drift.
-			if mathx.Round(float32(t.heights.Top64(index)+float64(p.textOffset)+baseY+float64(rect.Y)+float64(t.anchor.within))) == t.offset.Y {
+			// Keep the original character while it explains the representable
+			// viewport; resampling a preceding paragraph would drift on reflow.
+			if float32(t.heights.Top64(index)+float64(p.textOffset)+baseY+float64(rect.Y)+float64(t.anchor.within)) == t.offset.Y {
 				return
 			}
 		}

@@ -1023,6 +1023,11 @@ func TestDragAutoScrollNestedAxesAndFractionalBoundary(t *testing.T) {
 	if y != inner {
 		t.Fatal("inner must scroll first")
 	}
+	inner.SetScrollY(inner.Snapshot().MaxScrollY - .25)
+	_, y, _, _ = win.dragScrollAxes()
+	if y != inner {
+		t.Fatal("不足1 DIP的末段被跳过")
+	}
 	inner.SetScrollY(2000)
 	_, y, _, _ = win.dragScrollAxes()
 	if y != outer {

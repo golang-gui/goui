@@ -2902,12 +2902,12 @@ func TestTableExternalScrollBarKeepsHeaderAndBodyAligned(t *testing.T) {
 	defer handle.Disconnect()
 	handleY := v.BindScroll(layout.DirectionVertical, vertical)
 	defer handleY.Disconnect()
-	v.scroll.SetScrollX(80)
-	v.scroll.SetScrollY(100)
-	if h.Snapshot().Range.Value != 80 || vertical.Snapshot().Range.Value != 100 || h.PageSize() != 240 || vertical.PageSize() != 148 {
+	v.scroll.SetScrollX(80.125)
+	v.scroll.SetScrollY(100.25)
+	if h.Snapshot().Range.Value != 80.125 || vertical.Snapshot().Range.Value != 100.25 || h.PageSize() != 240 || vertical.PageSize() != 148 {
 		t.Fatal("表格外部条没有按正文视口同步")
 	}
-	if v.headerRow.Rect().X != -80 || v.scroll.ScrollGeometry().HScrollBar.Width != 0 || v.scroll.ScrollGeometry().VScrollBar.Height != 0 || first.Width() != 400 {
+	if v.headerRow.Rect().X != -80.125 || v.scroll.ScrollGeometry().HScrollBar.Width != 0 || v.scroll.ScrollGeometry().VScrollBar.Height != 0 || first.Width() != 400 {
 		t.Fatal("外部关联改变表头对齐、列宽或隐藏槽位")
 	}
 }

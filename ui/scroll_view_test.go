@@ -212,15 +212,15 @@ func TestScrollTargetReusesBindingsAndIndependentLayout(t *testing.T) {
 		t.Fatal("Target 增加了布局 Widget 或关联丢失")
 	}
 	bar.Arrange(geometry.Rect(0, 0, 14, 100))
-	sv.SetScrollY(60)
-	if bar.Snapshot().Range.Value != 60 || other.Snapshot().Range.Value != 60 || bar.PageSize() != sv.ScrollGeometry().Viewport.Height || bar.StyleName() != "external" || bar.Thickness() != 14 || bar.ThumbThickness() != 6 {
+	sv.SetScrollY(60.125)
+	if bar.Snapshot().Range.Value != 60.125 || other.Snapshot().Range.Value != 60.125 || bar.PageSize() != sv.ScrollGeometry().Viewport.Height || bar.StyleName() != "external" || bar.Thickness() != 14 || bar.ThumbThickness() != 6 {
 		t.Fatal("Target 同步改变独立布局或样式")
 	}
 	for range 3 {
 		r.update(build())
 		arrangeScrollTarget(widget)
 	}
-	if s.binding != connection || widget.Children()[1] != bar || sv.ScrollY() != 60 {
+	if s.binding != connection || widget.Children()[1] != bar || sv.ScrollY() != 60.125 {
 		t.Fatal("普通重建重复绑定或重置偏移")
 	}
 	if len(widget.Snapshot().Children) != 3 || widget.Snapshot().Children[1].Role != gui.RoleScrollBar || widget.Snapshot().Children[1].Range == nil {
