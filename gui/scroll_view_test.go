@@ -2789,6 +2789,109 @@ func TestScrollViewNativeWheelKeepsConsumer(t *testing.T) {
 	}
 }
 
+// 经过窗口的正常分发验证方向解释；公共输入仍应保留当前样本的实时修饰键。
+func TestScrollViewNativeWheelModifiers(t *testing.T) {
+	wheel := func(dx, dy float32, phase, momentum events.ScrollPhase, modifiers events.Modifiers) events.Event {
+		return events.WheelEvent{Position: geometry.Point{X: 20, Y: 20}, DeltaX: dx, DeltaY: dy,
+			Mode: events.WheelDeltaPixel, Continuity: events.WheelContinuityContinuous,
+			Phase: phase, MomentumPhase: momentum, Modifiers: modifiers}
+	}
+	shiftUp := events.KeyEvent{EventType: events.KeyUp, Key: events.KeyShift}
+	for _, tc := range []struct {
+		name    string
+		samples []events.Event
+		want    geometry.Point
+	}{
+		{"合并结束与惯性开始", []events.Event{
+			wheel(0, 10, events.ScrollBegin, 0, events.ModifierShift),
+			wheel(0, 0, events.ScrollEnd, events.ScrollBegin, 0), shiftUp,
+			wheel(0, 5, 0, events.ScrollUpdate, 0),
+			wheel(0, 2, 0, events.ScrollEnd, 0),
+			wheel(0, 100, 0, events.ScrollUpdate, 0),
+		}, geometry.Point{X: 17}},
+		{"松开后独立结束事件", []events.Event{
+			wheel(0, 10, events.ScrollBegin, 0, events.ModifierShift), shiftUp,
+			wheel(0, 0, events.ScrollEnd, 0, 0),
+			wheel(0, 5, 0, events.ScrollBegin, 0),
+			wheel(0, 2, 0, events.ScrollUpdate, 0),
+		}, geometry.Point{X: 17}},
+		{"沿用最后实际消费的普通样本", []events.Event{
+			wheel(0, 10, events.ScrollBegin, 0, events.ModifierShift), shiftUp,
+			wheel(0, 5, events.ScrollUpdate, 0, 0),
+			wheel(0, 0, events.ScrollEnd, events.ScrollBegin, events.ModifierShift),
+			wheel(0, 5, 0, events.ScrollUpdate, events.ModifierShift),
+		}, geometry.Point{X: 10, Y: 10}},
+		{"空开始不固定滚动方向", []events.Event{
+			wheel(0, 0, events.ScrollMayBegin, 0, events.ModifierShift), shiftUp,
+			wheel(0, 10, events.ScrollUpdate, 0, 0),
+			wheel(0, 5, 0, events.ScrollBegin, events.ModifierShift),
+		}, geometry.Point{Y: 15}},
+		{"首事件只有惯性", []events.Event{
+			wheel(0, 10, 0, events.ScrollBegin, events.ModifierShift), shiftUp,
+			wheel(0, 5, 0, events.ScrollUpdate, 0),
+		}, geometry.Point{X: 15}},
+		{"空普通阶段后首个位移来自惯性", []events.Event{
+			wheel(0, 0, events.ScrollMayBegin, 0, events.ModifierShift), shiftUp,
+			wheel(0, 10, 0, events.ScrollBegin, 0),
+			wheel(0, 5, 0, events.ScrollUpdate, events.ModifierShift),
+		}, geometry.Point{Y: 15}},
+		{"原生横向增量不重复交换", []events.Event{
+			wheel(10, 0, events.ScrollBegin, 0, events.ModifierShift), shiftUp,
+			wheel(5, 0, 0, events.ScrollBegin, 0),
+		}, geometry.Point{X: 15}},
+		{"新开始重置旧方向", []events.Event{
+			wheel(0, 10, events.ScrollBegin, 0, events.ModifierShift), shiftUp,
+			wheel(0, 0, 0, events.ScrollEnd, 0),
+			wheel(0, 5, events.ScrollBegin, 0, 0),
+			wheel(0, 10, 0, events.ScrollBegin, events.ModifierShift),
+		}, geometry.Point{X: 10, Y: 15}},
+		{"取消后不复活方向或位移", []events.Event{
+			wheel(0, 10, events.ScrollBegin, 0, events.ModifierShift),
+			wheel(0, 100, events.ScrollCancel, 0, 0),
+			wheel(0, 100, 0, events.ScrollUpdate, 0),
+			wheel(0, 5, events.ScrollBegin, 0, 0),
+		}, geometry.Point{X: 10, Y: 5}},
+		{"按键中断后新开始", []events.Event{
+			wheel(0, 10, events.ScrollBegin, 0, events.ModifierShift),
+			events.KeyEvent{EventType: events.KeyDown, Key: events.KeyA},
+			wheel(0, 100, 0, events.ScrollUpdate, 0),
+			wheel(0, 5, events.ScrollBegin, 0, 0),
+		}, geometry.Point{X: 10, Y: 5}},
+		{"无阶段像素输入使用实时修饰键", []events.Event{
+			wheel(0, 10, 0, 0, events.ModifierShift), shiftUp,
+			wheel(0, 5, 0, 0, 0),
+		}, geometry.Point{X: 10, Y: 5}},
+		{"步进滚轮使用实时修饰键", []events.Event{
+			events.WheelEvent{Position: geometry.Point{X: 20, Y: 20}, DeltaY: 1, Mode: events.WheelDeltaStep, Modifiers: events.ModifierShift}, shiftUp,
+			events.WheelEvent{Position: geometry.Point{X: 20, Y: 20}, DeltaY: 1, Mode: events.WheelDeltaStep},
+		}, geometry.Point{X: 40, Y: 40}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sv, win, _, _ := scrollMotionFixture(t)
+			var current events.WheelEvent
+			observed := 0
+			observer := NewWheelEventController()
+			observer.SetPhase(PhaseCapture)
+			observer.ConnectScroll(func(ctx EventContext, info WheelInfo) {
+				observed++
+				if info.Modifiers != current.Modifiers || ctx.Event().(events.WheelEvent).Modifiers != current.Modifiers {
+					t.Fatal("冻结滚动方向改写了公共输入事实", info, current)
+				}
+			})
+			sv.AddEventController(observer)
+			for _, sample := range tc.samples {
+				current, _ = sample.(events.WheelEvent)
+				if err := win.DispatchEvent(sample); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if observed == 0 || sv.ScrollX() != tc.want.X || sv.ScrollY() != tc.want.Y || sv.Snapshot().ScrollX != tc.want.X || sv.Snapshot().ScrollY != tc.want.Y {
+				t.Fatalf("实际偏移=(%g,%g)，期望=%v，收到样本=%d", sv.ScrollX(), sv.ScrollY(), tc.want, observed)
+			}
+		})
+	}
+}
+
 func TestScrollViewNativeWheelCancellation(t *testing.T) {
 	for _, operation := range []string{"hide", "disable", "detach", "controller", "set", "reveal", "replace", "direction", "key", "pointer", "focus"} {
 		t.Run(operation, func(t *testing.T) {
