@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/golang-gui/goui/core/geometry"
+	"github.com/golang-gui/goui/layout"
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/graphics/software"
 	"github.com/golang-gui/goui/platform/typography"
@@ -682,5 +683,116 @@ func TestDrawableDoesNotRestrictRenderWidgetTarget(t *testing.T) {
 				t.Fatal("离屏绘制影响了屏幕续帧或根裁剪")
 			}
 		})
+	}
+}
+
+// 共享一个绘制原点，保持既有图元和1:1图片像素。预乘RGBA8、透明背景；
+// 比较远离裁剪边界的内容块，要求每帧仅整体平移整数物理像素，逐字节相同。
+// 旧实现的相邻小数行高会使不同子项在不同帧跳动，不能满足此断言。
+func TestScrollViewPaintSharesDeviceGrid(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 2} {
+		for _, extent := range []float32{400, 1 << 25} {
+			t.Run(fmt.Sprintf("scale=%g/extent=%g", scale, extent), func(t *testing.T) {
+				backend, err := software.NewPainter(&widgetRenderSurface{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer backend.Destroy()
+				source := image.NewRGBA(image.Rect(0, 0, 4, 4))
+				for y := range 4 {
+					for x := range 4 {
+						source.SetRGBA(x, y, color.RGBA{R: byte((x + y) % 2 * 255), A: 255})
+					}
+				}
+				icon, err := backend.NewImage(source)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer icon.Destroy()
+				content := new(painterTestContainer)
+				content.SetMinSize(geometry.Size{Width: 160, Height: extent})
+				for _, y := range []float32{20.25, 60.75} {
+					child := newPainterTestWidget(func(p Painter) {
+						p.FillRoundRect(geometry.Rect(0, 0, 70.5, 25.5), 4, graphics.RGBA(70, 130, 190, 180))
+						p.DrawImage(geometry.Rect(9, 7, 4/scale, 4/scale), icon)
+						p.DrawLine(geometry.Point{X: 20, Y: 13.25}, geometry.Point{X: 55, Y: 13.25}, 1/scale, graphics.RGB(0, 0, 0))
+					})
+					content.AddChild(child)
+					child.Arrange(geometry.Rect(10.25, y, 80, 30))
+				}
+				view := NewScrollView()
+				view.SetChild(content)
+				view.Measure(layout.Tight(geometry.Size{Width: 120, Height: 130}))
+				view.Arrange(geometry.Rect(7.25, 9.5, 120, 130))
+				viewportY := view.Rect().Y + view.viewport.Rect().Y
+				origin := math.Floor(float64(viewportY*scale) + .5)
+				var reference *image.RGBA
+				for frame := 0; frame <= 20; frame++ {
+					offset := float32(frame) / 10
+					view.SetScrollY(offset)
+					rect := content.Rect()
+					img, err := backend.RenderImage(int(160*scale), int(170*scale), scale, func() { paintWidget(view, newPainter(backend, geometry.Rect(0, 0, 160, 170), scale)) })
+					if err != nil {
+						t.Fatal(err)
+					}
+					if view.ScrollY() != offset || content.Rect() != rect || view.Snapshot().ScrollY != offset {
+						t.Fatal("绘制改变了逻辑几何")
+					}
+					rgba := img.(*image.RGBA)
+					if reference == nil {
+						reference = rgba
+						continue
+					}
+					dy := int(math.Floor(float64((viewportY-offset)*scale)+.5) - origin)
+					for y := int(32 * scale); y < int(105*scale); y++ {
+						for x := int(21 * scale); x < int(87*scale); x++ {
+							if got, want := rgba.RGBAAt(x, y+dy), reference.RGBAAt(x, y); got != want {
+								t.Fatalf("frame%d offset=%g (%d,%d)=%v want=%v，内容发生重采样或局部跳动", frame, offset, x, y, got, want)
+							}
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestScrollViewPaintShowsFractionalTrailingEdge(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 2} {
+		for _, origin := range []float32{0, .25, .5, .8} {
+			for _, height := range []float32{100.25, 100.5, 100.7} {
+				for _, page := range []float32{40, 40.5, 39.2} {
+					backend, err := software.NewPainter(&widgetRenderSurface{})
+					if err != nil {
+						t.Fatal(err)
+					}
+					content := new(painterTestContainer)
+					content.SetMinSize(geometry.Size{Width: 80, Height: height})
+					footer := newPainterTestWidget(func(p Painter) { p.FillRect(geometry.Rect(0, 0, 40, 1/scale), graphics.RGB(0, 255, 0)) })
+					content.AddChild(footer)
+					footer.Arrange(geometry.Rect(10, height-1/scale, 40, 1/scale))
+					view := NewScrollView()
+					view.SetDirection(ScrollVertical)
+					view.SetChild(content)
+					view.Measure(layout.Tight(geometry.Size{Width: 100, Height: page}))
+					view.Arrange(geometry.Rect(0, origin, 100, page))
+					view.SetScrollY(math.MaxFloat32)
+					img, err := backend.RenderImage(int(120*scale), int(70*scale), scale, func() { paintWidget(view, newPainter(backend, geometry.Rect(0, 0, 120, 70), scale)) })
+					backend.Destroy()
+					if err != nil {
+						t.Fatal(err)
+					}
+					bottom := int(math.Ceil(float64((origin + page) * scale)))
+					visible := false
+					for y := bottom - 3; y < bottom; y++ {
+						c := color.RGBAModel.Convert(img.At(int(25*scale), y)).(color.RGBA)
+						visible = visible || c.G > 0
+					}
+					if !visible {
+						t.Fatalf("末端底线被裁掉：scale=%g origin=%g extent=%g page=%g offset=%g", scale, origin, height, page, view.ScrollY())
+					}
+				}
+			}
+		}
 	}
 }

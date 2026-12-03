@@ -17,6 +17,13 @@ import (
 // or a Root.AfterPaint callback.
 // Widgets draw themselves in local logical coordinates; the GUI traversal
 // owns child painting and restores state before entering a child or sibling.
+// A container may implement ChildPaintOffset() (offset, anchor geometry.Point)
+// to align a shared child translation to device pixels. Both values are local
+// DIP: offset is already included in child layout, and anchor is a stable point
+// before that translation. Only child painting is corrected. Logical layout,
+// input and semantic coordinates stay fractional and the container clip stays
+// fixed. A scroll viewport anchors its trailing content edge so the final row
+// remains visible; zero offset preserves its original raster placement.
 type Painter interface {
 	// Save pushes the current clip and transform. Every Save must be paired
 	// with Restore before the current paint callback returns.
@@ -157,6 +164,30 @@ func (p *painter) paintWidget(widget Widget) {
 	}()
 
 	p.paintSelf(widget, saveDepth)
+	if scope, ok := widget.(interface {
+		ChildPaintOffset() (geometry.Point, geometry.Point)
+	}); ok {
+		offset, anchor := scope.ChildPaintOffset()
+		// Only the device-pixel phase matters. Reduce before snapping so
+		// subtracting distant content edges cannot lose a fractional DIP.
+		phase := func(v float32) float32 {
+			if p.scale > 0 {
+				return float32(math.Mod(float64(v)*float64(p.scale), 1) / float64(p.scale))
+			}
+			return v
+		}
+		anchor = geometry.Point{X: phase(anchor.X), Y: phase(anchor.Y)}
+		before := p.base.SnapRect(geometry.Rectangle{Pos: anchor}).Pos
+		after := p.base.SnapRect(geometry.Rectangle{Pos: geometry.Point{X: anchor.X + offset.X, Y: anchor.Y + offset.Y}}).Pos
+		// SnapRect returns local DIP, whose subtraction can retain rounding
+		// noise at fractional DPI. Recover the integral device displacement.
+		aligned := func(v float32) float32 { return float32(math.Round(float64(v)*float64(p.scale))) / p.scale }
+		dx, dy := aligned(after.X-before.X)-offset.X, aligned(after.Y-before.Y)-offset.Y
+		if !math.IsNaN(float64(dx)) && !math.IsInf(float64(dx), 0) && !math.IsNaN(float64(dy)) && !math.IsInf(float64(dy), 0) {
+			p.state.offset.X += dx
+			p.state.offset.Y += dy
+		}
+	}
 
 	// WidgetBase owns the canonical child slice. Reading it directly avoids a
 	// defensive Children() copy for every Widget on every frame. Paint is
