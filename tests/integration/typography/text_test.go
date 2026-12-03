@@ -59,19 +59,47 @@ func TestTextViewNativeResizeAnchor(t *testing.T) {
 		return draw
 	}
 	arrange(507)
-	for offset := float32(890); offset < 918; offset++ {
+	// 保留原890～917整数样本，为每项增加一个0.125 DIP小数位置。
+	for sample := 0; sample < 56; sample++ {
+		offset := float32(890 + sample/2)
+		if sample%2 != 0 {
+			offset += .125
+		}
 		arrange(507)
 		scroll.SetScrollY(0)
 		scroll.SetScrollY(offset)
 		before := capture()
-		text := before.layouts[0].Text()
-		lines, _ := before.layouts[0].MeasureMetrics()
-		localY := v.Padding().Top - before.points[0].Y
-		line := 0
-		for line+1 < len(lines) && lines[line+1].Y <= localY {
-			line++
+
+		// 原生行的字体矩形可能越过段落测量边界；Paint也可能提交已在裁剪区上方的段落。
+		// 以段落测量范围内真正相交的首行作为参考，不把提交了TextLayout当成仍可见。
+		var text string
+		var anchor int
+		var within float32
+		visible := false
+		for i, l := range before.layouts {
+			lines, _ := l.MeasureMetrics()
+			_, height := l.MeasureSize()
+			for _, line := range lines {
+				top := float64(before.points[i].Y) + float64(line.Y)
+				bottom := min(top+float64(line.Height), float64(before.points[i].Y)+float64(height))
+				if bottom <= float64(v.Padding().Top) {
+					continue
+				}
+				if top >= float64(scroll.ScrollGeometry().Viewport.Height-v.Padding().Bottom) {
+					break
+				}
+				text, anchor, within = l.Text(), line.Start, float32(float64(v.Padding().Top)-top)
+				visible = true
+				break
+			}
+			if visible {
+				break
+			}
 		}
-		anchor, within := lines[line].Start, localY-lines[line].Y
+		if !visible {
+			t.Fatal("视口没有实际可见的原生文字行")
+		}
+
 		for _, width := range []float32{457, 441, 482, 532, 591, 532, 482, 441, 507} {
 			arrange(width)
 			after := capture()
