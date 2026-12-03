@@ -140,6 +140,19 @@ func NewTableView() *TableView {
 	return v
 }
 
+// TouchInertia reports whether direct-touch scrolling decelerates on release.
+func (v *TableView) TouchInertia() bool { return v.scroll.TouchInertia() }
+
+// SetTouchInertia controls local inertia, independently of native momentum.
+func (v *TableView) SetTouchInertia(enabled bool) { v.scroll.SetTouchInertia(enabled) }
+
+// SmoothWheel reports whether the body animates unphased Step wheel input.
+func (v *TableView) SmoothWheel() bool { return v.scroll.SmoothWheel() }
+
+// SetSmoothWheel configures the body's wheel presentation without changing
+// selection, columns or the independently owned external scroll clients.
+func (v *TableView) SetSmoothWheel(enabled bool) { v.scroll.SetSmoothWheel(enabled) }
+
 // HScrollBarOptions returns the normalized built-in horizontal bar options.
 func (v *TableView) HScrollBarOptions() gui.ScrollBarOptions {
 	return v.scroll.HScrollBarOptions()
