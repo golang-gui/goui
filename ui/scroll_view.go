@@ -26,6 +26,8 @@ type ScrollViewView struct {
 	child          View
 	direction      ScrollDirection
 	dragAutoScroll bool
+	smoothWheel    bool
+	touchInertia   bool
 	hScrollBar     ScrollBarOptions
 	vScrollBar     ScrollBarOptions
 }
@@ -35,7 +37,7 @@ type ScrollViewView struct {
 // ScrollView(TextView()).Style("text-view") includes both scrollbars inside
 // the editor frame. An unstyled ScrollView remains transparent.
 func ScrollView(child View) *ScrollViewView {
-	v := &ScrollViewView{dragAutoScroll: true}
+	v := &ScrollViewView{dragAutoScroll: true, touchInertia: true}
 	v.Self = v
 	v.child = child
 	return v
@@ -43,6 +45,18 @@ func ScrollView(child View) *ScrollViewView {
 
 func (v *ScrollViewView) DragAutoScroll(enabled bool) *ScrollViewView {
 	v.dragAutoScroll = enabled
+	return v
+}
+
+// TouchInertia controls local direct-touch deceleration. Omission restores true.
+func (v *ScrollViewView) TouchInertia(enabled bool) *ScrollViewView {
+	v.touchInertia = enabled
+	return v
+}
+
+// SmoothWheel enables animated Step wheel input. Omission restores false.
+func (v *ScrollViewView) SmoothWheel(enabled bool) *ScrollViewView {
+	v.smoothWheel = enabled
 	return v
 }
 
@@ -81,6 +95,8 @@ func (v *ScrollViewView) Mount(BuildContext) gui.Widget {
 func (v *ScrollViewView) Update(ctx BuildContext, widget gui.Widget) {
 	widget.(*gui.ScrollView).SetDirection(v.direction)
 	widget.(*gui.ScrollView).SetDragAutoScroll(v.dragAutoScroll)
+	widget.(*gui.ScrollView).SetSmoothWheel(v.smoothWheel)
+	widget.(*gui.ScrollView).SetTouchInertia(v.touchInertia)
 	widget.(*gui.ScrollView).SetHScrollBarOptions(v.hScrollBar)
 	widget.(*gui.ScrollView).SetVScrollBarOptions(v.vScrollBar)
 	ctx.UpdateChild(widget.(*gui.ScrollView), v.child)
