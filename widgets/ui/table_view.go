@@ -95,6 +95,8 @@ type TableViewView[T any] struct {
 	hScrollBar            baseui.ScrollBarOptions
 	vScrollBar            baseui.ScrollBarOptions
 	autoLoad              bool
+	smoothWheel           bool
+	touchInertia          bool
 	prefetchDistance      float32
 }
 
@@ -107,7 +109,7 @@ const (
 // TableView declares a self-scrolling table. Reuse a non-nil model pointer to
 // retain state. Value models reinstall on every update; typed nil is unsupported.
 func TableView[T any](model widgets.TableData[T], columns ...*TableColumnView[T]) *TableViewView[T] {
-	v := &TableViewView[T]{model: model, columns: slices.Clone(columns), autoLoad: true}
+	v := &TableViewView[T]{touchInertia: true, model: model, columns: slices.Clone(columns), autoLoad: true}
 	v.Self = v
 	return v
 }
@@ -117,6 +119,18 @@ func (v *TableViewView[T]) Model(model widgets.TableData[T]) *TableViewView[T] {
 }
 func (v *TableViewView[T]) Columns(columns ...*TableColumnView[T]) *TableViewView[T] {
 	v.columns = slices.Clone(columns)
+	return v
+}
+
+// TouchInertia controls local direct-touch deceleration. Omission restores true.
+func (v *TableViewView[T]) TouchInertia(enabled bool) *TableViewView[T] {
+	v.touchInertia = enabled
+	return v
+}
+
+// SmoothWheel enables animated Step wheel input. Omission restores false.
+func (v *TableViewView[T]) SmoothWheel(enabled bool) *TableViewView[T] {
+	v.smoothWheel = enabled
 	return v
 }
 
@@ -265,6 +279,8 @@ func (v *TableViewView[T]) Update(ctx baseui.BuildContext, widget gui.Widget) {
 	table.SetHScrollBarOptions(v.hScrollBar)
 	table.SetVScrollBarOptions(v.vScrollBar)
 	table.SetAutoLoad(v.autoLoad)
+	table.SetSmoothWheel(v.smoothWheel)
+	table.SetTouchInertia(v.touchInertia)
 	table.SetPrefetchDistance(v.prefetchDistance)
 	var next []*widgets.TableColumn
 	var blocked signal.Handles

@@ -60,6 +60,30 @@ func TestTableViewBarOptionsUpdateAndRestore(t *testing.T) {
 	}
 }
 
+func TestTableViewSmoothWheelUpdatesAndRestores(t *testing.T) {
+	m, ctx := newTableBindingModel(), new(treeBindingContext)
+	build := func() *TableViewView[string] {
+		return TableView(m, TableColumn("value", "Value", func(_ widgets.TableRow, value string) baseui.View { return baseui.Label(value) }).Width(200))
+	}
+	v := build()
+	table := v.Mount(ctx).(*widgets.TableView)
+	defer v.Unmount(ctx, table)
+	defer table.SetModel(nil)
+	v.Update(ctx, table)
+	column, connections := table.Columns()[0], m.connections
+	if table.SmoothWheel() || !table.TouchInertia() {
+		t.Fatal("表格滚动默认错误")
+	}
+	build().SmoothWheel(true).TouchInertia(false).Update(ctx, table)
+	if !table.SmoothWheel() || table.TouchInertia() || table.Columns()[0] != column || m.connections != connections {
+		t.Fatal("滚轮配置重建列／模型，或未转发")
+	}
+	build().Update(ctx, table)
+	if table.SmoothWheel() || !table.TouchInertia() {
+		t.Fatal("省略配置未恢复默认")
+	}
+}
+
 func TestTableViewTextInputFillsCell(t *testing.T) {
 	m := newTableBindingModel()
 	ctx := new(treeBindingContext)

@@ -26,6 +26,23 @@ func TestScrollViewDragAutoScrollDefaultsAndUpdates(t *testing.T) {
 	}
 }
 
+func TestScrollViewSmoothWheelUpdatesAndRestores(t *testing.T) {
+	r := newRoot()
+	defer r.update(nil)
+	sv := r.update(ScrollView(Label("content"))).(*gui.ScrollView)
+	child := sv.Child()
+	if sv.SmoothWheel() || !sv.TouchInertia() {
+		t.Fatal("滚动默认错误")
+	}
+	if r.update(ScrollView(Label("content")).SmoothWheel(true).TouchInertia(false)) != sv || !sv.SmoothWheel() || sv.TouchInertia() || sv.Child() != child {
+		t.Fatal("声明没有更新原宿主，或替换了内容")
+	}
+	r.update(ScrollView(Label("content")))
+	if sv.SmoothWheel() || !sv.TouchInertia() {
+		t.Fatal("省略声明没有恢复默认")
+	}
+}
+
 func TestScrollViewBarOptionsUpdateAndRestore(t *testing.T) {
 	r := newRoot()
 	defer r.update(nil)
