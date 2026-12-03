@@ -1,6 +1,8 @@
 package events
 
 import (
+	"time"
+
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/platform/common"
 )
@@ -176,6 +178,10 @@ const (
 type PointerID uint64
 
 type PointerEvent struct {
+	// Timestamp is the native sample time in an opaque monotonic clock domain.
+	// Zero means unknown. Only differences within the same input stream are
+	// meaningful; it must not be compared with time.Time or frame timestamps.
+	Timestamp   time.Duration
 	PointerType PointerType
 	ID          PointerID
 	EventType   EventType

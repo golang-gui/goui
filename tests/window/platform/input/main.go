@@ -79,10 +79,14 @@ func run(kind string, count int, timeout time.Duration) error {
 		case events.PointerEvent:
 			if kind == "pointer" || kind == "mouse" {
 				matched = true
-				fmt.Printf("pointer type=%s pos=%v button=%s buttons=%s modifiers=%s\n", pointerEventTypeName(e.Type()), e.Position, pointerButtonName(e.Button), pointerButtonsName(e.Buttons), modifiersName(e.Modifiers))
+				fmt.Printf("pointer type=%s pos=%v button=%s buttons=%s modifiers=%s timestamp=%s\n", pointerEventTypeName(e.Type()), e.Position, pointerButtonName(e.Button), pointerButtonsName(e.Buttons), modifiersName(e.Modifiers), e.Timestamp)
 			}
 			if kind == "mouse" && mouseErr == nil {
-				mouseErr = mouse.pointer(e)
+				if (e.EventType == events.PointerDown || e.EventType == events.PointerMove || e.EventType == events.PointerUp) && e.Timestamp <= 0 {
+					mouseErr = fmt.Errorf("原生鼠标样本缺少时间: %+v", e)
+				} else {
+					mouseErr = mouse.pointer(e)
+				}
 			}
 		case events.KeyEvent:
 			if kind == "key" {

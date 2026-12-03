@@ -27,6 +27,7 @@ var (
 	aInputQueueGetEvent               = libandroid.NewSymbol("AInputQueue_getEvent")
 	aInputEventGetType                = libandroid.NewSymbol("AInputEvent_getType")
 	aInputEventGetSource              = libandroid.NewSymbol("AInputEvent_getSource")
+	aMotionEventGetEventTime          = libandroid.NewSymbol("AMotionEvent_getEventTime")
 	aMotionEventGetAction             = libandroid.NewSymbol("AMotionEvent_getAction")
 	aMotionEventGetFlags              = libandroid.NewSymbol("AMotionEvent_getFlags")
 	aMotionEventGetPointerCount       = libandroid.NewSymbol("AMotionEvent_getPointerCount")
@@ -157,4 +158,8 @@ func MotionEventGetY(event uintptr, index uintptr) float32 {
 
 func InputEventGetDeviceID(event uintptr) int32 {
 	return cgo.CallRet[int32](aInputEventGetDeviceID.Addr(), event)
+}
+
+func MotionEventGetEventTime(event uintptr) int64 {
+	return cgo.CallRet[int64](aMotionEventGetEventTime.Addr(), event)
 }

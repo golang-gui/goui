@@ -48,6 +48,7 @@ var (
 	procCloseWindow              = user32Dll.NewProc("CloseWindow")
 	procTrackMouseEvent          = user32Dll.NewProc("TrackMouseEvent")
 	procScreenToClient           = user32Dll.NewProc("ScreenToClient")
+	procGetMessageTime           = user32Dll.NewProc("GetMessageTime")
 	procGetMessagePos            = user32Dll.NewProc("GetMessagePos")
 	procGetCursorPos             = user32Dll.NewProc("GetCursorPos")
 	procWindowFromPoint          = user32Dll.NewProc("WindowFromPoint")
@@ -516,6 +517,11 @@ func FlashWindowEx(pfwi PFLASHWINFO) BOOL {
 func TrackMouseEvent(event *TRACKMOUSEEVENT) BOOL {
 	ret, _, _ := syscall.SyscallN(procTrackMouseEvent.Addr(), uintptr(unsafe.Pointer(event)))
 	return BOOL(ret)
+}
+
+func GetMessageTime() LONG {
+	ret, _, _ := syscall.SyscallN(procGetMessageTime.Addr())
+	return LONG(ret)
 }
 
 func GetMessagePos() DWORD {

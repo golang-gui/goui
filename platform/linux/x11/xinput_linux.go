@@ -144,7 +144,7 @@ func (p *Platform) handleXInput(event *xlib.Event) bool {
 			phase = events.PointerUp
 		}
 		scale := currentScale()
-		value := events.PointerEvent{EventType: phase, Position: geometry.Point{X: float32(e.EventX) / scale, Y: float32(e.EventY) / scale}, Modifiers: modifiersFromState(uint32(e.Mods.Effective))}
+		value := events.PointerEvent{Timestamp: w.inputClock.Timestamp(uint32(e.Time)), EventType: phase, Position: geometry.Point{X: float32(e.EventX) / scale, Y: float32(e.EventY) / scale}, Modifiers: modifiersFromState(uint32(e.Mods.Effective))}
 		if value, ok := w.touches.Update(uint64(uint32(e.SourceID))<<32|uint64(uint32(e.Detail)), value); ok {
 			w.emitEvent(value)
 		}
@@ -441,6 +441,7 @@ func (p *Platform) xiPointer(w *Window, kind int32, e xi.DeviceEvent) (events.Po
 		return pointer, native, false
 	}
 	scale := float64(currentScale())
+	pointer.Timestamp = w.inputClock.Timestamp(uint32(e.Time))
 	pointer.Position = geometry.Point{X: float32(e.EventX / scale), Y: float32(e.EventY / scale)}
 	pointer.Buttons = xiButtons(e.Buttons, w.buttons)
 	pointer.Modifiers = modifiersFromState(uint32(e.Mods.Effective))

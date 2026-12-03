@@ -2,6 +2,7 @@ package cocoa
 
 import (
 	"math"
+	"time"
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/platform/darwin/frameworks/iokit"
@@ -280,6 +281,7 @@ func (w *Window) emitPointerWithDrag(eventType events.EventType, button events.P
 		w.buttons &^= flag
 	}
 	pointer := events.PointerEvent{
+		Timestamp: time.Duration(float64(event.Timestamp()) * float64(time.Second)),
 		EventType: eventType,
 		Position:  positionInView(w.view, event),
 		Button:    button,
@@ -588,7 +590,7 @@ func directTouch(g NSGestureRecognizer, e NSEvent, kind events.EventType, phase 
 		}
 		p := t.LocationInView(view)
 		scale := float32(pointsPerLogicalUnit(w.window))
-		value := events.PointerEvent{EventType: kind, Position: geometry.Point{X: float32(p.X) / scale, Y: float32(view.Bounds().Size.Height-p.Y) / scale}, Modifiers: modifiersFromFlags(e.ModifierFlags())}
+		value := events.PointerEvent{Timestamp: time.Duration(float64(e.Timestamp()) * float64(time.Second)), EventType: kind, Position: geometry.Point{X: float32(p.X) / scale, Y: float32(view.Bounds().Size.Height-p.Y) / scale}, Modifiers: modifiersFromFlags(e.ModifierFlags())}
 		key := uint64(t.Identity().ID)
 		if value, ok := w.touches.Update(key, value); ok {
 			if w.nativeTouchPoints == nil {
