@@ -565,3 +565,15 @@ func TestReferencesTrackUnmanagedSurface(t *testing.T) {
 		t.Fatal("Surface 销毁后 dev 引用仍有效")
 	}
 }
+
+func TestWheelStepModeAliases(t *testing.T) {
+	for _, name := range []string{"step", "steps", "line", "lines"} {
+		got, err := parseWheelDeltaMode(name)
+		if err != nil || got != events.WheelDeltaStep {
+			t.Fatal(name, got, err)
+		}
+	}
+	if _, err := parseWheelDeltaMode("page"); err == nil {
+		t.Fatal("未知单位被静默接收")
+	}
+}
