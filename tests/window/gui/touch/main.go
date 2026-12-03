@@ -16,12 +16,20 @@
 // 再次轻点只停止惯性、不激活行。20秒超时非零退出，成功输出MOTION PASS。
 // Windows 加 -native 通过系统注入验证原生采样时间；未加时是GUI分发模拟，不算设备验收。
 // 手工：快速滑动后松手应减速，停住再松手不滑行；惯性中再次按下并继续拖动应跟手。
+// 连续绘制：-fractional（可加-ui）使相邻行采用不同的小数高度，每个已绘制帧前进
+// 0.1 DIP。观察文字、圆角和背景的相对位置是否稳定，停止后不能逐行跳回。
+// 加-auto先检查11帧三行文字/边框共享整数像素位移，100帧后检查语义位移和
+// 正常鼠标事件分发命中并退出；FRACTIONAL PASS
+// 仅表示几何/输入断言通过，视觉需观察；可用-painter指定Software/OpenGL/Direct2D，
+// -dark检查暗色，GOUI_PLAT_SCALE选择可覆盖的平台倍率。
 package main
 
 import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"image"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -56,12 +64,19 @@ func mobile() bool { return runtime.GOOS == "android" || runtime.GOOS == "ios" }
 type scenario struct {
 	capture                  *diagnostics.Capture
 	backend                  string
+	dark                     bool
 	app                      gui.Application
 	host                     gui.Surface
 	timer                    *gui.Timer
 	dir                      string
 	count, rows, frames      int
 	motionAuto, nativeMotion bool
+	fractional               bool
+	fractionalFrame          int
+	fractionalOrigin         float32
+	fractionalScale          float32
+	fractionalImage          image.Image
+	fractionalROI            image.Rectangle
 	releaseOffset            float32
 	motionPoint              geometry.Point
 	sampledTime              time.Duration
@@ -79,6 +94,8 @@ func main() {
 	uiMode := flag.Bool("ui", false, "使用声明式 UI")
 	transform := flag.Bool("transform", false, "双指变换画布")
 	native := flag.Bool("native", false, "系统原生触摸注入")
+	dark := flag.Bool("dark", false, "使用暗色主题")
+	fractional := flag.Bool("fractional", false, "小数行高和连续位移绘制验收")
 	motion := flag.Bool("motion", false, "验证平滑滚轮、触摸惯性和轻点接管后退出")
 	flag.Parse()
 	must(os.Setenv("GOUI_PLAT_PAINTER", painterName))
@@ -89,7 +106,7 @@ func main() {
 		dir = filepath.Join(home, "Documents", "Touch")
 	}
 	must(os.MkdirAll(dir, 0700))
-	a := &scenario{dir: dir, auto: *auto, motionAuto: *motion, nativeMotion: *native, deadline: time.Now().Add(20 * time.Second), value: ui.MakeState(0)}
+	a := &scenario{dir: dir, auto: *auto, motionAuto: *motion, nativeMotion: *native, fractional: *fractional, dark: *dark, deadline: time.Now().Add(20 * time.Second), value: ui.MakeState(0)}
 	fmt.Println("TOUCH reports:", dir)
 	if *uiMode {
 		viewMode = "ui"
@@ -101,13 +118,14 @@ func main() {
 	if *uiMode || viewMode == "ui" {
 		viewMode = "ui"
 		must(ui.Run("org.golanggui.Touch", func(handle ui.App) ui.RootView {
-			after := func(gui.Painter, geometry.Rectangle) {
+			after := func(p gui.Painter, _ geometry.Rectangle) {
+				a.fractionalScale = p.PixelScale()
 				if a.host == nil {
 					a.start(gui.App, handle.FindSurface("main"))
 				}
 				a.frames++
 			}
-			root := ui.Root().StyleSheet(modern.Sheet(modern.Options{}))
+			root := ui.Root().StyleSheet(modern.Sheet(modern.Options{Dark: a.dark}))
 			if mobile() {
 				return root.Surface(ui.Surface("main").Content(a.uiContent()).OnAfterPaint(after))
 			}
@@ -116,7 +134,7 @@ func main() {
 	} else {
 		app, err := gui.NewApplication("org.golanggui.Touch")
 		must(err)
-		app.SetStyleSheet(modern.Sheet(modern.Options{}))
+		app.SetStyleSheet(modern.Sheet(modern.Options{Dark: a.dark}))
 		app.ConnectActivate(func() {
 			var host gui.Surface
 			if mobile() {
@@ -128,7 +146,7 @@ func main() {
 			host.SetID("main")
 			host.SetWidget(a.guiContent())
 			a.start(app, host)
-			host.ConnectAfterPaint(func(gui.Painter, geometry.Rectangle) { a.frames++ })
+			host.ConnectAfterPaint(func(p gui.Painter, _ geometry.Rectangle) { a.frames++; a.fractionalScale = p.PixelScale() })
 			if w, ok := host.(gui.Window); ok {
 				must(w.SetTitle("GOUI Touch"))
 				must(w.Show())
@@ -174,7 +192,8 @@ func (a *scenario) guiContent() gui.Widget {
 	for i := range 24 {
 		b := gui.NewButton()
 		b.SetChild(gui.NewLabel(fmt.Sprintf("Row %02d", i)))
-		b.SetMinSize(geometry.Size{Height: 40})
+		b.SetID(fmt.Sprintf("row-%02d", i))
+		b.SetMinSize(geometry.Size{Height: a.rowHeight(i)})
 		b.ConnectClicked(func() { a.rows++ })
 		content.AddChild(b)
 	}
@@ -189,7 +208,7 @@ func (a *scenario) guiContent() gui.Widget {
 func (a *scenario) uiContent() ui.View {
 	children := []ui.View{ui.TextInput().ID("editor").Text("Touch to focus; slide to scroll").MinSize(0, 40), ui.Button("Tap").ID("action").MinSize(0, 48).OnClick(a.tapped), wui.Switch("Horizontal switch / vertical scroll").ID("switch").MinSize(0, 40)}
 	for i := range 24 {
-		children = append(children, ui.Button(fmt.Sprintf("Row %02d", i)).MinSize(0, 40).OnClick(func() { a.rows++ }))
+		children = append(children, ui.Button(fmt.Sprintf("Row %02d", i)).ID(fmt.Sprintf("row-%02d", i)).MinSize(0, a.rowHeight(i)).OnClick(func() { a.rows++ }))
 	}
 	return ui.VBox(ui.Build(func() ui.View { return ui.Label(fmt.Sprintf("Count: %d", a.value.Get())).ID("status") }), ui.ScrollView(ui.VBox(children...).Spacing(12).CrossAlign(layout.CrossStretch)).Direction(ui.ScrollVertical).ID("scroll")).Spacing(12).CrossAlign(layout.CrossStretch).Paddings(geometry.Insets{Left: 16, Top: 64, Right: 16, Bottom: 16})
 }
@@ -213,7 +232,7 @@ func (a *scenario) start(app gui.Application, host gui.Surface) {
 	a.timer = app.NewTimer()
 	a.timer.ConnectTimeout(a.tick)
 	interval := 50 * time.Millisecond
-	if a.motionAuto {
+	if a.motionAuto || a.fractional {
 		interval = 10 * time.Millisecond
 	}
 	must(a.timer.Start(interval))
@@ -266,7 +285,9 @@ func (a *scenario) tick() {
 		}
 		require(a.backend == want, "绘制后端意外降级："+a.backend)
 	}
-	if a.motionAuto {
+	if a.fractional {
+		a.exerciseFractional()
+	} else if a.motionAuto {
 		a.exerciseMotion()
 	} else if a.auto {
 		a.exercise()
@@ -338,7 +359,7 @@ func (a *scenario) save() {
 	if w := gui.FindWidget(a.host, "switch"); w != nil {
 		checked = w.(*widgets.Switch).Checked()
 	}
-	data, err := json.MarshalIndent(map[string]any{"pid": os.Getpid(), "focused": a.host.Focused(), "view": viewMode, "painter": painterName, "backend": a.backend, "auto": a.auto || a.motionAuto, "motion": a.motionAuto, "stage": a.stage, "sampleTime": a.sampledTime.String(), "samples": a.nativeSamples, "verified": a.verified, "stopped": a.stopped, "count": a.count, "rows": a.rows, "frames": a.frames, "down": a.down, "up": a.up, "cancel": a.cancel, "bounds": bounds, "scroll": scroll, "selection": selection, "checked": checked, "visible": a.host.Visible()}, "", "  ")
+	data, err := json.MarshalIndent(map[string]any{"pid": os.Getpid(), "focused": a.host.Focused(), "view": viewMode, "painter": painterName, "backend": a.backend, "auto": a.auto || a.motionAuto, "motion": a.motionAuto, "fractional": a.fractional, "stage": a.stage, "sampleTime": a.sampledTime.String(), "samples": a.nativeSamples, "verified": a.verified, "stopped": a.stopped, "count": a.count, "rows": a.rows, "frames": a.frames, "down": a.down, "up": a.up, "cancel": a.cancel, "bounds": bounds, "scroll": scroll, "selection": selection, "checked": checked, "visible": a.host.Visible()}, "", "  ")
 	must(err)
 	path := filepath.Join(a.dir, "touch.json")
 	must(os.WriteFile(path+".tmp", data, 0600))
@@ -449,4 +470,95 @@ func (a *scenario) exerciseMotion() {
 		fmt.Println("MOTION PASS", viewMode, painterName, "native=", a.nativeMotion)
 		a.app.Quit()
 	}
+}
+
+func (a *scenario) rowHeight(i int) float32 {
+	if a.fractional {
+		return 40.25 + float32(i%2)*.5
+	}
+	return 40
+}
+func (a *scenario) exerciseFractional() {
+	if a.auto {
+		require(time.Now().Before(a.deadline), "连续绘制场景超时")
+	}
+	if a.frames == a.fractionalFrame || a.backend == "" {
+		return
+	}
+	scroll := gui.FindWidget(a.host, "scroll").(*gui.ScrollView)
+	row := gui.FindWidget(a.host, "row-00")
+	if a.host.Widget().Rect().Width <= 0 || row == nil || row.Snapshot().Bounds.Height <= 0 || scroll.Snapshot().MaxScrollY <= 0 {
+		return
+	}
+	a.fractionalFrame = a.frames
+	if a.stage == 0 {
+		a.fractionalOrigin = row.Snapshot().Bounds.Y
+	}
+	actual := scroll.ScrollY()
+	if a.auto && a.stage <= 10 {
+		a.compareFractionalPixels(row)
+	}
+	require(math.Abs(float64(row.Snapshot().Bounds.Y+actual-a.fractionalOrigin)) < .001, "语义位置与实际位移不一致")
+	if a.auto && a.stage >= 100 {
+		point := row.Snapshot().Bounds.Center()
+		for _, kind := range []events.EventType{events.PointerDown, events.PointerUp} {
+			buttons := events.PointerButtons(0)
+			if kind == events.PointerDown {
+				buttons = events.PointerButtonLeftDown
+			}
+			must(a.host.DispatchEvent(events.PointerEvent{EventType: kind, Button: events.PointerButtonLeft, Buttons: buttons, Position: point}))
+		}
+		require(a.rows == 1, "连续小数滚动后鼠标未命中实际行")
+		a.verified = true
+		fmt.Println("FRACTIONAL PASS", viewMode, painterName, "geometry and hit testing")
+		a.app.Quit()
+		return
+	}
+	next := actual + .1
+	if !a.auto && next > 100 {
+		next = 0
+	}
+	scroll.SetScrollY(next)
+	a.stage++
+}
+
+// 原生后端的8位预乘RGBA对照，容许每通道1级的覆盖率量化误差。
+// 整块区域必须共享同一个整数物理像素位移，不能逐行寻找不同匹配。
+func (a *scenario) compareFractionalPixels(row gui.Widget) {
+	scale := a.fractionalScale
+	require(scale > 0, "没有有效的绘制倍率")
+	img, err := gui.RenderWidget(a.host.Widget(), scale)
+	must(err)
+	if a.fractionalImage == nil {
+		first, last := row.Snapshot().Bounds, gui.FindWidget(a.host, "row-02").Snapshot().Bounds
+		a.fractionalROI = image.Rect(int((first.X+4)*scale), int((first.Y+4)*scale), int((first.X+first.Width-4)*scale), int((last.Y+last.Height-4)*scale))
+		a.fractionalImage = img
+		return
+	}
+	expected := -float64(float32(a.stage) / 10 * scale)
+	for dy := int(math.Floor(expected)) - 1; dy <= int(math.Ceil(expected))+1; dy++ {
+		match := true
+		for y := a.fractionalROI.Min.Y; y < a.fractionalROI.Max.Y && match; y++ {
+			for x := a.fractionalROI.Min.X; x < a.fractionalROI.Max.X; x++ {
+				r, g, b, alpha := img.At(x, y+dy).RGBA()
+				rr, gg, bb, aa := a.fractionalImage.At(x, y).RGBA()
+				for _, d := range []int{int(r) - int(rr), int(g) - int(gg), int(b) - int(bb), int(alpha) - int(aa)} {
+					if d < -257 || d > 257 {
+						match = false
+						break
+					}
+				}
+				if !match {
+					break
+				}
+			}
+		}
+		if match {
+			if a.stage == 10 {
+				fmt.Println("FRACTIONAL PIXELS PASS", viewMode, painterName, "scale=", scale)
+			}
+			return
+		}
+	}
+	panic(fmt.Sprintf("小数滚动发生局部跳动或重采样：frame=%d backend=%s scale=%g", a.stage, painterName, scale))
 }
