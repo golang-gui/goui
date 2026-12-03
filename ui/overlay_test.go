@@ -371,6 +371,23 @@ func TestOverlayModalInputWithoutFill(t *testing.T) {
 	if outside != 0 || inside != 1 {
 		t.Fatal("非铺满模态项没有隔离后台点击或阻挡了内部点击")
 	}
+	touch := func(p geometry.Point) {
+		t.Helper()
+		for _, kind := range []events.EventType{events.PointerDown, events.PointerUp} {
+			if err := host.DispatchEvent(events.PointerEvent{PointerType: events.PointerTypeTouch, ID: 1, EventType: kind, Position: p}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	r.update(build(true))
+	if o.Children()[1] != layer {
+		t.Fatal("普通重建替换了活动的模态子树")
+	}
+	touch(geometry.Point{X: 10, Y: 10})
+	touch(layer.Children()[0].Snapshot().Bounds.Center())
+	if outside != 0 || inside != 2 {
+		t.Fatal("重建后的模态项没有隔离后台触摸或内部触摸无效", outside, inside)
+	}
 	for i := range 7 {
 		modifiers := events.Modifiers(0)
 		if i > 3 {

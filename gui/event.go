@@ -472,8 +472,8 @@ func (d *EventDispatcher) DispatchEvent(host EventTarget, event events.Event) er
 	}
 
 	root = d.treeRoot(root, target)
-	path := widgetPath(root, target)
-	path = modalPath(host, path)
+	structuralPath := widgetPath(root, target)
+	path := modalPath(host, structuralPath)
 	if len(path) == 0 {
 		return nil
 	}
@@ -498,7 +498,8 @@ func (d *EventDispatcher) DispatchEvent(host EventTarget, event events.Event) er
 		},
 	}
 	if sequence != nil && (event.Type() == events.PointerDown || event.Type() == events.NativeGesture && sequence.native.Phase == events.GestureBegin) {
-		sequence.path = slices.Clone(path)
+		// Modality limits propagation, not the ancestry used to validate a gesture.
+		sequence.path = slices.Clone(structuralPath)
 	}
 	if d.hostController != nil {
 		ctx.controller = d.hostController

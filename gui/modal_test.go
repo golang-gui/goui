@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"math"
 	"testing"
 
 	"github.com/golang-gui/goui/core/geometry"
@@ -264,6 +265,137 @@ func TestModalInputFocusAndPropagation(t *testing.T) {
 	modalKey(t, w, events.KeyF5)
 	if global != 1 {
 		t.Fatal("退出模态后全局快捷键未恢复")
+	}
+}
+
+func TestModalTouchContentAndPropagation(t *testing.T) {
+	w, root, back, layer, a, b, _ := modalFixture(t)
+	clicked, outside := 0, 0
+	click := NewClickEventController()
+	click.ConnectClicked(func(EventContext, ClickInfo) { clicked++ })
+	a.AddEventController(click)
+	background := NewClickEventController()
+	background.ConnectClicked(func(EventContext, ClickInfo) { outside++ })
+	back.AddEventController(background)
+	var ancestors []string
+	for _, phase := range []PropagationPhase{PhaseCapture, PhaseBubble} {
+		root.AddEventController(newRecordingController("outside-modal", phase, &ancestors, nil))
+	}
+	layer.SetVisible(true)
+	w.SetFocusedWidget(b)
+	touchInput(t, w, 1, events.PointerDown, 110, 10)
+	if !click.Pressed() || w.FocusedWidget() != b {
+		t.Fatal("模态内容的触摸候选被提前取消或按下时改变了焦点")
+	}
+	touchInput(t, w, 1, events.PointerUp, 110, 10)
+	if clicked != 1 || click.Pressed() || w.FocusedWidget() != a {
+		t.Fatal("模态内轻点未完成点击和聚焦", clicked, w.FocusedWidget())
+	}
+	touchInput(t, w, 2, events.PointerDown, 20, 20)
+	touchInput(t, w, 2, events.PointerUp, 20, 20)
+	if outside != 0 || len(ancestors) != 0 || len(w.dispatcher.touches) != 0 {
+		t.Fatal("完整手势路径使输入越过模态边界或残留接触", outside, ancestors)
+	}
+}
+
+func TestModalTouchScroll(t *testing.T) {
+	w, _, _, layer, _, _, _ := modalFixture(t)
+	scroll := NewScrollView()
+	scroll.SetChild(&mockWidget{size: geometry.Size{Width: 100, Height: 600}})
+	layer.AddChild(scroll)
+	scroll.Measure(layout.Tight(geometry.Size{Width: 120, Height: 120}))
+	scroll.Arrange(geometry.Rect(0, 0, 120, 120))
+	layer.SetVisible(true)
+	touchInput(t, w, 1, events.PointerDown, 120, 80)
+	touchInput(t, w, 1, events.PointerMove, 120, 40)
+	touchInput(t, w, 1, events.PointerUp, 120, 40)
+	if scroll.ScrollY() != 40 || scroll.Snapshot().ScrollY != 40 || len(w.dispatcher.touches) != 0 {
+		t.Fatal("模态内滚动被取消或语义位置与实际位置不一致", scroll.ScrollY())
+	}
+}
+
+func TestModalTransforms(t *testing.T) {
+	for _, native := range []bool{false, true} {
+		name := "直接双指"
+		if native {
+			name = "原生间接手势"
+		}
+		t.Run(name, func(t *testing.T) {
+			w, _, _, layer, _, _, _ := modalFixture(t)
+			c := NewTransformEventController()
+			layer.AddEventController(c)
+			layer.SetVisible(true)
+			begins, ends, canceled := 0, 0, 0
+			var info TransformInfo
+			c.ConnectBegin(func(EventContext, TransformInfo) { begins++ })
+			c.ConnectUpdate(func(_ EventContext, i TransformInfo) { info = i })
+			c.ConnectEnd(func(EventContext, TransformInfo) { ends++ })
+			c.ConnectCanceled(func(GestureCancelReason) { canceled++ })
+			if native {
+				for _, phase := range []events.GesturePhase{events.GestureBegin, events.GestureUpdate, events.GestureEnd} {
+					e := events.NativeGestureEvent{Source: events.GestureSourceTouchpad, ID: 7, Phase: phase,
+						Position: geometry.Point{X: 120, Y: 70}, Scale: 1}
+					if phase == events.GestureUpdate {
+						e.Scale, e.Rotation = 2, .5
+					}
+					if err := w.DispatchEvent(e); err != nil {
+						t.Fatal(err)
+					}
+				}
+			} else {
+				transformInput(t, w, events.PointerDown, geometry.Point{X: 120, Y: 70}, geometry.Point{X: 180, Y: 70})
+				transformInput(t, w, events.PointerMove, geometry.Point{X: 150, Y: 10}, geometry.Point{X: 150, Y: 130})
+				transformInput(t, w, events.PointerUp, geometry.Point{X: 150, Y: 10}, geometry.Point{X: 150, Y: 130})
+			}
+			rotation := float32(math.Pi / 2)
+			if native {
+				rotation = .5
+			}
+			if begins != 1 || ends != 1 || canceled != 0 || math.Abs(float64(info.Scale-2)) > 1e-5 || math.Abs(float64(info.Rotation-rotation)) > 1e-5 || c.Active() || len(w.dispatcher.touches) != 0 || len(w.dispatcher.nativeGestures) != 0 {
+				t.Fatal("模态内变换或结束清理错误", begins, ends, canceled, info)
+			}
+		})
+	}
+}
+
+func TestModalTouchInvalidation(t *testing.T) {
+	for _, operation := range []string{"hide", "detach", "reparent", "nested", "destroy"} {
+		t.Run(operation, func(t *testing.T) {
+			w, root, back, layer, a, _, _ := modalFixture(t)
+			clicked, canceled := 0, 0
+			click := NewClickEventController()
+			a.AddEventController(click)
+			click.ConnectClicked(func(EventContext, ClickInfo) { clicked++ })
+			click.ConnectCanceled(func(GestureCancelReason) { canceled++ })
+			layer.SetVisible(true)
+			touchInput(t, w, 1, events.PointerDown, 110, 10)
+			if !click.Pressed() {
+				t.Fatal("触摸按下未建立候选")
+			}
+			switch operation {
+			case "hide":
+				layer.SetVisible(false)
+				layer.SetVisible(true)
+			case "detach":
+				layer.RemoveChild(a)
+				layer.AddChild(a)
+			case "reparent":
+				branch := newTestWidget()
+				layer.AddChild(branch)
+				branch.AddChild(a)
+			case "nested":
+				front := newTestWidget()
+				front.Arrange(geometry.Rect(100, 0, 160, 150))
+				root.AddChild(front)
+				NewModalScope(front)
+			case "destroy":
+				w.Destroy()
+			}
+			touchInput(t, w, 1, events.PointerUp, 110, 10)
+			if clicked != 0 || canceled != 1 || click.Pressed() || len(w.dispatcher.touches) != 0 || !back.Enabled() {
+				t.Fatal("失效触摸被复活或遗留状态", clicked, canceled)
+			}
+		})
 	}
 }
 
