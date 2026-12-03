@@ -3218,3 +3218,35 @@ func TestTableViewTouchRowSelection(t *testing.T) {
 		t.Fatal("表格轻点未选择行", v.Current(), v.Selection())
 	}
 }
+
+// 固定表头与正文分别裁剪，但在小数内缩/倍率下必须共享同一横向绘制网格。
+// GUI的离屏回归验证该契约的实际遍历，这里验证表格真实布局提供的两个参考点。
+func TestTableHeaderSharesBodyPaintGrid(t *testing.T) {
+	old := gui.App
+	gui.App = &separatorApp{sheet: style.Sheet(style.Name("table-view").Part("frame").BorderWidth(.25))}
+	t.Cleanup(func() { gui.App = old })
+	v, _, c, _ := tableFixture(20)
+	defer v.SetModel(nil)
+	c.SetWidth(600.5)
+	c.SetMinWidth(600.5)
+	tableArrange(v, 240, 180)
+	v.Arrange(geometry.Rect(13.25, 7.5, 240, 180))
+	body := v.scroll.Child().Parent().(interface {
+		ChildPaintOffset() (geometry.Point, geometry.Point)
+	})
+	for _, scale := range []float32{1, 1.25, 2} {
+		for step := 0; step <= 20; step++ {
+			v.scroll.SetScrollX(float32(step) / 10)
+			ho, ha := v.headerViewport.ChildPaintOffset()
+			bo, ba := body.ChildPaintOffset()
+			headerX := v.Rect().X + v.headerViewport.Rect().X
+			bodyX := v.Rect().X + v.scroll.Rect().X + v.scroll.ScrollGeometry().Viewport.X
+			snap := func(anchor, offset float32) float64 {
+				return math.Floor(float64((anchor+offset)*scale)+.5) - math.Floor(float64(anchor*scale)+.5)
+			}
+			if got, want := snap(headerX+ha.X, ho.X), snap(bodyX+ba.X, bo.X); got != want || ho.Y != 0 {
+				t.Fatalf("倍率%g 偏移%g 表头位移%g 正文%g", scale, v.scroll.ScrollX(), got, want)
+			}
+		}
+	}
+}
