@@ -19,8 +19,12 @@
 //     Toast 显示时按 F5 或 Rebuild 更新声明，不重启计时；结束后重建不复活旧内容。
 //  5. Theme 在 Modern 亮／暗和 Basic 间切换：Dialog、Toast 均有背景、边框和圆角；
 //     阴影保留在自己的区域，内容文字和按钮维持自身样式。调整窗口大小应仍合理布局。
+//  6. 触摸 Dialog 中的输入框应获得焦点；轻点 Touch action 后计数增加一次。
+//     从该按钮向上滑动应滚动列表而不增加计数；重建后仍可操作。轻点遮罩请求关闭，
+//     重新打开后轻点 Close dialog 应关闭且不产生额外 CloseRequest。
 //
 // -auto 覆盖窗口按钮位置、模态、文字、计时、声明释放，以及 Top 窄带边界及高度更新。
+// 另经 Window.DispatchEvent 注入 Touch，等待各步后的实际绘制；此项不等于原生触屏验收。
 // 实际窗口移动通过手动拖动或 X11 原生输入验收。
 // 平台差异：Chrome 拖动遵循现有平台能力；CommitText 不模拟 IME 预编辑或候选窗。
 // Linux 无合成器而回退 Native 时，-auto 明确跳过 Integrated 按钮几何检查，其余检查继续。
@@ -56,12 +60,15 @@ func main() {
 	auto := flag.Bool("auto", false, "自动断言后退出")
 	flag.Parse()
 	show, text := ui.MakeState(false), ui.MakeState("")
+	actions := ui.MakeState(0)
 	var toast wui.ToastHandle
 	started := false
 	caption := wui.BackdropCaptionNone
 	captionHeight := float32(40)
 	mode, keys, closeRequests, step, builds := 0, 0, 0, 0, 0
 	var controlsBefore geometry.Rectangle
+	paints, previousPaint := 0, 0
+	deadline := time.Now().Add(20 * time.Second)
 	err := ui.Run("org.golang-gui.DialogToast", func(app ui.App) ui.RootView {
 		builds++
 		requestToast := func(message string, duration time.Duration) {
@@ -74,6 +81,9 @@ func main() {
 			started = true
 			var timer *ui.Timer
 			timer = app.TickFunc(250*time.Millisecond, func() {
+				if *auto && time.Now().After(deadline) {
+					panic(fmt.Sprintf("Dialog / Toast 验收超时：step=%d", step))
+				}
 				win := app.FindWindow("main")
 				widget := func(id string) gui.Widget { return gui.FindWidget(win, id) }
 				if back := widget("open"); step == 0 && (back == nil || back.Rect().Width <= 0) {
@@ -82,6 +92,9 @@ func main() {
 				if !*auto {
 					fmt.Println("READY Dialog / Toast")
 					timer.Stop()
+					return
+				}
+				if step >= 24 && paints <= previousPaint {
 					return
 				}
 				key := func(k events.Key) {
@@ -99,6 +112,15 @@ func main() {
 					pointer(events.PointerUp, p)
 				}
 				click := func(id string) { clickAt(widget(id).Snapshot().Bounds.Center()) }
+				touch := func(kind events.EventType, p geometry.Point) {
+					if err := win.DispatchEvent(events.PointerEvent{PointerType: events.PointerTypeTouch, ID: 1, EventType: kind, Position: p}); err != nil {
+						panic(err)
+					}
+				}
+				tap := func(p geometry.Point) {
+					touch(events.PointerDown, p)
+					touch(events.PointerUp, p)
+				}
 				currentToast := func() *widgets.Toast {
 					for w := widget("toast-text"); w != nil; w = w.Parent() {
 						if t, ok := w.(*widgets.Toast); ok {
@@ -209,9 +231,39 @@ func main() {
 					clickAt(point)
 				case 23:
 					require(!show.Get() && closeRequests == 4, "backdrop below strip and above card did not dismiss dialog")
+					caption = wui.BackdropCaptionNone
+					show.Set(true)
+				case 24:
+					d := widget("dialog")
+					info, ok := d.Snapshot().Attributes[gui.ModalInfoKey].(gui.ModalInfo)
+					require(d.Visible() && ok && info.Active, "触摸场景需要活动的模态 Dialog")
+					tap(widget("edit").Snapshot().Bounds.Center())
+					require(win.FocusedWidget() == widget("edit"), "触摸未使 Dialog 输入框获得焦点")
+					tap(widget("touch-action").Snapshot().Bounds.Center())
+					require(actions.Get() == 1, "触摸未使 Dialog 操作恰好触发一次")
+				case 25:
+					require(widget("touch-action").(*gui.Button).Child().Snapshot().Text == "Touch action: 1", "触摸计数未在声明式重建后显示")
+					p := widget("touch-action").Snapshot().Bounds.Center()
+					touch(events.PointerDown, p)
+					touch(events.PointerMove, p.Add(geometry.Point{Y: -32}))
+					touch(events.PointerUp, p.Add(geometry.Point{Y: -32}))
+					require(widget("dialog-scroll").(*gui.ScrollView).ScrollY() == 32 && actions.Get() == 1, "Dialog 触摸滚动失败或误触子项")
+				case 26:
+					d := widget("dialog")
+					require(d.Visible() && actions.Get() == 1, "滚动意外关闭了 Dialog")
+					tap(d.Snapshot().Bounds.Pos.Add(geometry.Point{X: 24, Y: 24}))
+				case 27:
+					require(!show.Get() && !widget("dialog").Visible() && closeRequests == 5, "触摸遮罩未恰好关闭一次 Dialog")
+					tap(widget("open").Snapshot().Bounds.Center())
+				case 28:
+					require(show.Get() && widget("dialog").Visible(), "触摸未重新打开 Dialog")
+					tap(widget("close").Snapshot().Bounds.Center())
+				case 29:
+					require(!show.Get() && !widget("dialog").Visible() && closeRequests == 5, "触摸关闭按钮失效或重复触发 CloseRequest")
 					timer.Stop()
 					win.Destroy()
 				}
+				previousPaint = paints
 				step++
 			})
 		}
@@ -220,6 +272,7 @@ func main() {
 			sheet = basic.Sheet()
 		}
 		return ui.Root().StyleSheet(sheet).Windows(ui.Window("main").Title("GOUI Dialog / Toast").Chrome(ui.WindowChromeIntegrated).Center(true).Size(840, 660).
+			OnAfterPaint(func(gui.Painter, geometry.Rectangle) { paints++ }).
 			Shortcuts(ui.Shortcut(ui.KeyF5).OnActivate(func() { keys++; fmt.Printf("F5=%d\n", keys); app.RequestUpdate() })).
 			Content(ui.Overlay(
 				ui.VBox(ui.HeaderBar(ui.Label("Dialog / Toast — ordinary Overlay composition")).MinHeight(64), ui.VBox(
@@ -246,11 +299,17 @@ func main() {
 				ui.OverlayItem(ui.Build(func() ui.View {
 					return wui.Dialog(ui.VBox(
 						ui.Label("Dialog card — content decides its size"), ui.TextInput().ID("edit").BindText(&text),
+						ui.ScrollView(ui.VBox(
+							ui.Button(fmt.Sprintf("Touch action: %d", actions.Get())).ID("touch-action").OnClick(func() { actions.Set(actions.Get() + 1) }),
+							ui.Label("Scroll row 2").MinHeight(28), ui.Label("Scroll row 3").MinHeight(28),
+							ui.Label("Scroll row 4").MinHeight(28), ui.Label("Scroll row 5").MinHeight(28),
+							ui.Label("Scroll row 6").MinHeight(28),
+						).Spacing(8).CrossAlign(layout.CrossStretch)).ID("dialog-scroll").MinHeight(100).MaxHeight(100),
 						ui.Button("Rebuild").ID("rebuild").OnClick(app.RequestUpdate),
 						ui.Button("Close dialog").ID("close").OnClick(func() { show.Set(false) }),
 					).Spacing(12).MinWidth(360).MaxWidth(520).CrossAlign(layout.CrossStretch)).ID("dialog").Visible(show.Get()).
 						BackdropCaptionMode(caption).BackdropCaptionHeight(captionHeight).CloseOnOutside(true).OnCloseRequest(func() { closeRequests++; show.Set(false); app.RequestUpdate() })
-				}).Observe(&show)).Fill(true).Modal(true),
+				}).Observe(&show, &actions)).Fill(true).Modal(true),
 				ui.OverlayItem(wui.Toast(&toast).ID("notifications")).OnPosition(func(available, size geometry.Size, p *geometry.Point) {
 					*p = geometry.Point{X: (available.Width - size.Width) / 2, Y: available.Height - size.Height - 16}
 				}),
@@ -260,7 +319,7 @@ func main() {
 		log.Fatal(err)
 	}
 	if *auto {
-		require(step >= 24, "window exited before checks completed")
+		require(step >= 30, "window exited before checks completed")
 		require(toast.Close() == wui.ErrToastUnavailable, "UI release did not unbind handle")
 		fmt.Printf("PASS Dialog Toast builds=%d\n", builds)
 	}
