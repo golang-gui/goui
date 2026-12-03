@@ -1713,3 +1713,34 @@ func TestWheelPhaseFactsIncludeZeroDelta(t *testing.T) {
 		}
 	}
 }
+
+func TestPointerCallbacksPreserveNativeTimestamp(t *testing.T) {
+	_, child, dispatch := inputInfoFixture(t)
+	click, motion, drag := NewClickEventController(), NewMotionEventController(), NewDragEventController()
+	child.AddEventController(click)
+	child.AddEventController(motion)
+
+	var pressed, released, moved, begin, update, end time.Duration
+	click.ConnectPressed(func(_ EventContext, i ClickInfo) { pressed = i.Timestamp })
+	click.ConnectReleased(func(_ EventContext, i ClickInfo) { released = i.Timestamp })
+	motion.ConnectMotion(func(_ EventContext, i MotionInfo) { moved = i.Timestamp })
+	drag.ConnectBegin(func(_ EventContext, i DragInfo) { begin = i.Timestamp })
+	drag.ConnectUpdate(func(_ EventContext, i DragInfo) { update = i.Timestamp })
+	drag.ConnectEnd(func(_ EventContext, i DragInfo) { end = i.Timestamp })
+	send := func(kind events.EventType, at time.Duration, x float32) {
+		dispatch(events.PointerEvent{Timestamp: at, EventType: kind, Position: geometry.Point{X: x, Y: 60}, Button: events.PointerButtonLeft, Buttons: events.PointerButtonLeftDown})
+	}
+	send(events.PointerDown, time.Second, 50)
+	send(events.PointerUp, 2*time.Second, 50)
+	if pressed != time.Second || released != 2*time.Second {
+		t.Fatal("点击阶段丢失采样时间", pressed, released)
+	}
+	child.AddEventController(drag)
+	send(events.PointerDown, 3*time.Second, 50)
+	send(events.PointerMove, 4*time.Second, 80)
+	send(events.PointerMove, 5*time.Second, 90)
+	send(events.PointerUp, 6*time.Second, 100)
+	if begin != 3*time.Second || moved == 0 || update != 5*time.Second || end != 6*time.Second {
+		t.Fatal("拖拽／移动阶段时间错误", begin, moved, update, end)
+	}
+}

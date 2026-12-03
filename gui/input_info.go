@@ -20,6 +20,8 @@ const (
 // Count is assigned on press and retained on release and successful click;
 // Position, Buttons and Modifiers describe the phase being reported.
 type ClickInfo struct {
+	// Timestamp preserves PointerEvent.Timestamp; zero means unknown.
+	Timestamp   time.Duration
 	PointerType PointerType
 	ID          PointerID
 	Position    geometry.Point
@@ -34,6 +36,8 @@ type ClickInfo struct {
 // Button identifies the driving mouse button, including during motion; it is
 // None for direct touch, whose identity is carried by PointerType and ID.
 type DragInfo struct {
+	// Timestamp preserves the reported phase; Begin retains the press timestamp.
+	Timestamp   time.Duration
 	PointerType PointerType
 	ID          PointerID
 	Position    geometry.Point
