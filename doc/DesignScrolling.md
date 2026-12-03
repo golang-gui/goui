@@ -667,3 +667,34 @@ Activate/Enable。旧的“首次DM_POINTERHITTEST内初始化”形成循环依
 继续使用系统已提供的惯性，不在兼容滚轮上凭小数步长追加速度模拟。
 独立platform/input的touchpad场景必须收到Pixel/Continuous、惯性阶段及下一次Begin；
 本机实体触控板的此项验收与普通鼠标、COM生命周期探针分开记录。
+
+### 13.7 AppKit方向与惯性期间的轴向解释（2026-12-03）
+
+AppKit的scrollingDeltaX/Y表达内容移动，GOUI的WheelEvent增量表达视口偏移。
+两轴均反转符号；精确输入从AppKit point按pointsPerLogicalUnit换为DIP，普通
+Step保留相对单位，不受窗口倍率影响。不再次反转系统已经应用的自然滚动设置，
+不修改普通/惯性阶段。此映射不依赖绘制后端。
+
+原生阶段序列保存最后一次由接收控件实际消费的普通非零位移样本的Modifiers。
+ScrollView在系统惯性阶段用该快照解释Shift转向，松开Shift不会使惯性尾段从
+横向改为纵向。普通阶段仍按当前样本解释；零位移End或End/Momentum Begin
+不覆盖已消费的方向。若此前没有消费普通位移，使用首个被消费的惯性样本的
+Modifiers兜底，零位移Begin/MayBegin不提前固定方向。
+
+此状态沿用EventDispatcher已有的接收者和序列生命周期，不增加公共API或另一套
+滚动状态机。分发器保存样本事实，Shift转向策略仍属于ScrollView；EventContext
+中的WheelEvent与WheelEventController发出的WheelInfo始终保留实时Modifiers。
+新Begin/MayBegin重建序列；取消、卸载和新按键按既有规则中断旧输入。没有阶段
+的像素/步进输入逐次使用实时修饰键，不凭时间或设备名称推断惯性。
+
+参考源码：Flutter **3.29.0** 的
+[macOS事件转换](https://github.com/flutter/flutter/blob/3.29.0/engine/src/flutter/shell/platform/darwin/macos/framework/Source/FlutterViewController.mm#L800)
+对滚动信号两轴取反；Qt **6.8.0** 的
+[Cocoa scrollWheel](https://github.com/qt/qtbase/blob/v6.8.0/src/plugins/platforms/cocoa/qnsview_mouse.mm)
+在惯性阶段沿用普通阶段的修饰键。GOUI采用相同的方向和惯性意图边界，但将策略
+保留在GUI层，且以最后实际消费的非零样本为准，不用零位移结束事件改变方向。
+
+逻辑回归覆盖两轴正反向、小数、point/DIP倍率和不缩放Step；正常窗口分发覆盖
+合并/分离的惯性开始、松开Shift、普通阶段换轴、零位移、首事件仅有惯性、原生
+横轴、新序列、取消、按键中断与原始修饰键透传。实体Linux/macOS触控板的方向、
+系统惯性及手感仍待硬件验收，不把这些逻辑断言当作设备或视觉验收。
