@@ -532,9 +532,11 @@ GOUI 的直接触摸惯性，不禁用系统交付的触控板 momentum。
 
 ### 13.2 Windows 精确触控板
 
-Win32 在 DM_POINTERHITTEST 查询 GetPointerType，仅对 PT_TOUCHPAD 接触调用
-DirectManipulation viewport.SetContact。窗口第一次遇到这类接触时才创建资源；
-初始化或 SetContact 失败时保留 Windows 兼容滚轮交付，不影响窗口创建。
+Win32 在窗口创建完成后建立并激活 DirectManipulation Manager/Viewport，随后
+在 DM_POINTERHITTEST 查询 GetPointerType，仅对 PT_TOUCHPAD 接触调用
+viewport.SetContact。初始化或 SetContact 失败时保留 Windows 兼容滚轮交付，
+不影响窗口创建。不能等到第一次命中才创建：Activate 是接收原生输入/回调的前提。
+空闲时不申请帧，Update 仍按实际交互启动。
 不全局过滤 WM_MOUSEWHEEL/HWHEEL，不改变普通鼠标、原始触摸、窗口移动或 OLE
 拖放的订阅与捕获。成功 SetContact 后由 Windows 接管该触控板接触，避免重复消费。
 
@@ -642,3 +644,26 @@ GUI逻辑像素回归要求整个内容块与初始图像只相差整数物理�
   与GOUI相同。Avalonia **11.3.9** [Layoutable](https://github.com/AvaloniaUI/Avalonia/blob/11.3.9/src/Avalonia.Base/Layout/Layoutable.cs)
   默认开启UseLayoutRounding，[ScrollContentPresenter](https://github.com/AvaloniaUI/Avalonia/blob/11.3.9/src/Avalonia.Controls/Presenters/ScrollContentPresenter.cs)
   通过共同内容承载滚动。GOUI仅采用共同坐标参考和设备像素粒度，不复制其布局属性体系。
+
+### 13.6 Windows接入时序与VS Code默认编辑区参考（2026-12-03）
+
+窗口必须先准备原生接入，再等待触控板接触。[Manager.Activate契约](https://learn.microsoft.com/en-us/windows/win32/api/directmanipulation/nf-directmanipulation-idirectmanipulationmanager-activate)
+明确默认不处理输入/回调；Chromium **140.0.7339.27** 的上述helper也在创建时
+Activate/Enable。旧的“首次DM_POINTERHITTEST内初始化”形成循环依赖：未激活
+时接触可能已进入兼容WM_MOUSEWHEEL路径，不能用这条路径的手感判断系统惯性。
+初始化遵守窗口STA，失败回退、同步回调关闭窗口及最终资源释放仍由Window兜底。
+
+核对VS Code **1.149.0**（并对照1.106.3）：
+[EditorOptions](https://github.com/microsoft/vscode/blob/1.149.0/src/vs/editor/common/config/editorOptions.ts#L6627)
+的inertialScroll与smoothScrolling默认均为false；
+[EditorScrollbar](https://github.com/microsoft/vscode/blob/1.149.0/src/vs/editor/browser/viewParts/editorScrollbar/editorScrollbar.ts#L42)
+把前者传入ScrollableElement。
+[滚轮实现](https://github.com/microsoft/vscode/blob/1.149.0/src/vs/base/browser/ui/scrollbar/scrollableElement.ts#L542)
+只在显式开启inertialScroll时执行自定义速度衰减；默认触控板输入不进入该分支。
+它仍会调整滚轮距离、主轴和小增量，不能把“未启用自定义惯性”解释为没有上层
+处理，或承诺两框架视觉轨迹完全相同。上述是源码默认值与分支事实，未测量用户
+具体VS Code版本的事件轨迹。
+
+继续使用系统已提供的惯性，不在兼容滚轮上凭小数步长追加速度模拟。
+独立platform/input的touchpad场景必须收到Pixel/Continuous、惯性阶段及下一次Begin；
+本机实体触控板的此项验收与普通鼠标、COM生命周期探针分开记录。

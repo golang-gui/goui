@@ -1,8 +1,24 @@
 # Plan
 
+## Windows精确触控板初始化顺序（2026-12-03）
+
+- [x] 窗口创建后准备并激活Manager/Viewport；首次命中仅过滤PT_TOUCHPAD并
+  SetContact，消除等待首次命中才激活的循环依赖。空闲不申请帧，初始化失败仍保留
+  普通滚轮；同步原生回调关闭窗口时清理创建中资源。
+- [x] Windows10 amd64原生窗口探针确认首次命中前已激活，Update、复位、尺寸变化、
+  隐藏/恢复和销毁释放通过；旧实现同一探针负对照失败。Win32全包测试通过。
+  普通鼠标三键、按住移动、滚轮及Leave通过；Direct2D 1x的GUI/UI原生Touch Injection
+  运动/轻点停止、双指变换及小数滚动像素/命中共6组通过，不把触屏注入算作触控板。
+- [x] 核对VS Code 1.149.0/1.106.3默认编辑区不启用自定义inertialScroll，仍有滚轮
+  距离/小增量处理；Windows原生参考和边界见[滚动设计 §13.6](DesignScrolling.md#136-windows接入时序与vs-code默认编辑区参考2026-12-03)。
+- [x] 相关共享包/窗口入口vet通过；Windows win32 vet的44条unsafe.Pointer诊断
+  与修改前来源一致，无新增，仍记录为未通过。
+- [ ] 用户实体触控板曾收到Step/Unknown/无阶段的兼容事件；修正版仍需在该设备
+  复核Pixel/Continuous、系统惯性和下一次Begin，并复测实际手感，不能仅凭探针宣称解决。
+
 ## 原生触控板惯性与滚动清晰度（2026-12-03）
 
-- [x] Windows精确触控板按接触启用DirectManipulation，报告DIP连续位移、普通/
+- [x] Windows精确触控板在窗口创建后提前启用DirectManipulation，报告DIP连续位移、普通/
   系统惯性阶段和缩放；保留普通滚轮。窗口STA持有COM资源，覆盖失败回退、
   取消、复位、重入和销毁；不把未知兼容滚轮误判成系统惯性。
 - [x] GUI按首次实际消费滚动的控件保留阶段序列，虚拟行回收或指针移出后继续交付；
