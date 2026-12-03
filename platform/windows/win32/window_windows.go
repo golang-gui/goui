@@ -26,7 +26,6 @@ import (
 
 type Window struct {
 	touchpad          *touchpadInput
-	touchpadTried     bool
 	nativeGesture     legacyGesture
 	inputClock        input.MillisecondClock
 	touches           input.Touches
@@ -177,6 +176,16 @@ func newWindow(size geometry.Size, onEvent events.EventHandler, options common.W
 		}
 	}
 
+	// Direct Manipulation must be active before Windows can offer touchpad
+	// contacts. Waiting for DM_POINTERHITTEST to initialize it is too late.
+	touchpad, _ := newTouchpadInput(win)
+	if win.closed || win.hwnd == 0 {
+		if touchpad != nil {
+			touchpad.destroy()
+		}
+		return nil, common.ErrUnavailable
+	}
+	win.touchpad = touchpad
 	runtime.KeepAlive(win)
 	return win, nil
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/goexlib/cgo"
 	"github.com/golang-gui/goui/core/geometry"
+	"github.com/golang-gui/goui/platform/common"
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/windows/sdk/com"
 	dm "github.com/golang-gui/goui/platform/windows/sdk/directmanipulation"
@@ -214,12 +215,24 @@ func newTouchpadInput(w *Window) (s *touchpadInput, err error) {
 		return
 	}
 	s.activated = true
+	if w.closed || w.hwnd == 0 {
+		err = common.ErrUnavailable
+		return
+	}
 	if result := s.viewport.Enable(); result.Failed() {
 		err = fmt.Errorf("touchpad enable viewport: %w", result)
 		return
 	}
+	if w.closed || w.hwnd == 0 {
+		err = common.ErrUnavailable
+		return
+	}
 	if result := s.updates.Update(); result.Failed() {
 		err = fmt.Errorf("touchpad initial update: %w", result)
+		return
+	}
+	if w.closed || w.hwnd == 0 {
+		err = common.ErrUnavailable
 		return
 	}
 	success = true
@@ -230,10 +243,6 @@ func (w *Window) handleTouchpadHitTest(id uint32) bool {
 	var kind uint32
 	if !winapi.GetPointerType(id, &kind) || kind != winapi.PT_TOUCHPAD {
 		return false
-	}
-	if !w.touchpadTried {
-		w.touchpadTried = true
-		w.touchpad, _ = newTouchpadInput(w)
 	}
 	s := w.touchpad
 	if s == nil {
