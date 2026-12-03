@@ -146,13 +146,27 @@ func (p *Platform) offerWindow() {
 func (*Platform) NewTypography() (typography.Context, error) { return coretext.NewContext() }
 
 func (p *Platform) NewPainter(surface common.Surface) (graphics.Painter, error) {
-	if p.destroyed || surface == nil || surface != p.window {
+	if p.destroyed || p.window == nil || p.window.Destroyed() || surface == nil || surface != p.window {
 		return nil, common.ErrUnavailable
 	}
-	// Software supports construction before the native target is attached.
-	// An explicit GPU request never silently selects another backend.
+	// Prefer GPU rendering automatically; explicit choices never change backend.
 	switch common.GetPreferPainter() {
-	case "", "software":
+	case "":
+		// A pending Scene is not a GPU failure. Let the caller wait for readiness
+		// instead of selecting Software for the lifetime of this surface.
+		if !p.window.SurfaceState().Ready {
+			return nil, common.ErrUnavailable
+		}
+		if painter, err := opengl.NewPainter(p.window); err == nil {
+			return painter, nil
+		}
+		// GPU preparation can expose the drawable before initialization fails.
+		// Restore Software presentation before handing ownership to its painter.
+		if dispatch.IsMainThread() && p.window.state.layer.ID != 0 {
+			p.window.state.layer.SetHidden(true)
+		}
+		return software.NewPainter(surface)
+	case "software":
 		return software.NewPainter(surface)
 	case "opengl":
 		// EAGL initialization requires the foreground Scene's drawing permit.
