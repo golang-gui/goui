@@ -135,7 +135,7 @@ type gestureSequence struct {
 	host            EventTarget
 	button          events.PointerButton
 	buttonsObserved bool
-	path            []Widget
+	path            []Widget // full structural ancestry, before modal propagation filtering
 	observers       []pointerObserver
 	members         []*GestureParticipation
 	winner          *GestureParticipation

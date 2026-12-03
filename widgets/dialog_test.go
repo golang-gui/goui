@@ -109,6 +109,46 @@ func TestDialogRequestsCloseThroughInput(t *testing.T) {
 	}
 }
 
+func TestDialogTouchContentAndBackdrop(t *testing.T) {
+	host := gui.NewPopover(nil, nil)
+	t.Cleanup(host.Destroy)
+	overlay := gui.NewOverlay()
+	d := NewDialog()
+	button := gui.NewButton()
+	button.SetMinSize(geometry.Size{Width: 120, Height: 60})
+	d.SetChild(button)
+	d.SetCloseOnOutside(true)
+	overlay.AddOverlay(d)
+	overlay.SetOverlayFill(d, true)
+	host.SetWidget(overlay)
+	scope := gui.NewModalScope(d)
+	overlay.Measure(layout.Tight(geometry.Size{Width: 400, Height: 300}))
+	overlay.Arrange(geometry.Rect(0, 0, 400, 300))
+	clicked, closed := 0, 0
+	button.ConnectClicked(func() { clicked++ })
+	d.ConnectCloseRequest(func() { closed++ })
+	tap := func(p geometry.Point) {
+		t.Helper()
+		for _, kind := range []events.EventType{events.PointerDown, events.PointerUp} {
+			if err := host.DispatchEvent(events.PointerEvent{PointerType: events.PointerTypeTouch, ID: 1, EventType: kind, Position: p}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if !scope.Active() {
+		t.Fatal("测试没有建立真实的模态边界")
+	}
+	tap(button.Snapshot().Bounds.Center())
+	tap(d.card.Pos.Add(geometry.Point{X: 4, Y: 4}))
+	if clicked != 1 || closed != 0 || d.Snapshot().Role != RoleDialog {
+		t.Fatal("卡片内容轻点无效，或内边距触发了遮罩关闭", clicked, closed)
+	}
+	tap(geometry.Point{X: 10, Y: 10})
+	if clicked != 1 || closed != 1 || !d.Visible() {
+		t.Fatal("遮罩轻点未完成一次关闭请求，或擅自隐藏 Dialog", clicked, closed)
+	}
+}
+
 func TestDialogTopBackdropCaptionOutsideClicks(t *testing.T) {
 	d := NewDialog()
 	d.SetChild(splitTestChild(120, 60))
