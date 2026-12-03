@@ -207,7 +207,13 @@ func NewScrollView() *ScrollView {
 		if math.IsNaN(float64(dy)) || math.IsInf(float64(dy), 0) {
 			dy = 0
 		}
-		if dy != 0 && e.Modifiers&events.ModifierShift != 0 {
+		modifiers := e.Modifiers
+		if context, ok := ctx.(*eventContext); ok && context.wheel != nil && context.wheel.target != nil && e.MomentumPhase != events.ScrollNone {
+			// Releasing Shift must not redirect the tail of native momentum.
+			// The public event and WheelInfo still carry the live modifiers.
+			modifiers = context.wheel.modifiers
+		}
+		if dy != 0 && modifiers&events.ModifierShift != 0 {
 			dx, dy = dy, 0
 		}
 		extent := sv.scrollRange()

@@ -108,8 +108,14 @@ func (c *eventContext) Position() (geometry.Point, bool) {
 
 func (c *eventContext) StopPropagation() {
 	if !c.stopped && c.wheel != nil && c.dispatcher != nil && c.current != nil && c.controller != nil {
-		if e, ok := c.event.(events.WheelEvent); ok && (e.DeltaX != 0 || e.DeltaY != 0) && c.wheel.target == nil && !c.wheel.canceled && c.dispatcher.wheel == c.wheel {
-			c.wheel.target, c.wheel.controller = c.current, c.controller
+		if e, ok := c.event.(events.WheelEvent); ok && (e.DeltaX != 0 || e.DeltaY != 0) && !c.wheel.canceled && c.dispatcher.wheel == c.wheel {
+			if c.wheel.target == nil {
+				c.wheel.target, c.wheel.controller = c.current, c.controller
+				c.wheel.modifiers = e.Modifiers
+			}
+			if e.MomentumPhase == events.ScrollNone && c.wheel.target == c.current && c.wheel.controller == c.controller {
+				c.wheel.modifiers = e.Modifiers
+			}
 		}
 	}
 	c.stopped = true
@@ -124,8 +130,10 @@ type wheelSequence struct {
 	root       Widget
 	target     Widget
 	controller EventController
-	modal      uint64
-	canceled   bool
+	// Use the last consumed direct sample, or the first consumed momentum sample.
+	modifiers events.Modifiers
+	modal     uint64
+	canceled  bool
 }
 
 func (s *wheelSequence) cancel() {
