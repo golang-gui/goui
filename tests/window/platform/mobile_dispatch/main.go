@@ -2,7 +2,7 @@
 
 // 移动平台原生 UI 主线程验收，不依赖桌面、GUI/UI 或测试 C/Objective-C 宿主。
 // 环境：Android API29+ ARM64；iOS ARM64 Simulator/device。启动、操作、逐项预期、
-// 差异和复位见 README.md。通过 cmd/goui 构建，默认 Software；可切换 OpenGL ES。
+// 差异和复位见 README.md。通过 cmd/goui 构建，默认优先 OpenGL ES，支持显式 Software。
 // 初始：多语言文字、绿色块和蓝色图片。线程错误或资源创建失败立即 panic。
 // 周期投递仅为验收负载，不作为生产帧调度。触摸显示标记并记录序列；IME、Popup 不属于本例范围。
 package main
@@ -26,8 +26,10 @@ import (
 	"github.com/golang-gui/goui/platform/typography"
 )
 
-// 使用 -ldflags '-X main.painterName=opengl' 构建 GLES 版本。
-var painterName = "software"
+// 空值验证平台默认选择；显式后端通过 -ldflags '-X main.painterName=software' 指定。
+// 降级验收可另设 -X main.expectedPainter=Software，平台请求保持空值。
+var painterName string
+var expectedPainter string
 
 type application struct {
 	backend                                               platform.Platform
@@ -36,6 +38,7 @@ type application struct {
 	text                                                  typography.Context
 	layout                                                typography.TextLayout
 	painter                                               graphics.Painter
+	actualPainter                                         string
 	image                                                 graphics.Image
 	dir                                                   string
 	nonce                                                 int64
@@ -67,7 +70,11 @@ func main() {
 	if mainThread() {
 		panic("启动入口不应阻塞原生 UI 主线程")
 	}
-	must(os.Setenv("GOUI_PLAT_PAINTER", painterName))
+	if painterName != "" {
+		must(os.Setenv("GOUI_PLAT_PAINTER", painterName))
+	} else {
+		painterName = os.Getenv("GOUI_PLAT_PAINTER")
+	}
 	a := &application{nonce: time.Now().UnixNano(), startup: threadID(), done: make(chan struct{})}
 	a.dir = reportDirectory()
 	must(os.MkdirAll(a.dir, 0700))
@@ -108,6 +115,25 @@ func (a *application) start(window platform.Window) platform.EventHandler {
 		panic("同一逻辑宿主被重复交付")
 	}
 	a.window = window
+	// 默认 GPU 的目标就绪检查不能把首次 Scene 到达前的状态当成降级原因。
+	if runtime.GOOS == "ios" && painterName == "" && !window.SurfaceState().Ready {
+		early, err := a.backend.NewPainter(window)
+		if early != nil {
+			early.Destroy()
+		}
+		if early != nil || !errors.Is(err, platform.ErrUnavailable) {
+			panic("iOS 默认后端在目标就绪前未报告暂不可用")
+		}
+	}
+	must(os.Setenv("GOUI_PLAT_PAINTER", "unknown"))
+	rejected, rejectedErr := a.backend.NewPainter(window)
+	must(os.Setenv("GOUI_PLAT_PAINTER", painterName))
+	if rejected != nil {
+		rejected.Destroy()
+	}
+	if rejected != nil || !errors.Is(rejectedErr, platform.ErrUnsupported) {
+		panic("未知后端请求被误当成自动选择")
+	}
 	var err error
 	a.text, err = a.backend.NewTypography()
 	must(err)
@@ -216,11 +242,15 @@ func (a *application) paint() {
 		a.painter, err = a.backend.NewPainter(a.window)
 		must(err)
 		wantName := "Software"
-		if painterName == "opengl" {
+		if painterName == "" || painterName == "opengl" {
 			wantName = "OpenGL"
 		}
+		if expectedPainter != "" {
+			wantName = expectedPainter
+		}
+		a.actualPainter = a.painter.Name()
 		if a.painter.Name() != wantName {
-			panic(fmt.Sprintf("绘制后端意外降级：%s", a.painter.Name()))
+			panic(fmt.Sprintf("实际绘制后端为 %s，期望 %s", a.painter.Name(), wantName))
 		}
 		pixels := image.NewRGBA(image.Rect(0, 0, 8, 8))
 		for y := range 8 {
@@ -273,6 +303,13 @@ func (a *application) stop() {
 	a.layout.Destroy()
 	a.text.Destroy()
 	a.window.Destroy()
+	invalid, invalidErr := a.backend.NewPainter(a.window)
+	if invalid != nil {
+		invalid.Destroy()
+	}
+	if invalid != nil || !errors.Is(invalidErr, platform.ErrUnavailable) {
+		panic("已销毁的宿主仍接受新 Painter")
+	}
 	a.backend.Destroy()
 	a.save()
 	a.loop.Quit()
@@ -282,7 +319,7 @@ func (a *application) save() {
 	write(filepath.Join(a.dir, "dispatch.json"), map[string]any{
 		"nonce": a.nonce, "startupThread": a.startup, "uiThread": a.ui, "mainThread": mainThread(),
 		"frames": a.frames, "posts": a.posts, "lost": a.lost, "visible": a.visible, "stopped": a.stopped,
-		"surface": a.window.SurfaceState(), "size": a.size, "painter": painterName,
+		"surface": a.window.SurfaceState(), "size": a.size, "painter": painterName, "backend": a.actualPainter,
 		"touchDown": a.touchDown, "touchMove": a.touchMove, "touchUp": a.touchUp, "touchCancel": a.touchCancel, "touchPeak": a.touchPeak, "touchActive": len(a.touches), "touchTrace": a.touchTrace,
 		"gc": a.gc, "deliveries": a.deliveries, "focused": a.focused,
 	})

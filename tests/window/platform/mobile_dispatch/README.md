@@ -17,7 +17,10 @@ go run ./cmd/goui build -config tests/window/platform/mobile_dispatch/goui.toml 
 go run ./cmd/goui build -config tests/window/platform/mobile_dispatch/goui.toml -target ios/arm64 -variant simulator -package app -unsigned -o /tmp/MobileDispatch.app
 ```
 
-GLES 版本额外传入 `-ldflags '-X main.painterName=opengl'`，改用新的输出路径。
+默认不指定绘制后端，检查平台是否优先选择OpenGL ES；报告的`painter`为空，
+`backend`为实际名称。显式Software版本传入`-ldflags '-X main.painterName=software'`，
+显式GLES版本传入`-ldflags '-X main.painterName=opengl'`，分别使用新的输出路径。
+本例保留已有GOUI_PLAT_PAINTER环境选择；默认选择验收须保证它为空。
 目标须实际提供 GLES3。模拟器若只开放 ES2，应在其支持的前提下用启动参数
 `-feature GLESDynamicVersion` 启用更高版本；不能把创建失败当成验收通过。
 iPhone device 使用 `-variant device -package ipa -unsigned` 输出可重签 IPA；
@@ -30,8 +33,9 @@ iOS Simulator 使用 `simctl install/launch` 安装、启动。设备安装按�
 
 ## 初始状态与操作
 
-1. 启动显示多语言文字、绿色块、蓝色图片。Software/GLES 必须分别符合编译选择，
-   后端不允许静默回退。初始化、每次事件和计时投递都检查原生主线程，错误即 panic。
+1. 启动显示多语言文字、绿色块、蓝色图片。默认在支持GLES3的目标上报告OpenGL；
+   显式Software/GLES必须符合请求。所有模式验证未知名称返回不支持，iOS默认在目标
+   未就绪时报告暂不可用。初始化、每次事件和计时投递都检查原生主线程，错误即panic。
 2. 检查 `dispatch.json`：`mainThread=true`，uiThread 不等于 startupThread，
    deliveries=1，focused=true，frames 与 posts 继续增长；首帧后的显式 GC 完成后
    gc=true，nonce 在同一次进程内不变。
@@ -44,7 +48,8 @@ iOS Simulator 使用 `simctl install/launch` 安装、启动。设备安装按�
    新 nonce 属于冷启动。
 6. 在报告目录创建空文件 `stop`：本例在 UI 回调释放图像、Painter、排版和窗口后
    请求 Quit。`completed.json` 必须出现，callbackReturned=true，nonce 与最后报告
-   相同；dispatch.json 的 stopped=true。Run 不得在停止回调返回前结束。
+   相同；dispatch.json 的 stopped=true。销毁窗口后创建 Painter 必须返回暂不可用。
+   Run 不得在停止回调返回前结束。
 
 Android 报告在应用 cache 目录，可通过以下方式读取或请求停止：
 
@@ -93,3 +98,18 @@ ADB server；保持用户已有模拟器、设备与系统配置不变。
 
 程序逐事件断言非零 ID、Touch 来源、Button=None/Buttons=0、Down/结束配对，
 违规立即 panic。touchTrace 仅保留末尾 40 条，计数与峰值覆盖整次运行。
+
+## 默认后端降级
+
+在不支持GLES3的目标或GPU初始化失败注入副本中，保持`painterName`为空，额外传入
+`-ldflags '-X main.expectedPainter=Software'`。将本例预期后端固定为Software，不改变平台
+选择逻辑；必须检查`backend=Software`、绿色块和蓝色图片实际可见、前后台恢复和
+最终清理。失败注入至少包含原生Context创建后且已准备绘制目标的阶段，以覆盖
+iOS GPU层遮挡软件内容和Android缓冲格式被EGL改变的情况。
+显式`painterName=opengl`在相同故障下必须报错。
+
+截图须等系统启动/旋转过渡完成，按已知设备方向归一，再依据报告的物理尺寸与DIP
+尺寸换算。绿色块位于DIP `(16,150)..(116,210)`，蓝色图片位于
+`(136,150)..(196,210)`；避开系统遮挡后的内部采样应分别为不透明RGB
+`(32,144,96)`和`(48,128,224)`。不能按颜色寻找坐标，或将过渡动画中的缩放位移
+当作Painter坐标。纯色内部不含抗锯齿；如有颜色管理差异，须说明采样空间和依据。
