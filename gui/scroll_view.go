@@ -116,6 +116,15 @@ type scrollViewport struct {
 	WidgetBase
 }
 
+// ChildPaintOffset aligns the common content translation, preserving the
+// original text hinting and one-to-one images. Logical offsets remain exact.
+func (v *scrollViewport) ChildPaintOffset() (geometry.Point, geometry.Point) {
+	if owner, ok := v.Parent().(*ScrollView); ok {
+		return geometry.Point{X: -owner.scrollX, Y: -owner.scrollY}, geometry.Point{X: owner.contentWidth, Y: owner.contentHeight}
+	}
+	return geometry.Point{}, geometry.Point{}
+}
+
 // ScrollGeometry describes the last completed allocation in ScrollView-local
 // DIP. Hidden bars and an absent junction have empty rectangles. Extra spacing
 // is outside the bar rectangles and Corner. Measure does not change this value.
