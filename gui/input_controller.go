@@ -454,7 +454,7 @@ func (c *WheelEventController) HandleEvent(ctx EventContext) {
 		return
 	}
 	epoch := c.generation
-	c.scroll.Emit(newInputNotification(ctx, func() bool { return c.generation == epoch }), WheelInfo{Position: position, DeltaX: wheelEvent.DeltaX, DeltaY: wheelEvent.DeltaY, Mode: wheelEvent.Mode, Buttons: wheelEvent.Buttons, Modifiers: wheelEvent.Modifiers})
+	c.scroll.Emit(newInputNotification(ctx, func() bool { return c.generation == epoch }), WheelInfo{Position: position, DeltaX: wheelEvent.DeltaX, DeltaY: wheelEvent.DeltaY, Mode: wheelEvent.Mode, Buttons: wheelEvent.Buttons, Modifiers: wheelEvent.Modifiers, Continuity: wheelEvent.Continuity, Phase: wheelEvent.Phase, MomentumPhase: wheelEvent.MomentumPhase})
 }
 
 func (c *WheelEventController) HandleCrossing(ctx CrossingContext) {}
