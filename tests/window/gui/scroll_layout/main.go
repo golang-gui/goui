@@ -49,6 +49,12 @@
 //     CORNER PASS。默认角落透出容器底色，圆角不出现方形补块；轨道外观不变。
 //     配合F3的不同宽度／间隔、Hidden及F2短内容检查角区出现／消失，再F11切换亮暗。
 //
+//  11. P 循环将 Both 样例定位到 (0.125,40.25)、(0.25,40.5)、末端、原点。
+//     屏幕右侧同步显示实际偏移；每次输出 FRACTION PASS，内容布局、Snapshot、
+//     最大范围与请求一致。慢速精确滚动或触摸允许小数改变，普通轮仍按既有步长。
+//     在 Software/OpenGL、1×/分数倍率/2×检查边框、文字、裁剪与末端；F11切换亮暗。
+//     P 会恢复 Both 的原始长图及默认条选项，不修改其他视口，重启亦可复位。
+//
 // 平台差异：字体影响换行阈值；Linux 无桌面合成时 Integrated 回退 Native。
 // 副作用：窗口和日志，不读写剪贴板/文件、不启动 DevServer、不改系统设置。
 // 复位：F9 恢复普通状态，F7 恢复长表单，F4 恢复长内层列表；重启复位偏移。
@@ -63,6 +69,7 @@ import (
 	"math"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/gui"
@@ -214,6 +221,8 @@ func main() {
 	bothImage := gui.NewImage(picture(96, 200))
 	both.SetChild(bothImage)
 	right.AddChild(both)
+	fractionLabel := gui.NewLabel("P: 小数位置／末端／原点")
+	right.AddChild(fractionLabel)
 	right.AddChild(gui.NewLabel("Horizontal: Shift+wheel"))
 	horizontal := gui.NewScrollView()
 	horizontal.SetDirection(gui.ScrollHorizontal)
@@ -234,6 +243,54 @@ func main() {
 		win.Shortcuts().AddShortcut(s)
 	}
 	checkingIntent := false
+	barMode, shortPicture := 0, false
+
+	fractionStep := 0
+	var fractionWant geometry.Point
+	var fractionDeadline time.Time
+	fractionPending, fractionCheck := false, false
+	bind(gui.KeyP, func() {
+		barMode, shortPicture = 0, false
+		both.SetHScrollBarOptions(gui.ScrollBarOptions{})
+		both.SetVScrollBarOptions(gui.ScrollBarOptions{})
+		bothImage.SetImage(picture(96, 200))
+		points := []geometry.Point{{X: .125, Y: 40.25}, {X: .25, Y: 40.5}, {X: 4, Y: 108}, {}}
+		fractionWant = points[fractionStep%len(points)]
+		fractionStep++
+		fractionPending = true
+		fractionDeadline = time.Now().Add(5 * time.Second)
+		win.RequestPaint()
+	})
+	win.ConnectBeforePaint(func() {
+		if !fractionPending {
+			return
+		}
+		if time.Now().After(fractionDeadline) {
+			panic("FRACTION FAIL 布局未在5秒内稳定")
+		}
+		info := both.Snapshot()
+		if info.MaxScrollX != 4 || info.MaxScrollY != 108 {
+			win.RequestPaint()
+			return
+		}
+		both.SetScrollX(fractionWant.X)
+		both.SetScrollY(fractionWant.Y)
+		fractionPending = false
+		fractionCheck = true
+	})
+	win.ConnectAfterPaint(func(gui.Painter, geometry.Rectangle) {
+		if !fractionCheck {
+			return
+		}
+		fractionCheck = false
+		info, rect := both.Snapshot(), bothImage.Rect()
+		if info.ScrollX != fractionWant.X || info.ScrollY != fractionWant.Y || info.MaxScrollX != 4 || info.MaxScrollY != 108 || rect.X != -fractionWant.X || rect.Y != -fractionWant.Y {
+			panic(fmt.Sprintf("FRACTION FAIL want=%v info=%+v rect=%v", fractionWant, info, rect))
+		}
+		fractionLabel.SetText(fmt.Sprintf("offset %.3f, %.3f DIP", info.ScrollX, info.ScrollY))
+		fmt.Printf("FRACTION PASS offset=%v content=%v\n", fractionWant, rect)
+	})
+
 	bind(gui.KeyF1, func() {
 		if checkingIntent {
 			return
@@ -255,7 +312,6 @@ func main() {
 		}
 		both.SetChild(probe)
 	})
-	barMode, shortPicture := 0, false
 	bind(gui.KeyF2, func() {
 		shortPicture = !shortPicture
 		width, height := 96, 200
