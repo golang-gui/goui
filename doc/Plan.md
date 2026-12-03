@@ -1,5 +1,65 @@
 # Plan
 
+## X11 鼠标接管回归与验收补齐（2026-12-03）
+
+- [x] 确认首轮 XI2 Motion／Button 订阅会取代对应核心交付，原实现仅解析滚轮，
+  导致 Linux GOUI 窗口的普通鼠标失效；不影响其他应用自身窗口的正常输入。
+- [x] XI2 与核心回退共用鼠标状态和原生按压上下文；保留核心 Enter／Leave，
+  不重复订阅 crossing。原生数据先复制／释放后回调，纯滚动与混合样本分别处理。
+- [x] XGrabPointer 不能直接替换不同协议类别的 XI2 隐式抓取；按原生时间先释放
+  本客户端隐式抓取再进入原有核心 XDND 路径，不增加重试或延迟。
+- [x] 在既有 X11 测试增加按压／移动／释放、按钮状态、小数坐标、原生授权及重入
+  覆盖；既有平台 input 增加 `-kind=mouse`，要求完整操作并拒绝 crossing 凑数通过。
+- [x] Linux amd64／Go 1.25.8，独立 X11 会话执行
+  `go test -json -count=1 ./...`：88 个测试包、6,738 项测试及子测试通过，
+  零失败、零测试跳过；另有 170 个无测试文件的包完成编译。
+  X11／XI／平台 input 的 `go test -race` 与 `go vet` 通过。
+- [x] X11／Xfwm4、启用 compositor：1×／1.25×／2× 的进入、按住移动、
+  左／右／中键配对、滚轮及离开通过；Software／OpenGL 1× 的两个独立控件
+  点击、拖动取消点击、右键、滚轮及释放状态通过。
+- [x] OpenGL 1×：持续待布局时的标题栏及标签栏空白处原生移动通过，普通按钮
+  只触发点击；跨窗口原生拖放连续四轮（成功、成功、Esc 取消、再次成功）通过，
+  三次接收均校验文本数据，Begin／End 各四次，无抓取错误或残留会话。
+
+复盘及明确的原生交付契约见 [DesignScrolling 第 10 节](DesignScrolling.md#10-普通鼠标回归复盘2026-12-03)。
+
+## 滚动输入与位置精度（2026-12-03）
+
+- [x] 阶段设计及 A／B 契约见 [DesignScrolling](DesignScrolling.md)：输入、位置精度、
+  平滑呈现、惯性分别推进；本轮实现前两项，Software 性能暂缓。
+- [x] WheelDeltaStep 保留旧 Line 别名及数值；WheelEvent／WheelInfo 透传连续性、
+  普通和系统惯性阶段，零位移阶段仍交付，取消样本不移动 ScrollView。
+- [x] X11 按 XI2.1／2.2／2.4 独立选择能力，解析连续轴与 increment、逐源基准，
+  合并 master mask、逐轴按钮回退、过滤重复核心轮事件；设备变化／Enter 重建基准。
+  AppKit 显式映射阶段，Windows 保留 /120 小数 Step，不猜设备或会话。
+- [x] 偏移、真实最大范围、Reveal、文本锚点、虚拟化、内外 ScrollClient、表头和
+  自动滚动共享小数位置；验证 0.25 DIP 尾段、命中、Snapshot、取消、重建及收敛。
+- [x] 旧实现对照：三项回归分别复现小数布局／触摸丢失及不足 1 DIP 范围被扩为 1 DIP；
+  修复后通过。真实排版参考按段落测量范围、行矩形与裁剪的交集寻找首行；
+  保留原整数样本并增加小数样本，未放宽原字符锚点断言。
+- [x] Linux amd64／Go 1.25.8，独立 X11 会话执行
+  `go test -json -count=1 ./...`：88 个测试包、6,734 项测试及子测试通过，
+  零失败、零测试跳过；GUI／UI／widgets／事件／X11／gui-dev 的 race 及相关 vet 通过。
+  此为首轮已有覆盖的结果，未验证普通鼠标和原生拖放，不能作为整体输入验收。
+- [x] XInput LP64 新增结构 size／offset 与原生头文件一致；X11／Xfwm4 的轮按钮
+  正反向、双轴各交付一次。OpenGL 1×／2×、Software 1.25× 的窗口几何、
+  小数位置与末端检查通过，检查亮暗与内容裁剪；未修改绘制后端。
+- [x] macOS 15.7.7 arm64：Cocoa、事件及 GUI／UI／widgets 相关测试通过，
+  原生排版的小数锚点回归通过；OpenGL 1× 窗口小数偏移、末端与布局检查通过。
+  普通模拟轮输入经 AppKit 交付，未把无阶段的模拟输入算作物理触控板验收。
+- [x] Windows 10 amd64：Win32、事件及 GUI／UI／widgets 相关测试通过，
+  原生排版的小数锚点回归通过；±15 的纵横原生轮消息得到 ±0.125 Step，
+  保持 Unknown／None；Direct2D 1× 的窗口小数偏移与几何检查通过。
+- [x] Windows amd64／macOS arm64 的受影响平台、GUI／UI／widgets 测试目标编译通过。
+- [ ] Windows 的完整 `go test ./tests/integration/typography -count=1` 仍有
+  `TestTabLabelRetainsRealLineHeight/14: removing close retained stale reserved width`；
+  实施前运行时代码对照同样失败，属于已确认既有、与本轮滚动无关的标签排版断言。
+  未修改控件、删除断言或添加跳过；相关滚动／文本回归独立通过。
+- [ ] XI 连续滚动轴的物理设备、macOS 触控板阶段／系统惯性与不同驱动仍待实测；
+  Android／iOS 本轮未重跑真机交互，合成触摸不代替设备验收。
+- [ ] C：独立设计平滑呈现，不以每次固定缓动增加连续输入的跟手延迟。
+- [ ] D：独立设计惯性，区分系统惯性与 GUI 计算，不重复叠加或伪造输入事件。
+
 ## UI 附属声明类型命名（2026-12-02）
 
 - [x] 包 ui 的 Command、Shortcut、DragSource、DropTarget、TransformGesture、
