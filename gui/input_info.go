@@ -45,12 +45,16 @@ type DragInfo struct {
 // WheelInfo carries a wheel input with a widget-local DIP position. Deltas
 // retain their native Mode; converting Position does not scale the deltas.
 type WheelInfo struct {
-	Position  geometry.Point
-	DeltaX    float32
-	DeltaY    float32
-	Mode      events.WheelDeltaMode
-	Buttons   events.PointerButtons
-	Modifiers events.Modifiers
+	Position   geometry.Point
+	DeltaX     float32
+	DeltaY     float32
+	Mode       events.WheelDeltaMode
+	Buttons    events.PointerButtons
+	Modifiers  events.Modifiers
+	Continuity events.WheelContinuity
+	// Native phase-only samples may have zero deltas.
+	Phase         events.ScrollPhase
+	MomentumPhase events.ScrollPhase
 }
 
 // ContextMenuInfo describes a context-menu request. Position is widget-local

@@ -1684,3 +1684,32 @@ func TestTransformOptionCancellationPreservesNewerChoice(t *testing.T) {
 		t.Fatal("取消回调中更新的识别选项被较早setter覆盖")
 	}
 }
+
+func TestWheelPhaseFactsIncludeZeroDelta(t *testing.T) {
+	w, child, _ := inputInfoFixture(t)
+	wheel := NewWheelEventController()
+	child.AddEventController(wheel)
+	var got []WheelInfo
+	wheel.ConnectScroll(func(_ EventContext, info WheelInfo) { got = append(got, info) })
+	samples := []events.WheelEvent{
+		{Phase: events.ScrollMayBegin},
+		{DeltaY: .125, Mode: events.WheelDeltaStep, Continuity: events.WheelContinuityContinuous, Phase: events.ScrollBegin | events.ScrollUpdate},
+		{Phase: events.ScrollEnd, MomentumPhase: events.ScrollBegin},
+		{MomentumPhase: events.ScrollCancel},
+	}
+	for _, e := range samples {
+		e.Position = geometry.Point{X: 35, Y: 51}
+		if err := w.DispatchEvent(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(got) != len(samples) {
+		t.Fatalf("零位移阶段丢失：%v", got)
+	}
+	for i, e := range samples {
+		want := WheelInfo{Position: geometry.Point{X: 5, Y: 6}, DeltaX: e.DeltaX, DeltaY: e.DeltaY, Mode: e.Mode, Continuity: e.Continuity, Phase: e.Phase, MomentumPhase: e.MomentumPhase}
+		if got[i] != want {
+			t.Fatalf("样本%d: %+v，期望 %+v", i, got[i], want)
+		}
+	}
+}
