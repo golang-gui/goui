@@ -388,8 +388,8 @@ func wheelDeltaModeName(mode events.WheelDeltaMode) string {
 	switch mode {
 	case events.WheelDeltaPixel:
 		return "Pixel"
-	case events.WheelDeltaLine:
-		return "Line"
+	case events.WheelDeltaStep:
+		return "Step"
 	default:
 		return fmt.Sprintf("WheelDeltaMode(%d)", mode)
 	}
