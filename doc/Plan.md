@@ -1,5 +1,32 @@
 # Plan
 
+## 原生触控板惯性与滚动清晰度（2026-12-03）
+
+- [x] Windows精确触控板按接触启用DirectManipulation，报告DIP连续位移、普通/
+  系统惯性阶段和缩放；保留普通滚轮。窗口STA持有COM资源，覆盖失败回退、
+  取消、复位、重入和销毁；不把未知兼容滚轮误判成系统惯性。
+- [x] GUI按首次实际消费滚动的控件保留阶段序列，虚拟行回收或指针移出后继续交付；
+  隐藏、禁用、卸载、显式位置请求及输入中断取消旧序列，新Begin才重新命中。
+- [x] 撤回关闭子树像素吸附及NATURAL_SYMMETRIC的模糊方案。绘制改用共同设备
+  像素位移，保留实际小数几何和原有字形hinting；Direct2D仅用NO_SNAP去掉重复
+  基线吸附。1x静止用例整幅图与修改前逐像素相同，固定表头与正文共享横向参考。
+- [x] Software离屏回归覆盖1/1.25/2x、半透明圆角、细线、1:1图片、超长列表、
+  小数视口和末端底线；GUI/Widgets定向race通过。Direct2D WARP回归覆盖10/12/16pt、
+  1/1.25/1.5/2x及小数相位，整数物理像素位移后字形逐像素一致；后端全包通过。
+- [x] Linux amd64／X11／Xfwm4：Software、OpenGL的GUI/UI窗口在1x亮色与
+  1.25/2x暗色下通过文字/边框共同位移及正常鼠标命中断言，共12组。
+  Windows10 amd64／Direct2D同样6组通过，原生Touch Injection的GUI/UI释放后
+  运动与轻点停止通过，普通鼠标点击和滚轮复查通过。macOS15.7.7 arm64／
+  Software、OpenGL 1x的GUI亮色/UI暗色共4组通过；未测组合不视为已验收。
+- [x] Windows原生COM布局、Manager/Update、回调身份与保活、阶段/缩放和取消
+  测试通过；交互窗口验证注册、Update、变换复位、resize、隐藏/恢复及最终清理。
+- [x] `go test ./...`及全仓非缓存JSON回归通过，相关共享包与SDK/Direct2D的vet
+  通过。Windows win32的vet仍报告既有unsafe.Pointer绑定诊断；本次新增回调改为
+  类型化指针，未新增此类诊断，不把该命令算作通过。
+- [ ] 实体精确触控板的系统惯性与手感由用户实际设备验收；原生Touch Injection、
+  COM探针与离屏图像均不等同于实体触控板验收。移动真机本轮未重新运行。
+- 契约和取舍见[DesignScrolling §13](DesignScrolling.md#13-原生触控板惯性与连续绘制2026-12-03)。
+
 ## 滚动平滑呈现与触摸惯性（2026-12-03）
 
 - [x] ScrollView增加SmoothWheel（默认false）、TouchInertia（默认true）；TableView

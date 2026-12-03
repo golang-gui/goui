@@ -6,7 +6,9 @@ A／B 已实现：原生步进／DIP 与可选阶段分开表达，X11 接入连
 逻辑偏移、Reveal、虚拟化和滚动绑定保留小数。物理连续设备仍待验收。
 C／D已实现：SmoothWheel默认关闭，TouchInertia默认开启，TableView同步暴露；
 ui薄封装恢复各自默认值。原生采样时间支持直接触摸释放估速，运动复用按需帧调度，
-不伪造输入、不叠加系统惯性。Software性能与物理连续设备手感仍单独验收。
+不伪造输入、不叠加系统惯性。Windows精确触控板新增DirectManipulation原生阶段，
+GUI保持接收对象；共同设备像素位移保留静态清晰度和小数逻辑几何。Software性能与
+物理连续设备手感仍单独验收。
 设计与阶段边界见 [DesignScrolling](DesignScrolling.md)，进度见 [Plan](Plan.md#滚动输入与位置精度2026-12-03)。
 
 ## 触摸友好控件预设设想（2026-12-03）
