@@ -16,6 +16,8 @@ import (
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/internal/diagnostic"
 	"github.com/golang-gui/goui/platform/graphics"
+	"github.com/golang-gui/goui/platform/typography"
+	"github.com/golang-gui/goui/platform/typography/directwrite"
 	"github.com/golang-gui/goui/platform/windows/sdk/com"
 	"github.com/golang-gui/goui/platform/windows/sdk/d2d1"
 	"github.com/golang-gui/goui/platform/windows/sdk/d3d11"
@@ -1243,5 +1245,49 @@ func TestFractionalClipEnvelopeAndEmptyRestore(t *testing.T) {
 		if got := img.RGBAAt(tc.x, tc.y); got != tc.want {
 			t.Fatalf("空裁剪／恢复(%d,%d)=%v want=%v", tc.x, tc.y, got, tc.want)
 		}
+	}
+}
+
+// WARP离屏、预乘RGBA8。文字采用原生默认hinting/AA；比较远离clip的整块区域，
+// 相差整数物理像素时逐字节一致，不能用每行不同位移掩盖基线吸附造成的跳动。
+func TestTextPreservesIntegralDeviceTranslation(t *testing.T) {
+	p := newRenderImageTestPainter(t)
+	ctx, err := directwrite.NewContext()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ctx.Destroy()
+	for _, size := range []float32{10, 12, 16} {
+		text, err := ctx.NewTextLayout("Row 00 gjpq Ag", typography.TextFormat{Font: typography.FontInfo{Family: "Segoe UI", Size: size}, TextColor: color.White}, 200, 80)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, scale := range []float32{1, 1.25, 1.5, 2} {
+			for _, phase := range []float32{0, .125, .5390625} {
+				var reference *image.RGBA
+				for _, step := range []int{0, 1, 2, 5} {
+					img, err := p.RenderImage(500, 240, scale, func() {
+						p.SetTransform(geometry.Translate(12.25, 32+phase-float32(step)/scale))
+						p.DrawTextLayout(geometry.Point{}, text)
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					rgba := img.(*image.RGBA)
+					if reference == nil {
+						reference = rgba
+						continue
+					}
+					for y := int(28 * scale); y < int(90*scale); y++ {
+						for x := 8; x < 450; x++ {
+							if got, want := rgba.RGBAAt(x, y-step), reference.RGBAAt(x, y); got != want {
+								t.Fatalf("字号=%g 倍率=%g 相位=%g 位移=%d (%d,%d)=%v 期望%v", size, scale, phase, step, x, y, got, want)
+							}
+						}
+					}
+				}
+			}
+		}
+		text.Destroy()
 	}
 }
