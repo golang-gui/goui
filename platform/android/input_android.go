@@ -1,6 +1,8 @@
 package android
 
 import (
+	"time"
+
 	"github.com/golang-gui/goui/core/geometry"
 	native "github.com/golang-gui/goui/platform/android/libs/android"
 	"github.com/golang-gui/goui/platform/events"
@@ -138,7 +140,7 @@ func decodeTouches(event uintptr, scale float32) ([]touchSample, int32) {
 		packet = append(packet, touchSample{
 			key: device | uint64(uint32(native.MotionEventGetPointerId(event, i))),
 			event: events.PointerEvent{
-				EventType: kind,
+				Timestamp: time.Duration(native.MotionEventGetEventTime(event)), EventType: kind,
 				Position:  geometry.Point{X: native.MotionEventGetX(event, i) / scale, Y: native.MotionEventGetY(event, i) / scale},
 				Modifiers: modifiers,
 			},

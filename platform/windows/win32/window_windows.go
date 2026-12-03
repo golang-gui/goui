@@ -26,6 +26,7 @@ import (
 
 type Window struct {
 	nativeGesture     legacyGesture
+	inputClock        input.MillisecondClock
 	touches           input.Touches
 	touchFrame        uint32
 	touchFrameKnown   bool

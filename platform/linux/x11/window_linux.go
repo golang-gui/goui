@@ -29,6 +29,7 @@ import (
 )
 
 type Window struct {
+	inputClock       input.MillisecondClock
 	touches          input.Touches
 	xiScroll         bool
 	inputRevision    uint64

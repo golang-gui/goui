@@ -302,14 +302,17 @@ func (v UIView) SetMultipleTouchEnabled(enabled bool) {
 type UITouch struct{ NSObject }
 type UIEvent struct{ NSObject }
 
-var UITouchSel struct{ Type, LocationInView objc.SEL }
+var UITouchSel struct{ Type, LocationInView, Timestamp objc.SEL }
 
 const UITouchTypeDirect NSInteger = 0
 
 func initUITouch() {
+	UITouchSel.Timestamp = objc.RegisterName("timestamp")
 	UITouchSel.Type = objc.RegisterName("type")
 	UITouchSel.LocationInView = objc.RegisterName("locationInView:")
 }
+func (t UITouch) Timestamp() float64 { return objc.Send[float64](t.ID, UITouchSel.Timestamp) }
+
 func (t UITouch) Type() NSInteger { return objc.Send[NSInteger](t.ID, UITouchSel.Type) }
 func (t UITouch) LocationInView(view UIView) cg.CGPoint {
 	return cgo.CallRet[cg.CGPoint](message, t.ID, UITouchSel.LocationInView, view.ID)

@@ -1,8 +1,10 @@
 package input
 
 import (
-	"github.com/golang-gui/goui/platform/events"
 	"testing"
+	"time"
+
+	"github.com/golang-gui/goui/platform/events"
 )
 
 func TestContactRemovalKeepsOtherDevices(t *testing.T) {
@@ -27,5 +29,27 @@ func TestContactRemovalKeepsOtherDevices(t *testing.T) {
 	}
 	if _, ok := contacts.CancelOne(1<<32 | 1); ok {
 		t.Fatal("重复终止")
+	}
+}
+
+func TestMillisecondClockWrapAndOrdering(t *testing.T) {
+	var clock MillisecondClock
+	first := clock.Timestamp(0xfffffff0)
+	next := clock.Timestamp(4)
+	if next-first != 20*time.Millisecond || first == 0 {
+		t.Fatal("毫秒时钟回绕丢失原生间隔", first, next)
+	}
+	if clock.Timestamp(2) != next-2*time.Millisecond || clock.Timestamp(5) != next+time.Millisecond || clock.Timestamp(5) != next+time.Millisecond {
+		t.Fatal("乱序／重复样本改变了时间事实")
+	}
+}
+
+func TestTouchesPreserveNativeTimeAndClearSyntheticCancel(t *testing.T) {
+	var touches Touches
+	down, _ := touches.Update(1, events.PointerEvent{EventType: events.PointerDown, Timestamp: time.Second})
+	move, _ := touches.Update(1, events.PointerEvent{EventType: events.PointerMove, Timestamp: 2 * time.Second})
+	canceled := touches.Cancel()
+	if down.Timestamp != time.Second || move.Timestamp != 2*time.Second || len(canceled) != 1 || canceled[0].Timestamp != 0 {
+		t.Fatal("原生时间未透传或生命周期取消复用了旧采样时间")
 	}
 }

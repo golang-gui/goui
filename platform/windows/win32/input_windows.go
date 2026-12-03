@@ -129,6 +129,7 @@ func (w *Window) emitPointer(eventType events.EventType, button events.PointerBu
 	w.lastButtons = buttons
 	w.lastModifiers = modifiers
 	w.onEvent(events.PointerEvent{
+		Timestamp: w.inputClock.Timestamp(uint32(winapi.GetMessageTime())),
 		EventType: eventType,
 		Position:  position,
 		Button:    button,
@@ -438,6 +439,11 @@ func (w *Window) handleTouch(message winapi.UINT, param winapi.WPARAM) bool {
 			continue
 		}
 		e := events.PointerEvent{EventType: kind, Position: geometry.Point{X: float32(point.X) / w.scale, Y: float32(point.Y) / w.scale}, Modifiers: keyModifiers(winapi.GetKeyState)}
+		// dwTime is the sample's native millisecond timestamp, not dispatch time.
+		// Zero is unavailable (for example performance-counter-only injection).
+		if sample.DwTime != 0 {
+			e.Timestamp = w.inputClock.Timestamp(sample.DwTime)
+		}
 		if e, ok := w.touches.Update(uint64(sample.PointerID), e); ok {
 			points = append(points, e)
 		}

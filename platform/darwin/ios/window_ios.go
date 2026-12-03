@@ -5,6 +5,7 @@ import (
 	"math"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/ebitengine/purego/objc"
 	"github.com/golang-gui/goui/core/geometry"
@@ -410,8 +411,9 @@ func (h *nativeState) touch(view ui.UIView, set NSSet, kind events.EventType) {
 		return
 	}
 	type sample struct {
-		key      uint64
-		position geometry.Point
+		key       uint64
+		timestamp time.Duration
+		position  geometry.Point
 	}
 	var packet []sample
 	objects := set.AllObjects()
@@ -421,14 +423,14 @@ func (h *nativeState) touch(view ui.UIView, set NSSet, kind events.EventType) {
 			continue
 		}
 		p := t.LocationInView(view)
-		packet = append(packet, sample{uint64(t.ID), geometry.Point{X: float32(p.X), Y: float32(p.Y)}})
+		packet = append(packet, sample{uint64(t.ID), time.Duration(t.Timestamp() * float64(time.Second)), geometry.Point{X: float32(p.X), Y: float32(p.Y)}})
 	}
 	var points []events.PointerEvent
 	for _, item := range packet {
 		if h.view.ID != view.ID || h.bound != w || w.Destroyed() || h.inputRevision != revision {
 			break
 		}
-		if e, ok := h.touches.Update(item.key, events.PointerEvent{EventType: kind, Position: item.position}); ok {
+		if e, ok := h.touches.Update(item.key, events.PointerEvent{Timestamp: item.timestamp, EventType: kind, Position: item.position}); ok {
 			points = append(points, e)
 		}
 	}

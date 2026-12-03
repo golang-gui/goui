@@ -28,7 +28,7 @@ func (w *Window) emitEvent(event events.Event) {
 
 func (w *Window) handlePointerMove(event *xlib.MotionEvent) {
 	w.dispatchMouse(events.PointerEvent{
-		EventType: events.PointerMove, Position: point(event.X, event.Y),
+		Timestamp: w.inputClock.Timestamp(uint32(event.Time)), EventType: events.PointerMove, Position: point(event.X, event.Y),
 		Buttons: buttonsFromState(event.State, w.buttons), Modifiers: modifiersFromState(event.State),
 	}, xlib.ButtonEvent{Type: xlib.MotionNotify, Window: event.Window, Root: event.Root, Time: event.Time,
 		XRoot: event.XRoot, YRoot: event.YRoot, State: event.State, Button: xlib.Button1, SendEvent: event.SendEvent, SameScreen: event.SameScreen})
@@ -41,7 +41,7 @@ func (w *Window) handlePointerCrossing(eventType events.EventType, event *xlib.C
 		platform.refreshScrollDevices()
 	}
 	w.dispatchMouse(events.PointerEvent{
-		EventType: eventType, Position: point(event.X, event.Y),
+		Timestamp: w.inputClock.Timestamp(uint32(event.Time)), EventType: eventType, Position: point(event.X, event.Y),
 		Buttons: buttonsFromState(event.State, w.buttons), Modifiers: modifiersFromState(event.State),
 	}, xlib.ButtonEvent{})
 }
@@ -64,7 +64,7 @@ func (w *Window) handleButton(eventType events.EventType, event *xlib.ButtonEven
 	} else {
 		buttons &^= flag
 	}
-	w.dispatchMouse(events.PointerEvent{EventType: eventType, Position: point(event.X, event.Y),
+	w.dispatchMouse(events.PointerEvent{Timestamp: w.inputClock.Timestamp(uint32(event.Time)), EventType: eventType, Position: point(event.X, event.Y),
 		Button: button, Buttons: buttons, Modifiers: modifiersFromState(event.State)}, *event)
 }
 

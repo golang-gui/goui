@@ -1,8 +1,10 @@
 package input
 
 import (
-	"github.com/golang-gui/goui/platform/events"
 	"slices"
+	"time"
+
+	"github.com/golang-gui/goui/platform/events"
 )
 
 // Touches maps native contact identities to host-local IDs. It is confined to
@@ -52,6 +54,7 @@ func (t *Touches) CancelMatching(match func(uint64) bool) []events.PointerEvent 
 		}
 		delete(t.active, key)
 		e.EventType = events.PointerCancel
+		e.Timestamp = 0
 		all = append(all, e)
 	}
 	slices.SortFunc(all, func(a, b events.PointerEvent) int {
@@ -73,9 +76,30 @@ func (t *Touches) CancelOne(key uint64) (events.PointerEvent, bool) {
 		return e, false
 	}
 	e.EventType = events.PointerCancel
+	e.Timestamp = 0
 	delete(t.active, key)
 	return e, true
 }
 
 // Len reports the number of active native contacts.
 func (t *Touches) Len() int { return len(t.active) }
+
+// MillisecondClock unwraps a native 32-bit millisecond clock. The caller owns
+// one instance per native clock stream on the UI thread. Out-of-order samples
+// keep their original relative time rather than becoming processing-time data.
+type MillisecondClock struct {
+	initialized bool
+	last        uint32
+	elapsed     time.Duration
+}
+
+func (c *MillisecondClock) Timestamp(value uint32) time.Duration {
+	if !c.initialized {
+		c.initialized, c.last = true, value
+		c.elapsed = (time.Duration(value) + 1<<32) * time.Millisecond
+		return c.elapsed
+	}
+	delta := time.Duration(int32(value-c.last)) * time.Millisecond
+	c.last, c.elapsed = value, c.elapsed+delta
+	return c.elapsed
+}
