@@ -1,5 +1,29 @@
 # Plan
 
+## 移动端默认优先 GPU 绘制（2026-12-03）
+
+- [x] Android/iOS 未指定后端时优先 OpenGL ES 3，初始化失败后降级 Software；
+  显式 Software/OpenGL 和未知名称保留各自语义。iOS 目标未就绪返回暂不可用，
+  沿用 GUI 延后创建机制；无效/已销毁宿主拒绝创建。不改 GUI/UI 或滚动接口。
+- [x] 降级恢复原生呈现：Android 在 EGL 清理后恢复 Software 缓冲格式；iOS 在
+  主线程隐藏 GPU 子层，保留普通 CALayer 呈现。失败注入发现 Android 曾残留
+  RGB565，首帧报 `android: invalid native window buffer`；恢复 RGBX8888 后通过。
+- [x] Android 13/API33 ARM64 ATD、SwiftShader GLES3、1x 与 iOS18.3 ARM64
+  Simulator、EAGL GLES3、3x：默认 GPU、显式 Software、GPU 创建后失败降级、
+  显式 GPU 同故障报错均通过。旧工厂负对照被当前默认选择/就绪断言检出。
+  三条正常路径的主线程、单次交付、后台停绘、恢复及回调结束通过；Android 三条
+  路径各两次旋转，iOS 默认 GPU 另验旋转。默认/显式 Software/降级共六组截图，
+  已知方向及系统过渡归一后，每组色块/图片内部两处 RGBA 采样与常量完全一致。
+- [x] GUI touch 在两端未指定后端时报告 OpenGL，原生入口轻点计数一次、拖动
+  滚动不误点及正常 Quit 通过。模拟器鼠标/系统输入注入不等同于物理触屏验收。
+- [x] Linux amd64 / Go1.25.8：`go test -json -count=1 ./...`及最终
+  `go test ./...`通过，6878项测试/子测试、88个测试包，0失败/0测试跳过，另
+  170个无测试包。移动共享逻辑/Software定向race及受影响公共包/窗口入口vet通过；
+  Android ARM64 APK、iOS ARM64 Simulator App通过既有goui基座流程构建并运行。
+- [ ] Android/iOS真机、硬件GPU性能和滑动手感未验收；运行中context loss自动换
+  后端不属于本轮承诺。测试专用模拟器及进程已清理，没有改动用户设备或共享SDK。
+- 契约、原生恢复及参考见[移动平台设计 §14](DesignMobilePlatform.md#14-默认优先-gpu-绘制2026-12-03)。
+
 ## 模态内容的触摸与手势路径（2026-12-03）
 
 - [x] EventDispatcher分别保留完整结构路径与模态传播路径：手势按宿主树根到

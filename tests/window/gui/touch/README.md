@@ -30,9 +30,12 @@ go run ./cmd/goui build -config tests/window/gui/touch/goui.toml -target android
 go run ./cmd/goui build -config tests/window/gui/touch/goui.toml -target ios/arm64 -variant simulator -package app -unsigned -o /tmp/Touch.app
 ```
 
-移动端同样默认跟随平台选择。构建 UI 模式追加 `-ldflags '-X main.viewMode=ui'`；GLES 追加
-`-ldflags '-X main.viewMode=ui -X main.painterName=opengl'`。目标模拟器只提供 ES2 时按其
-实际能力在启动模拟器时使用 `-feature GLESDynamicVersion`，不把无提示降级当作 GLES 通过。
+移动端默认优先OpenGL ES，初始化失败时自动降级Software；报告中的`backend`给出
+实际选择。构建UI模式追加`-ldflags '-X main.viewMode=ui'`；固定Software或GLES分别使用
+`-ldflags '-X main.painterName=software'`或`-ldflags '-X main.painterName=opengl'`，
+同时选择UI时合并到同一`-ldflags`参数。显式GLES失败时报错。
+目标模拟器只提供ES2时按其实际能力使用`-feature GLESDynamicVersion`，
+不把默认降级当作GLES通过。
 设备包另行签名后安装，模拟器结果不代表物理触屏、Pencil 或系统键盘通过。
 
 1. 轻点 Tap：按下可见 Pressed，释放后 Count 增加一次。手指滑动超过容差后

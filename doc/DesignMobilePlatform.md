@@ -506,7 +506,8 @@ Software/GLES。DefaultName 报告 ios，Cocoa 平台工厂明确排除 ios。
 同一应用标识复用单例，单个事件队列及内容窗口；不实现 DesktopWindow。
 缺少宿主、不支持的操作与尚未就绪的目标保持显式错误，不伪造桌面能力。
 
-两端 NewPainter 默认 Software，支持显式 `GOUI_PLAT_PAINTER=opengl`；未知名称
+本阶段两端 NewPainter 默认 Software（2026-12-03 起按[§14](#14-默认优先-gpu-绘制2026-12-03)
+改为优先 GPU），支持显式 `GOUI_PLAT_PAINTER=opengl`；未知名称
 返回 ErrUnsupported，不静默降级。Software 可在 Run/原生目标就绪前构造；iOS
 GLES 仍须等前台绘制许可，不能把首帧构造成功描述成任意后台/首次 Scene 前
 GPU 构造通过。工厂在目标未就绪时立即返回 ErrUnavailable，不等待 UIKit。
@@ -649,3 +650,36 @@ Java Typography helper 仍是独立组件，不混入 runtime 基座。测试 C/
 原生约束依据：[NativeActivity 自定义入口](https://developer.android.com/reference/android/app/NativeActivity#META_DATA_FUNC_NAME)、
 [Apple OpenGL ES 线程约束](https://developer.apple.com/library/archive/documentation/3DDrawing/Conceptual/OpenGLES_ProgrammingGuide/ConcurrencyandOpenGLES/ConcurrencyandOpenGLES.html)。
 UIKit 对象按系统主线程调用；Go 运行验证结果与链接结果分别记录，不作跨设备推定。
+
+## 14. 默认优先 GPU 绘制（2026-12-03）
+
+Android 和 iOS 的正式 `Platform.NewPainter` 在未指定后端时优先创建已有的
+OpenGL ES 3 Painter，初始化返回错误后创建 Software Painter。选择集中在各自
+平台工厂，不改变 GUI/UI 的控件、滚动、动画或绘制接口，也不让测试入口强制指定 GPU。
+
+- `GOUI_PLAT_PAINTER` 为空：自动选择；GPU 初始化失败后释放本次资源，再降级。
+- 显式 `software`：直接使用 Software；显式 `opengl`：失败原样返回，不静默换后端。
+- 未知名称返回 `ErrUnsupported`；无效或已销毁的宿主返回 `ErrUnavailable`。
+- iOS 的 Scene/前台绘制目标尚未就绪属于暂不可用，返回 `ErrUnavailable`，不能
+  因启动时序永久选中 Software。GUI 沿用现有的目标就绪后创建 Painter 的机制。
+- 选中后继续由该 Painter 处理尺寸及目标代次变化。当前不承诺运行中 GPU 丢失后
+  自动切换 Software，也不在每帧重复尝试 GPU；新建 Painter 时才重新选择。
+
+降级必须恢复原生呈现状态，而不只是返回另一个对象。Android 的 EGL 初始化可能
+改变 ANativeWindow 的缓冲格式；在 GPU 资源清理完成后，借用当前目标，将格式恢复为
+既有 Software 路径的 RGBX8888。恢复失败返回错误，不能宣称降级成功；尚无目标时
+无需恢复，后续原生目标创建仍按既有路径设置格式。iOS 的 GPU 初始化可能已经显示
+CAEAGLLayer；在主线程隐藏该子层后，Software 才通过普通 CALayer 呈现。不能让
+软件异步提交隐藏 GPU 层，以免旧提交干扰后来创建的 GPU Painter。
+
+参考边界：Qt 6.8 的[默认场景图渲染器](https://doc.qt.io/qt-6.8/qtquick-visualcanvas-scenegraph-renderer.html)
+按平台选择硬件后端并支持显式覆盖；这里只参考后端选择的边界，不引入场景图或
+RHI 抽象，也不将本项目的自动降级策略描述成 Qt 的承诺。Android 13 的
+[ANativeWindow 契约](https://android.googlesource.com/platform/frameworks/native/+/refs/heads/android13-release/libs/nativewindow/include/android/native_window.h)
+明确缓冲格式可改变、宽高为零恢复基础尺寸；恢复复用已有 NDK 绑定，不修改窗口尺寸。
+
+验收使用既有 `tests/window/platform/mobile_dispatch`：默认/显式后端、未知名称、
+iOS 首次目标未就绪和销毁后拒绝创建。GPU 创建后失败注入只置于临时源码副本，
+检查默认降级的实际色块/图片、旋转和前后台恢复，并验证相同故障下显式 GPU 报错。
+平台窗口用例的 `expectedPainter` 只指定独立预期，不影响工厂选择。GUI touch 用例
+另行确认未指定后端时的实际选择；模拟器结果不代表硬件 GPU 性能或真机触摸手感。
