@@ -19,7 +19,8 @@
 
 主要场景：
 
-- ScrollView 中的 Button：按下显示反馈，移动超过阈值后滚动接管，抬起不能再点击按钮。
+- ScrollView 中的 Button：竞争期间短暂延后触摸按压反馈；移动超过阈值后滚动接管，
+  已显示的反馈立即撤销，抬起不能再点击按钮。完整时序见第 9 节。
 - 同一控件同时支持点击和拖动：未移动时点击，超过阈值后拖动。
 - 第二次点击原本可能构成双击，但随后移动：取消双击候选，转为拖动。
 - HeaderBar：单击无动作，双击最大化/恢复，任一次按下后移动均可拖动窗口。
@@ -84,7 +85,7 @@ StopPropagation 与申请手势所有权是不同操作：前者控制当前事�
 
 | 识别器 | 候选阶段 | 申请获胜的时机 |
 | --- | --- | --- |
-| 点击 | 按压反馈，等待有效抬起 | 有效抬起 |
+| 点击 | 可撤销的按压反馈，触摸竞争时短暂延后；等待有效抬起 | 有效抬起 |
 | 双击识别 | 保存前次点击记录，本次按下仅是候选 | 第二次有效抬起 |
 | 拖动 | 保存本次起点，等待移动 | 位移超过拖动阈值 |
 
@@ -195,3 +196,53 @@ Chrome 测试用可控时钟经 Window.DispatchEvent 验证双击和第二次按
 数学与状态机测试使用可控制时间，不依赖 sleep；路由测试经 Window.DispatchEvent，
 再用三平台真机验证系统接管行为。实现完成后执行 go test ./... 和跨平台编译；
 编译通过不代替原生输入验收。
+
+## 9. 触摸竞争期间的按压反馈
+
+原始输入、真实按下通知、视觉反馈与点击资格分别处理。平台事件立即分发，
+`ConnectPressed` 在 Down 内同步通知；`Pressed()`／`PressedChanged` 只表示
+视觉反馈，不能作为触摸是否仍可点击的依据。有效 Up 与竞争成功仍在当次同步
+分发中产生一次 Clicked，不等待反馈期限、多击间隔或下一绘制帧。
+
+直接触摸的反馈在完整 Down 分发及裁决后决定，不能依赖捕获／冒泡或控制器注册
+顺序。只有一个有效候选时，本次 DispatchEvent 返回前显示反馈；存在其他有效
+手势候选时，从收到 Down 起等待最多 100ms。原始观察者不参与计数；嵌套点击、
+拖动和组合变换候选均属于实际竞争。ScrollView 继续只在存在可滚动范围时加入。
+其他候选提前退出后可立即显示；显示反馈本身不 Claim，也不延迟滚动识别。
+
+| 操作 | 结果 |
+| --- | --- |
+| 等待期内滑动超过现有 8 DIP 容差 | 点击取消，不出现按压反馈，滚动正常开始 |
+| 停顿达到期限 | 显示反馈，仍是可撤销候选 |
+| 显示反馈后滑动 | 获胜者开始滚动前撤销按压，不产生点击 |
+| 等待期内有效轻点 | 立即完成点击，可以完全不出现按压反馈 |
+| 触摸停止惯性 | 沿用 ScrollView 的 Down 认领，不显示子控件按压或点击 |
+
+鼠标按压与键盘激活的即时处理、触控板／滚轮路径保持。触摸超过移动容差后返回起点不恢复
+点击资格；本轮不增加抬起后的最短按压显示期、点击动画或公开延迟参数。
+
+协调器通过包内反馈协议联系 ClickEventController，不扩充公开 GestureController，
+不在 Button 中识别祖先类型。每条接触序列最多持有一个应用计时器调度任务，仅
+在确需等待时创建。期限采用 GUI 收到 Down 的单调时钟，不与原生 Timestamp
+混算，微动不重新计时。调度不可用时退回即时视觉反馈，不丢弃输入或改变点击结果。
+
+计时器回调在 GUI 线程执行，只通知视觉状态，不保存 EventContext／输入通知对象，
+不补发 Down。完整 PointerFrame 的触点更新与联合认领先于反馈；嵌套原生循环在
+输入分发中执行了到期任务时，反馈等最外层同步分发与裁决结束后再处理。
+
+滚动获胜、Cancel、Reset、隐藏／禁用／卸载、控制器移除、模态切换及宿主关闭沿用
+既有取消路径。先撤销任务，再清除已显示的反馈，最后报告取消；尚未显示时不发送
+多余的 false。正常 Up 同样撤销任务。回调逐个复核接触身份、控制器代次与生命周期，
+旧任务不能污染重新挂载或新接触。应用退出关闭调度器，释放任务持有的回调引用。
+
+控件仍订阅 PressedChanged 更新 style.Pressed；语义 Snapshot.Pressed 跟随同一
+状态，等待期为 false，反馈出现为 true，取消后立即恢复 false。GUI／UI 使用同一
+状态机，不增加声明式分支。
+
+参考 Flutter **3.38.1** 的 [BaseTapGestureRecognizer](https://github.com/flutter/flutter/blob/3.38.1/packages/flutter/lib/src/gestures/tap.dart#L198)
+与 [kPressTimeout](https://github.com/flutter/flutter/blob/3.38.1/packages/flutter/lib/src/gestures/constants.dart#L12)：
+在竞争获胜或期限到达时发出 TapDown，失败则取消。Android **15** 的
+[View](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/core/java/android/view/View.java#L17974)
+在滚动容器内暂缓按压反馈，[ViewConfiguration](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/core/java/android/view/ViewConfiguration.java#L132)
+的 TapTimeout 为 100ms。以上为源码依据，未进行跨框架手感实测；GOUI 采用反馈
+等待与取消原则，保留真实 Pressed 通知和有效 Up 即时执行的既有契约。

@@ -1864,6 +1864,7 @@ func TestScrollViewRoundedFramePixels(t *testing.T) {
 }
 
 func TestScrollViewTouchCancelsChildAndSurvivesRowRecycle(t *testing.T) {
+	q := newTimerTestQueue(t)
 	sv := NewScrollView()
 	sv.SetDirection(ScrollVertical)
 	content := &mockWidget{size: geometry.Size{Width: 100, Height: 600}}
@@ -1879,13 +1880,14 @@ func TestScrollViewTouchCancelsChildAndSurvivesRowRecycle(t *testing.T) {
 	click.ConnectReleased(func(EventContext, ClickInfo) { released++ })
 	sv.SetChild(content)
 	win := testWindowWithSurface(&window{})
+	win.app = q.app
 	win.SetWidget(sv)
 	t.Cleanup(win.Destroy)
 	sv.Measure(layout.Tight(geometry.Size{Width: 100, Height: 100}))
 	sv.Arrange(geometry.Rect(0, 0, 100, 100))
 	touchInput(t, win, 1, events.PointerDown, 20, 60)
-	if !click.Pressed() || win.FocusedWidget() != nil {
-		t.Fatal("轻点候选缺少反馈或提前聚焦")
+	if click.Pressed() || win.FocusedWidget() != nil {
+		t.Fatal("竞争中的轻点候选提前反馈或聚焦")
 	}
 	touchInput(t, win, 1, events.PointerMove, 20, 20)
 	if sv.ScrollY() != 40 || canceled != 1 || released != 0 || clicked != 0 {
@@ -1975,6 +1977,7 @@ func TestScrollViewTouchCancelAndDrawableReplacement(t *testing.T) {
 
 func TestScrollViewTouchButtonTap(t *testing.T) {
 	setTestApplication(t, &editorTypography{})
+	q := newTimerTestQueue(t)
 	sv := NewScrollView()
 	content := NewLinearBox(layout.DirectionVertical)
 	button := NewButton()
@@ -1985,6 +1988,7 @@ func TestScrollViewTouchButtonTap(t *testing.T) {
 	content.AddChild(filler)
 	sv.SetChild(content)
 	win := testWindowWithSurface(&window{})
+	win.app = q.app
 	win.SetWidget(sv)
 	t.Cleanup(win.Destroy)
 	sv.Measure(layout.Tight(geometry.Size{Width: 100, Height: 100}))
@@ -1993,9 +1997,26 @@ func TestScrollViewTouchButtonTap(t *testing.T) {
 	button.ConnectClicked(func() { clicks++ })
 	p := button.Snapshot().Bounds.Center()
 	touchInput(t, win, 1, events.PointerDown, p.X, p.Y)
+	if button.Snapshot().Pressed {
+		t.Fatal("短轻点在竞争等待期提前显示按压")
+	}
 	touchInput(t, win, 1, events.PointerUp, p.X, p.Y)
 	if clicks != 1 {
 		t.Fatalf("ScrollView 中 Button 轻点失败：clicked=%d button=%v target=%T", clicks, button.Snapshot(), win.dispatcher.pick(sv, p))
+	}
+	touchInput(t, win, 2, events.PointerDown, p.X, p.Y)
+	q.advance(100 * time.Millisecond)
+	q.dispatch(t)
+	if !button.Snapshot().Pressed || !button.State().Has(style.Pressed) {
+		t.Fatal("按住后样式与语义快照未同时显示按压")
+	}
+	touchInput(t, win, 2, events.PointerMove, p.X, p.Y-12)
+	if button.Snapshot().Pressed || button.State().Has(style.Pressed) || sv.ScrollY() != 12 {
+		t.Fatal("滚动获胜后样式或语义残留按压")
+	}
+	touchInput(t, win, 2, events.PointerUp, p.X, p.Y-12)
+	if clicks != 1 || len(q.s.queue) != 0 {
+		t.Fatal("按住再滚动误点或残留任务")
 	}
 }
 

@@ -122,7 +122,8 @@ func (c *MotionEventController) setContainsHover(containsHover bool) {
 
 // ClickEventController reports immediate presses and completed clicks through
 // separate signals. Consecutive presses do not delay an earlier click or claim
-// gesture ownership. All callbacks run synchronously on the GUI thread.
+// gesture ownership. Input callbacks run synchronously during dispatch on the
+// GUI thread. Visual touch feedback may follow from a GUI-thread timer.
 type ClickEventController struct {
 	phase       PropagationPhase
 	button      events.PointerButton
@@ -150,7 +151,10 @@ func NewClickEventController() *ClickEventController {
 func (c *ClickEventController) Phase() PropagationPhase         { return c.phase }
 func (c *ClickEventController) SetPhase(phase PropagationPhase) { c.phase = phase }
 func (c *ClickEventController) Button() events.PointerButton    { return c.button }
-func (c *ClickEventController) Pressed() bool                   { return c.pressed }
+
+// Pressed reports visual feedback, not whether an active touch can become a tap.
+func (c *ClickEventController) Pressed() bool { return c.pressed }
+
 func (c *ClickEventController) SetButton(button events.PointerButton) {
 	if c.button != button {
 		epoch := c.generation
@@ -242,6 +246,8 @@ func (c *ClickEventController) ConnectClicked(fn func(EventContext, ClickInfo)) 
 
 // ConnectPressedChanged observes visual press state, including crossing and
 // Reset. It carries no input context: a state change need not be a native input.
+// Competing touch gestures defer this feedback for up to 100ms. A quick tap or
+// canceled touch may complete without ever displaying a pressed state.
 func (c *ClickEventController) ConnectPressedChanged(fn func(bool)) signal.Handle {
 	return c.state.Connect(func(epoch uint64, pressed bool) {
 		if c.generation == epoch && c.pressed == pressed {
@@ -290,7 +296,9 @@ func (c *ClickEventController) HandleEvent(ctx EventContext) {
 		c.active, c.released = true, false
 		c.gesture = JoinGesture(ctx)
 		n := c.notification(ctx, epoch, c.gesture)
-		c.setPressed(true)
+		if e.PointerType != events.PointerTypeTouch || c.gesture == nil {
+			c.setPressed(true)
+		}
 		if n.valid() {
 			c.press.Emit(n, c.pressInfo)
 		}
@@ -311,13 +319,20 @@ func (c *ClickEventController) HandleEvent(ctx EventContext) {
 		}
 		g, epoch := c.gesture, c.generation
 		n := c.notification(ctx, epoch, g)
-		eligible := c.pressed && (e.PointerType != events.PointerTypeTouch || touchTapEligible(ctx, c.startWindow))
+		eligible := c.pressed
+		if e.PointerType == events.PointerTypeTouch {
+			// A tap can finish before its visual feedback deadline.
+			eligible = touchTapEligible(ctx, c.startWindow)
+		}
 		if ec, ok := ctx.(*eventContext); ok && ec.current != nil {
 			eligible = eligible && containsPoint(geometry.Rect(0, 0, ec.current.Rect().Width, ec.current.Rect().Height), position)
 		}
 		info := ClickInfo{Timestamp: e.Timestamp, PointerType: e.PointerType, ID: e.ID, Position: position, Button: e.Button, Buttons: e.Buttons,
 			Modifiers: e.Modifiers, Count: c.pressInfo.Count}
 		c.active = false
+		if g != nil {
+			g.sequence.stopIdlePressTimer()
+		}
 		c.setPressed(false)
 		if !n.valid() {
 			return
@@ -342,6 +357,16 @@ func (c *ClickEventController) HandleEvent(ctx EventContext) {
 		if c.pressInfo.PointerType == events.PointerTypeMouse {
 			c.setPressed(false)
 		}
+	}
+}
+
+func (c *ClickEventController) pressFeedbackPending(g *GestureParticipation) bool {
+	return c.gesture == g && c.active && !c.pressed && c.pressInfo.PointerType == events.PointerTypeTouch
+}
+
+func (c *ClickEventController) showPressFeedback(g *GestureParticipation) {
+	if c.pressFeedbackPending(g) {
+		c.setPressed(true)
 	}
 }
 

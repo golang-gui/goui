@@ -1146,6 +1146,395 @@ func touchInput(t *testing.T, win *window, id events.PointerID, kind events.Even
 	}
 }
 
+// 复用计时器的可控时钟与正常窗口分发，不等待真实时间。
+func touchPressFixture(t *testing.T) (*timerTestQueue, *window, *testWidget, *ClickEventController, *DragEventController) {
+	t.Helper()
+	q := newTimerTestQueue(t)
+	win, child, _ := inputInfoFixture(t)
+	win.app = q.app
+	click, drag := NewClickEventController(), NewDragEventController()
+	click.now = func() time.Time { return q.now }
+	drag.SetThreshold(8)
+	child.AddEventController(click)
+	child.Parent().(*testWidget).AddEventController(drag)
+	return q, win, child, click, drag
+}
+
+func TestTouchPressFeedbackDeadlineAndImmediateInput(t *testing.T) {
+	for _, phase := range []PropagationPhase{PhaseCapture, PhaseBubble} {
+		t.Run(fmt.Sprint(phase), func(t *testing.T) {
+			q, win, _, click, drag := touchPressFixture(t)
+			drag.SetPhase(phase)
+			var notices []string
+			click.ConnectPressed(func(EventContext, ClickInfo) {
+				notices = append(notices, "down")
+				if click.Pressed() {
+					t.Fatal("触摸真实按下提前显示竞争反馈")
+				}
+			})
+			click.ConnectPressedChanged(func(value bool) { notices = append(notices, fmt.Sprint(value)) })
+			click.ConnectReleased(func(EventContext, ClickInfo) { notices = append(notices, "up") })
+			click.ConnectClicked(func(EventContext, ClickInfo) { notices = append(notices, "click") })
+			touchInput(t, win, 1, events.PointerDown, 50, 60)
+			if !slices.Equal(notices, []string{"down"}) || len(q.s.queue) != 1 {
+				t.Fatalf("未立即报告按下或延时任务不唯一：%v tasks=%d", notices, len(q.s.queue))
+			}
+			q.advance(99 * time.Millisecond)
+			touchInput(t, win, 1, events.PointerMove, 53, 60)
+			if click.Pressed() || len(q.posts) != 0 || len(q.s.queue) != 1 {
+				t.Fatal("期限前微动显示反馈或重复创建任务")
+			}
+			q.advance(time.Millisecond)
+			q.dispatch(t)
+			if !click.Pressed() || !slices.Equal(notices, []string{"down", "true"}) || len(q.s.queue) != 0 {
+				t.Fatalf("原始100ms期限未显示一次反馈：%v", notices)
+			}
+			touchInput(t, win, 1, events.PointerUp, 53, 60)
+			if !slices.Equal(notices, []string{"down", "true", "false", "up", "click"}) {
+				t.Fatalf("按住后轻点通知顺序错误：%v", notices)
+			}
+		})
+	}
+}
+
+func TestTouchPressFeedbackQuickTapAndDrag(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		for _, moved := range []bool{false, true} {
+			t.Run(fmt.Sprintf("held=%v/drag=%v", held, moved), func(t *testing.T) {
+				q, win, _, click, drag := touchPressFixture(t)
+				var states []bool
+				var counts []int
+				canceled, released := 0, 0
+				click.ConnectPressedChanged(func(v bool) { states = append(states, v) })
+				click.ConnectClicked(func(_ EventContext, info ClickInfo) { counts = append(counts, info.Count) })
+				click.ConnectCanceled(func(GestureCancelReason) { canceled++ })
+				click.ConnectReleased(func(EventContext, ClickInfo) { released++ })
+				touchInput(t, win, 1, events.PointerDown, 50, 60)
+				if held {
+					q.advance(100 * time.Millisecond)
+					q.dispatch(t)
+				}
+				if moved {
+					touchInput(t, win, 1, events.PointerMove, 50, 80)
+					if click.Pressed() || !drag.Dragging() {
+						t.Fatal("滚动获胜后未立即清除按压")
+					}
+					// 返回起点仍然不能恢复点击资格。
+					touchInput(t, win, 1, events.PointerMove, 50, 60)
+				}
+				touchInput(t, win, 1, events.PointerUp, 50, 60)
+				if held && !slices.Equal(states, []bool{true, false}) || !held && len(states) != 0 {
+					t.Fatal("按压反馈转换错误", states)
+				}
+				if moved && (canceled != 1 || released != 0 || len(counts) != 0) || !moved && (canceled != 0 || released != 1 || !slices.Equal(counts, []int{1})) {
+					t.Fatalf("终止通知错误：cancel=%d release=%d counts=%v", canceled, released, counts)
+				}
+				if len(q.s.queue) != 0 || len(win.dispatcher.touches) != 0 {
+					t.Fatal("结束后残留计时器或接触")
+				}
+				if !moved {
+					touchInput(t, win, 2, events.PointerDown, 50, 60)
+					touchInput(t, win, 2, events.PointerUp, 50, 60)
+					if !slices.Equal(counts, []int{1, 2}) {
+						t.Fatal("短轻点延时破坏连续计数", counts)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestTouchPressFeedbackWithoutCompetition(t *testing.T) {
+	for _, action := range []string{"无竞争", "观察者", "竞争者退出", "调度不可用", "鼠标"} {
+		t.Run(action, func(t *testing.T) {
+			q, win, child, click, drag := touchPressFixture(t)
+			if action == "无竞争" || action == "观察者" {
+				child.Parent().RemoveEventController(drag)
+			}
+			if action == "观察者" {
+				child.Parent().AddEventController(&touchObserver{EventControllerBase: NewEventControllerBase(PhaseBubble)})
+			}
+			if action == "调度不可用" {
+				q.s.close()
+			}
+			if action == "鼠标" {
+				mustDispatch := func(kind events.EventType) {
+					t.Helper()
+					if err := win.DispatchEvent(events.PointerEvent{EventType: kind, Button: events.PointerButtonLeft, Position: geometry.Point{X: 50, Y: 60}}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				mustDispatch(events.PointerDown)
+				if !click.Pressed() || len(q.s.queue) != 0 {
+					t.Fatal("鼠标反馈被延迟")
+				}
+				mustDispatch(events.PointerUp)
+				return
+			}
+			touchInput(t, win, 1, events.PointerDown, 50, 60)
+			if action == "竞争者退出" {
+				q.advance(30 * time.Millisecond)
+				if click.Pressed() {
+					t.Fatal("竞争尚在时提前反馈")
+				}
+				drag.Reset()
+			}
+			if !click.Pressed() || len(q.s.queue) != 0 {
+				t.Fatalf("应立即反馈且不保留任务：pressed=%t tasks=%d", click.Pressed(), len(q.s.queue))
+			}
+		})
+	}
+}
+
+func TestTouchPressFeedbackLifecycleAndPostedCancellation(t *testing.T) {
+	for _, action := range []string{"原生取消", "重置", "隐藏", "禁用", "移除", "移除控制器", "替换根", "关闭", "模态", "关闭调度器"} {
+		t.Run(action, func(t *testing.T) {
+			q, win, child, click, _ := touchPressFixture(t)
+			states, clicks := 0, 0
+			click.ConnectPressedChanged(func(bool) { states++ })
+			click.ConnectClicked(func(EventContext, ClickInfo) { clicks++ })
+			touchInput(t, win, 1, events.PointerDown, 50, 60)
+			q.advance(100 * time.Millisecond) // 到期已投递，但尚未执行。
+			switch action {
+			case "原生取消":
+				touchInput(t, win, 1, events.PointerCancel, 50, 60)
+			case "重置":
+				click.Reset()
+			case "隐藏":
+				child.SetVisible(false)
+			case "禁用":
+				child.SetEnabled(false)
+			case "移除":
+				child.Parent().(*testWidget).RemoveChild(child)
+			case "移除控制器":
+				child.RemoveEventController(click)
+			case "替换根":
+				win.SetWidget(newTestWidget())
+			case "关闭":
+				win.Destroy()
+			case "模态":
+				scope := newTestWidget()
+				win.Widget().(*testWidget).AddChild(scope)
+				NewModalScope(scope)
+			case "关闭调度器":
+				q.s.close() // 验证应用退出时关闭调度器对已投递任务的撤销。
+			}
+			q.dispatch(t)
+			touchInput(t, win, 1, events.PointerUp, 50, 60)
+			wantClicks := 0
+			if action == "关闭调度器" {
+				wantClicks = 1 // 仅关闭调度器不应冒充手势取消。
+			}
+			if states != 0 || click.Pressed() || len(q.s.queue) != 0 || clicks != wantClicks {
+				t.Fatalf("过期反馈或点击：states=%d clicks=%d tasks=%d", states, clicks, len(q.s.queue))
+			}
+		})
+	}
+}
+
+func TestTouchPressFeedbackReentryAndNewContact(t *testing.T) {
+	q, win, child, click, _ := touchPressFixture(t)
+	var states []bool
+	click.ConnectPressedChanged(func(v bool) { states = append(states, v) })
+	touchInput(t, win, 1, events.PointerDown, 50, 60)
+	q.advance(100 * time.Millisecond)
+	touchInput(t, win, 1, events.PointerCancel, 50, 60)
+	touchInput(t, win, 2, events.PointerDown, 50, 60)
+	q.dispatch(t)
+	if click.Pressed() || len(states) != 0 || len(q.s.queue) != 1 {
+		t.Fatal("旧接触投递的任务污染新接触", states)
+	}
+	click.ConnectPressedChanged(func(v bool) {
+		if v {
+			child.SetVisible(false)
+			child.SetVisible(true)
+		}
+	})
+	q.advance(100 * time.Millisecond)
+	q.dispatch(t)
+	touchInput(t, win, 2, events.PointerUp, 50, 60)
+	if !slices.Equal(states, []bool{true, false}) || click.Pressed() || len(q.s.queue) != 0 {
+		t.Fatal("反馈回调解绑重挂后残留旧状态", states)
+	}
+}
+
+func TestTouchPressFeedbackWaitsForNestedDispatchAndFrames(t *testing.T) {
+	for _, frame := range []bool{false, true} {
+		t.Run(fmt.Sprint(frame), func(t *testing.T) {
+			q, win, child, click, drag := touchPressFixture(t)
+			shown := 0
+			click.ConnectPressedChanged(func(v bool) {
+				if v {
+					shown++
+				}
+			})
+			touchInput(t, win, 1, events.PointerDown, 50, 60)
+			q.advance(100 * time.Millisecond)
+			observer := &touchObserver{EventControllerBase: NewEventControllerBase(PhaseCapture)}
+			observer.onEvent = func(e events.PointerEvent) {
+				if e.EventType == events.PointerMove {
+					q.dispatch(t) // 模拟原生嵌套循环在当前Move中执行到期任务。
+					if shown != 0 {
+						t.Fatal("当前输入尚未裁决便显示反馈")
+					}
+				}
+			}
+			child.AddEventController(observer)
+			move := events.PointerEvent{PointerType: events.PointerTypeTouch, ID: 1, EventType: events.PointerMove, Position: geometry.Point{X: 50, Y: 80}}
+			var input events.Event = move
+			if frame {
+				input = events.PointerFrameEvent{Points: []events.PointerEvent{move}}
+			}
+			if err := win.DispatchEvent(input); err != nil {
+				t.Fatal(err)
+			}
+			if shown != 0 || click.Pressed() || !drag.Dragging() {
+				t.Fatal("延迟任务抢在滚动裁决前闪现")
+			}
+		})
+	}
+}
+
+func TestTouchPressFeedbackIndependentContacts(t *testing.T) {
+	q, win, _, first, _ := touchPressFixture(t)
+	sibling := newTestWidget()
+	win.Widget().(*testWidget).AddChild(sibling)
+	sibling.Arrange(geometry.Rect(280, 45, 80, 120))
+	second := NewClickEventController()
+	sibling.AddEventController(second)
+	drag := NewDragEventController()
+	drag.SetThreshold(8)
+	sibling.AddEventController(drag)
+	touchInput(t, win, 1, events.PointerDown, 50, 60)
+	q.advance(50 * time.Millisecond)
+	touchInput(t, win, 2, events.PointerDown, 300, 60)
+	if len(q.s.queue) != 2 || first.Pressed() || second.Pressed() {
+		t.Fatal("独立接触未各自等待")
+	}
+	q.advance(50 * time.Millisecond)
+	q.dispatch(t)
+	if !first.Pressed() || second.Pressed() {
+		t.Fatal("后一次接触错误沿用了前一次期限")
+	}
+	touchInput(t, win, 1, events.PointerMove, 50, 80)
+	q.advance(50 * time.Millisecond)
+	q.dispatch(t)
+	if first.Pressed() || !second.Pressed() {
+		t.Fatal("前一次接触取消了另一次的反馈")
+	}
+}
+
+func TestTouchPressFeedbackAtCompleteDispatchBoundary(t *testing.T) {
+	t.Run("真实按下中取消不残留任务", func(t *testing.T) {
+		q, win, _, click, _ := touchPressFixture(t)
+		states := 0
+		click.ConnectPressedChanged(func(bool) { states++ })
+		click.ConnectPressed(func(EventContext, ClickInfo) { click.Reset() })
+		touchInput(t, win, 1, events.PointerDown, 50, 60)
+		if click.Pressed() || states != 0 || len(q.s.queue) != 0 {
+			t.Fatal("已在Down取消仍安排或显示反馈")
+		}
+	})
+	t.Run("无竞争时等完整Down传播", func(t *testing.T) {
+		q, win, child, click, drag := touchPressFixture(t)
+		child.Parent().RemoveEventController(drag)
+		child.Parent().AddEventController(&touchObserver{EventControllerBase: NewEventControllerBase(PhaseBubble), onEvent: func(e events.PointerEvent) {
+			if e.EventType == events.PointerDown && click.Pressed() {
+				t.Fatal("冒泡传播尚未结束便显示触摸反馈")
+			}
+		}})
+		touchInput(t, win, 1, events.PointerDown, 50, 60)
+		if !click.Pressed() || len(q.s.queue) != 0 {
+			t.Fatal("无竞争时未在本次DispatchEvent返回前显示反馈")
+		}
+	})
+	t.Run("反馈期限从Down开始", func(t *testing.T) {
+		q, win, _, click, _ := touchPressFixture(t)
+		click.ConnectPressed(func(EventContext, ClickInfo) { q.now = q.now.Add(101 * time.Millisecond) })
+		touchInput(t, win, 1, events.PointerDown, 50, 60)
+		if !click.Pressed() || len(q.s.queue) != 0 {
+			t.Fatal("同步回调耗时错误地重启了反馈等待期")
+		}
+	})
+	t.Run("其他输入内到期也等待分发结束", func(t *testing.T) {
+		q, win, child, click, _ := touchPressFixture(t)
+		win.SetFocusedWidget(child)
+		keys := NewKeyEventController()
+		keys.ConnectKeyDown(func(EventContext, events.KeyEvent) {
+			q.dispatch(t)
+			if click.Pressed() {
+				t.Fatal("嵌套循环在当前键盘输入尚未结束时显示反馈")
+			}
+		})
+		child.AddEventController(keys)
+		touchInput(t, win, 1, events.PointerDown, 50, 60)
+		q.advance(100 * time.Millisecond)
+		if err := win.DispatchEvent(events.KeyEvent{EventType: events.KeyDown, Key: events.KeyA}); err != nil {
+			t.Fatal(err)
+		}
+		if !click.Pressed() {
+			t.Fatal("其他输入分发完成后遗失了已到期的触摸反馈")
+		}
+	})
+	t.Run("组合帧内Down随后拖动", func(t *testing.T) {
+		q, win, _, click, drag := touchPressFixture(t)
+		shown := 0
+		click.ConnectPressedChanged(func(v bool) {
+			if v {
+				shown++
+			}
+		})
+		if err := win.DispatchEvent(events.PointerFrameEvent{Points: []events.PointerEvent{
+			{PointerType: events.PointerTypeTouch, ID: 1, EventType: events.PointerDown, Position: geometry.Point{X: 50, Y: 60}},
+			{PointerType: events.PointerTypeTouch, ID: 1, EventType: events.PointerMove, Position: geometry.Point{X: 50, Y: 80}},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		if shown != 0 || click.Pressed() || !drag.Dragging() || len(q.s.queue) != 0 {
+			t.Fatal("组合帧裁决前闪现反馈或产生无效计时器")
+		}
+	})
+	t.Run("同次Down的认领优先于反馈", func(t *testing.T) {
+		q, win, _, click, drag := touchPressFixture(t)
+		drag.SetThreshold(0)
+		shown := 0
+		click.ConnectPressedChanged(func(v bool) {
+			if v {
+				shown++
+			}
+		})
+		touchInput(t, win, 1, events.PointerDown, 50, 60)
+		if shown != 0 || click.Pressed() || !drag.Dragging() || len(q.s.queue) != 0 {
+			t.Fatal("Down已被拖动认领仍显示点击反馈")
+		}
+	})
+	t.Run("反馈回调销毁后跳过其他候选", func(t *testing.T) {
+		q, win, child, click, _ := touchPressFixture(t)
+		second := NewClickEventController()
+		child.AddEventController(second)
+		secondShown := 0
+		second.ConnectPressedChanged(func(v bool) {
+			if v {
+				secondShown++
+			}
+		})
+		click.ConnectPressedChanged(func(v bool) {
+			if v {
+				win.Destroy()
+			}
+		})
+		touchInput(t, win, 1, events.PointerDown, 50, 60)
+		if len(q.s.queue) != 1 {
+			t.Fatal("同一接触的多个点击候选重复创建任务")
+		}
+		q.advance(100 * time.Millisecond)
+		q.dispatch(t)
+		if secondShown != 0 || click.Pressed() || second.Pressed() || len(q.s.queue) != 0 {
+			t.Fatal("反馈回调销毁宿主后仍访问旧候选")
+		}
+	})
+}
+
 func TestTouchClickRoutingCountAndMouseIsolation(t *testing.T) {
 	win, child, dispatch := inputInfoFixture(t)
 	child.SetFocusable(true)

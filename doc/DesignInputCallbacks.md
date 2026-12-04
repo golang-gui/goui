@@ -41,10 +41,14 @@ type ClickInfo struct {
 - ConnectCanceled(func(GestureCancelReason))：按下在抬起前被现有竞争或生命周期路径
   取消；不伪造 Released、不携带虚构坐标。已报告 Released 后的清理不再次报告取消。
 - ConnectPressedChanged(func(bool))：只报告按压反馈状态。Down、抬起、移出、Reset
-  均可改变它，不再混用带空 EventContext 的输入通知。Pressed() 与通知的值一致。
+  及触摸反馈计时器均可改变它，不混用带空 EventContext 的输入通知。
+  Pressed() 与通知的值一致，不表示触摸点击资格；短轻点或取消可以不产生 true。
 
-先更新状态再通知。正常顺序为 state-on、Pressed、state-off、Released、Clicked；
-移出可以提前 state-off。取消清理为 state-off（若需要）、Canceled。任一外部回调
+先更新状态再通知。鼠标正常顺序为 state-on、Pressed、state-off、Released、Clicked；
+移出可以提前 state-off。触摸 Pressed 仍在 Down 内立即通知，视觉 state-on 等本次
+完整分发与裁决后决定，有竞争时最多延后 100ms。短轻点保持 Pressed、Released、
+Clicked，不补齐虚构的 state-on/off，也不等待计时器。取消清理为 state-off（若需要）、
+Canceled。任一外部回调
 可能 Reset、卸载、销毁或开始另一序列，后续通知逐个检查代次、对象及参与者有效性，
 不能让旧发射继续调用后来才适用的业务处理。Released 回调也可以终止后续 Clicked。
 SetButton 中的取消回调若再次改变按钮，较晚修改保留，较早 setter 不覆盖它。
@@ -123,7 +127,8 @@ Click 取消后继续 Drag，真实释放与 Reset 的区别，Shift、滚轮、
 ClickInfo、DragInfo、MotionInfo 增加 PointerType/ID；Touch 的按钮为 None，
 回调仍是局部 DIP。gui 提供对应类型别名，声明式信号复用相同控件行为。
 Click.Count 在 Down 确定，触摸接触 ID 改变不打断连续轻点，鼠标与 Touch 不混算。
-Pressed 仍即时，Clicked 只在有效释放和竞争成功后执行；取消不伪造 Released。
+真实 Pressed 仍即时，视觉反馈按竞争情况短暂延后；Clicked 只在有效释放和竞争成功后
+立即执行；取消不伪造 Released。详见[手势反馈契约](DesignGesture.md#9-触摸竞争期间的按压反馈)。
 
 鼠标聚焦时机保持。触摸确认轻点后才聚焦/定位；普通 Drag 的阈值 0 仍立即生效。
 Touch 不改变鼠标 hover/cursor；观察者可按 ID 处理多接触，Click/Drag 等单接触
