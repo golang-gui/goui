@@ -149,8 +149,8 @@ func newWindow(size geometry.Size, onEvent events.EventHandler, options common.W
 		}
 		win.style = style
 	}
-	// Windows 11 retains WS_OVERLAPPEDWINDOW. Install Integrated independently
-	// of a style change, otherwise its standard caption calculation stays active.
+	// Install Integrated independently of style changes so the native caption
+	// height is removed even if the initial and final styles happen to match.
 	if options.Chrome == common.WindowChromeIntegrated {
 		if err := win.extendFrame(); err != nil {
 			win.Destroy()
@@ -872,7 +872,12 @@ func windowStyle(options common.WindowOptions, build uint32) winapi.DWORD {
 	switch options.Chrome {
 	case common.WindowChromeIntegrated:
 		if build >= windows11Build {
-			return winapi.WS_OVERLAPPED | winapi.WS_THICKFRAME | winapi.WS_MAXIMIZEBOX
+			// Keep WS_CAPTION for themed non-client painting. Without it,
+			// DefWindowProc(WM_NCPAINT) can draw a classic top frame over the
+			// extended client when a moving window is clipped and revealed.
+			// WM_NCCALCSIZE removes the caption height; GUI still owns its content.
+			// Electron retains this style too; see doc/DesignWindowChrome.md.
+			return winapi.WS_OVERLAPPED | winapi.WS_CAPTION | winapi.WS_THICKFRAME | winapi.WS_MAXIMIZEBOX
 		}
 		return winapi.WS_POPUP | winapi.WS_THICKFRAME | winapi.WS_MAXIMIZEBOX
 	case common.WindowChromeNone:

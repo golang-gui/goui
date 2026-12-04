@@ -10,6 +10,7 @@
 | 原生应用菜单、等价键与主窗口事实 | [platform/menu_bar](platform/menu_bar/main.go) | macOS；两个 Clone 与 Finish／Quit，真实 AppKit 菜单操作 |
 | 自适应菜单栏、来源与动态更新 | [gui/menu_bar](gui/menu_bar/main.go) | 三平台；-auto 窗口内回归，macOS Auto 需系统菜单真实操作；两窗口、空来源、模式／语言切换 |
 | 原生窗口创建、绘制、状态和装饰 | [platform/window](platform/window/main.go) | `-scenario=basic/states/integrated/native`；平台差异及自动断言见入口 |
+| Windows 客户区尺寸、圆角和非客户区覆盖 | [platform/window_chrome](platform/window_chrome/main_windows.go) | Windows 10/11；`-auto` 隐藏几何，Windows 11 `-ncpaint` 可见首帧与原生像素断言；真实拖动、阴影及系统主题另行验收 |
 | 基础 Window owner 与 Popup Painter | [platform/popup](platform/popup/main.go) | 三平台；直接 Draw 和原生 Painter 各一帧，五秒超时 |
 | 原生设置查询 | [platform/settings](platform/settings/README.md) | 桌面及移动；语言、明暗、合成；字体等字段独立处理不支持与读取失败 |
 | Settings 与应用选择 | [gui/settings](gui/settings/README.md)、[ui/settings](ui/settings/README.md) | 桌面窗口／移动 Surface；系统偏好更新、固定主题/语言、输入与身份保留 |

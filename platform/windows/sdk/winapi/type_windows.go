@@ -441,6 +441,7 @@ type BITMAPINFO struct {
 const (
 	DIB_RGB_COLORS = 0
 	SRCCOPY        = 0x00CC0020
+	CLR_INVALID    = 0xFFFFFFFF
 )
 
 type RGBQUAD struct {

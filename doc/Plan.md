@@ -1,5 +1,36 @@
 # Plan
 
+## Windows 11 Integrated 顶部边框覆盖（2026-12-04）
+
+- [x] 保留 WS_CAPTION，继续由 WM_NCCALCSIZE 移除标题栏高度；保留原生边框、
+  阴影、DWM 1px 扩展和 GUI 控制按钮，不改 Direct2D 或 Windows 10 路径。
+- [x] 原生窗口回归扩展既有 window_chrome：首帧完成后触发 WM_NCPAINT，按
+  独立纯色预期检查顶部客户区。旧样式实际失败于白色覆盖，修正后通过。
+- [x] Windows 11 build 22621.1105、75Hz、系统 DPI 96：Direct2D／Software／
+  OpenGL 的 1x 原生像素回归通过，Direct2D 另验 1.5x 渲染覆盖及亮背景；
+  三种 Chrome 在 1x/1.5x 的初始客户区与最小尺寸通过。1.5x 为 GOUI 缩放覆盖，
+  不等于真实系统 DPI 验收。三个后端的透明 Integrated 色块／背景透出检查通过。
+- [x] 无诊断 overlay 的正式 Demo 开启两种动画，顺时针拖动且左／底边越界：
+  普通快速轨迹 30 秒／2247 帧，更快轨迹 20 秒／1487 帧，未检出原白灰条带。
+  原生 Snap 菜单出现，鼠标最大化／还原／最小化／关闭通过；最小化后的恢复
+  使用原生 SC_RESTORE。窗口 DC 断言与屏幕观察分开，不把探针计数当作可见闪烁次数。
+- [x] winapi／win32 包测试及窗口入口 vet 通过。完整 SDK／win32 vet 的 62 条
+  unsafe.Pointer 告警在原版本同样存在；去除行号偏移后的告警集合相同。
+- 全量 `go test -json ./...` 未全绿：当前工作区另有未跟踪的旧
+  example/gui_test、example/plat_test、gui/text_editor_layout_windows_test.go、
+  platform/test 编译失败。保留这些文件，在原 HEAD 14ba5dbf 的干净工作树加上
+  本补丁复核：6909 项测试/子测试通过、3 项按原条件跳过，两项既有用例失败。
+  `tests/integration/typography` 的 TestTabLabelRetainsRealLineHeight/14 报
+  `removing close retained stale reserved width`；`platform/mobile/base` 的
+  TestDriverToolchainInsideModuleCache 报移动 driver 无法确定 GOROOT。
+  两项均由未修改原版本的定向命令复现：
+  `go test ./tests/integration/typography ./platform/mobile/base -run '^(TestTabLabelRetainsRealLineHeight|TestDriverToolchainInsideModuleCache)$' -count=1`。
+  本轮未改动断言或扩大跳过；测试日志和详细诊断保留在仓库外。
+- Windows 10、其它 Windows 11 构建、真实高 DPI／混合 DPI 桌面未执行本轮验收；
+  Windows 10 路径和其它平台代码保持现状，不将交叉编译或历史结果计作新实测。
+- 原生契约、Electron 源码依据和适用条件见
+  [窗口装饰设计](DesignWindowChrome.md#windows-11-non-client-repaint-ownership-2026-12-04)。
+
 ## 移动端默认优先 GPU 绘制（2026-12-03）
 
 - [x] Android/iOS 未指定后端时优先 OpenGL ES 3，初始化失败后降级 Software；
