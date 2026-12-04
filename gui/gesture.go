@@ -119,6 +119,15 @@ func (p *GestureParticipation) Reject() {
 const gestureClickInterval = 500 * time.Millisecond
 const gestureDefaultDistance float32 = 4
 const gestureTouchDistance float32 = 8
+const gesturePressDelay = 100 * time.Millisecond
+
+// pressFeedback is internal visual feedback, independent of gesture ownership
+// and immediate input notifications. Embedding ClickEventController preserves
+// it without adding a requirement to third-party GestureControllers.
+type pressFeedback interface {
+	pressFeedbackPending(*GestureParticipation) bool
+	showPressFeedback(*GestureParticipation)
+}
 
 type gestureState uint8
 
@@ -143,6 +152,79 @@ type gestureSequence struct {
 	serial          uint64
 	active          bool
 	delivering      bool
+	pressScheduler  *timerScheduler
+	pressDeadline   time.Time
+	pressTimer      *timerRun
+}
+
+func (s *gestureSequence) initPressFeedback() {
+	if host, ok := s.host.(interface{ rootState() *rootBase }); ok {
+		if app := host.rootState().app; app != nil && app.timers != nil {
+			s.pressScheduler = app.timers
+			s.pressDeadline = app.timers.now().Add(gesturePressDelay)
+		}
+	}
+}
+
+func (s *gestureSequence) stopPressTimer() {
+	if run := s.pressTimer; run != nil {
+		s.pressTimer = nil
+		s.pressScheduler.cancel(run)
+	}
+}
+
+func (s *gestureSequence) pendingPress(p *GestureParticipation) bool {
+	feedback, ok := p.controller.(pressFeedback)
+	return ok && p.state != gestureEnded && (s.winner == nil || s.winner == p) && feedback.pressFeedbackPending(p)
+}
+
+func (s *gestureSequence) stopIdlePressTimer() {
+	for _, p := range s.members {
+		if s.pendingPress(p) {
+			return
+		}
+	}
+	s.stopPressTimer()
+}
+
+func (s *gestureSequence) updatePressFeedback() {
+	if s.native != nil || s.event.PointerType != events.PointerTypeTouch || !s.active || !s.current() || s.dispatcher.dispatchDepth != 0 {
+		return
+	}
+	candidates, pending := 0, false
+	for _, p := range s.members {
+		if s.valid(p) {
+			candidates++
+			pending = pending || s.pendingPress(p)
+		}
+	}
+	if !pending {
+		s.stopPressTimer()
+		return
+	}
+	if candidates > 1 && s.winner == nil && s.pressScheduler != nil {
+		if delay := s.pressDeadline.Sub(s.pressScheduler.now()); delay > 0 {
+			if s.pressTimer != nil {
+				return
+			}
+			run, err := s.pressScheduler.schedule(nil, delay, true, func() {
+				s.pressTimer = nil
+				s.updatePressFeedback()
+			})
+			if err == nil {
+				s.pressTimer = run
+				return
+			}
+			// Feedback is best effort; unavailable scheduling must not drop input.
+		}
+	}
+	s.stopPressTimer()
+	for _, p := range slices.Clone(s.members) {
+		// A visual-state callback can cancel, detach or synchronously dispatch.
+		if s.valid(p) && s.pendingPress(p) {
+			p.controller.(pressFeedback).showPressFeedback(p)
+		}
+	}
 }
 
 func (s *gestureSequence) valid(p *GestureParticipation) bool {
@@ -171,7 +253,9 @@ func (s *gestureSequence) cancelMember(p *GestureParticipation, reason GestureCa
 			s.dispatcher.captureTarget = nil
 		}
 	}
+	s.stopIdlePressTimer()
 	p.controller.GestureCanceled(reason)
+	s.updatePressFeedback()
 }
 
 func (s *gestureSequence) cancel(reason GestureCancelReason) {
@@ -180,6 +264,7 @@ func (s *gestureSequence) cancel(reason GestureCancelReason) {
 	}
 	s.forget()
 	s.active = false
+	s.stopPressTimer()
 	for _, p := range slices.Clone(s.members) {
 		s.cancelMember(p, reason)
 	}
@@ -304,6 +389,7 @@ func (d *EventDispatcher) finishGesture(s *gestureSequence, e events.PointerEven
 		return
 	}
 	if e.EventType == events.PointerUp && e.Button == s.button {
+		s.stopPressTimer()
 		s.forget()
 		s.active = false
 		for _, p := range s.members {

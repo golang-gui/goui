@@ -223,6 +223,7 @@ type EventDispatcher struct {
 	nativeGestures map[uint64]*gestureSequence
 	wheel          *wheelSequence
 	frame          *pointerFrame
+	dispatchDepth  int                  // feedback waits for all nested input and frame arbitration
 	suppressUp     events.PointerButton // native takeover may consume the matching release
 }
 
@@ -249,6 +250,15 @@ func (d *EventDispatcher) DispatchEvent(host EventTarget, event events.Event) er
 	if host == nil {
 		return nil
 	}
+	d.dispatchDepth++
+	defer func() {
+		d.dispatchDepth--
+		if d.dispatchDepth == 0 && len(d.touches) != 0 {
+			for _, s := range d.sequences() {
+				s.updatePressFeedback()
+			}
+		}
+	}()
 	if frame, ok := event.(events.PointerFrameEvent); ok {
 		return d.dispatchFrame(frame, func(e events.Event) error { return d.DispatchEvent(host, e) })
 	}
@@ -342,6 +352,7 @@ func (d *EventDispatcher) DispatchEvent(host EventTarget, event events.Event) er
 				}
 				setFocusVisible(host, false)
 				sequence = &gestureSequence{dispatcher: d, host: host, event: pointer, active: true, delivering: true, serial: 1}
+				sequence.initPressFeedback()
 				d.touches[pointer.ID] = sequence
 			case events.PointerMove, events.PointerUp, events.PointerCancel:
 				sequence = d.touches[pointer.ID]
