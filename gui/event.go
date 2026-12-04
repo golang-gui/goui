@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"maps"
 	"slices"
 
 	"github.com/golang-gui/goui/core/geometry"
@@ -223,15 +224,22 @@ type EventDispatcher struct {
 	nativeGestures map[uint64]*gestureSequence
 	wheel          *wheelSequence
 	frame          *pointerFrame
-	dispatchDepth  int                  // feedback waits for all nested input and frame arbitration
-	suppressUp     events.PointerButton // native takeover may consume the matching release
+	dispatchDepth  int                         // feedback waits for all nested input and frame arbitration
+	tapFeedback    map[*clickFeedback]struct{} // visual feedback after gesture completion
+	suppressUp     events.PointerButton        // native takeover may consume the matching release
 }
 
 func (d *EventDispatcher) cancelInput(reason GestureCancelReason) {
 	d.wheel.cancel()
 	all := d.sequences()
+	feedbacks := maps.Clone(d.tapFeedback)
 	d.captureTarget = nil
 	d.suppressUp = events.PointerButtonNone
+	for feedback := range feedbacks {
+		if feedback.owner.feedback == feedback {
+			feedback.owner.clearPressFeedback()
+		}
+	}
 	for _, s := range all {
 		s.cancel(reason)
 	}

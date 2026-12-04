@@ -215,11 +215,17 @@ Chrome 测试用可控时钟经 Window.DispatchEvent 验证双击和第二次按
 | 等待期内滑动超过现有 8 DIP 容差 | 点击取消，不出现按压反馈，滚动正常开始 |
 | 停顿达到期限 | 显示反馈，仍是可撤销候选 |
 | 显示反馈后滑动 | 获胜者开始滚动前撤销按压，不产生点击 |
-| 等待期内有效轻点 | 立即完成点击，可以完全不出现按压反馈 |
+| 等待期内有效轻点 | 立即完成点击，并补足成功轻点的可见反馈 |
 | 触摸停止惯性 | 沿用 ScrollView 的 Down 认领，不显示子控件按压或点击 |
 
 鼠标按压与键盘激活的即时处理、触控板／滚轮路径保持。触摸超过移动容差后返回起点不恢复
-点击资格；本轮不增加抬起后的最短按压显示期、点击动画或公开延迟参数。
+点击资格，不增加公开延迟参数。
+
+成功触摸轻点的视觉反馈与已结束的手势分开维护。尚未显示时在点击获胜后显示；
+已经显示时补足总计 64ms 的最短反馈时间，已显示足够长则正常抬起立即清除。
+业务 Clicked 始终在当前 Up 内执行，不等待这段时间；结束反馈不补发 Released、
+Clicked 或 Canceled。滚动获胜和其他取消立即清除，不补足最短时间。GUI 调度
+不可用时仅放弃延续外观，不丢弃已经成立的点击。
 
 协调器通过包内反馈协议联系 ClickEventController，不扩充公开 GestureController，
 不在 Button 中识别祖先类型。每条接触序列最多持有一个应用计时器调度任务，仅
@@ -232,12 +238,20 @@ Chrome 测试用可控时钟经 Window.DispatchEvent 验证双击和第二次按
 
 滚动获胜、Cancel、Reset、隐藏／禁用／卸载、控制器移除、模态切换及宿主关闭沿用
 既有取消路径。先撤销任务，再清除已显示的反馈，最后报告取消；尚未显示时不发送
-多余的 false。正常 Up 同样撤销任务。回调逐个复核接触身份、控制器代次与生命周期，
+多余的 false。正常 Up 同样撤销竞争等待任务。回调逐个复核接触身份、控制器代次与生命周期，
 旧任务不能污染重新挂载或新接触。应用退出关闭调度器，释放任务持有的回调引用。
+
+完成反馈由点击控制器临时持有应用计时器，不持有 EventContext 或已结束的
+GestureParticipation。复用已有 setWidget 绑定/解绑通知、Root 上下文变化和宿主
+cancelInput：手势已经结束后，隐藏、禁用、卸载、移除控制器、新模态、失焦和
+宿主挂起/销毁仍能同步清除反馈。宿主只登记存活的完成反馈以兜底清理，不维持
+额外手势或捕获。新按下先撤销同一控制器的旧反馈，不重置连续轻点计数；不同
+控件的反馈独立。任务与连接在状态回调之前解除，回调中新建反馈不被旧清理覆盖。
 
 控件仍订阅 PressedChanged 更新 style.Pressed；语义 Snapshot.Pressed 跟随同一
 状态，等待期为 false，反馈出现为 true，取消后立即恢复 false。GUI／UI 使用同一
-状态机，不增加声明式分支。
+状态机，不增加声明式分支。Pressed 在 GOUI 中表示视觉状态，因此可在已完成
+轻点后短暂为 true，不表示指针仍然按住或手势仍然存在。
 
 参考 Flutter **3.38.1** 的 [BaseTapGestureRecognizer](https://github.com/flutter/flutter/blob/3.38.1/packages/flutter/lib/src/gestures/tap.dart#L198)
 与 [kPressTimeout](https://github.com/flutter/flutter/blob/3.38.1/packages/flutter/lib/src/gestures/constants.dart#L12)：
@@ -246,3 +260,15 @@ Chrome 测试用可控时钟经 Window.DispatchEvent 验证双击和第二次按
 在滚动容器内暂缓按压反馈，[ViewConfiguration](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/core/java/android/view/ViewConfiguration.java#L132)
 的 TapTimeout 为 100ms。以上为源码依据，未进行跨框架手感实测；GOUI 采用反馈
 等待与取消原则，保留真实 Pressed 通知和有效 Up 即时执行的既有契约。
+
+成功轻点的补充参考：Flutter **3.38.1** 的
+[InkWell.handleTap](https://github.com/flutter/flutter/blob/3.38.1/packages/flutter/lib/src/material/ink_well.dart#L1214)
+在清除 WidgetState.pressed 后仍允许已确认的
+[InkRipple](https://github.com/flutter/flutter/blob/3.38.1/packages/flutter/lib/src/material/ink_ripple.dart#L199)
+扩散、淡出，同时立即通知 onTap。Android **15** 的
+[View](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/core/java/android/view/View.java#L17903)
+在短轻点释放时补显之前延后的状态，并使用
+[64ms PressedStateDuration](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/core/java/android/view/ViewConfiguration.java#L75)。
+GOUI 采用交互与视觉生命周期分离的原则，以现有 Pressed 样式提供短暂完成反馈；
+64ms 是 GOUI 当前的默认反馈策略，不是 Flutter 的统一时长，也不照搬 Material
+水波纹、状态模型或 Android 的异步业务点击交付。

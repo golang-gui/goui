@@ -2,6 +2,7 @@ package gui
 
 import (
 	"math"
+	"slices"
 	"time"
 
 	"github.com/golang-gui/goui/core/geometry"
@@ -131,6 +132,8 @@ type ClickEventController struct {
 	active      bool
 	released    bool
 	gesture     *GestureParticipation
+	feedback    *clickFeedback
+	pressedAt   time.Time
 	now         func() time.Time
 	sequence    clickSequence
 	pressInfo   ClickInfo
@@ -168,6 +171,10 @@ func (c *ClickEventController) SetButton(button events.PointerButton) {
 
 func (c *ClickEventController) Reset() { c.cancel(GestureInterrupted) }
 
+// Mounting and removal use the existing controller ownership hook. A completed
+// tap's visual feedback can outlive its gesture, but never its widget binding.
+func (c *ClickEventController) setWidget(Widget) { c.Reset() }
+
 func (c *ClickEventController) cancel(reason GestureCancelReason) {
 	if g := c.gesture; g != nil && g.sequence.active && g.state != gestureEnded {
 		g.sequence.cancelMember(g, reason)
@@ -182,7 +189,7 @@ func (c *ClickEventController) GestureCanceled(reason GestureCancelReason) {
 	epoch := c.generation
 	c.gesture, c.active, c.released = nil, false, false
 	c.sequence.reset()
-	c.setPressed(false)
+	c.clearPressFeedback()
 	if wasActive && c.generation == epoch {
 		c.canceled.Emit(epoch, reason)
 	}
@@ -205,7 +212,14 @@ func (c *ClickEventController) GestureAccepted(ctx EventContext) {
 	g, info, epoch := c.gesture, c.releaseInfo, c.generation
 	c.gesture, c.released = nil, false
 	focusTouchTap(ctx)
-	c.clicked.Emit(c.notification(ctx, epoch, g), info)
+	n := c.notification(ctx, epoch, g)
+	if !n.valid() {
+		return
+	}
+	if info.PointerType == events.PointerTypeTouch {
+		c.confirmPressFeedback(g)
+	}
+	c.clicked.Emit(n, info)
 }
 
 // CancelPointer cancels the active press without inventing a release input.
@@ -246,8 +260,9 @@ func (c *ClickEventController) ConnectClicked(fn func(EventContext, ClickInfo)) 
 
 // ConnectPressedChanged observes visual press state, including crossing and
 // Reset. It carries no input context: a state change need not be a native input.
-// Competing touch gestures defer this feedback for up to 100ms. A quick tap or
-// canceled touch may complete without ever displaying a pressed state.
+// Competing touch gestures defer feedback for up to 100ms. A successful touch
+// tap keeps brief visual feedback after release without delaying Clicked.
+// Cancellation clears feedback immediately; a quick drag never displays it.
 func (c *ClickEventController) ConnectPressedChanged(fn func(bool)) signal.Handle {
 	return c.state.Connect(func(epoch uint64, pressed bool) {
 		if c.generation == epoch && c.pressed == pressed {
@@ -286,6 +301,10 @@ func (c *ClickEventController) HandleEvent(ctx EventContext) {
 		}
 		c.generation++
 		epoch := c.generation
+		c.clearPressFeedback()
+		if c.generation != epoch {
+			return
+		}
 		now := time.Now()
 		if c.now != nil {
 			now = c.now()
@@ -333,7 +352,9 @@ func (c *ClickEventController) HandleEvent(ctx EventContext) {
 		if g != nil {
 			g.sequence.stopIdlePressTimer()
 		}
-		c.setPressed(false)
+		if e.PointerType != events.PointerTypeTouch || !eligible || g == nil {
+			c.clearPressFeedback()
+		}
 		if !n.valid() {
 			return
 		}
@@ -366,6 +387,83 @@ func (c *ClickEventController) pressFeedbackPending(g *GestureParticipation) boo
 
 func (c *ClickEventController) showPressFeedback(g *GestureParticipation) {
 	if c.pressFeedbackPending(g) {
+		if scheduler := g.sequence.pressScheduler; scheduler != nil {
+			c.pressedAt = scheduler.now()
+		}
+		c.setPressed(true)
+	}
+}
+
+const touchFeedbackDuration = 64 * time.Millisecond
+
+// clickFeedback belongs to the visual response, not the completed gesture.
+// It retains no EventContext or GestureParticipation. Only a successful tap
+// can create it; the next press and all existing cancellation paths remove it.
+type clickFeedback struct {
+	owner      *ClickEventController
+	dispatcher *EventDispatcher
+	scheduler  *timerScheduler
+	run        *timerRun
+	context    signal.Handle
+}
+
+func (c *ClickEventController) clearPressFeedback() {
+	if feedback := c.feedback; feedback != nil {
+		c.feedback = nil
+		delete(feedback.dispatcher.tapFeedback, feedback)
+		feedback.scheduler.cancel(feedback.run)
+		if feedback.context != nil {
+			feedback.context.Disconnect()
+		}
+	}
+	c.pressedAt = time.Time{}
+	c.setPressed(false)
+}
+
+func (c *ClickEventController) confirmPressFeedback(g *GestureParticipation) {
+	if g == nil || g.widget == nil || g.sequence.pressScheduler == nil {
+		c.clearPressFeedback()
+		return
+	}
+	scheduler := g.sequence.pressScheduler
+	delay := touchFeedbackDuration
+	if c.pressed {
+		delay -= scheduler.now().Sub(c.pressedAt)
+	}
+	if delay <= 0 {
+		c.clearPressFeedback()
+		return
+	}
+	feedback := &clickFeedback{owner: c, dispatcher: g.sequence.dispatcher, scheduler: scheduler}
+	c.feedback = feedback
+	run, err := scheduler.schedule(nil, delay, true, func() {
+		if c.feedback == feedback {
+			c.clearPressFeedback()
+		}
+	})
+	if err != nil {
+		c.clearPressFeedback()
+		return // Visual feedback is best effort; the click still completes.
+	}
+	feedback.run = run
+	if feedback.dispatcher.tapFeedback == nil {
+		feedback.dispatcher.tapFeedback = make(map[*clickFeedback]struct{})
+	}
+	feedback.dispatcher.tapFeedback[feedback] = struct{}{}
+	widget, host, controller := g.widget, g.sequence.host, g.controller
+	root := widget.Root()
+	if owner, ok := root.(interface{ rootState() *rootBase }); ok {
+		state := owner.rootState()
+		feedback.context = state.contextChanged.Connect(func() {
+			if c.feedback == feedback && (state.frameDestroyed || state.frameSuspended || widget.Root() != root ||
+				widget.base().destroyed || !IsEnabled(widget) || !visibleInTree(widget) || !modalInputAllowed(host, widget) ||
+				!slices.Contains(widget.EventControllers(), EventController(controller))) {
+				c.clearPressFeedback()
+			}
+		})
+	}
+	if !c.pressed {
+		c.pressedAt = scheduler.now()
 		c.setPressed(true)
 	}
 }
