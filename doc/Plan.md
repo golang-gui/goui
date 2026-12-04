@@ -31,6 +31,20 @@
 - 原生契约、Electron 源码依据和适用条件见
   [窗口装饰设计](DesignWindowChrome.md#windows-11-non-client-repaint-ownership-2026-12-04)。
 
+## 触摸竞争期间的按压反馈（2026-12-04）
+
+- [x] 点击候选资格与 Pressed 外观分离；真实按下同步通知，完整输入分发／组合帧
+  裁决后决定反馈，有竞争时从 Down 起最多等待 100ms，短轻点仍立即完成。
+- [x] 接触序列复用应用计时器，取消／Up／卸载清理任务；嵌套循环、重入和新接触
+  检查有效性，不修改平台输入、公开手势接口或声明式 API。
+- [x] Linux amd64／Go1.25.8：`go test ./...`、GUI/Widgets/UI/Widgets UI
+  全包 race 和相关包 vet 通过；Windows amd64、macOS arm64 的 touch 入口编译通过。
+- [x] Linux／X11／Xfwm4／OpenGL、Software 1x 的 GUI/UI 反馈窗口通过，覆盖
+  明暗外观、实际按住绘制帧及取消；GUI/UI 惯性接管窗口通过。Software 原生鼠标
+  按压／释放、键盘激活和滚轮通过。旧实现被相同逻辑回归和窗口断言检出。
+- [ ] 原生触屏设备的时序手感留待真机验收，不将模拟触摸当作物理设备通过。
+- 契约与参考见[手势反馈设计](DesignGesture.md#9-触摸竞争期间的按压反馈)。
+
 ## 移动端默认优先 GPU 绘制（2026-12-03）
 
 - [x] Android/iOS 未指定后端时优先 OpenGL ES 3，初始化失败后降级 Software；

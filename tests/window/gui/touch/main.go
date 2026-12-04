@@ -7,10 +7,13 @@
 // 初始：Count: 0、输入框、Tap 按钮、Switch 和可滚动的行按钮。
 // 操作及预期：轻点 Tap 仅抬起后计数；从 Tap/输入框上纵向滑动只滚动，不点击、
 // 不改变选区；Switch 横向拖动切换、纵向滑动滚动。两指分别操作不同控件互不覆盖。
+// 快速触摸滑动不出现按钮按压色；按住约100ms显示按压色，再滑动立即撤销。
+// 短轻点不必显示按压色，但应立即执行点击；鼠标按压与键盘激活仍即时处理。
 // 按住时切后台应撤销按压，恢复后旧接触不能激活，新的触摸仍可用。
 // -auto 通过正常 Surface.DispatchEvent 注入 Touch，等待绘制后的布局条件，
 // 20 秒超时。自动通过不代表原生触屏通过；桌面目前只验证鼠标回归和合成触摸。
 // 报告含边界、计数、滚动和选区，便于独立断言，不以启动或截图作为通过。
+// -auto另等待实际绘制的按住反馈，再验证滑动取消；pressed和feedbackPainted记录结果。
 // 副作用：仅测试窗口及自己的报告；不启动键盘、访问剪贴板或修改系统配置。
 // 复位：重启并清理报告。退出：窗口关闭或报告目录创建 stop；移动也可系统终止。
 // 运动验收：-motion（可加 -ui）验证滚轮经过中间帧再到80 DIP；正常Up后偏移继续增加；
@@ -41,6 +44,7 @@ import (
 	"github.com/golang-gui/goui/gui/diagnostics"
 	"github.com/golang-gui/goui/layout"
 	"github.com/golang-gui/goui/platform/events"
+	"github.com/golang-gui/goui/style"
 	"github.com/golang-gui/goui/theme/modern"
 	"github.com/golang-gui/goui/ui"
 	"github.com/golang-gui/goui/widgets"
@@ -98,6 +102,8 @@ type scenario struct {
 	fractionalROI            image.Rectangle
 	releaseOffset            float32
 	motionPoint              geometry.Point
+	pressPoint               geometry.Point
+	feedbackPainted          bool
 	sampledTime              time.Duration
 	nativeSamples            int
 	down, up, cancel         int
@@ -140,11 +146,10 @@ func main() {
 		viewMode = "ui"
 		must(ui.Run("org.golanggui.Touch", func(handle ui.App) ui.RootView {
 			after := func(p gui.Painter, _ geometry.Rectangle) {
-				a.fractionalScale = p.PixelScale()
 				if a.host == nil {
 					a.start(gui.App, handle.FindSurface("main"))
 				}
-				a.frames++
+				a.afterPaint(p)
 			}
 			root := ui.Root().StyleSheet(modern.Sheet(modern.Options{Dark: a.dark}))
 			if mobile() {
@@ -167,13 +172,20 @@ func main() {
 			host.SetID("main")
 			host.SetWidget(a.guiContent())
 			a.start(app, host)
-			host.ConnectAfterPaint(func(p gui.Painter, _ geometry.Rectangle) { a.frames++; a.fractionalScale = p.PixelScale() })
+			host.ConnectAfterPaint(func(p gui.Painter, _ geometry.Rectangle) { a.afterPaint(p) })
 			if w, ok := host.(gui.Window); ok {
 				must(w.SetTitle("GOUI Touch"))
 				must(w.Show())
 			}
 		})
 		must(app.Run())
+	}
+}
+func (a *scenario) afterPaint(p gui.Painter) {
+	a.frames++
+	a.fractionalScale = p.PixelScale()
+	if button := gui.FindWidget(a.host, "action"); button != nil && button.State().Has(style.Pressed) {
+		a.feedbackPainted = true
 	}
 }
 func (a *scenario) tapped() {
@@ -322,12 +334,14 @@ func (a *scenario) exercise() {
 	case 0:
 		p := button.Snapshot().Bounds.Center()
 		a.touch(1001, events.PointerDown, p)
-		require(a.count == 0, "按下提前点击")
+		require(a.count == 0 && !button.Snapshot().Pressed, "短轻点按下提前点击或显示按压")
 		a.touch(1001, events.PointerUp, p)
 		require(a.count == 1, "轻点未执行一次动作")
 		a.touch(1002, events.PointerDown, p)
+		require(!button.State().Has(style.Pressed), "快速滑动前闪现按压反馈")
 		p.Y -= 40
 		a.touch(1002, events.PointerMove, p)
+		require(!button.Snapshot().Pressed, "快速滑动保留按压反馈")
 		a.touch(1002, events.PointerUp, p)
 		require(a.count == 1 && scroll.ScrollY() == 40, "点击与滚动竞争错误")
 		scroll.SetScrollY(0)
@@ -345,6 +359,27 @@ func (a *scenario) exercise() {
 		a.touch(1003, events.PointerMove, p)
 		a.touch(1003, events.PointerUp, p)
 		require(input.Selection() == before && scroll.ScrollY() == 30, "编辑器抢占滚动或更改选区")
+		scroll.SetScrollY(0)
+		a.stage = 2
+	case 2:
+		if scroll.ScrollY() != 0 {
+			return
+		}
+		a.feedbackPainted = false
+		a.pressPoint = button.Snapshot().Bounds.Center()
+		a.touch(1004, events.PointerDown, a.pressPoint)
+		require(!button.Snapshot().Pressed, "有滚动竞争的按下未等待反馈期限")
+		a.stage = 3
+	case 3:
+		if !a.feedbackPainted {
+			return
+		}
+		require(button.Snapshot().Pressed && a.count == 1 && scroll.ScrollY() == 0, "按住反馈与业务状态不一致")
+		a.pressPoint.Y -= 40
+		a.touch(1004, events.PointerMove, a.pressPoint)
+		require(!button.State().Has(style.Pressed) && !button.Snapshot().Pressed, "滑动开始后未立即取消已绘制反馈")
+		a.touch(1004, events.PointerUp, a.pressPoint)
+		require(a.count == 1 && scroll.ScrollY() == 40, "按住后滑动误点或未滚动")
 		a.verified = true
 		a.save()
 		fmt.Println("TOUCH PASS", viewMode, a.backend)
@@ -364,6 +399,7 @@ func (a *scenario) save() {
 	scroll := float32(0)
 	selection := gui.TextSelection{}
 	checked := false
+	pressed := false
 	if w := gui.FindWidget(a.host, "scroll"); w != nil {
 		scroll = w.(*gui.ScrollView).ScrollY()
 	}
@@ -373,7 +409,10 @@ func (a *scenario) save() {
 	if w := gui.FindWidget(a.host, "switch"); w != nil {
 		checked = w.(*widgets.Switch).Checked()
 	}
-	data, err := json.MarshalIndent(map[string]any{"pid": os.Getpid(), "focused": a.host.Focused(), "view": viewMode, "painter": painterName, "backend": a.backend, "auto": a.auto || a.motionAuto, "motion": a.motionAuto, "fractional": a.fractional, "stage": a.stage, "sampleTime": a.sampledTime.String(), "samples": a.nativeSamples, "verified": a.verified, "stopped": a.stopped, "count": a.count, "rows": a.rows, "frames": a.frames, "down": a.down, "up": a.up, "cancel": a.cancel, "bounds": bounds, "scroll": scroll, "selection": selection, "checked": checked, "visible": a.host.Visible()}, "", "  ")
+	if w := gui.FindWidget(a.host, "action"); w != nil {
+		pressed = w.Snapshot().Pressed
+	}
+	data, err := json.MarshalIndent(map[string]any{"pid": os.Getpid(), "focused": a.host.Focused(), "view": viewMode, "painter": painterName, "backend": a.backend, "auto": a.auto || a.motionAuto, "motion": a.motionAuto, "fractional": a.fractional, "stage": a.stage, "sampleTime": a.sampledTime.String(), "samples": a.nativeSamples, "verified": a.verified, "stopped": a.stopped, "count": a.count, "rows": a.rows, "frames": a.frames, "down": a.down, "up": a.up, "cancel": a.cancel, "bounds": bounds, "scroll": scroll, "selection": selection, "checked": checked, "pressed": pressed, "feedbackPainted": a.feedbackPainted, "visible": a.host.Visible()}, "", "  ")
 	must(err)
 	path := filepath.Join(a.dir, "touch.json")
 	must(os.WriteFile(path+".tmp", data, 0600))
