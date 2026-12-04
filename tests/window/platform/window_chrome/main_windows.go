@@ -6,6 +6,8 @@
 // 可选：-chrome native/none；-auto 仅检查隐藏窗口的初始/最小尺寸并自动退出，
 // 不代表桌面圆角验收。用 GOUI_PLAT_PAINTER=software/opengl（默认 Direct2D），
 // GOUI_PLAT_SCALE=1/2 重复；再在真实 100%/200% 系统 DPI 下验证。
+// Windows 11 回归：-ncpaint 显示 Integrated 窗口，首帧后检查默认非客户区重绘，
+// 成功自动退出；5 秒内未完成首帧则失败，不能与 -auto 或其它 Chrome 模式组合。
 // 初始：请求 640×400 DIP 客户区，纯暗色填满，终端自动核对客户区和最小尺寸。
 //
 // 操作与预期：
@@ -19,6 +21,11 @@
 //     不保留普通顶部像素；恢复后版本对应边框重现，无标题栏或圆角接缝残留。
 //  5. Native/None 分别重启：Native 请求尺寸不包含标题栏，None 无原生边框；
 //     初始客户区均准确为 640×400 DIP，最小尺寸提示均描述 320×200 DIP 客户区。
+//  6. Windows 11 Integrated 按 F10，或启动时加 -ncpaint：先核对纯色背景，
+//     再触发 WM_NCPAINT，客户区顶部中央 x=宽度/2、y=1/3/6 物理像素的 RGB
+//     必须仍等于填充颜色。原样式缺少 WS_CAPTION 时可复现白/灰边框覆盖。
+//     采样不含文字/圆角/抗锯齿，按 sRGB RGB 精确比较；GetPixel 无 alpha，
+//     预期为不透明颜色，不把窗口 DC 采样等同于桌面合成或阴影验收。
 //
 // 副作用：仅本进程窗口、终端日志；F8/F9 改变本窗口状态，不写文件/剪贴板。
 // 复位：F9 恢复、F7 切回暗色；重新启动重置大小。退出：Esc 或关闭窗口。
@@ -31,6 +38,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"time"
 	"unsafe"
 
 	"github.com/golang-gui/goui/core/geometry"
@@ -51,6 +59,7 @@ func main() {
 
 func run() error {
 	auto := flag.Bool("auto", false, "check hidden initial and minimum client geometry, then exit")
+	ncpaint := flag.Bool("ncpaint", false, "check visible integrated non-client repaint, then exit (Windows 11)")
 	mode := flag.String("chrome", "integrated", "native, integrated or none")
 	flag.Parse()
 	chrome, ok := map[string]platform.WindowChrome{
@@ -58,6 +67,9 @@ func run() error {
 	}[*mode]
 	if !ok {
 		return fmt.Errorf("unknown chrome %q", *mode)
+	}
+	if *ncpaint && (*auto || chrome != platform.WindowChromeIntegrated) {
+		return fmt.Errorf("-ncpaint requires visible Integrated chrome")
 	}
 	p, err := platform.NewPlatform(platform.DefaultName(), "org.golang-gui.WindowChromeProbe")
 	if err != nil {
@@ -75,6 +87,7 @@ func run() error {
 	var size events.SizeEvent
 	var result error
 	dark := true
+	paintCheckScheduled := false
 	win, err = p.NewWindow(geometry.Size{Width: 640, Height: 400}, func(event events.Event) {
 		switch e := event.(type) {
 		case events.SizeEvent:
@@ -92,6 +105,14 @@ func run() error {
 			}
 			painter.Clear(color)
 			painter.End()
+			if *ncpaint && !paintCheckScheduled {
+				paintCheckScheduled = true
+				// 在 WM_PAINT/EndPaint 完成后检查，期间不再次绘制来掩盖覆盖。
+				loop.Post(func() {
+					result = checkNonClientPaint(desktop, dark)
+					loop.Quit()
+				})
+			}
 		case events.KeyEvent:
 			if e.EventType != events.KeyDown {
 				return
@@ -108,6 +129,8 @@ func run() error {
 				result = desktop.RequestState(platform.WindowStateMaximized)
 			case events.KeyF9:
 				result = desktop.RequestState(platform.WindowStateNormal)
+			case events.KeyF10:
+				result = checkNonClientPaint(desktop, dark)
 			}
 			if result != nil {
 				loop.Quit()
@@ -150,8 +173,62 @@ func run() error {
 	if err := win.(platform.WindowManagement).Show(); err != nil {
 		return err
 	}
+	if *ncpaint {
+		deadline := time.AfterFunc(5*time.Second, func() {
+			loop.Post(func() {
+				result = fmt.Errorf("non-client repaint check did not finish within 5s")
+				loop.Quit()
+			})
+		})
+		defer deadline.Stop()
+	}
 	loop.Run()
 	return result
+}
+
+func checkNonClientPaint(win platform.WindowManagement, dark bool) error {
+	if win.Chrome() != platform.WindowChromeIntegrated || win.State() != platform.WindowStateNormal {
+		return fmt.Errorf("non-client repaint check requires normal Integrated window")
+	}
+	hwnd := winapi.HWND(win.NativeHandle())
+	var client winapi.RECT
+	if err := winapi.GetClientRect(hwnd, &client); err != nil {
+		return err
+	}
+	if client.Right < 2 || client.Bottom < 7 {
+		return fmt.Errorf("client too small for top-edge samples: %+v", client)
+	}
+	want := winapi.DWORD(0x242020) // COLORREF 为 0x00BBGGRR：RGB(32,32,36)。
+	if !dark {
+		want = 0xF7F5F5
+	}
+	check := func(stage string) error {
+		dc, err := winapi.GetDC(hwnd)
+		if err != nil {
+			return err
+		}
+		defer winapi.ReleaseDC(hwnd, dc)
+		for _, y := range []winapi.INT{1, 3, 6} {
+			got := winapi.GetPixel(dc, client.Right/2, y)
+			if got == winapi.CLR_INVALID {
+				return fmt.Errorf("%s: cannot read client pixel at (%d,%d)", stage, client.Right/2, y)
+			}
+			if got != want {
+				return fmt.Errorf("%s: client pixel (%d,%d) COLORREF=%#08x, want %#08x", stage, client.Right/2, y, got, want)
+			}
+		}
+		return nil
+	}
+	if err := check("before WM_NCPAINT"); err != nil {
+		return err
+	}
+	// HRGN(1) 请求整个边框。沿真实窗口过程执行，既不改样式也不屏蔽原生绘制。
+	winapi.SendMessage(hwnd, winapi.WM_NCPAINT, 1, 0)
+	if err := check("after WM_NCPAINT"); err != nil {
+		return err
+	}
+	fmt.Printf("PASS non-client repaint: client RGB preserved (dark=%t)\n", dark)
+	return nil
 }
 
 func checkGeometry(win platform.WindowManagement, size events.SizeEvent, initial bool) error {

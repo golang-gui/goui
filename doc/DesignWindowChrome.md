@@ -617,14 +617,17 @@ No mobile lifecycle or visibility event is normalized into a desktop state.
   and None do not depend on this query.
 - Create initially with WS_OVERLAPPEDWINDOW and CW_USEDEFAULT positioning.
   Before Windows 11 (build 22000), change GWL_STYLE to exactly
-  WS_POPUP | WS_THICKFRAME | WS_MAXIMIZEBOX. On Windows 11 and newer, retain
-  WS_OVERLAPPEDWINDOW (not bare WS_OVERLAPPED, which is zero). User32 only applies
+  WS_POPUP | WS_THICKFRAME | WS_MAXIMIZEBOX. On Windows 11 and newer, use
+  WS_OVERLAPPED | WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZEBOX. WS_OVERLAPPED is
+  zero; WS_CAPTION must remain for themed non-client painting, while
+  WM_NCCALCSIZE removes the native caption height. This does not restore
+  WS_SYSMENU/WS_MINIMIZEBOX or native caption buttons. User32 only applies
   default positioning to overlapped windows. All frame setup completes hidden.
 - Extend DWM's top margin one physical pixel into the client with
   DwmExtendFrameIntoClientArea, install the non-client calculation, and apply
-  SWP_FRAMECHANGED, regardless of whether GWL_STYLE changed. In particular the
-  Windows 11 unchanged style must still install the custom client calculation
-  and extend DWM. Reapply the extension on WM_DWMCOMPOSITIONCHANGED. A failed
+  SWP_FRAMECHANGED, regardless of whether GWL_STYLE changed. Installing the
+  integrated client calculation is independent of changing the final style.
+  Reapply the extension on WM_DWMCOMPOSITIONCHANGED. A failed
   initial setup returns an error and destroys the window; Chrome reports Unknown
   if the installed extension or current composition can no longer be confirmed.
 - WM_NCCALCSIZE with wParam == 0 delegates entirely to DefWindowProc. With
@@ -667,7 +670,7 @@ No mobile lifecycle or visibility event is normalized into a desktop state.
   HTMAXBUTTON hover role for shell Snap support. System keys are also forwarded
   to DefWindowProc. The Windows 10 popup style does not include WS_SYSMENU or
   WS_MINIMIZEBOX, so it does not promise Native mode's default Alt+Space menu.
-  Do not silently re-add caption styles or emulate a system menu in platform.
+  Do not silently add WS_SYSMENU/WS_MINIMIZEBOX or emulate a system menu in platform.
   Explicit state/close requests and the existing close-veto path remain intact.
 - Invalidate and update the client on WM_ACTIVATE and WM_NCLBUTTONDOWN as in
   ModernWindow, with a lifetime recheck after synchronous painting. Preserve
@@ -700,6 +703,40 @@ scale overrides and work-area math. The independent window program
 `tests/window/platform/window_chrome` checks actual client/minimum geometry and
 provides a flat bright/dark surface for corner inspection; desktop compositor
 pixels still require native Windows 10 and Windows 11 acceptance.
+
+#### Windows 11 non-client repaint ownership (2026-12-04)
+
+Retaining the DWM frame and removing the visible caption are separate decisions.
+On Windows 11 build 22621.1105, Direct2D at 1x and a 75 Hz display, the integrated
+style without WS_CAPTION lets DefWindowProc(WM_NCPAINT) paint a classic top frame
+over client content. Clockwise dragging with the left/bottom edges outside the
+display triggers this path. Native pixel probes observed dark client pixels
+replaced with RGB(255,255,255) and RGB(180,180,180), matching the captured strip.
+Later application frames restore the background, making the overwrite transient.
+The observed drag did not involve WM_SIZE, WM_NCCALCSIZE or activation changes.
+
+This is a measured interaction, not a Microsoft guarantee about undocumented
+internal rendering. The documented [WM_NCPAINT contract](https://learn.microsoft.com/en-us/windows/win32/gdi/wm-ncpaint)
+assigns default frame painting to DefWindowProc. Electron v35.0.0, using Chromium
+134.0.6998.44, also retains WS_CAPTION for opaque frameless windows. Its
+[caption-style patch](https://github.com/electron/electron/blob/v35.0.0/patches/chromium/fix_remove_caption-removing_style_call.patch)
+explicitly associates removing that bit with a Windows 7 style frame. GOUI adopts
+this style requirement while retaining its own native side/bottom client insets;
+it does not copy Electron's complete frame geometry or compositor architecture.
+
+The fix changes only the existing Windows 11 Integrated style. Keep the 1px DWM
+extension, normal/maximized client calculation, native shadow/border and GUI-owned
+caption controls. Do not swallow every WM_NCPAINT, change the swap chain, add GPU
+waits or repaint over the unwanted border. Derive side/bottom insets from the final
+native style: adding WS_CAPTION can change their physical thickness. Windows 10's
+existing style and top inset are unchanged and are not revalidated by this result.
+
+`tests/window/platform/window_chrome -ncpaint` checks a visible first frame, then
+sends WM_NCPAINT through the normal window procedure and asserts exact opaque RGB
+at three top-client pixels. It fails on the old style. GetPixel observes the
+window DC, not scanout; this deterministic regression complements actual animated
+dragging, native shadow, Snap and caption-button acceptance. See Plan for the
+validation scope and remaining gaps.
 
 #### 本轮验证（2026-10-12）
 

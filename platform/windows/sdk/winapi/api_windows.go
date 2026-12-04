@@ -126,6 +126,7 @@ var (
 	procSetDIBitsToDevice = gdi32Dll.NewProc("SetDIBitsToDevice")
 
 	procBitBlt        = gdi32Dll.NewProc("BitBlt")
+	procGetPixel      = gdi32Dll.NewProc("GetPixel")
 	procStretchDIBits = gdi32Dll.NewProc("StretchDIBits")
 
 	procAddFontResourceExW = gdi32Dll.NewProc("AddFontResourceExW")
@@ -795,6 +796,12 @@ func SelectObject(hdc HDC, obj HGDIOBJ) HGDIOBJ {
 func DeleteObject(obj HGDIOBJ) BOOL {
 	ret, _, _ := syscall.SyscallN(procDeleteObject.Addr(), uintptr(obj))
 	return BOOL(ret)
+}
+
+// GetPixel returns an RGB COLORREF, or CLR_INVALID if the pixel cannot be read.
+func GetPixel(hdc HDC, x, y INT) DWORD {
+	ret, _, _ := syscall.SyscallN(procGetPixel.Addr(), uintptr(hdc), uintptr(x), uintptr(y))
+	return DWORD(ret)
 }
 
 func BitBlt(hdc HDC, x, y, cx, cy INT, src HDC, x1, y1 INT, op DWORD) error {
