@@ -17,7 +17,8 @@ go run ./tests/window/gui/touch -auto -ui -painter opengl
 `GOUI_PLAT_SCALE=1/2` 检查布局和像素倍率。
 自动场景等待有效布局、绘制和宿主焦点，20 秒超时；成功输出 TOUCH PASS 并退出。
 场景验证有效轻点、按钮上的滑动与输入框上的滑动不误触业务动作/选区，UI 的
-计数标签在后续协调后正确更新。短轻点和快速滑动不提前显示按压色；按住等实际
+计数标签在后续协调后正确更新。普通按钮与滚动容器内按钮的短轻点都立即执行，
+且必须观察到完成反馈实际绘制并随后消失；快速滑动不闪现按压色。按住等实际
 绘制出反馈后再滑动，样式和语义按压立即取消且不误点。桌面自动输入是合成 Touch，
 不是原生触屏支持。
 
@@ -40,8 +41,9 @@ go run ./cmd/goui build -config tests/window/gui/touch/goui.toml -target ios/arm
 不把默认降级当作GLES通过。
 设备包另行签名后安装，模拟器结果不代表物理触屏、Pencil 或系统键盘通过。
 
-1. 轻点 Tap：释放后 Count 立即增加一次，不等待反馈期限。按住约100ms可见
-   Pressed；快速滑动不闪现按压色，按住后滑动则立即取消已显示的反馈。手指滑动
+1. 轻点滚动容器内的 Tap 或容器外的 Tap outside scroll：Count／Plain 立即增加一次，
+   不等待反馈期限；两者短轻点都有短暂可见反馈。容器内按住约100ms可见 Pressed，
+   容器外按下即时反馈；快速滑动不闪现按压色，按住后滑动立即取消。手指滑动
    超过容差后返回原处再抬起，不应点击；连续轻点不延迟第一次动作。
 2. 从 Tap 或输入框上向上滑动：内容跟手滚动，Count、rows 和选区保持；先前
    焦点不被滑动转移。停止后再次轻点仍正常。
@@ -58,9 +60,10 @@ go run ./cmd/goui build -config tests/window/gui/touch/goui.toml -target ios/arm
 每 50 ms 原子更新 `touch.json`，包含 count、rows、down/up/cancel、scroll、checked、
 selection、控件宿主局部边界、可见性、实际后端和自动模式结果。边界可用于生成
 原生操作坐标，最终效果仍须断言；不把固定等待当作布局或原生窗口已就绪。
-`pressed`表示Tap当前的语义按压，`feedbackPainted`表示曾实际绘制其按住反馈。
-自动模式必须观察到该反馈后才能完成取消检查；最终应为pressed=false、
-feedbackPainted=true、count=1、scroll=40、verified=true。
+`pressed`／`plainPressed`表示两类按钮当前的视觉／语义反馈；`tapFeedbackPainted`、
+`plainFeedbackPainted`表示成功短轻点反馈实际绘制，`feedbackPainted`表示后续按住
+反馈实际绘制。自动模式必须观察到三者后才能完成；最终两按钮均不按压，三个
+绘制标记均为true，count=1、plainCount=1、scroll=40、verified=true。
 
 - 桌面：标准输出给出临时报告目录；可设置独立 TMPDIR 分隔不同进程。
 - Android：包 `org.golanggui.Touch`，自身 cache/goui-touch/touch.json。

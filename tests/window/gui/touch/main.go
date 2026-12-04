@@ -4,16 +4,16 @@
 // goui.toml 构建，-X main.viewMode=ui 切换声明式；-X main.painterName=opengl
 // 选择 GLES/OpenGL。默认跟随平台与已有 GOUI_PLAT_PAINTER 配置；显式 -painter
 // 或构建时 -X 才覆盖并核对实际后端。支持时以 GOUI_PLAT_SCALE 检查不同倍率。
-// 初始：Count: 0、输入框、Tap 按钮、Switch 和可滚动的行按钮。
+// 初始：Count: 0 | Plain: 0、滚动容器外的普通按钮、输入框、Tap、Switch 和行按钮。
 // 操作及预期：轻点 Tap 仅抬起后计数；从 Tap/输入框上纵向滑动只滚动，不点击、
 // 不改变选区；Switch 横向拖动切换、纵向滑动滚动。两指分别操作不同控件互不覆盖。
 // 快速触摸滑动不出现按钮按压色；按住约100ms显示按压色，再滑动立即撤销。
-// 短轻点不必显示按压色，但应立即执行点击；鼠标按压与键盘激活仍即时处理。
+// 两类按钮的短轻点都立即执行点击并保留短暂可见反馈；鼠标按压与键盘激活仍即时处理。
 // 按住时切后台应撤销按压，恢复后旧接触不能激活，新的触摸仍可用。
 // -auto 通过正常 Surface.DispatchEvent 注入 Touch，等待绘制后的布局条件，
 // 20 秒超时。自动通过不代表原生触屏通过；桌面目前只验证鼠标回归和合成触摸。
 // 报告含边界、计数、滚动和选区，便于独立断言，不以启动或截图作为通过。
-// -auto另等待实际绘制的按住反馈，再验证滑动取消；pressed和feedbackPainted记录结果。
+// -auto等待普通按钮/容器内按钮的短轻点反馈实际绘制并结束，再验证按住后滑动取消。
 // 副作用：仅测试窗口及自己的报告；不启动键盘、访问剪贴板或修改系统配置。
 // 复位：重启并清理报告。退出：窗口关闭或报告目录创建 stop；移动也可系统终止。
 // 运动验收：-motion（可加 -ui）验证滚轮经过中间帧再到80 DIP；正常Up后偏移继续增加；
@@ -85,32 +85,34 @@ func checkPainter(backend string) {
 }
 
 type scenario struct {
-	capture                  *diagnostics.Capture
-	backend                  string
-	dark                     bool
-	app                      gui.Application
-	host                     gui.Surface
-	timer                    *gui.Timer
-	dir                      string
-	count, rows, frames      int
-	motionAuto, nativeMotion bool
-	fractional               bool
-	fractionalFrame          int
-	fractionalOrigin         float32
-	fractionalScale          float32
-	fractionalImage          image.Image
-	fractionalROI            image.Rectangle
-	releaseOffset            float32
-	motionPoint              geometry.Point
-	pressPoint               geometry.Point
-	feedbackPainted          bool
-	sampledTime              time.Duration
-	nativeSamples            int
-	down, up, cancel         int
-	stage                    int
-	auto, stopped, verified  bool
-	deadline                 time.Time
-	value                    ui.State[int]
+	capture                         *diagnostics.Capture
+	backend                         string
+	dark                            bool
+	app                             gui.Application
+	host                            gui.Surface
+	timer                           *gui.Timer
+	dir                             string
+	count, plainCount, rows, frames int
+	motionAuto, nativeMotion        bool
+	fractional                      bool
+	fractionalFrame                 int
+	fractionalOrigin                float32
+	fractionalScale                 float32
+	fractionalImage                 image.Image
+	fractionalROI                   image.Rectangle
+	releaseOffset                   float32
+	motionPoint                     geometry.Point
+	pressPoint                      geometry.Point
+	feedbackPainted                 bool
+	tapFeedbackPainted              bool
+	plainFeedbackPainted            bool
+	sampledTime                     time.Duration
+	nativeSamples                   int
+	down, up, cancel                int
+	stage                           int
+	auto, stopped, verified         bool
+	deadline                        time.Time
+	value                           ui.State[[2]int]
 }
 
 func main() {
@@ -133,7 +135,7 @@ func main() {
 		dir = filepath.Join(home, "Documents", "Touch")
 	}
 	must(os.MkdirAll(dir, 0700))
-	a := &scenario{dir: dir, auto: *auto, motionAuto: *motion, nativeMotion: *native, fractional: *fractional, dark: *dark, deadline: time.Now().Add(20 * time.Second), value: ui.MakeState(0)}
+	a := &scenario{dir: dir, auto: *auto, motionAuto: *motion, nativeMotion: *native, fractional: *fractional, dark: *dark, deadline: time.Now().Add(20 * time.Second), value: ui.MakeState([2]int{})}
 	fmt.Println("TOUCH reports:", dir)
 	if *uiMode {
 		viewMode = "ui"
@@ -186,13 +188,30 @@ func (a *scenario) afterPaint(p gui.Painter) {
 	a.fractionalScale = p.PixelScale()
 	if button := gui.FindWidget(a.host, "action"); button != nil && button.State().Has(style.Pressed) {
 		a.feedbackPainted = true
+		if a.stage == 1 && a.count == 1 {
+			a.tapFeedbackPainted = true
+		}
 	}
+	if button := gui.FindWidget(a.host, "plain-action"); button != nil && button.State().Has(style.Pressed) && a.stage == 2 && a.plainCount == 1 {
+		a.plainFeedbackPainted = true
+	}
+}
+func (a *scenario) statusText() string {
+	value := a.value.Get()
+	return fmt.Sprintf("Count: %d | Plain: %d", value[0], value[1])
 }
 func (a *scenario) tapped() {
 	a.count++
-	a.value.Set(a.count)
+	a.updateCounts()
+}
+func (a *scenario) plainTapped() {
+	a.plainCount++
+	a.updateCounts()
+}
+func (a *scenario) updateCounts() {
+	a.value.Set([2]int{a.count, a.plainCount})
 	if viewMode != "ui" {
-		gui.FindWidget(a.host, "status").(*gui.Label).SetText(fmt.Sprintf("Count: %d", a.count))
+		gui.FindWidget(a.host, "status").(*gui.Label).SetText(a.statusText())
 	}
 }
 func (a *scenario) guiContent() gui.Widget {
@@ -200,9 +219,15 @@ func (a *scenario) guiContent() gui.Widget {
 	root.SetPadding(geometry.Insets{Left: 16, Top: 64, Right: 16, Bottom: 16})
 	root.SetSpacing(12)
 	root.SetCrossAlign(layout.CrossStretch)
-	status := gui.NewLabel("Count: 0")
+	status := gui.NewLabel(a.statusText())
 	status.SetID("status")
 	root.AddChild(status)
+	plain := gui.NewButton()
+	plain.SetID("plain-action")
+	plain.SetChild(gui.NewLabel("Tap outside scroll"))
+	plain.SetMinSize(geometry.Size{Height: 48})
+	plain.ConnectClicked(a.plainTapped)
+	root.AddChild(plain)
 	content := gui.NewLinearBox(layout.DirectionVertical)
 	content.SetSpacing(12)
 	content.SetCrossAlign(layout.CrossStretch)
@@ -243,7 +268,7 @@ func (a *scenario) uiContent() ui.View {
 	for i := range 24 {
 		children = append(children, ui.Button(fmt.Sprintf("Row %02d", i)).ID(fmt.Sprintf("row-%02d", i)).MinSize(0, a.rowHeight(i)).OnClick(func() { a.rows++ }))
 	}
-	return ui.VBox(ui.Build(func() ui.View { return ui.Label(fmt.Sprintf("Count: %d", a.value.Get())).ID("status") }), ui.ScrollView(ui.VBox(children...).Spacing(12).CrossAlign(layout.CrossStretch)).Direction(ui.ScrollVertical).ID("scroll")).Spacing(12).CrossAlign(layout.CrossStretch).Paddings(geometry.Insets{Left: 16, Top: 64, Right: 16, Bottom: 16})
+	return ui.VBox(ui.Build(func() ui.View { return ui.Label(a.statusText()).ID("status") }), ui.Button("Tap outside scroll").ID("plain-action").MinSize(0, 48).OnClick(a.plainTapped), ui.ScrollView(ui.VBox(children...).Spacing(12).CrossAlign(layout.CrossStretch)).Direction(ui.ScrollVertical).ID("scroll")).Spacing(12).CrossAlign(layout.CrossStretch).Paddings(geometry.Insets{Left: 16, Top: 64, Right: 16, Bottom: 16})
 }
 func (a *scenario) start(app gui.Application, host gui.Surface) {
 	require(host != nil, "没有呈现宿主")
@@ -326,6 +351,7 @@ func (a *scenario) exercise() {
 		return
 	}
 	button := gui.FindWidget(a.host, "action")
+	plain := gui.FindWidget(a.host, "plain-action")
 	scroll := gui.FindWidget(a.host, "scroll").(*gui.ScrollView)
 	if button.Snapshot().Bounds.Width <= 0 || button.Snapshot().Bounds.Height <= 0 || a.host.Widget().Rect().Width <= 0 || scroll.Snapshot().MaxScrollY <= 0 {
 		return
@@ -336,7 +362,23 @@ func (a *scenario) exercise() {
 		a.touch(1001, events.PointerDown, p)
 		require(a.count == 0 && !button.Snapshot().Pressed, "短轻点按下提前点击或显示按压")
 		a.touch(1001, events.PointerUp, p)
-		require(a.count == 1, "轻点未执行一次动作")
+		require(a.count == 1 && button.Snapshot().Pressed, "轻点未立即执行或缺少完成反馈")
+		a.stage = 1
+	case 1:
+		if !a.tapFeedbackPainted || button.Snapshot().Pressed || gui.FindWidget(a.host, "status").(*gui.Label).Text() != a.statusText() {
+			return
+		}
+		p := plain.Snapshot().Bounds.Center()
+		a.touch(1005, events.PointerDown, p)
+		require(plain.Snapshot().Pressed && a.plainCount == 0, "无竞争按钮按下反馈被延迟或提前点击")
+		a.touch(1005, events.PointerUp, p)
+		require(a.plainCount == 1 && plain.Snapshot().Pressed, "普通按钮短轻点缺少立即点击或可见反馈")
+		a.stage = 2
+	case 2:
+		if !a.plainFeedbackPainted || plain.Snapshot().Pressed {
+			return
+		}
+		p := button.Snapshot().Bounds.Center()
 		a.touch(1002, events.PointerDown, p)
 		require(!button.State().Has(style.Pressed), "快速滑动前闪现按压反馈")
 		p.Y -= 40
@@ -345,9 +387,9 @@ func (a *scenario) exercise() {
 		a.touch(1002, events.PointerUp, p)
 		require(a.count == 1 && scroll.ScrollY() == 40, "点击与滚动竞争错误")
 		scroll.SetScrollY(0)
-		a.stage = 1
-	case 1:
-		if gui.FindWidget(a.host, "status").(*gui.Label).Text() != "Count: 1" {
+		a.stage = 3
+	case 3:
+		if gui.FindWidget(a.host, "status").(*gui.Label).Text() != a.statusText() {
 			return
 		}
 		input := gui.FindWidget(a.host, "editor").(*gui.TextInput)
@@ -360,8 +402,8 @@ func (a *scenario) exercise() {
 		a.touch(1003, events.PointerUp, p)
 		require(input.Selection() == before && scroll.ScrollY() == 30, "编辑器抢占滚动或更改选区")
 		scroll.SetScrollY(0)
-		a.stage = 2
-	case 2:
+		a.stage = 4
+	case 4:
 		if scroll.ScrollY() != 0 {
 			return
 		}
@@ -369,8 +411,8 @@ func (a *scenario) exercise() {
 		a.pressPoint = button.Snapshot().Bounds.Center()
 		a.touch(1004, events.PointerDown, a.pressPoint)
 		require(!button.Snapshot().Pressed, "有滚动竞争的按下未等待反馈期限")
-		a.stage = 3
-	case 3:
+		a.stage = 5
+	case 5:
 		if !a.feedbackPainted {
 			return
 		}
@@ -391,7 +433,7 @@ func (a *scenario) save() {
 		return
 	}
 	bounds := map[string]geometry.Rectangle{}
-	for _, id := range []string{"editor", "action", "switch", "scroll", "status"} {
+	for _, id := range []string{"editor", "action", "plain-action", "switch", "scroll", "status"} {
 		if w := gui.FindWidget(a.host, id); w != nil {
 			bounds[id] = w.Snapshot().Bounds
 		}
@@ -400,6 +442,7 @@ func (a *scenario) save() {
 	selection := gui.TextSelection{}
 	checked := false
 	pressed := false
+	plainPressed := false
 	if w := gui.FindWidget(a.host, "scroll"); w != nil {
 		scroll = w.(*gui.ScrollView).ScrollY()
 	}
@@ -412,7 +455,10 @@ func (a *scenario) save() {
 	if w := gui.FindWidget(a.host, "action"); w != nil {
 		pressed = w.Snapshot().Pressed
 	}
-	data, err := json.MarshalIndent(map[string]any{"pid": os.Getpid(), "focused": a.host.Focused(), "view": viewMode, "painter": painterName, "backend": a.backend, "auto": a.auto || a.motionAuto, "motion": a.motionAuto, "fractional": a.fractional, "stage": a.stage, "sampleTime": a.sampledTime.String(), "samples": a.nativeSamples, "verified": a.verified, "stopped": a.stopped, "count": a.count, "rows": a.rows, "frames": a.frames, "down": a.down, "up": a.up, "cancel": a.cancel, "bounds": bounds, "scroll": scroll, "selection": selection, "checked": checked, "pressed": pressed, "feedbackPainted": a.feedbackPainted, "visible": a.host.Visible()}, "", "  ")
+	if w := gui.FindWidget(a.host, "plain-action"); w != nil {
+		plainPressed = w.Snapshot().Pressed
+	}
+	data, err := json.MarshalIndent(map[string]any{"pid": os.Getpid(), "focused": a.host.Focused(), "view": viewMode, "painter": painterName, "backend": a.backend, "auto": a.auto || a.motionAuto, "motion": a.motionAuto, "fractional": a.fractional, "stage": a.stage, "sampleTime": a.sampledTime.String(), "samples": a.nativeSamples, "verified": a.verified, "stopped": a.stopped, "count": a.count, "plainCount": a.plainCount, "rows": a.rows, "frames": a.frames, "down": a.down, "up": a.up, "cancel": a.cancel, "bounds": bounds, "scroll": scroll, "selection": selection, "checked": checked, "pressed": pressed, "plainPressed": plainPressed, "feedbackPainted": a.feedbackPainted, "tapFeedbackPainted": a.tapFeedbackPainted, "plainFeedbackPainted": a.plainFeedbackPainted, "visible": a.host.Visible()}, "", "  ")
 	must(err)
 	path := filepath.Join(a.dir, "touch.json")
 	must(os.WriteFile(path+".tmp", data, 0600))
