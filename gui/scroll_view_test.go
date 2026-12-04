@@ -2004,6 +2004,14 @@ func TestScrollViewTouchButtonTap(t *testing.T) {
 	if clicks != 1 {
 		t.Fatalf("ScrollView 中 Button 轻点失败：clicked=%d button=%v target=%T", clicks, button.Snapshot(), win.dispatcher.pick(sv, p))
 	}
+	if !button.Snapshot().Pressed || !button.State().Has(style.Pressed) {
+		t.Fatal("点击已经完成但短轻点没有可见反馈")
+	}
+	q.advance(64 * time.Millisecond)
+	q.dispatch(t)
+	if button.Snapshot().Pressed || button.State().Has(style.Pressed) || clicks != 1 {
+		t.Fatal("完成反馈未结束或重复执行点击")
+	}
 	touchInput(t, win, 2, events.PointerDown, p.X, p.Y)
 	q.advance(100 * time.Millisecond)
 	q.dispatch(t)

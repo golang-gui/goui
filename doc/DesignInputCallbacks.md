@@ -42,13 +42,15 @@ type ClickInfo struct {
   取消；不伪造 Released、不携带虚构坐标。已报告 Released 后的清理不再次报告取消。
 - ConnectPressedChanged(func(bool))：只报告按压反馈状态。Down、抬起、移出、Reset
   及触摸反馈计时器均可改变它，不混用带空 EventContext 的输入通知。
-  Pressed() 与通知的值一致，不表示触摸点击资格；短轻点或取消可以不产生 true。
+  Pressed() 与通知的值一致，不表示触摸点击资格或指针仍然按住；取消可以不产生 true。
 
 先更新状态再通知。鼠标正常顺序为 state-on、Pressed、state-off、Released、Clicked；
 移出可以提前 state-off。触摸 Pressed 仍在 Down 内立即通知，视觉 state-on 等本次
-完整分发与裁决后决定，有竞争时最多延后 100ms。短轻点保持 Pressed、Released、
-Clicked，不补齐虚构的 state-on/off，也不等待计时器。取消清理为 state-off（若需要）、
-Canceled。任一外部回调
+完整分发与裁决后决定，有竞争时最多延后 100ms。等待期内成功轻点为 Pressed、
+Released、state-on、Clicked，之后独立结束视觉反馈；不补发原始 PointerDown。
+已经显示反馈时，正常 Up 后只补足总计 64ms 的最短显示时间，显示足够长则立即
+state-off。Clicked 始终在当前 Up 内通知，反馈结束不产生输入通知。取消清理为
+state-off（若需要）、Canceled，不补足最短时间。任一外部回调
 可能 Reset、卸载、销毁或开始另一序列，后续通知逐个检查代次、对象及参与者有效性，
 不能让旧发射继续调用后来才适用的业务处理。Released 回调也可以终止后续 Clicked。
 SetButton 中的取消回调若再次改变按钮，较晚修改保留，较早 setter 不覆盖它。
