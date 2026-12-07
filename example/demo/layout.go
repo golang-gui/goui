@@ -18,6 +18,7 @@ type layoutDemo struct {
 	username                 ui.State[string]
 	splitInput               sampleInput
 	scrollValue              ui.State[float32]
+	smoothWheel              ui.State[bool]
 	layoutStart, layoutRatio float32
 }
 
@@ -37,12 +38,22 @@ func (d *layoutDemo) view() ui.View {
 			return ui.VBox(scrollBar(d.scrollValue.Get(), d.scrollValue.Set).ID("layout-scrollbar"), ui.Label(fmt.Sprintf(resource.ScrollPosition(), d.scrollValue.Get())).ID("scroll-value")).Spacing(12).CrossAlign(layout.CrossStretch)
 		})),
 		section(resource.ExternalScrollBar(),
+			wui.Switch(resource.SmoothWheel()).ID("smooth-wheel").Checked(d.smoothWheel.Get()).OnChange(d.smoothWheel.Set),
+			ui.Label(resource.SmoothWheelHint()).WrapMode(ui.WrapWordChar).Style(modern.MutedText),
 			ui.Label(resource.ExternalScrollHint()).WrapMode(ui.WrapWordChar).Style(modern.MutedText),
 			ui.HBox(
 				ui.ScrollView(ui.VBox(chipsCopy(30)...).Spacing(10).Padding(12)).ID("external-scroll-target").
-					Direction(ui.ScrollVertical).VScrollBarOptions(ui.ScrollBarOptions{Policy: ui.ScrollBarHidden}).MainWeight(1),
+					Direction(ui.ScrollVertical).SmoothWheel(d.smoothWheel.Get()).VScrollBarOptions(ui.ScrollBarOptions{Policy: ui.ScrollBarHidden}).MainWeight(1),
 				ui.ScrollBar(layout.DirectionVertical, "external-scroll-target").ID("external-scrollbar").Thickness(14).ThumbThickness(8),
 			).Spacing(8).CrossAlign(layout.CrossStretch).MinHeight(150).MaxHeight(150)),
+		section("Fixed",
+			ui.Label(resource.FixedHint()).WrapMode(ui.WrapWordChar).Style(modern.MutedText),
+			ui.Fixed(
+				ui.FixedItem(ui.Button(resource.NormalButton()).ID("fixed-back").MinWidth(160).
+					OnClick(func() { d.host.report(resource.NormalClicked()) })).Position(12, 12),
+				ui.FixedItem(ui.Button().ID("fixed-front").Content(ui.Label(resource.PrimaryButton()).Style(modern.PrimaryContent)).
+					Style(modern.Primary).MinWidth(160).OnClick(func() { d.host.report(resource.PrimaryClicked()) })).Position(90, 28),
+			).ID("layout-fixed").MinHeight(90).MaxHeight(90).Style(modern.Sidebar)),
 		section("HBox / VBox / Baseline",
 			ui.HBox(ui.Label(resource.Username()), ui.TextInput().BindText(&d.username).MainWeight(1), ui.Button(resource.OK())).CrossAlign(layout.CrossBaseline).Spacing(12),
 			ui.HBox(ui.HBox(ui.Label(resource.WeightOne())).Padding(12).Style(modern.Card).MainWeight(1), ui.HBox(ui.Label(resource.WeightTwo())).Padding(12).Style(modern.Card).MainWeight(2)).Spacing(12)),
