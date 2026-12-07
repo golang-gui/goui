@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"html"
 	"strings"
 	"time"
 
@@ -21,6 +22,7 @@ type systemDemo struct {
 	fileAccess  []ui.FileAccess
 	dropped     ui.State[string]
 	droppedKind ui.State[demoDropKind]
+	clipboard   ui.State[ui.ClipboardData]
 }
 
 type demoDropKind uint8
@@ -122,7 +124,13 @@ func (d *systemDemo) view() ui.View {
 				}); err != nil {
 					d.host.result(resource.ReadClipboard(), err)
 				}
-			})).Spacing(12)),
+			})).Spacing(12),
+			ui.Label(resource.ClipboardFormatsHint()).WrapMode(ui.WrapWordChar).Style(modern.MutedText),
+			ui.HWrap(
+				ui.Button(resource.CopyFormats()).ID("copy-formats").OnClick(d.copyFormats),
+				ui.Button(resource.ReadFormats()).ID("read-formats").OnClick(d.readFormats),
+			).Spacing(12).LineSpacing(8),
+			ui.Build(d.clipboardPreview)),
 		section(resource.DialogsTitle(), ui.HWrap(ui.Button(resource.ChooseFile()).ID("choose-files").OnClick(func() {
 			if err := d.host.app.FileDialog().OpenFile("main", ui.DialogOptions{Title: resource.ChooseDragFiles(), AllowMultiple: true, Filters: demoFileFilters()}, d.selectedPaths); err != nil {
 				d.host.result(resource.ChooseFile(), err)
@@ -224,4 +232,47 @@ func (d *systemDemo) closeFiles() {
 
 func newSystemDemo(host *demo) *systemDemo {
 	return &systemDemo{host: host}
+}
+
+func (d *systemDemo) copyFormats() {
+	var data ui.ClipboardData
+	text := d.host.input.Get()
+	data.SetText(text)
+	data.SetBytes(ui.ClipboardHTML, []byte("<p><strong>"+html.EscapeString(text)+"</strong></p>"))
+	if err := d.host.app.Clipboard().SetData(data); err != nil {
+		d.host.result(resource.CopyFormats(), err)
+		return
+	}
+	d.host.report(resource.CopyRequested())
+}
+
+func (d *systemDemo) readFormats() {
+	err := d.host.app.Clipboard().RequestData([]string{ui.ClipboardText, ui.ClipboardHTML}, func(data ui.ClipboardData, err error) {
+		if err != nil {
+			d.host.result(resource.ReadFormats(), err)
+			return
+		}
+		d.clipboard.Set(data)
+		d.host.report(resource.ClipboardRead())
+	})
+	if err != nil {
+		d.host.result(resource.ReadFormats(), err)
+	}
+}
+
+func (d *systemDemo) clipboardPreview() ui.View {
+	data := d.clipboard.Get()
+	text, hasText := data.Text()
+	markup, hasHTML := data.Bytes(ui.ClipboardHTML)
+	if !hasText {
+		text = resource.FormatUnavailable()
+	}
+	htmlText := string(markup)
+	if !hasHTML {
+		htmlText = resource.FormatUnavailable()
+	}
+	return ui.VBox(
+		ui.Label("text/plain: "+text).ID("clipboard-plain").Selectable(true).WrapMode(ui.WrapWordChar),
+		ui.Label("text/html: "+htmlText).ID("clipboard-html").Selectable(true).WrapMode(ui.WrapWordChar),
+	).Spacing(8)
 }
