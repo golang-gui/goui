@@ -120,7 +120,7 @@ The full demo includes its logo, SVG icons, eight-language resources, and nine f
 | Minimal app | 58.8 MiB | 28.6 MiB |
 | Demo | 78.5 MiB | 46.2 MiB |
 
-RSS includes resident shared-library pages; PSS apportions shared pages between processes. The figures are historical development measurements summed from Linux `/proc/<pid>/smaps`, not remeasured for v0.8.2; results on other platforms may differ.
+RSS includes resident shared-library pages; PSS apportions shared pages between processes. The figures are historical development measurements summed from Linux `/proc/<pid>/smaps`, not remeasured for the current version; results on other platforms may differ.
 
 ## What you can build with today
 
@@ -129,29 +129,28 @@ RSS includes resident shared-library pages; PSS apportions shared pages between 
 | Declarative UI | State and property bindings, local dependency tracking and subtree updates, composed views, common view modifiers, and custom Widgets/Views. |
 | Controls | Buttons and connected button groups, images/icons, check/radio/toggle buttons and groups, switches, dropdowns, composable settings/action ListRows with connected row groups, and linear/circular progress indicators. |
 | Text | Formatted and selectable Labels; Unicode single-line/multiline editing, native window IME, word and triple-click logical-line selection with dragging, clipboard, undo/redo, placeholders, configurable obscuring, brief last-grapheme reveal, and composable input filters. |
-| Layout | Constraint-based horizontal/vertical boxes, wrapping, baseline alignment, per-edge padding, scrolling, split views, and overlays. |
-| Data views | Virtualized lists; trees with viewport-sized rows, local row styles and continuous selection backgrounds; tables with editable cells, independent stretch/shrink allocation, stable manual sizing, sorting, owned style parts, and separate cell, scrollbar-outline and viewport borders. |
+| Layout | Constraint-based horizontal/vertical boxes, wrapping, fixed positioning, baseline alignment, per-edge padding, scrolling, split views, and overlays. |
+| Data views | Virtualized lists and paged list/table/tree loading; trees with viewport-sized rows, local row styles and continuous selection backgrounds; tables with editable cells, independent stretch/shrink allocation, stable manual sizing, sorting, owned style parts, and separate cell, scrollbar-outline and viewport borders. |
 | Tabbed workspaces | Close requests and context menus, drag reordering, shrinking and overflow scrolling, cross-window transfer, and detaching into new windows. |
 | Menus and overlays | Adaptive menu bars (macOS system menus or in-window presentation), menu buttons, coordinated groups and cascading submenus, shared Commands with live availability and independent shortcut-text columns, context menus, popovers, tooltips, modal input boundaries, in-window Dialogs, and Toasts. |
-| Input | Shortcuts, Tab navigation and keyboard focus hints, typed controller callbacks with immediate consecutive-press counts, gesture competition, and drag and drop within and across applications. |
+| Input | Shortcuts, Tab navigation and keyboard focus hints, typed controller callbacks with immediate consecutive-press counts, touch and multi-touch transforms, gesture competition, continuous scrolling and touch inertia, and drag and drop within and across applications. |
 | Graphics and appearance | Software/OpenGL/Direct2D backends, HiDPI, transforms, clipping and path erasure, transparency, independent corner radii, selective borders with a uniform width and color, box shadows, SVG and style-aware icons, custom painting, cached DrawingArea rendering, and offscreen widget rendering. |
 | Themes and localization | Basic fallback and Modern themes, light/dark modes, accent and semantic colors, style scopes, system settings, localization resources, and built-in text in eight languages. |
-| Windows and system integration | Native/integrated/custom chrome, HeaderBar and window controls, transparent windows, positioning/initial centering, taskbar preferences, file dialogs and access credentials, clipboard, and opening URLs/files. |
+| Windows and system integration | Native/integrated/custom chrome, HeaderBar and window controls, transparent windows, positioning/initial centering, native appearance requests, taskbar preferences, file dialogs and access credentials, multi-format clipboard, and opening URLs/files. |
 | Timing and developer tools | GUI-thread timers, frame-driven animation with custom interpolation/curves, drawable checks and clipping-based paint culling, semantic snapshots and input automation, opt-in CPU-frame/resource diagnostics and FPS HUD, standard Go execution tracing, and build/package tools. |
 
 Core controls live in `gui`, with declarative bindings in `ui`. Additional controls live in
 `widgets`, with their declarative bindings in `widgets/ui`.
 
-### v0.8.2 changes
+### v0.8.3 source changes
 
-- **Menus:** adaptive menu bars use the macOS system menu bar or an in-window presentation. Cascading submenus support pointer and keyboard navigation, with stable highlighting across popup shadows and one-time action execution after dismissal.
-- **Commands:** share availability and checked state across menus and shortcuts; activation handlers publish the actual checked state.
-- **Scrolling:** external scrollbars control ScrollView or TableView without belonging to their layout. Declarative Target bindings follow local widget replacement; TabBar uses the same persistent association.
-- **Windows and files:** `NoKeepRunning` windows do not prevent automatic application exit. File filters use explicit extensions with consistent ASCII case handling; Linux Portal dismissal returns an empty result.
-- **Rendering:** Direct2D uses native curves, while styled boxes share aligned outer contours across uniform, mixed-corner and selective-border rendering.
-- **macOS distribution:** Developer ID signing, Apple notarization, ticket stapling and ZIP creation support portable certificate and API-key files.
+- **Touch and scrolling:** per-contact touch routing and pan/pinch/rotation gestures; fractional scroll positions, precise touchpad input, system momentum, and direct-touch inertia. Step-wheel animation is optional through `SmoothWheel`.
+- **Data views:** lists, tables and trees can request additional model pages. `TableColumn.Shrink` independently controls automatic compression below the base width.
+- **Clipboard and layout:** publish or read plain text, HTML and private MIME representations together; position naturally sized children with `Fixed`, including ordered overlap.
+- **Native integration:** per-window appearance requests, localized macOS application menus with preferred item placement, and Android/iOS language, appearance and body-font settings.
+- **Animation and fixes:** on-demand platform frame opportunities replace the fixed 60 FPS limit. Text selection, modal touch handling, scroll rendering and Windows integrated-frame painting are corrected.
 
-The demo retains nine pages and eight languages. Menu, scrolling and file-dialog examples are updated in their existing pages. See the [API migration notes](doc/ReleaseV082.md#api-migration) before upgrading from v0.8.1.
+The source Demo prepares **0.8.3 / build 1**, retaining nine pages and eight languages with new Fixed, smooth-wheel and text/HTML clipboard examples. Published downloads above remain **0.8.2** until release. Review the [v0.8.3 API migration notes](doc/ReleaseV083.md#api-migration), especially for custom clipboard implementations and tree loaders.
 
 ## Quick start
 
@@ -244,7 +243,7 @@ You can select a drawing backend with `GOUI_PLAT_PAINTER=software` or `opengl`; 
 ### Build and package
 
 Ordinary `go build` is sufficient to build an application. The optional [`cmd/goui`](cmd/goui/README.md) tool handles platform resources and packaging from `goui.toml`: Windows icon/version resources, macOS Info.plist/ICNS/`.app` and explicit signing, and Linux desktop/icon resources.
-These steps do not require GCC; macOS signing uses the platform's `codesign` tool.
+These steps do not require GCC. macOS signing can use portable PKCS#12 credentials and the Notary API, or the existing macOS keychain and Apple tools.
 
 For example, build the demo and its platform resources:
 
@@ -254,9 +253,11 @@ CGO_ENABLED=0 go run ./cmd/goui build -config example/demo/goui.toml -ldflags="-
 
 ### Mobile support
 
-Android and iOS support is in development. Native windows, rendering, typography, and application
-builds have reached initial simulator validation; complete mobile UI and input support is still
-being developed. Desktop applications remain the current focus.
+Android and iOS support is in development. The source includes native hosts, rendering,
+typography, application builds, basic touch and transform gestures, scrolling and system settings.
+OpenGL ES is the default, with Software available explicitly or as an initialization fallback.
+Native IME, selection handles and safe-area integration remain in progress; this is not a claim
+of complete mobile text editing. Desktop applications remain the current focus.
 
 ## Environment variables
 
@@ -340,7 +341,7 @@ Use only the layers you need. `animation`, `layout`, `style`, `icon`, and `mlang
 
 ## Roadmap
 
-- Continue Android/iOS support and add touch input while preserving the desktop experience.
+- Improve touch and scrolling on real devices, and continue Android/iOS text input and safe-area integration while preserving the desktop experience.
 - Support more architectures, window systems, and rendering backends.
 - Add more purpose-built controls and reusable application components.
 - Keep optimizing performance and memory use, backed by reproducible measurements.
