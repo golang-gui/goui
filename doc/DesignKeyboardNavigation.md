@@ -199,7 +199,7 @@ FocusVisible 仍先继承同 Part 的 Focused，但其默认背景/颜色/宽度
 既有对比度断言或放宽其阈值。
 
 涉及 gui/style.go、theme/modern/modern.go、既有 button/text_editor/modern 测试与
-tab_navigation 窗口例程说明，并同步样式设计、Plan/Roadmap。验证包含无桌面
+tab_navigation 窗口例程说明，并同步样式设计；验证结果随对应变更记录。验证包含无桌面
 像素（1x/2x，边框精确宽度、无底色/布局变化、鼠标模式、自定义覆盖和 TextInput
 不叠加）、全仓测试/相关 race、Windows/macOS 编译及本机 Software/OpenGL 操作。
 

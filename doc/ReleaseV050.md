@@ -5,8 +5,7 @@
 标签及三份正式附件冻结于提交 `14b394d94227cc0a9d5a9bc9a95e8a711330b333`；
 macOS 已通过 Developer ID 签名、Apple 公证及票据检查。构建参数、文件摘要、
 三平台桌面验收和未覆盖范围见 Release 附件
-[BUILD-INFO.md](https://github.com/golang-gui/goui/releases/download/v0.5.0/BUILD-INFO.md)
-与 [Plan](Plan.md) 的正式发布记录。
+[BUILD-INFO.md](https://github.com/golang-gui/goui/releases/download/v0.5.0/BUILD-INFO.md)。
 
 ## 主要变化
 

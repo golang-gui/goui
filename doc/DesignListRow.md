@@ -1,8 +1,7 @@
 # ListRow 设置与操作条目
 
 状态：2026-11-11 实现；同日调整默认主题表面与示例层次。2026-11-17 增加
-[ListRowGroup](DesignListRowGroup.md) 连接分组，行本身行为不变。验证范围记录在
-[Plan](Plan.md)。
+[ListRowGroup](DesignListRowGroup.md) 连接分组，行本身行为不变。历史验证范围通过对应实现的 PR 与 Git 历史查询。
 
 ## 契约与 API
 
@@ -139,4 +138,4 @@ accent 下检查各行状态的文字对比度至少 4.5:1、焦点至少 3:1；
 执行原生调用的子测试锁定 OS 线程，widgets 包内不依赖具体排版后端。
 `tests/window/widgets/list_row` 使用正常桌面输入和只读 Snapshot 验收，不使用
 DevServer。Demo 基础页提供开关、整行动作、下拉与只读值的八语言设置样例。
-桌面缩放、原生后端和移动触摸的实际验证边界见 Plan。
+桌面缩放、原生后端和移动触摸的历史验证边界随对应变更记录。

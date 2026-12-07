@@ -1,6 +1,6 @@
 # DrawingArea 软件绘图区域
 
-状态：已实现；2026-10-31 补充同尺寸 Image.Update 复用，验证范围及缺口见 Plan。
+状态：已实现；2026-10-31 补充同尺寸 Image.Update 复用，历史验证随对应变更记录，待补验收见 [Plan](Plan.md#窗口浮层与绘制)。
 
 ## 边界
 
@@ -120,4 +120,4 @@ Flutter 的 [CustomPainter.shouldRepaint](https://api.flutter.dev/flutter/render
 明确统计创建和更新次数，并用真实 Software 的 RenderWidget 断言更新后的预乘
 像素及资源身份。更新失败保留 CPU 结果、不重新执行绘图函数；销毁回调后不提交。
 既有 `tests/window/ui/drawing_area -auto` 在三平台继续覆盖帧内更新路径及停止绘制；
-实际后端、缩放、指针／截图结果和 Windows RDP OpenGL 缺口见 [Plan](Plan.md)。
+实际后端、缩放与截图结果随对应变更记录；当前绘制验收缺口见 [Plan](Plan.md#窗口浮层与绘制)。

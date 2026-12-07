@@ -138,7 +138,7 @@ ui.OnClick 不变。完整约束及边界见 [控制器输入回调](DesignInput
 
 Software／2x、Windows OpenGL、混合 DPI、真实 Retina 像素、全量 IME／DnD、
 Linux ARM64 桌面和物理移动设备未在最终附件重新验收。发布准备与正式附件验证
-分别记录在 [Plan](Plan.md)；完整命令、环境和限制以 BUILD-INFO 为准。
+随对应发布变更保留在 Git 历史中；完整命令、环境和限制以 BUILD-INFO 为准。
 
 ## English summary
 

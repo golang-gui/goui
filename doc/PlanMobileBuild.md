@@ -880,7 +880,7 @@ Android 安装验收还发现临时 ZIP 重组代码把 `resources.arsc` 错误�
 
 本次专用 iOS 模拟器已关闭删除，Android 模拟器与专用 ADB server 已停止。
 没有运行 iOS 真机、正式签名/商店分发、Android 16K 内核或 Windows 消费环境。
-运行日志及剩余缺口见 Plan。
+历史运行结果随对应变更保留，当前待处理缺口见 [Plan](Plan.md)。
 
 ### 13.5 下一阶段
 
@@ -1015,7 +1015,7 @@ LLD 的明确 target 行为及 Mach-O response tokenizer 依据：
 - Android ARM64、iOS ARM64 Simulator/Device 各自空缓存，普通 Go 包从源码
   编译，通过 Go 链接驱动和组件完成最终链接，消费时 C 编译器调用为零。
   iOS 归档生产已完全使用 Go pack，不再调用 LLVM ar。
-- 原生运行、全仓测试和当前未覆盖项由 Plan 记录；不将真机目标编译成功写成
+- 历史原生运行与全仓测试结果随对应变更保留，当前待验收项见 [Plan](Plan.md)；不将真机目标编译成功写成
   真机安装/运行验收，也不把 ad-hoc 模拟器签名写成正式应用签名完成。
 
 

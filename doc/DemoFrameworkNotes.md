@@ -15,7 +15,7 @@
 - GUI ScrollBar 和通用 Popover 仍由标准 WidgetView／命令式接口桥接；本轮不为
   展示增加 UI 特例。DrawingArea 直接使用已有 UI View 与 Image.Update 缓存机制。
 
-实际验证见 [Plan](Plan.md) 的 Demo v0.4 后能力更新；下方保留早期发现及处理。
+历史验证通过对应变更的 PR 与 Git 历史查询；下方保留早期发现及处理。
 
 记录时间：2026-10-07。范围：`example/demo`；本机 Linux/X11、Xfwm4 合成桌面，
 Software 配置 1x/2x、OpenGL 配置 1x，具体操作和后端判定边界见 DesignDemo。

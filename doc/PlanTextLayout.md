@@ -235,5 +235,5 @@ Typography 接口、三端实现与必要测试按依赖整合为 `d67e89d`
 ## 6. 后续方向
 
 未实现能力与待复核项见 [Typography 后续边界](DesignTypography.md#12-后续能力边界)
-和 [Roadmap](Roadmap.md#textlayout-富文本基础本轮已实现应用层按需求推进)；
+和 [Roadmap](Roadmap.md#布局与文字)；
 不由本实施记录授权继续扩展接口。新增验收仍附具体环境、命令和结果，不覆盖原始证据。

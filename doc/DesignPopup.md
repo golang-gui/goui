@@ -202,7 +202,7 @@ Root、布局、输入、焦点、帧及 Popup/Painter。没有另一种共享 R
 完整 API、所有权、重入与失效、首帧及 GLX 资源目标契约见
 [SharedPopover 设计](DesignSharedPopover.md)。平台 Popup 的 ClientSize 查询实际尺寸，
 Repaint 同步进入合法原生绘制上下文；后者本身不证明合成器从未观察旧 backing。
-实际首帧与三平台验证范围记录在 [Plan](Plan.md)。
+实际首帧与各平台验证范围随对应修复记录；待补验收见 [Plan](Plan.md#窗口浮层与绘制)。
 
 ## 9. Overlay 与原生 Popover 的当前边界
 

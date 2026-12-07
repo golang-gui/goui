@@ -101,4 +101,4 @@ UpdateChildren 复用当前子项后，通过 SetChildPosition 应用坐标。�
 绘制顺序及裁剪、正常窗口输入、焦点、语义边界、ScrollView 范围和声明式协调。
 GUI／UI 独立窗口分别位于 `tests/window/gui/fixed`、`tests/window/ui/fixed`，提供
 可编辑内容、重叠点击计数、Move／Order／Hide／Text／Resize 与绘制后 Check 断言。
-具体进度与实际验证范围见 [Plan](Plan.md#fixed-固定位置容器)。
+实际验证范围随对应实现的 PR 记录；历史结果通过 Git 历史查询。

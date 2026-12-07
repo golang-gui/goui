@@ -172,4 +172,6 @@ existing pages. Current README screenshots are retained.
 
 0.8.x 为当前维护系列，重点维护最新迭代；不单独承诺对旧迭代回补，也不保证迭代
 之间无修改升级。版本和维护规则见 [Release](Release.md#1-版本与发布范围)。
-本次发布来源、验收范围及剩余缺口见 [Plan](Plan.md#v082-release)。
+本次发布来源及附件验收范围见 Release 的
+[BUILD-INFO.md](https://github.com/golang-gui/goui/releases/download/v0.8.2/BUILD-INFO.md)；
+仍需处理的事项集中维护在 [Plan](Plan.md)。

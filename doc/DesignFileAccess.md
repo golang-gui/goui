@@ -102,7 +102,7 @@ FileAccess，不能把有效资源交给已经结束的窗口流程。应用事�
 
 验证程序：`go run ./tests/window/gui/file_dialog`，中文入口注释规定双窗口、
 三类选择器、独立选择器、计时、输入不积累、owner 销毁与退出的操作及预期。
-进度及平台验证边界见 Plan。
+历史阶段验证随对应变更记录，待补验收见 [Plan](Plan.md#构建签名与分发)。
 
 参考：[GTK4 FileDialog 模态](https://docs.gtk.org/gtk4/method.FileDialog.set_modal.html)、
 [Apple sheet](https://developer.apple.com/documentation/appkit/nssavepanel/beginsheetmodal(for:completionhandler:))、

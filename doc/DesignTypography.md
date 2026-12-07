@@ -443,8 +443,8 @@ CoreFoundation 集合成员管理依据
 文档模型或 RichTextView。它们是按真实应用需求评估的后续方向，不是本文隐含承诺。
 
 布局私有工作区的内存优化不能恢复共享可变 textPainter；Measure／Rasterize 的
-性能结论必须来自同环境、后端与规模的对照。未来范围和验证缺口统一记录在
-[Roadmap](Roadmap.md#textlayout-富文本基础本轮已实现应用层按需求推进)，不重新扩张本轮切片。
+性能结论必须来自同环境、后端与规模的对照。未来方向见
+[Roadmap](Roadmap.md#布局与文字)，待验收项见 [Plan](Plan.md#文本剪贴板与拖放)，不重新扩张本轮切片。
 
 ## 13. 可配置 Tab 间隔（2026-10-16）
 

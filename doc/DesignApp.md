@@ -154,7 +154,7 @@ UI 仅把 NoKeepRunning 值交给 GUI，复用已有窗口身份与创建期选�
 [GTK 4.24 Application.add_window](https://docs.gtk.org/gtk4/method.Application.add_window.html)
 以应用关联的窗口维持运行。GOUI 采用独立的保活参与开关，保留应用对所有窗口的所有权，
 不通过撤销应用关联改变资源或命令范围，也不引入 Qt 的可见窗口计数规则。
-这些是设计参考；GOUI 实测范围与剩余缺口见 Plan。
+这些是设计参考，不代替 GOUI 的实际验证；待处理缺口见 [Plan](Plan.md)。
 
 ### 3.6 UI 宿主绘制回调的退出边界
 
@@ -175,7 +175,7 @@ GUI 继续负责帧的 End 与原生资源释放，不改变平台任务队列�
 包内回归覆盖 Window／Surface 的绘制前退出、回调内退出、原生退出，以及宿主
 释放声明式内容时到达的旧绘制通知，核对已进入回调完整返回、停止后不再通知和
 清理恰好一次。桌面退出回归沿用 `tests/window/ui/fixed`，保留其严格子树断言。
-实际验证范围见 [Plan](Plan.md#ui-宿主绘制回调退出边界)。
+历史验证范围通过该修复的 PR 与 Git 历史查询，不由本节契约推断。
 
 ## 4. 声明式状态:StyleSheet 进树,不进签名
 

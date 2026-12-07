@@ -86,7 +86,7 @@ go run ./tests/window/gui/diagnostics -auto=false -trace /tmp/goui.trace
 验证包括标准工具实际解析输出、任务／阶段顺序及闭合、Window／Popover、独立与组合
 采集、取消／panic、采集中途启停、关闭时零额外分配与同条件前后基准。标准 trace
 测试在子进程中控制全局开关，不能与父测试的 `go test -trace` 冲突或通过 skip 绕过。
-实际执行范围记录在 [Plan](Plan.md)。
+实际执行范围随对应变更的 PR 记录，不以本节设计目标代替验收结果。
 
 依据：[Go 诊断文档](https://go.dev/doc/diagnostics)、
 [Go 1.24 trace 标记源码](https://github.com/golang/go/blob/go1.24.0/src/runtime/trace/annotation.go)、
