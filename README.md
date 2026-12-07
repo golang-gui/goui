@@ -64,20 +64,20 @@ Windows — Direct2D, dark appearance, English · Graphics and animation
 The [demo](example/demo) is the widget gallery. It brings together controls, text editing, layouts, data views, detachable
 tabs, overlays, graphics, animations, and system integration. Switch between light/dark appearances, accent colors, and eight UI languages.
 
-Demo **0.8.2 / build 1** is available, with adaptive menu bars,
-cascading menus, checked commands and an external-scrollbar example. See the
-[v0.8.2 notes and migration guide](doc/ReleaseV082.md) and the
+Demo **0.8.3 / build 1** is available, with Fixed positioning,
+optional smooth wheel scrolling and visible text/HTML clipboard examples. See the
+[v0.8.3 notes and migration guide](doc/ReleaseV083.md) and the
 [demo guide](example/demo/README.md).
 
 | Platform | Demo download |
 | --- | --- |
-| Windows x64 | [Download EXE](https://github.com/golang-gui/goui/releases/download/v0.8.2/goui-demo-v0.8.2-windows-amd64.exe) |
-| macOS Apple Silicon | [Download .app ZIP](https://github.com/golang-gui/goui/releases/download/v0.8.2/goui-demo-v0.8.2-darwin-arm64.zip) |
-| Linux x64 / X11 | [Download executable](https://github.com/golang-gui/goui/releases/download/v0.8.2/goui-demo-v0.8.2-linux-amd64) |
+| Windows x64 | [Download EXE](https://github.com/golang-gui/goui/releases/download/v0.8.3/goui-demo-v0.8.3-windows-amd64.exe) |
+| macOS Apple Silicon | [Download .app ZIP](https://github.com/golang-gui/goui/releases/download/v0.8.3/goui-demo-v0.8.3-darwin-arm64.zip) |
+| Linux x64 / X11 | [Download executable](https://github.com/golang-gui/goui/releases/download/v0.8.3/goui-demo-v0.8.3-linux-amd64) |
 
-The downloads above are Demo **0.8.2 / build 1**. See the [release notes](https://github.com/golang-gui/goui/releases/tag/v0.8.2) and its BUILD-INFO.md / SHA256SUMS attachments for provenance and validation scope.
+The downloads above are Demo **0.8.3 / build 1**. See the [release notes](https://github.com/golang-gui/goui/releases/tag/v0.8.3) and its BUILD-INFO.md / SHA256SUMS attachments for provenance and validation scope.
 
-On Linux, run `chmod +x goui-demo-v0.8.2-linux-amd64` before launching it.
+On Linux, run `chmod +x goui-demo-v0.8.3-linux-amd64` before launching it.
 On macOS, extract and open `GOUI Demo.app`; the bundle is Developer ID signed and Apple-notarized.
 
 ## Why GOUI?
@@ -142,7 +142,7 @@ RSS includes resident shared-library pages; PSS apportions shared pages between 
 Core controls live in `gui`, with declarative bindings in `ui`. Additional controls live in
 `widgets`, with their declarative bindings in `widgets/ui`.
 
-### v0.8.3 source changes
+### v0.8.3 highlights
 
 - **Touch and scrolling:** per-contact touch routing and pan/pinch/rotation gestures; fractional scroll positions, precise touchpad input, system momentum, and direct-touch inertia. Step-wheel animation is optional through `SmoothWheel`.
 - **Data views:** lists, tables and trees can request additional model pages. `TableColumn.Shrink` independently controls automatic compression below the base width.
@@ -150,7 +150,7 @@ Core controls live in `gui`, with declarative bindings in `ui`. Additional contr
 - **Native integration:** per-window appearance requests, localized macOS application menus with preferred item placement, and Android/iOS language, appearance and body-font settings.
 - **Animation and fixes:** on-demand platform frame opportunities replace the fixed 60 FPS limit. Text selection, modal touch handling, scroll rendering and Windows integrated-frame painting are corrected.
 
-The source Demo prepares **0.8.3 / build 1**, retaining nine pages and eight languages with new Fixed, smooth-wheel and text/HTML clipboard examples. Published downloads above remain **0.8.2** until release. Review the [v0.8.3 API migration notes](doc/ReleaseV083.md#api-migration), especially for custom clipboard implementations and tree loaders.
+Demo **0.8.3 / build 1** retains nine pages and eight languages with new Fixed, smooth-wheel and text/HTML clipboard examples. Review the [v0.8.3 API migration notes](doc/ReleaseV083.md#api-migration), especially for custom clipboard implementations and tree loaders.
 
 ## Quick start
 

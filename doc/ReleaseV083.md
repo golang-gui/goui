@@ -1,8 +1,8 @@
 # GOUI v0.8.3 发布说明
 
-状态：**发布准备中**。比较基线为 v0.8.2；源码 Demo 为 **0.8.3 / build 1**。
-本页描述当前源码的能力和升级影响；正式附件将在准备提交合入 main、冻结候选并完成
-发布验收后生成。当前下载仍为 Demo 0.8.2，不提前链接 v0.8.3 附件。
+状态：**已发布（2026-12-07）**。比较基线为 v0.8.2；Demo 为 **0.8.3 / build 1**。
+[正式 Release](https://github.com/golang-gui/goui/releases/tag/v0.8.3) 提供三平台附件、
+BUILD-INFO.md 和 SHA256SUMS；macOS ZIP 已完成 Developer ID 签名、公证和票据装订。
 
 当前仍处于 v0.x，升级前请检查下方 API 迁移，特别是自定义剪贴板实现和树加载模型。
 
@@ -165,10 +165,10 @@ use Decl names; deprecated View aliases and constructors remain available.
 SmoothWheel defaults to false; TouchInertia defaults to true. Native momentum is
 used directly, and logical scrolling preserves fractional positions.
 
-The source Demo is 0.8.3 / build 1, retaining nine pages and eight languages, with
-Fixed, smooth-wheel and text/HTML clipboard examples. Published downloads remain
-Demo 0.8.2 until the new release is finalized. Android/iOS support is still in
-progress; these changes do not imply complete mobile text editing or device coverage.
+Demo 0.8.3 / build 1 is available for Windows amd64, Linux amd64/X11 and macOS
+arm64, retaining nine pages and eight languages, with Fixed, smooth-wheel and
+text/HTML clipboard examples. Android/iOS support is still in progress; these
+changes do not imply complete mobile text editing or device coverage.
 
 ## 发布范围
 

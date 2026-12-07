@@ -64,19 +64,19 @@ Windows — Direct2D，暗色外观，英文 · 图形与动画
 [Demo](../example/demo) 是控件展厅，集中展示基础控件、文本编辑、布局、数据视图、可拖出的
 标签页、覆盖层、图形、动画和系统集成，支持切换亮暗模式、主题色和八种界面语言。
 
-**Demo 0.8.2 / build 1** 已发布，增加自适应菜单栏、级联菜单、命令勾选和
-外部滚动条示例。变化与 API 迁移见 [v0.8.2 发布说明](ReleaseV082.md)，操作见
+**Demo 0.8.3 / build 1** 已发布，增加 Fixed 定位、可选平滑滚轮和
+文本／HTML 剪贴板可视读回示例。变化与 API 迁移见 [v0.8.3 发布说明](ReleaseV083.md)，操作见
 [Demo 使用说明](../example/demo/README.md)。
 
 | 平台 | Demo 下载 |
 | --- | --- |
-| Windows x64 | [下载 EXE](https://github.com/golang-gui/goui/releases/download/v0.8.2/goui-demo-v0.8.2-windows-amd64.exe) |
-| macOS Apple Silicon | [下载 .app ZIP](https://github.com/golang-gui/goui/releases/download/v0.8.2/goui-demo-v0.8.2-darwin-arm64.zip) |
-| Linux x64 / X11 | [下载可执行文件](https://github.com/golang-gui/goui/releases/download/v0.8.2/goui-demo-v0.8.2-linux-amd64) |
+| Windows x64 | [下载 EXE](https://github.com/golang-gui/goui/releases/download/v0.8.3/goui-demo-v0.8.3-windows-amd64.exe) |
+| macOS Apple Silicon | [下载 .app ZIP](https://github.com/golang-gui/goui/releases/download/v0.8.3/goui-demo-v0.8.3-darwin-arm64.zip) |
+| Linux x64 / X11 | [下载可执行文件](https://github.com/golang-gui/goui/releases/download/v0.8.3/goui-demo-v0.8.3-linux-amd64) |
 
-上方为已发布的 **Demo 0.8.2 / build 1**。来源、摘要和验收范围见[发布说明](https://github.com/golang-gui/goui/releases/tag/v0.8.2)及其 BUILD-INFO.md / SHA256SUMS 附件。
+上方为已发布的 **Demo 0.8.3 / build 1**。来源、摘要和验收范围见[发布说明](https://github.com/golang-gui/goui/releases/tag/v0.8.3)及其 BUILD-INFO.md / SHA256SUMS 附件。
 
-Linux 下载后先执行 `chmod +x goui-demo-v0.8.2-linux-amd64`，再启动程序。
+Linux 下载后先执行 `chmod +x goui-demo-v0.8.3-linux-amd64`，再启动程序。
 macOS 解压后打开 `GOUI Demo.app`，已使用 Developer ID 签名并通过 Apple 公证。
 
 ## 为什么选择 GOUI？
@@ -141,7 +141,7 @@ RSS 包含驻留的共享库页面，PSS 按进程分摊共享页面；数据为
 核心控件位于 `gui`，声明式绑定位于 `ui`；配套控件位于 `widgets`，对应绑定位于
 `widgets/ui`。
 
-### v0.8.3 源码更新
+### v0.8.3 更新
 
 - **触摸与滚动：** 按触点路由及平移／缩放／旋转手势；保留小数滚动位置，接入精确触控板、系统惯性与直接触摸惯性。步进滚轮动画通过 `SmoothWheel` 可选开启。
 - **数据视图：** 列表、表格和树可按需求追加模型分页；`TableColumn.Shrink` 独立控制是否允许自动压缩到基础宽度以下。
@@ -149,7 +149,7 @@ RSS 包含驻留的共享库页面，PSS 按进程分摊共享页面；数据为
 - **原生集成：** 窗口级亮暗外观请求、可指定条目归属且跟随语言更新的 macOS 应用菜单，以及 Android／iOS 的语言、明暗和普通正文字体设置。
 - **动画与修复：** 按需跟随平台绘制机会，不再固定限制为 60 FPS；修正文本选词、模态触摸、滚动绘制与 Windows Integrated 窗口边框。
 
-源码 Demo 准备 **0.8.3 / build 1**，保留九页导航和八种语言，增加 Fixed、平滑滚轮和文本／HTML 剪贴板示例。上方下载在正式发布前仍为 **0.8.2**。升级前请阅读 [v0.8.3 API 迁移](ReleaseV083.md#api-migration)，特别是自定义剪贴板实现和树加载模型。
+Demo **0.8.3 / build 1** 保留九页导航和八种语言，增加 Fixed、平滑滚轮和文本／HTML 剪贴板示例。升级前请阅读 [v0.8.3 API 迁移](ReleaseV083.md#api-migration)，特别是自定义剪贴板实现和树加载模型。
 
 ## 快速上手
 
