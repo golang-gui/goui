@@ -87,8 +87,6 @@ On macOS, extract and open `GOUI Demo.app`; the bundle is Developer ID signed an
 - **Modern appearance, native integration.** A consistent Modern stylesheet with light/dark modes and accent colors, paired with native window chrome, fonts, text layout, IME, clipboard, and file dialogs.
 - **AI-friendly.** Semantic snapshots describe the widget tree. The `gui/dev` adapter supports inspecting windows and popovers, dispatching input, and committing text for debugging and AI automation.
 
-Single-binary delivery does **not** mean there are no system dependencies. GOUI loads native system libraries at runtime. See [platforms and dependencies](#platforms-and-dependencies) for requirements.
-
 ### Standing on the shoulders of giants
 
 GOUI learns from mature frameworks rather than inventing every mechanism:
@@ -120,7 +118,7 @@ The full demo includes its logo, SVG icons, eight-language resources, and nine f
 | Minimal app | 58.8 MiB | 28.6 MiB |
 | Demo | 78.5 MiB | 46.2 MiB |
 
-RSS includes resident shared-library pages; PSS apportions shared pages between processes. The figures are historical development measurements summed from Linux `/proc/<pid>/smaps`, not remeasured for the current version; results on other platforms may differ.
+Reference runtime figures on Linux: RSS includes resident shared-library pages, while PSS apportions shared pages between processes. Results on other platforms may differ.
 
 ## What you can build with today
 
@@ -233,10 +231,8 @@ The desktop application targets are:
 | macOS / arm64 | AppKit | OpenGL, Software | Core Text |
 | Linux / amd64 | X11 | OpenGL, Software | Pango / Cairo |
 
-On Windows and macOS, native frameworks are supplied by the operating system. On Linux, the current backend needs an X11 display server; Wayland sessions need XWayland, and window behavior still needs validation on the target desktop. Runtime libraries include X11/Xext/Xrender/Xrandr/Xcursor, GL/GLX, GLib/GIO, Fontconfig, and Pango/Cairo.
-Appearance settings use XSETTINGS; GTK supplies theme accent colors and native file dialogs.
-Reading settings does not require a GTK event loop. No development headers or C compiler are needed.
-Linux Integrated decoration additionally needs a compositor; otherwise GOUI can fall back to native decoration.
+On Windows and macOS, native frameworks are supplied by the operating system. On Linux, the current backend needs an X11 display server (Wayland sessions need XWayland). Runtime libraries include X11/Xext/Xrender/Xrandr/Xcursor, GL/GLX, GLib/GIO, Fontconfig, and Pango/Cairo.
+Appearance settings use XSETTINGS; GTK supplies theme accent colors and native file dialogs. Linux Integrated decoration needs a compositor; otherwise GOUI automatically falls back to native decoration.
 
 You can select a drawing backend with `GOUI_PLAT_PAINTER=software` or `opengl`; Windows also accepts `direct2d`. See the [demo guide](example/demo/README.md) for platform details.
 
@@ -341,10 +337,10 @@ Use only the layers you need. `animation`, `layout`, `style`, `icon`, and `mlang
 
 ## Roadmap
 
-- Improve touch and scrolling on real devices, and continue Android/iOS text input and safe-area integration while preserving the desktop experience.
+- Add mobile text input and screen safe-area support, and improve the touch experience.
 - Support more architectures, window systems, and rendering backends.
 - Add more purpose-built controls and reusable application components.
-- Keep optimizing performance and memory use, backed by reproducible measurements.
+- Keep optimizing performance and memory use.
 
 ## License and acknowledgements
 

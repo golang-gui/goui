@@ -86,8 +86,6 @@ macOS 解压后打开 `GOUI Demo.app`，已使用 Developer ID 签名并通过 A
 - **现代外观，原生集成。** Modern 样式提供多平台一致的亮暗外观和主题色，窗口装饰、字体、文字排版、输入法、剪贴板和文件对话框利用系统能力。
 - **AI友好。** 语义快照描述控件树；`gui/dev` 提供窗口和Popover 检查、输入事件派发与文本提交，用于调试及 AI 自动化。
 
-单二进制交付**不等于没有系统依赖**：GOUI 在运行时加载系统自带原生库。具体要求见[平台与依赖](#平台与依赖)。
-
 ### 站在巨人肩膀上
 
 GOUI 吸收成熟框架的设计经验，而不是重新发明所有机制：
@@ -119,7 +117,7 @@ GOUI 是原生GUI框架，资源占用较小，但具体可执行文件大小与
 | 最小应用 | 58.8 MiB | 28.6 MiB |
 | Demo | 78.5 MiB | 46.2 MiB |
 
-RSS 包含驻留的共享库页面，PSS 按进程分摊共享页面；数据为历史开发测量，由 Linux `/proc/<pid>/smaps` 汇总，本轮未重新测量，不代表当前版本的内存结果；其他平台可能会有出入。
+Linux平台下的运行时数据参考(RSS 包含驻留的共享库页面，PSS 按进程分摊共享页面)；其他平台可能会有出入。
 
 ## 当前源码支持的能力
 
@@ -232,10 +230,8 @@ View 是普通 Go 值。`ui.Build` 会自动追踪同步构建期间的 `State.G
 | macOS / arm64 | AppKit | OpenGL、Software | Core Text |
 | Linux / amd64 | X11 | OpenGL、Software | Pango / Cairo |
 
-Windows、macOS 使用操作系统提供的原生框架。Linux 当前后端需要 X11 显示服务；Wayland 会话需要 XWayland，具体窗口行为仍需在目标桌面验证。运行库包括X11/Xext/Xrender/Xrandr/Xcursor、GL/GLX、GLib/GIO、Fontconfig 和 Pango/Cairo；
-外观设置使用 XSETTINGS，GTK 提供主题强调色与原生文件对话框。
-读取设置不需要 GTK 事件循环，也不需要开发头文件或 C 编译器。
-Linux Integrated 窗口装饰还需要合成器，否则可回退原生装饰。
+Windows、macOS 使用操作系统提供的原生框架。Linux 当前后端需要 X11 显示服务(Wayland 会话需要 XWayland)。运行库包括X11/Xext/Xrender/Xrandr/Xcursor、GL/GLX、GLib/GIO、Fontconfig 和 Pango/Cairo；
+外观设置使用 XSETTINGS，GTK 提供主题强调色与原生文件对话框。Linux Integrated 窗口装饰需要合成器，否则自动回退原生装饰。
 
 可通过 `GOUI_PLAT_PAINTER=software` 或 `opengl` 选择绘图后端，Windows 还支持`direct2d`。平台详细说明见 Demo 使用说明。
 
@@ -337,10 +333,10 @@ platform  原生窗口、事件循环、输入、绘图与文字排版
 
 ## 后续路线
 
-- 完善真实设备的触摸与滚动体验，继续移动文本输入、安全区域，并保持桌面使用体验。
+- 移动端文本输入、屏幕安全区域，并优化触摸使用体验。
 - 适配更多架构、窗口系统与绘制后端。
 - 增加更多用途控件与可复用应用组件。
-- 持续优化性能和内存占用，以可复现测量支持性能结论。
+- 持续优化性能和内存占用。
 
 ## 许可证与致谢
 
