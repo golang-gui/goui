@@ -5,7 +5,7 @@
 > 或 CommandScope.Commands 提供；不再作为独立 View。
 > 已增加窗口默认作用域与无 BuildContext 的外部查询，本机独立 X11 验证通过。
 > 2026-11-22 公开入口收敛为 CommandScope，保留原有行为。
-> Windows/macOS 的实际运行范围及后续结果见 Plan。
+> Windows/macOS 的历史运行范围随对应变更记录，当前待处理缺口见 [Plan](Plan.md)。
 
 ## 职责
 

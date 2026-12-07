@@ -4,11 +4,11 @@
 和 X11 接入原生触点；AppKit 接入直接触摸识别器和原生缩放/旋转。桌面支持
 取决于系统、服务器和设备实际能力，不将声明式重建、鼠标模拟或目标编译视作
 原生触摸验收。原生采样时间与直接触摸惯性已接入，详见[滚动设计](DesignScrolling.md#12-d直接触摸惯性)；
-各平台实测范围见Plan，笔、长按和原生IME仍另行推进。
+各平台历史实测范围随对应变更记录，笔、长按和原生IME仍另行推进。
 
 关联：[手势竞争](DesignGesture.md)、[输入回调](DesignInputCallbacks.md)、
 [呈现宿主](DesignPresentationHosts.md)、[移动平台复核](PlanMobileAPI.md)、
-[IME](DesignIME.md)。进度与实际验收范围见 [Plan](Plan.md)。
+[IME](DesignIME.md)。待补的设备验收见 [Plan](Plan.md#触摸与滚动)，历史验证随对应变更记录。
 
 触摸友好控件构造入口的候选方向另见 [讨论记录](DesignTouchWidgets.md)，
 尚未决定新增包、预设值或移动可用性承诺；它不改变本文已实现的输入契约。

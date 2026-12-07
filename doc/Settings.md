@@ -121,7 +121,7 @@ family可用时FontSize独立兜底。GTK settings.ini及GTK_THEME不属于新�
 启动缩放也从XSETTINGS／X Resources读取，保持既有进程环境覆盖优先级，运行期
 DPI变化不调整窗口几何。平台来源、资源归属和参考证据见
 [平台设置设计](DesignPlatformSettings.md#x11-desktop-settings-without-a-gtk-event-loop)，
-实际验收范围见[Plan](Plan.md#x11运行期系统主题读取2026-11-13)。
+历史验收范围随对应修复保留在 Git 历史中；动态设置方向见[路线](Roadmap.md#future-settings-hidpi)。
 
 <a id="runtime-environment"></a>
 

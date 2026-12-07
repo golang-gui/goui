@@ -121,7 +121,8 @@ Software/OpenGL、主题、点击／拖动／键盘／重建与关闭。跨平�
   不声称帧同步或性能提升。OpenGL 为 Mesa 23.2.1 llvmpipe 软件驱动。
 - 未执行：Windows/macOS 原生桌面、Direct2D、硬件 GPU、混合 DPI。
   测试桌面 Integrated 请求回退 Native，不作为窗口装饰验收；Linux arm64
-  仍受 Plan 已记录的既有 libc 绑定编译阻塞影响，本切片未修改相关绑定。
+  当时仍受既有 libc 绑定编译阻塞影响；该阻塞后续已修正，当前范围见
+  [Linux arm64 专项计划](PlanLinuxArm64.md)。
 
 日志、脚本、亮暗截图与动画采样位于 `/tmp/goui-switch.6rDMr3`；未提交 git。
 
@@ -225,8 +226,8 @@ FillRoundRect 使用包含平移和帧缩放的 pixelsnap.Rect，而 FillEllipse
   的 backingAlignedRect 说明使用实际 backing 坐标往返并返回局部矩形。GOUI 的
   查询采用既有最近像素规则，不引入可选取整策略，不把 NSView 或原生变换暴露给控件。
 
-以上为源码/文档参考；GOUI 的当前实测结果、独立圆心断言、后端标准圆对照和
-平台缺口见 [Plan](Plan.md)。原有圆弧覆盖率测试与容差保持不变。
+以上为源码/文档参考；GOUI 历史实测、独立圆心断言及后端标准圆对照结果随对应修复
+保留，待补原生验收见 [Plan](Plan.md#窗口浮层与绘制)。原有圆弧覆盖率测试与容差保持不变。
 
 ### 2026-11-12 关闭轨道漏底
 

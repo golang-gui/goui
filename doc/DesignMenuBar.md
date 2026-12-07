@@ -1,6 +1,6 @@
 # MenuBar 与 macOS 原生菜单栏
 
-> 状态：2026-11-24 已实现首版桌面 MenuBar；原生操作和验证边界见 [Plan](Plan.md#menu-bar)。
+> 状态：2026-11-24 已实现首版桌面 MenuBar；待补的原生场景验收见 [Plan](Plan.md#窗口浮层与绘制)。
 >
 > 依赖：[子菜单](DesignMenuSubmenu.md)、[菜单模型](DesignMenu.md)、
 > [MenuButtonGroup](DesignMenuButtonGroup.md)、[共享命令](DesignCommand.md)。
@@ -349,7 +349,7 @@ Native 表示已登记为本窗口的原生菜单来源，不表示应用当前�
 GUI／UI 入口覆盖 macOS Auto／InWindow、两窗口、无菜单窗口、Popup、语言、
 跟踪期间更新与正常退出；Linux 验证窗口内交互与亮暗主题。
 全仓 go test、必要 race、跨平台编译和桌面操作分别记录，不用编译代替原生验收。
-实际结果和验证缺口见 [Plan](Plan.md#menu-bar)。
+实际结果随对应实现记录；待补验收见 [Plan](Plan.md#窗口浮层与绘制)。
 
 ## 9. 参考与取舍
 

@@ -1,10 +1,11 @@
 # 从移动端视角复核 GOUI 接口
 
-状态：2026-11-09。共享边界、平台接口与 GUI/UI Surface 已完成此前切片；
-当前优先稳固平台实现，再接原生触摸，验收后继续上层。具体宿主方案见
-[呈现宿主与窗口管理](DesignPresentationHosts.md)。本文保留其余主题的复核计划，
-不是移动 GUI 已可交付的声明；原生主线程、GUI/UI 启动和 GUI Surface 共享内核
-及 ui.Surface 已接入，原生输入仍待实施。
+状态：共享边界、原生主线程、GUI/UI Surface、基础原生触摸与 GUI 手势已接入；
+移动 Settings 和默认 GPU 选择亦已实现。当前继续资源失败路径、原生 IME、安全区域
+与真机闭环，待办集中见 [Plan](Plan.md)。具体宿主方案见
+[呈现宿主与窗口管理](DesignPresentationHosts.md)。下方带日期的阶段记录保留当时
+证据与实施顺序，不把早期“先平台再 GUI”的未完成描述当作当前状态；模拟器与
+构建通过仍不是完整移动应用可交付的声明。
 
 关联：[核心原则](Design.md#cross-platform-scope)、[跨层约定](DesignConventions.md)、
 [移动生命周期](DesignMobileLifecycle.md)、[移动平台](DesignMobilePlatform.md)、
@@ -121,8 +122,8 @@ NewApplication → ConnectActivate → Run，GUI 使用 NewSurface/Window 区分
   已迁移；桌面八组及 Android/iOS Software/GLES 控件树验证见 DesignPresentationHosts 第 11 节。
 - [x] ui.Surface 复用既有协调内核，声明/局部状态/退出清理完成 Android/iOS 两后端
   模拟器验证；桌面回归与首轮断言修正见 DesignPresentationHosts 第 12 节。
-- [ ] 先完成第 7 节平台稳固及原生输入验收，再推进 GUI 触摸；IME、几何与系统
-  交互继续独立设计，不把所有平台服务都设为本轮前置。
+- [x] 平台原生触摸、按触点路由与基础 GUI 手势已在后续切片接入，设计见
+  [触摸](DesignTouchInput.md)。物理设备验收、IME、几何与系统交互继续独立推进。
 - [ ] 用小型真实应用验证桌面/移动分别组织视图的使用体验，再确定移动支持承诺。
 
 ## 7. 平台实现稳固优先（2026-11-09）
@@ -197,8 +198,9 @@ Destroy 放进启动 goroutine 的 defer。JNIEnv 按线程获取，原生引用
 
 - [x] 更新既有 PointerEvent/GTK4 Gesture 设计和平台优先顺序；本轮仅修改文档。
 - [ ] 完成现有平台实现复核，按证据修复并记录未覆盖项。
-- [ ] 完成 Android/iOS 原生输入事实与 platform-only 验收。
-- [ ] 达到上述条件后继续 GUI 触摸与控件适配；UI 仅按具体需要增加绑定。
+- [x] Android/iOS 基础原生触摸事实及 platform-only 模拟器验收已在后续切片完成；
+  真机与多版本缺口继续独立记录。
+- [x] GUI 触摸路由、基础手势与控件适配已接入；UI 复用薄封装，设备手感仍待验收。
 
 
 ## 8. Android 绑定稳固首批（2026-11-09）
@@ -472,7 +474,7 @@ Context.Destroy 不关闭已有 Layout 的字体设施。只更新所需 Android
 沿用 Settings.Language/ColorScheme，接入 Android 系统 Resources、API33+ 应用语言
 服务与 iOS Foundation/Screen traits。GUI/UI 沿用激活时首份快照、两秒轮询、单一
 Changed 和自动重建；没有增加设置事件、通知接口或协调层特例。设计与资源归属见
-[移动 Settings](DesignMobileSettings.md)，实际结果与缺口见[Plan](Plan.md#mobile-settings)。
+[移动 Settings](DesignMobileSettings.md)，当前未完成验收见[Plan](Plan.md#移动绘制生命周期与设置)。
 后续同批补充 Android 当前 Activity 原生普通文本字体/字号与 iOS 推荐正文字体/字号，
 仍复用同一快照和更新契约。强调色及系统版本、网络、方向查询继续暂缓；不据此宣称
 完整移动支持。

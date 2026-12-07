@@ -67,7 +67,7 @@ outline线带由TableView在ScrollView外侧预留，不改变通用滚动行为
 表头分隔线仅在竖向整体框或含槽轮廓包围时延续到槽位；框外滚动槽不接入
 数据分隔线。有包围框且列较窄时同时补齐表头空白，无条时优先止于较近的紧包围
 轮廓；补位不覆盖真实表头。关闭分隔线不提交空矩形，避免路径抗锯齿残线。
-详细契约与验证见[TableView](DesignTableView.md)和[Plan](Plan.md)。
+详细契约与验证入口见[TableView](DesignTableView.md)，待补验收见[Plan](Plan.md#窗口浮层与绘制)。
 
 - GTK **4.18.0** 的 [junction实现](https://github.com/GNOME/gtk/blob/4.18.0/gtk/gtkscrolledwindow.c#L1937)
   按独立样式节点绘制交汇角背景和边框，非overlay且双条可见时使用；Qt **6.8.3**

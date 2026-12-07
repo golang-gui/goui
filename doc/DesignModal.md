@@ -2,7 +2,7 @@
 
 > 状态（2026-10-30）：通用 ModalScope、OverlayItem.Modal、Dialog、Toast 及其声明绑定已实现。
 > 本机 X11 与 Windows Direct2D 验收通过；macOS 仅交叉编译，按用户要求跳过真机。
-> 采用普通 Overlay 组合，不增加 HostOverlay。验证范围见 [Plan](Plan.md)。
+> 采用普通 Overlay 组合，不增加 HostOverlay。待补的设备交互验收见 [Plan](Plan.md#触摸与滚动)。
 
 ## 1. 分层和边界
 
@@ -175,7 +175,7 @@ ui.OverlayItem(
 跨区松开及窄带下方但卡片上方的取消。独立 Xvnc/Xfwm4 4.16.1 合成会话下，
 Software/OpenGL llvmpipe 1x 的窗口自动流程、实际 Demo 亮暗四组原生输入均通过：
 顶部 20 DIP 位置可拖动，40 DIP 边界及 100 DIP 位置取消，卡片与侧边拖动不误关。
-单元测试在旧范围逻辑下可复现失败，修正后通过；完整结果见 [Plan](Plan.md)。
+单元测试在旧范围逻辑下可复现失败，修正后通过；完整结果随对应修复保留在 Git 历史中。
 
 ### 顶部遮罩策略历史验收（2026-11-11）
 

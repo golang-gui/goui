@@ -3,7 +3,7 @@
 > 状态：2026-11-19 首批 A 已交付 ScrollBarOptions、TableView 转发和边框适配。
 > 2026-11-21 补充外部 GUI 绑定、PageSize 与 TableView；2026-11-22 声明式入口
 > 收敛为 Target／ScrollBar，GUI 协议命名为 ScrollClient／BindScroll。
-> 完整契约、实施进度与验证范围见 Plan。
+> 下文维护完整契约，历史验证随对应变更记录，当前待办见 [Plan](Plan.md)。
 > 2026-12-03：输入适配、小数位置、可选步进平滑呈现和直接触摸惯性已实现，见
 > [DesignScrolling](DesignScrolling.md)。逻辑位置不再按整数 DIP 量化。
 
@@ -346,7 +346,8 @@ widgets/ui/table_view_test.go。共享层使用公共契约与必要替身，不
 每批完成后运行 go test ./...，按风险追加相关 race、本机代表性 Software/OpenGL
 窗口及受影响目标交叉编译。仅修改这些共享契约不自动追加其他平台桌面验收；
 编译、跳过和原生运行结果分别记录。窗口程序使用正常输入，不依赖 DevServer。
-首批 A 的实际测试、窗口操作及跨平台验证边界见 Plan，不将 B/C 记为已交付。
+首批 A 的历史测试与平台验证边界随对应变更记录；B/C 已在后续切片交付，
+以本文开头的最新状态和当前接口为准。
 
 提交按可独立审查的层次拆分，相关回归与文档随实现提交。A 可按 GUI、widgets、
 UI 与窗口用例组织，不机械增加“记录验证”提交；B/C 按 GUI、TableView、声明式

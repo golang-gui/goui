@@ -187,7 +187,7 @@ Windows amd64、macOS arm64 测试目标编译/链接通过，未执行本轮远
 widgets 依赖；不代表移动 GUI 或新生命周期已运行。旧 android_gui 验收需要迁移。
 
 Linux ARM64 的 SYS_PIPE/SYS_POLL 既有编译问题已用 HEAD 原文件复现，另行跟踪。
-完整命令及产物位置见 [Plan](Plan.md#呈现宿主与窗口管理平台接口切片2026-11-08)。
+本阶段命令与结果通过对应变更的 Git 历史查询；当前待验收项见 [Plan](Plan.md#移动绘制生命周期与设置)。
 
 ## 8. 原生 UI 主线程调度切片（2026-11-08）
 
@@ -468,7 +468,7 @@ Flutter 引擎/隔离域或任意 View 重新附着能力，也不推断引擎�
 ### 本切片验证
 
 - Go1.25.8 / CGO_ENABLED=0，Linux amd64 独立 Xvnc/Xfwm4：已跟踪源码及本轮
-  新增文件的副本执行 go test -json -count=1 ./...；最终计数见 Plan 本轮记录。
+  新增文件的副本执行 go test -json -count=1 ./...；历史最终计数随对应变更保留在 Git 历史中。
   未混入工作区既有未跟踪测试、图像或实验目录。GUI/dev/diagnostics/UI/Widgets
   全包 race 通过；Surface 与诊断 UI 清理定向 race 连续 10 轮通过。
   race 使用宿主标准 CGO_ENABLED=1；初次 CGO_ENABLED=0 go test -race

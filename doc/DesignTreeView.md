@@ -3,7 +3,7 @@
 > 状态：2026-10-03 首版代码、声明绑定、样式、语义和测试已实现。
 > 本机 Linux/X11/Xfwm4 已完成 Software 1x UI、OpenGL 2x GUI 核心交互验证；
 > Windows amd64／macOS arm64 编译通过，原生桌面验收尚未执行。详细记录见 §9.4。
-> 2026-11-13 新增按行外观及 content 装饰深度，契约见 §7.1.1；本轮验证见 Plan。
+> 2026-11-13 新增按行外观及 content 装饰深度，契约见 §7.1.1；历史验证随对应变更记录。
 
 ## 1. 范围与架构
 
@@ -808,7 +808,7 @@ Qt 6.8.3 [QAbstractItemView 源码](https://github.com/qt/qtbase/blob/v6.8.3/src
 将插入提示几何与项目内容分开处理；这是控件层源码参考，不是跨平台原生行为承诺。
 GOUI 只提供行外观和绘制深度，不照搬 Qt 的内置排序提示状态机。
 
-回归及窗口验收记录见 [Plan](Plan.md#树行声明式外观与content装饰2026-11-13)。
+回归及窗口验收记录随对应变更保留在 Git 历史中。
 
 #### 7.1.2 连续选区与独立单行边框（2026-11-13）
 
@@ -859,7 +859,7 @@ style.Name("drop-row").Part("selected").
 [QCommonStyle源码](https://github.com/qt/qtbase/blob/v6.8.3/src/widgets/styles/qcommonstyle.cpp#L673)：
 项目拖放提示与选中面板是独立绘制分支。采用该分层原则，未引入Qt StyleOption或
 通用选区selector；本次只增加两个行事实及控件自己的背景几何处理。实际像素、
-绑定、虚拟化与窗口验证见[Plan](Plan.md#树行连续选区与独立边框2026-11-13)。
+绑定、虚拟化与窗口验证记录随对应变更保留在 Git 历史中。
 
 ### 7.2 Snapshot
 

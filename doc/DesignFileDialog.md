@@ -106,7 +106,7 @@ Windows 的 [SetFileTypes](https://learn.microsoft.com/en-us/windows/win32/api/s
 接收过滤模式；AppKit 的
 [allowedFileTypes](https://developer.apple.com/documentation/appkit/nssavepanel/allowedfiletypes)
 接收扩展名／UTI，nil 表示全部类型，不接收 `*.txt`。以上是官方契约与源码依据，
-不是原生运行验收；本轮实际验证范围见 Plan。
+不是原生运行验收；历史实际验证范围随对应变更记录。
 
 ## 访问对象
 
@@ -138,7 +138,7 @@ Linux helper 的 attach/modal 参数只表示提交原生关联请求，是否�
 
 ## Linux Portal 改造设计（2026-11-01）
 
-状态：已实现；本机验收结果及未覆盖平台见 Plan。
+状态：已实现；历史验收范围随对应变更记录，不由本文设计要求推断平台通过。
 
 ### 改造范围与组织
 
@@ -276,7 +276,7 @@ transient/modal 属性；没有 Portal 后端时不能只验 helper 后宣称 Po
 2026-11-25 响应解释修正依据：Portal 规范只将 2 定义为交互以其他方式结束。
 [xdg-desktop-portal-gtk 1.14.0](https://github.com/flatpak/xdg-desktop-portal-gtk/blob/1.14.0/src/filechooser.c#L219)
 的 `file_chooser_response` 将 GTK_RESPONSE_DELETE_EVENT 映射为 2、CANCEL 映射为 1；
-本地该版本的 Esc、关闭按钮与 Cancel 实测结果记录在 [Plan](Plan.md)。
+该版本的 Esc、关闭按钮与 Cancel 实测结果随对应修复保留在 Git 历史中。
 [GTK 4.18.6](https://github.com/GNOME/gtk/blob/4.18.6/gtk/gtkfilechoosernativeportal.c#L186)
 将 2 转为 DELETE_EVENT，其 [FileDialog](https://github.com/GNOME/gtk/blob/4.18.6/gtk/gtkfiledialog.c#L850)
 将 CANCEL／DELETE_EVENT 都归为 dismissed；

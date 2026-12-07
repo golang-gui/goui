@@ -269,7 +269,7 @@ XLookupBoth 表示同时返回 keysym 和字符串，不表示应用必须立即
 [GTK 4.20.3 IMContextSimple](https://github.com/GNOME/gtk/blob/4.20.3/gtk/gtkimcontextsimple.c)
 在 gtk_im_context_simple_filter_keypress 中分别处理命令修饰键、Compose 和字符生成，
 参考其区分方向；GOUI 使用已有 KeyEvent 默认动作响应，不引入 GTK 的输入法接口。
-这是契约与源码依据，GOUI 原生操作验证范围见 [Plan](Plan.md#x11-普通字符与快捷键消费)。
+这是契约与源码依据；GOUI 原生操作的历史验证范围随对应修复保留在 Git 历史中。
 
 剩余步骤（保持完整目标，不以当前切片代替完成）：
 

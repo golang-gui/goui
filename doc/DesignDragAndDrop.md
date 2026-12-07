@@ -232,7 +232,7 @@ OLE／AppKit会话启动等真正使拖放无法继续的错误仍返回，不�
 仓库之外。脚本通过Go overlay精确替换预览构造步骤，可注入X11 create／draw、
 Windows bitmap／helper／partial、macOS
 image／encode，以及用于反证的X11 session错误。overlay只用于测试构建，无生产
-故障开关；--source可加载旧实现作为负对照。验证记录见[Plan](Plan.md#原生拖拽预览失败降级2026-11-14)。
+故障开关；--source可加载旧实现作为负对照。待补的外部互操作验收见[Plan](Plan.md#文本剪贴板与拖放)。
 
 ```go
 source := gui.NewDragSource()
@@ -664,7 +664,7 @@ GTK4 [DragSource::prepare文档](https://docs.gtk.org/gtk4/signal.DragSource.pre
 
 独立回归为`tests/window/widgets/tree_drag_lifetime`：正常模式必须在自动滚动中确认
 原行壳已复用后仍能Drop；`-row-source`是行源用法负对照，回收时应取消并退出1。
-实际通过、失败及未执行范围见[Plan](Plan.md#虚拟化树拖拽源生命周期2026-11-13)。
+历史验证范围通过对应修复的 PR 与 Git 历史查询；待补验收见[Plan](Plan.md#文本剪贴板与拖放)。
 
 ## 10. UI 与语义快照
 

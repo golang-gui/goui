@@ -326,7 +326,7 @@ geometry changes, callback requests and destruction. The pixel_snap -peer
 window example documents repeated fast activation drags and the existing
 double-click/resize/button checks. Windows uses native WM_NCHITTEST; macOS
 also uses the GUI fallback, so its native timing remains a separate validation
-item. Measured results and platform gaps are recorded in [Plan](Plan.md).
+item. Measured results accompany the change; remaining native checks are tracked in [Plan](Plan.md#窗口浮层与绘制).
 
 #### Completed chrome geometry and pending content layout (2026-11-12)
 
@@ -368,7 +368,7 @@ real invalidation. `tests/window/gui/chrome_layout` keeps the body pending on
 every Arrange and asserts actual window movement, unchanged tab selection,
 ordinary button delivery and semantic snapshots. Old code fails HeaderBar and
 TabBar blank-space drags on X11; measured backend/platform results and remaining
-coverage are recorded in [Plan](Plan.md).
+coverage accompany the change; pending checks are tracked in [Plan](Plan.md#窗口浮层与绘制).
 
 #### X11 focus during native move/resize (2026-11-11)
 

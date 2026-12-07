@@ -213,7 +213,8 @@ NDK AFontMatcher/AFont 提供字体匹配和字体信息，不是完整段落排
   [Flutter Impeller](https://docs.flutter.dev/perf/impeller)：参考平台接入与绘图后端
   分离，不引入其完整 RHI、场景图或框架规模。
 
-实测结论、环境和剩余缺口写入后续执行记录，并同步 Plan/Roadmap。
+实测结论与环境记录在任务 PR 中；需继续处理的缺口在集中维护时纳入 Plan，
+长期方向或支持边界变化才同步 Roadmap。
 
 ## 9. Android 系统排版首轮实测（2026-11-04）
 
