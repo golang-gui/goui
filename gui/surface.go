@@ -592,6 +592,8 @@ func (w *surfaceBase) DispatchEvent(event events.Event) error {
 		return nil
 	}
 	switch event := event.(type) {
+	case events.SafeAreaEvent:
+		w.requestLayout()
 	case events.SurfaceEvent:
 		w.surfaceChanged()
 		if !event.State.Ready {
