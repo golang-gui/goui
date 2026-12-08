@@ -1,0 +1,274 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
+
+	"github.com/golang-gui/goui/core/geometry"
+	"github.com/golang-gui/goui/gui"
+	"github.com/golang-gui/goui/gui/diagnostics"
+	"github.com/golang-gui/goui/layout"
+	"github.com/golang-gui/goui/theme/modern"
+	"github.com/golang-gui/goui/ui"
+)
+
+// 默认功能首页。GUI 场景通过普通 WidgetView 接入同一宿主；UI 场景使用原有声明，
+// 所有场景共用一份应用级诊断。返回前先停止本次计时器和观察者，再协调掉旧子树。
+// -launcher -auto 通过正常 DispatchEvent 验证选择、返回、复位和重复挂载。
+type touchFeature struct {
+	id, title                           string
+	auto, motion, fractional, transform bool
+}
+
+var touchFeatures = []touchFeature{
+	{id: "touch", title: "基础触摸与滑动"},
+	{id: "fractional", title: "小数行高连续滚动", fractional: true},
+	{id: "transform", title: "双指平移、缩放和旋转", transform: true},
+	{id: "check-touch", title: "自动校验：点击与滑动", auto: true},
+	{id: "check-motion", title: "自动校验：滚动惯性", auto: true, motion: true},
+	{id: "check-fractional", title: "自动校验：小数滚动", auto: true, fractional: true},
+	{id: "check-transform", title: "自动校验：双指变换", auto: true, transform: true},
+}
+
+type touchLauncher struct {
+	app                     ui.App
+	host                    gui.Surface
+	capture                 *diagnostics.Capture
+	timer                   *gui.Timer
+	dir                     string
+	settings                launcherSettings
+	active                  *touchFeature
+	scenario                *scenario
+	transform               *transformScenario
+	backend, notice, result string
+	scale                   float32
+	liveText                ui.State[string]
+	auto                    bool
+	verified                bool
+	step, phase, frames     int
+	deadline                time.Time
+}
+
+func runLauncher(dir string, settings launcherSettings, auto bool, settingsErr error) {
+	l := &touchLauncher{dir: dir, settings: settings, auto: auto, deadline: time.Now().Add(90 * time.Second), liveText: ui.MakeState("正在读取绘制状态…")}
+	if settingsErr != nil {
+		l.notice = "读取启动设置失败，使用本次默认值：" + settingsErr.Error()
+	}
+	must(ui.Run("org.golanggui.Touch", func(app ui.App) ui.RootView {
+		l.app = app
+		root := ui.Root().StyleSheet(modern.Sheet(modern.Options{Dark: l.settings.Dark}))
+		if mobile() {
+			return root.Surface(ui.Surface("main").Content(l.content()).OnAfterPaint(l.afterPaint))
+		}
+		return root.Windows(ui.Window("main").Title("GOUI Touch").Size(420, 760).Content(l.content()).OnAfterPaint(l.afterPaint))
+	}))
+}
+
+func (l *touchLauncher) content() ui.View {
+	if l.active == nil {
+		return l.home()
+	}
+	var content ui.View
+	if l.transform != nil {
+		if l.settings.View == "ui" {
+			content = l.transform.uiContent()
+		} else {
+			content = imperativeContent(l.transform.guiContent)
+		}
+	} else {
+		if l.settings.View == "ui" {
+			content = l.scenario.uiContent()
+		} else {
+			content = imperativeContent(l.scenario.guiContent)
+		}
+	}
+	return ui.ContentBox(ui.VBox(
+		ui.Button("返回首页").ID("launcher-back").MinSize(0, 48).OnClick(func() { l.app.Post(l.back) }),
+		ui.Label(l.active.title+" · "+l.settings.View),
+		ui.Label(l.result).ID("launcher-result"),
+		ui.Modify(content).MainWeight(1),
+	).CrossAlign(layout.CrossStretch).Spacing(4)).ID("launcher-safe")
+}
+
+func (l *touchLauncher) home() ui.View {
+	view := "GUI"
+	if l.settings.View == "ui" {
+		view = "UI"
+	}
+	theme := "浅色"
+	if l.settings.Dark {
+		theme = "深色"
+	}
+	children := []ui.View{
+		ui.Label("GOUI 触摸测试"),
+		ui.Build(func() ui.View { return ui.Label(l.liveText.Get()) }),
+		ui.Button("实现："+view+"（切换）").ID("launcher-view").MinSize(0, 48).OnClick(func() {
+			if l.settings.View == "gui" {
+				l.settings.View = "ui"
+			} else {
+				l.settings.View = "gui"
+			}
+			l.app.RequestUpdate()
+		}),
+		ui.Button("主题："+theme+"（切换）").ID("launcher-theme").MinSize(0, 48).OnClick(func() { l.settings.Dark = !l.settings.Dark; l.app.RequestUpdate() }),
+	}
+	for _, feature := range touchFeatures {
+		children = append(children, ui.Button(feature.title).ID("case-"+feature.id).MinSize(0, 48).OnClick(func() { l.app.Post(func() { l.begin(feature) }) }))
+	}
+	children = append(children,
+		ui.Label("下次启动的显示设置"),
+		ui.Button("后端："+choiceLabel(l.settings.Painter)).ID("launcher-painter").MinSize(0, 48).OnClick(func() {
+			choices := []string{"", "software", "opengl"}
+			if runtime.GOOS == "windows" {
+				choices = append(choices, "direct2d")
+			}
+			l.settings.Painter = nextChoice(l.settings.Painter, choices)
+			l.app.RequestUpdate()
+		}),
+		ui.Button("缩放："+choiceLabel(l.settings.Scale)).ID("launcher-scale").MinSize(0, 48).OnClick(func() {
+			l.settings.Scale = nextChoice(l.settings.Scale, []string{"", "1", "1.5", "2", "3"})
+			l.app.RequestUpdate()
+		}),
+		ui.Button("保存启动设置").ID("launcher-save").MinSize(0, 48).OnClick(func() {
+			if err := saveLauncherSettings(filepath.Join(l.dir, "settings.json"), l.settings); err != nil {
+				l.notice = "保存失败：" + err.Error()
+			} else {
+				l.notice = "已保存。请在系统中结束应用进程后重新打开，显示设置将生效。"
+			}
+			l.app.RequestUpdate()
+		}),
+		ui.Label(l.notice).WrapMode(gui.WrapWordChar).ID("launcher-notice"),
+	)
+	return ui.ContentBox(ui.ScrollView(ui.VBox(children...).Spacing(8).Padding(16).CrossAlign(layout.CrossStretch)).Direction(ui.ScrollVertical).ID("launcher-scroll")).ID("launcher-safe")
+}
+
+func choiceLabel(value string) string {
+	if value == "" {
+		return "自动"
+	}
+	return value
+}
+func nextChoice(value string, choices []string) string {
+	for i, choice := range choices {
+		if value == choice {
+			return choices[(i+1)%len(choices)]
+		}
+	}
+	return choices[0]
+}
+
+func (l *touchLauncher) begin(feature touchFeature) {
+	if l.active != nil {
+		return
+	}
+	l.active, l.result = &feature, ""
+	viewMode = l.settings.View
+	complete := func() { l.result = "校验通过"; l.app.RequestUpdate() }
+	if feature.transform {
+		l.transform = newTransformScenario(l.dir, feature.auto, false)
+		l.transform.capture, l.transform.onComplete = l.capture, complete
+	} else {
+		l.scenario = newScenario(l.dir, feature.auto, feature.motion, false, feature.fractional, l.settings.Dark)
+		l.scenario.capture, l.scenario.onComplete = l.capture, complete
+	}
+	l.app.RequestUpdate()
+}
+
+func (l *touchLauncher) closeSession() {
+	if l.scenario != nil {
+		l.scenario.close()
+		l.scenario = nil
+	}
+	if l.transform != nil {
+		l.transform.close()
+		l.transform = nil
+	}
+}
+
+func (l *touchLauncher) back() {
+	l.closeSession()
+	l.active, l.result = nil, ""
+	l.app.RequestUpdate()
+}
+
+func (l *touchLauncher) afterPaint(p gui.Painter, _ geometry.Rectangle) {
+	l.frames++
+	l.scale = p.PixelScale()
+	if l.host == nil {
+		l.host = l.app.FindSurface("main")
+		require(l.host != nil, "功能首页缺少宿主")
+		var err error
+		l.capture, err = diagnostics.Start(gui.App, diagnostics.Options{})
+		must(err)
+		l.timer = gui.App.NewTimer()
+		l.timer.ConnectTimeout(l.tick)
+		must(l.timer.Start(50 * time.Millisecond))
+		gui.App.ConnectShutdown(func() { l.closeSession(); l.timer.Stop(); l.capture.Stop() })
+	}
+	if a := l.scenario; a != nil && gui.FindWidget(l.host, "action") != nil {
+		if a.host == nil {
+			a.start(gui.App, l.host)
+		}
+		a.afterPaint(p)
+	}
+	if a := l.transform; a != nil && gui.FindWidget(l.host, "canvas") != nil {
+		if a.host == nil {
+			a.start(gui.App, l.host)
+		}
+		a.frames++
+	}
+}
+
+func (l *touchLauncher) tick() {
+	if _, err := os.Stat(filepath.Join(l.dir, "stop")); err == nil {
+		l.app.Quit()
+		return
+	}
+	for _, root := range l.capture.Snapshot().Roots {
+		if root.ID == "main" {
+			l.backend = root.Backend
+		}
+	}
+	if l.backend != "" {
+		checkPainter(l.backend)
+	}
+	text := fmt.Sprintf("当前后端：%s\n当前缩放：%g px/DIP", l.backend, l.scale)
+	if text != l.liveText.Peek() {
+		l.liveText.Set(text)
+	}
+	if l.auto {
+		l.exercise()
+	}
+	l.save()
+}
+
+func (l *touchLauncher) save() {
+	active := ""
+	if l.active != nil {
+		active = l.active.id
+	}
+	data, err := json.MarshalIndent(map[string]any{"backend": l.backend, "scale": l.scale, "settings": l.settings, "active": active, "notice": l.notice, "result": l.result, "verified": l.verified, "step": l.step, "snapshot": l.host.Snapshot()}, "", "  ")
+	must(err)
+	path := filepath.Join(l.dir, "launcher.json")
+	must(os.WriteFile(path+".tmp", data, 0600))
+	must(os.Rename(path+".tmp", path))
+}
+
+// 命令式场景作为一个普通 WidgetView 挂载；不为 GUI/声明式入口另建宿主或协调器。
+type imperativeTouchView struct {
+	ui.ViewBase[imperativeTouchView]
+	build func() gui.Widget
+}
+
+func imperativeContent(build func() gui.Widget) *imperativeTouchView {
+	v := &imperativeTouchView{build: build}
+	v.Self = v
+	return v
+}
+func (v *imperativeTouchView) Mount(ui.BuildContext) gui.Widget  { return v.build() }
+func (*imperativeTouchView) Update(ui.BuildContext, gui.Widget)  {}
+func (*imperativeTouchView) Unmount(ui.BuildContext, gui.Widget) {}
