@@ -170,7 +170,8 @@ Android AInputQueue 和 UIKit 回调都归属原生 UI 主线程。先提取原�
   建立新接触，Move 交付活动条目，Up/PointerUp 只结束对应接触；Cancel 撤销对应原生流的全部条目。
 - 识别 API33 的个别接触取消标记，不将被取消的 PointerUp 当作正常 Up；终止
   事件允许清理先前手指接触，即使原生 tool 分类已经变化。
-- 取内容坐标并按已有 density 换算 DIP，不添加经验状态栏偏移。
+- 取内容坐标并按 density 换算 DIP；设置 GOUI_PLAT_SCALE 时采用覆盖后的客户区
+  比例，与布局和 SafeArea 一致，不添加经验状态栏偏移。
 - 遵守 preDispatch/finish：复制事实后结束原生借用，再进入可能销毁队列的外部
   回调。handled 表示适配层支持该原生流，不取决于 Widget StopPropagation。
 - 队列撤销、失活/停止、逻辑宿主关闭或隐藏取消活动接触。逐条交付核对 Activity、
@@ -180,7 +181,8 @@ Android AInputQueue 和 UIKit 回调都归属原生 UI 主线程。先提取原�
 
 - 内容 UIView 子类接入四种 touches 回调，开启 multipleTouchEnabled。
 - UITouch 身份映射不透明 ID，仅提取变化集合；不从 NSSet 顺序推导手势优先级。
-- locationInView 为内容局部 points，按当前移动 DIP 契约使用，不再次乘屏幕倍率。
+- locationInView 为内容局部 points，默认直接作为 DIP；设置 GOUI_PLAT_SCALE 时
+  按 backing scale / 覆盖比例换算到客户区 DIP，避免布局与命中使用不同单位。
 - 原生取消、Scene 失活/后台/断开、隐藏或逻辑宿主关闭结束活动接触；交付期间
   复核 View/宿主和输入代次，不保留借用的 UIKit 对象到回调之后。
 

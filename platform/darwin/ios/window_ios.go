@@ -423,7 +423,8 @@ func (h *nativeState) touch(view ui.UIView, set NSSet, kind events.EventType) {
 			continue
 		}
 		p := t.LocationInView(view)
-		packet = append(packet, sample{uint64(t.ID), time.Duration(t.Timestamp() * float64(time.Second)), geometry.Point{X: float32(p.X), Y: float32(p.Y)}})
+		position := mobile.ClientPoint(geometry.Point{X: float32(p.X), Y: float32(p.Y)}, h.scale)
+		packet = append(packet, sample{uint64(t.ID), time.Duration(t.Timestamp() * float64(time.Second)), position})
 	}
 	var points []events.PointerEvent
 	for _, item := range packet {

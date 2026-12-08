@@ -5,8 +5,31 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/platform/events"
 )
+
+func TestClientPointMatchesLayoutScale(t *testing.T) {
+	for _, tc := range []struct {
+		name, override string
+		point          geometry.Point
+		nativeScale    float32
+		want           geometry.Point
+	}{
+		{"Android原生比例", "", geometry.Point{X: 120, Y: 200}, 2, geometry.Point{X: 120, Y: 200}},
+		{"Android覆盖比例", "1.5", geometry.Point{X: 240, Y: 600}, 1, geometry.Point{X: 160, Y: 400}},
+		{"UIKit原生比例", "", geometry.Point{X: 100, Y: 59}, 3, geometry.Point{X: 100, Y: 59}},
+		{"UIKit覆盖比例", "2", geometry.Point{X: 100, Y: 59}, 3, geometry.Point{X: 150, Y: 88.5}},
+		{"无效覆盖", "invalid", geometry.Point{X: 100, Y: 59}, 3, geometry.Point{X: 100, Y: 59}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GOUI_PLAT_SCALE", tc.override)
+			if got := ClientPoint(tc.point, tc.nativeScale); got != tc.want {
+				t.Fatalf("触点与客户区DIP不一致：得到 %v，期望 %v", got, tc.want)
+			}
+		})
+	}
+}
 
 func sourceWindow(t *testing.T) (*Window, *EventLoop) {
 	t.Helper()

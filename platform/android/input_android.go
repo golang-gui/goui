@@ -6,6 +6,7 @@ import (
 	"github.com/golang-gui/goui/core/geometry"
 	native "github.com/golang-gui/goui/platform/android/libs/android"
 	"github.com/golang-gui/goui/platform/events"
+	"github.com/golang-gui/goui/platform/internal/mobile"
 )
 
 func (h *nativeApplication) onInputCreated(address, queue uintptr) {
@@ -74,6 +75,7 @@ func (h *nativeApplication) onInput(_ int32, _ int32, queue uintptr) int32 {
 				if h.activity != a || a.input != queue || h.bound != w || w.Destroyed() || !w.visible.Load() || revision != h.inputRevision {
 					break
 				}
+				item.event.Position = mobile.ClientPoint(item.event.Position, a.density)
 				if e, ok := h.touches.Update(item.key, item.event); ok {
 					points = append(points, e)
 				}
