@@ -88,6 +88,8 @@ type rootBase struct {
 
 	screenClip      geometry.Rectangle // host-provided structural clip, never an offscreen target
 	screenClipValid bool
+	safeArea        geometry.Rectangle // Placement observation for the last layout, in this Root's DIP.
+	safeAreaValid   bool
 }
 
 func (b *rootBase) rootState() *rootBase { return b }
@@ -186,7 +188,15 @@ func (b *rootBase) layoutFrameIn(content Widget, bounds geometry.Rectangle) {
 		observation := b.observeLayout()
 		defer observation.end()
 		b.layoutDirty = false
+		root := content.Root()
+		b.refreshSafeArea()
+		if b.frameDestroyed || content.Root() != root {
+			return
+		}
 		measureWidget(content, layout.Tight(bounds.Size)) // hosts are extrinsic: content fills them
+		if b.frameDestroyed || content.Root() != root {
+			return
+		}
 		if windowVisible(content) {
 			content.Arrange(bounds)
 		} else {
