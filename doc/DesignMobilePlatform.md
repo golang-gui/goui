@@ -7,9 +7,9 @@
 两端排版/绘图的最小切片见第 10 节，不等同于 GUI/UI 或真机支持。Android 文字基础包装已实现，
 当前限制与验收见 [DesignAndroidTypography](DesignAndroidTypography.md)。
 
-2026-11-05 补充：安全区域、屏幕圆角和条件布局的后续方向单列在
-[DesignSafeArea](DesignSafeArea.md)，本轮仅记录，不实施。当前优先完成平台
-基本可用性，完整避让与 GUI/UI 接入不作为这一切片的前置。
+安全区域的可选平台查询、变化通知与显式 GUI/UI 容器见
+[安全区域与 ContentBox](DesignContentBox.md)。本机制只报告系统建议摆放区域，
+不提供精确屏幕轮廓、屏幕圆角或媒体查询系统。
 
 ## 1. 目标与边界
 
@@ -537,7 +537,8 @@ native、build、package；配置和组件身份由维护者提供，不依赖�
   GLES 最终额外覆盖首次 Run 前请求 GPU 立即返回 ErrUnavailable。
 - 两端共六张原生截图、18 处已知 DIP 色块内部采样通过；iOS LandscapeLeft 按
   明确系统方向逆时针旋转 90° 归一。每通道误差上限 1，与原有 8-bit 量化规则一致；
-  未通过颜色猜测方向或移动采样点。当前顶端文本仍进入系统栏区域，SafeArea 未实现，
+  未通过颜色猜测方向或移动采样点。当时顶端文本仍进入系统栏区域，SafeArea 尚未接入；
+  现在可通过显式 ContentBox 选择退让，普通内容仍默认使用完整客户区。
   已知模拟器 Emoji LastResort 占位仍保留，不声称完整移动 UI/Emoji 通过。
 - Linux amd64 / Go 1.25.8，在独立 Xvnc :78 / Xfwm4 合成会话的受控源码副本，
   显式替换三个实验依赖后执行 `GOWORK=off go test -json -count=1 ./...`：

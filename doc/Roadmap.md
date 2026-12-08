@@ -23,12 +23,14 @@
 ### 移动平台与安全区域
 
 移动端从系统宿主、生命周期和原生输入出发，共享 Widget、布局、绘制与 UI 协调内核。
-原生 IME、长按和文本选择交互、安全 Insets 分主题设计；先验证平台事实，再接 GUI/UI。
+原生 IME、长按和文本选择交互分主题设计；先验证平台事实，再接 GUI/UI。
+安全区域由可选 WindowSafeArea 报告，ContentBox 按实际位置和所选边显式退让，
+普通宿主与容器默认使用完整客户区，嵌套退让通过几何计算避免重复。
 Android/iOS 默认优先 OpenGL ES，Software 保留显式选择和初始化失败降级。
 移动字体／字号反映原生普通正文设置；应用主题与触摸友好默认值由上层决定。
 
 见 [移动接口复核](PlanMobileAPI.md)、[移动平台](DesignMobilePlatform.md)、
-[移动构建](DesignMobileBuild.md)、[安全区域](DesignSafeArea.md)和
+[移动构建](DesignMobileBuild.md)、[安全区域与 ContentBox](DesignContentBox.md)和
 [移动 Settings](DesignMobileSettings.md)。专题中的带日期阶段记录不代表当前仍未实现。
 
 ### WindowHandle 与 HeaderBar

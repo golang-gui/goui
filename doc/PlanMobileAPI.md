@@ -9,7 +9,7 @@
 
 关联：[核心原则](Design.md#cross-platform-scope)、[跨层约定](DesignConventions.md)、
 [移动生命周期](DesignMobileLifecycle.md)、[移动平台](DesignMobilePlatform.md)、
-[触摸](DesignTouchInput.md)、[安全区域](DesignSafeArea.md)。
+[触摸](DesignTouchInput.md)、[安全区域与 ContentBox](DesignContentBox.md)。
 
 ## 1. 已确认的边界
 
@@ -444,7 +444,8 @@ UIKit，不引入新宿主管理框架，不扩展触摸、IME、多 Scene 或�
   错误契约或阻塞目标撤销。后续单独设计失败传播和资源终止；本次不引入推测性重试。
 - 真机、其他 Android 版本、多 Activity 的实际交错、真正 context loss、context/
   pbuffer 内存耗尽未验收。以上不足不由普通旋转、重复 EGLSurface 或 Go race 代替。
-- 触摸/IME、Popup、SafeArea 按独立计划推进；整个 P0 平台稳固仍未标记全部完成。
+- 原生 IME、Popup 等能力按独立计划推进；安全区域查询与显式容器见
+  [SafeArea 与 ContentBox](DesignContentBox.md)。整个 P0 平台稳固仍未标记全部完成。
 
 
 ## 11. Android Typography 三批整理（2026-11-09，已完成）
