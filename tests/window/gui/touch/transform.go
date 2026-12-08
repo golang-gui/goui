@@ -6,9 +6,11 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/golang-gui/goui/core/geometry"
+	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/gui"
 	"github.com/golang-gui/goui/gui/diagnostics"
 	"github.com/golang-gui/goui/layout"
@@ -27,9 +29,17 @@ import (
 // 副作用：自己的窗口/报告；原生注入只面向本窗口。关闭或创建 stop 正常退出。
 var nativeTransformInput func(gui.Surface, geometry.Rectangle, int) error
 var verifyNativeTransform func()
+var verifyTransformOnce sync.Once
 
 type transformScenario struct {
 	capture                                                   *diagnostics.Capture
+	ownsCapture                                               bool
+	timer                                                     *gui.Timer
+	shutdown                                                  signal.Handle
+	observed                                                  gui.Widget
+	inputObserver                                             *transformObserver
+	onComplete                                                func()
+	stopped, finished                                         bool
 	backend                                                   string
 	host                                                      gui.Surface
 	app                                                       gui.Application
@@ -46,13 +56,13 @@ type transformScenario struct {
 }
 
 func runTransformScenario(dir string, auto, native bool) {
-	a := &transformScenario{dir: dir, auto: auto, native: native, deadline: time.Now().Add(30 * time.Second), viewValue: ui.MakeState("Two fingers: pan / zoom / rotate"), baseline: geometry.Identity(), current: geometry.Identity(), scale: 1}
+	a := newTransformScenario(dir, auto, native)
 	if native {
 		require(nativeTransformInput != nil, "此目标没有原生触摸注入器")
 	}
 	if viewMode == "ui" {
 		must(ui.Run("org.golanggui.Touch", func(app ui.App) ui.RootView {
-			content := ui.ContentBox(ui.VBox(ui.Build(func() ui.View { return ui.Label(a.viewValue.Get()).ID("transform-status") }), ui.DrawingArea(a.draw).MinSize(300, 320).OnShouldDraw(func(v *bool) { *v = true }).ID("canvas").TransformGesture(ui.TransformGesture().OnBegin(a.begin).OnUpdate(a.update).OnEnd(a.end).OnCanceled(a.cancel)), ui.Button("Reset").OnClick(a.reset)).CrossAlign(layout.CrossStretch).Spacing(12).Padding(16))
+			content := a.uiContent()
 			after := func(gui.Painter, geometry.Rectangle) {
 				a.frames++
 				if a.host == nil {
@@ -78,31 +88,7 @@ func runTransformScenario(dir string, auto, native bool) {
 			host, err = app.NewWindow(&gui.WindowOptions{Size: geometry.Size{Width: 640, Height: 560}})
 		}
 		must(err)
-		root := gui.NewLinearBox(layout.DirectionVertical)
-		root.SetCrossAlign(layout.CrossStretch)
-		root.SetPadding(geometry.Insets{Left: 16, Right: 16, Top: 16, Bottom: 16})
-		root.SetSpacing(12)
-		a.status = gui.NewLabel("Two fingers: pan / zoom / rotate")
-		root.AddChild(a.status)
-		area := gui.NewDrawingArea(a.draw)
-		area.SetID("canvas")
-		area.SetMinSize(geometry.Size{Width: 300, Height: 320})
-		area.SetMainWeight(1)
-		area.ConnectShouldDraw(func(v *bool) { *v = true })
-		root.AddChild(area)
-		c := gui.NewTransformEventController()
-		c.ConnectBegin(a.begin)
-		c.ConnectUpdate(a.update)
-		c.ConnectEnd(a.end)
-		c.ConnectCanceled(a.cancel)
-		area.AddEventController(c)
-		reset := gui.NewButton()
-		reset.SetChild(gui.NewLabel("Reset"))
-		reset.ConnectClicked(a.reset)
-		root.AddChild(reset)
-		box := gui.NewContentBox()
-		box.SetChild(root)
-		host.SetWidget(box)
+		host.SetWidget(a.guiContent())
 		host.ConnectAfterPaint(func(gui.Painter, geometry.Rectangle) { a.frames++ })
 		a.start(app, host)
 		if w, ok := host.(gui.Window); ok {
@@ -111,6 +97,44 @@ func runTransformScenario(dir string, auto, native bool) {
 		}
 	})
 	must(app.Run())
+}
+
+func newTransformScenario(dir string, auto, native bool) *transformScenario {
+	return &transformScenario{dir: dir, auto: auto, native: native, deadline: time.Now().Add(30 * time.Second), viewValue: ui.MakeState("Two fingers: pan / zoom / rotate"), baseline: geometry.Identity(), current: geometry.Identity(), scale: 1}
+}
+
+func (a *transformScenario) uiContent() ui.View {
+	return ui.ContentBox(ui.VBox(ui.Build(func() ui.View { return ui.Label(a.viewValue.Get()).ID("transform-status") }), ui.DrawingArea(a.draw).MinSize(300, 320).OnShouldDraw(func(v *bool) { *v = true }).ID("canvas").TransformGesture(ui.TransformGesture().OnBegin(a.begin).OnUpdate(a.update).OnEnd(a.end).OnCanceled(a.cancel)), ui.Button("Reset").ID("transform-reset").OnClick(a.reset)).CrossAlign(layout.CrossStretch).Spacing(12).Padding(16)).ID("transform-page")
+}
+
+func (a *transformScenario) guiContent() gui.Widget {
+	root := gui.NewLinearBox(layout.DirectionVertical)
+	root.SetCrossAlign(layout.CrossStretch)
+	root.SetPadding(geometry.UniformInsets(16))
+	root.SetSpacing(12)
+	a.status = gui.NewLabel("Two fingers: pan / zoom / rotate")
+	root.AddChild(a.status)
+	area := gui.NewDrawingArea(a.draw)
+	area.SetID("canvas")
+	area.SetMinSize(geometry.Size{Width: 300, Height: 320})
+	area.SetMainWeight(1)
+	area.ConnectShouldDraw(func(v *bool) { *v = true })
+	root.AddChild(area)
+	c := gui.NewTransformEventController()
+	c.ConnectBegin(a.begin)
+	c.ConnectUpdate(a.update)
+	c.ConnectEnd(a.end)
+	c.ConnectCanceled(a.cancel)
+	area.AddEventController(c)
+	reset := gui.NewButton()
+	reset.SetID("transform-reset")
+	reset.SetChild(gui.NewLabel("Reset"))
+	reset.ConnectClicked(a.reset)
+	root.AddChild(reset)
+	box := gui.NewContentBox()
+	box.SetID("transform-page")
+	box.SetChild(root)
+	return box
 }
 func (a *transformScenario) draw(p gui.Painter, size geometry.Size) {
 	p.FillRect(geometry.Rect(0, 0, size.Width, size.Height), graphics.RGB(238, 240, 244))
@@ -153,20 +177,58 @@ func (a *transformScenario) reset() {
 }
 func (a *transformScenario) start(app gui.Application, host gui.Surface) {
 	a.app, a.host = app, host
-	if verifyNativeTransform != nil {
-		verifyNativeTransform()
+	verifyTransformOnce.Do(func() {
+		if verifyNativeTransform != nil {
+			verifyNativeTransform()
+		}
+	})
+	if a.capture == nil {
+		var err error
+		a.capture, err = diagnostics.Start(app, diagnostics.Options{})
+		must(err)
+		a.ownsCapture = true
 	}
-	var err error
-	a.capture, err = diagnostics.Start(app, diagnostics.Options{})
-	must(err)
-	app.ConnectShutdown(a.capture.Stop)
 	a.area = gui.FindWidget(host, "canvas")
 	// 原始观察者可看见多个接触；Click 控制器有单接触资格，不用于计数。
-	host.Widget().AddEventController(&transformObserver{EventControllerBase: gui.NewEventControllerBase(gui.PhaseCapture), owner: a})
-	timer := app.NewTimer()
-	timer.ConnectTimeout(a.tick)
-	must(timer.Start(50 * time.Millisecond))
-	app.ConnectShutdown(timer.Stop)
+	a.observed = gui.FindWidget(host, "transform-page")
+	a.inputObserver = &transformObserver{EventControllerBase: gui.NewEventControllerBase(gui.PhaseCapture), owner: a}
+	a.observed.AddEventController(a.inputObserver)
+	a.timer = app.NewTimer()
+	a.timer.ConnectTimeout(a.tick)
+	must(a.timer.Start(50 * time.Millisecond))
+	a.shutdown = app.ConnectShutdown(a.close)
+}
+
+func (a *transformScenario) close() {
+	if a.stopped {
+		return
+	}
+	a.stopped = true
+	if a.timer != nil {
+		a.timer.Stop()
+	}
+	if a.shutdown != nil {
+		a.shutdown.Disconnect()
+	}
+	if a.observed != nil {
+		a.observed.RemoveEventController(a.inputObserver)
+	}
+	if a.area != nil {
+		a.save()
+	}
+	if a.ownsCapture {
+		a.capture.Stop()
+	}
+}
+
+func (a *transformScenario) complete() {
+	a.finished = true
+	a.timer.Stop()
+	if a.onComplete != nil {
+		a.onComplete()
+	} else {
+		a.app.Quit()
+	}
 }
 
 type transformObserver struct {
@@ -185,6 +247,9 @@ func (o *transformObserver) HandleEvent(ctx gui.EventContext) {
 	}
 }
 func (a *transformScenario) tick() {
+	if a.stopped || a.finished {
+		return
+	}
 	if _, err := os.Stat(filepath.Join(a.dir, "stop")); err == nil {
 		a.app.Quit()
 		return
@@ -228,7 +293,7 @@ func (a *transformScenario) tick() {
 			if a.frames > 0 {
 				a.save()
 				fmt.Println("TRANSFORM PASS", viewMode, a.backend, "native", a.native)
-				a.app.Quit()
+				a.complete()
 				return
 			}
 		}

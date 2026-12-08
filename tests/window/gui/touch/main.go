@@ -1,10 +1,11 @@
 // 直接触摸、点击/滚动竞争和声明式 Surface 窗口验收，不使用 DevServer。
 // 环境：Android API29+ ARM64、iOS ARM64 Simulator/device，或桌面独立会话。
-// 启动：桌面 go run ./tests/window/gui/touch [-auto] [-ui]；移动通过本目录
-// goui.toml 构建，-X main.viewMode=ui 切换声明式；-X main.painterName=opengl
-// 选择 GLES/OpenGL。默认跟随平台与已有 GOUI_PLAT_PAINTER 配置；显式 -painter
-// 或构建时 -X 才覆盖并核对实际后端。支持时以 GOUI_PLAT_SCALE 检查不同倍率。
-// 初始：Count: 0 | Plain: 0、滚动容器外的普通按钮、输入框、Tap、Switch 和行按钮。
+// 启动：默认显示功能首页，移动端通过本目录 goui.toml 构建，无需传递环境变量。
+// 首页选择 GUI/UI、明暗与功能，测试页可返回首页。后端/缩放保存后，在系统中结束
+// 应用进程并重新打开才生效；首页分别显示当前实际后端、倍率和下次启动设置。
+// 桌面 -auto/-motion/-fractional/-transform 保留直接验收入口，-ui 选择声明式；
+// -launcher -auto 验证首页的14次进入/返回和复位。显式 -painter 核对实际后端。
+// 基础触摸页：Count: 0 | Plain: 0、滚动容器外的普通按钮、输入框、Tap、Switch 和行按钮。
 // 页面由 ContentBox 按四边建议区域摆放，内部保留16 DIP间距；列表共64项 Row 00—63。
 // 旋转后状态栏、普通按钮和滚动视口仍在建议区域内；上下滑动可到达列表首尾。
 // 操作及预期：轻点 Tap 仅抬起后计数；从 Tap/输入框上纵向滑动只滚动，不点击、
@@ -17,7 +18,8 @@
 // 报告含边界、计数、滚动和选区，便于独立断言，不以启动或截图作为通过。
 // -auto等待普通按钮/容器内按钮的短轻点反馈实际绘制并结束，再验证按住后滑动取消。
 // 副作用：仅测试窗口及自己的报告；不启动键盘、访问剪贴板或修改系统配置。
-// 复位：重启并清理报告。退出：窗口关闭或报告目录创建 stop；移动也可系统终止。
+// 复位：返回首页后重新进入；settings.json 保留启动设置，删除可恢复默认。
+// 退出：窗口关闭或报告目录创建 stop；移动也可系统终止。
 // 运动验收：-motion（可加 -ui）验证滚轮经过中间帧再到80 DIP；正常Up后偏移继续增加；
 // 再次轻点只停止惯性、不激活行。20秒超时非零退出，成功输出MOTION PASS。
 // Windows 加 -native 通过系统注入验证原生采样时间；未加时是GUI分发模拟，不算设备验收。
@@ -42,6 +44,7 @@ import (
 	"time"
 
 	"github.com/golang-gui/goui/core/geometry"
+	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/gui"
 	"github.com/golang-gui/goui/gui/diagnostics"
 	"github.com/golang-gui/goui/layout"
@@ -90,6 +93,7 @@ func checkPainter(backend string) {
 
 type scenario struct {
 	capture                         *diagnostics.Capture
+	ownsCapture                     bool
 	backend                         string
 	dark                            bool
 	app                             gui.Application
@@ -115,6 +119,11 @@ type scenario struct {
 	down, up, cancel                int
 	stage                           int
 	auto, stopped, verified         bool
+	finished                        bool
+	onComplete                      func()
+	shutdown                        signal.Handle
+	observed                        gui.Widget
+	inputObserver                   *observer
 	deadline                        time.Time
 	value                           ui.State[[2]int]
 }
@@ -128,10 +137,8 @@ func main() {
 	dark := flag.Bool("dark", false, "使用暗色主题")
 	fractional := flag.Bool("fractional", false, "小数行高和连续位移绘制验收")
 	motion := flag.Bool("motion", false, "验证平滑滚轮、触摸惯性和轻点接管后退出")
+	launcher := flag.Bool("launcher", false, "显示功能首页；与-auto组合验证入口切换")
 	flag.Parse()
-	if painterName != "" {
-		must(os.Setenv("GOUI_PLAT_PAINTER", painterName))
-	}
 	dir := filepath.Join(os.TempDir(), "goui-touch")
 	if runtime.GOOS == "ios" {
 		home, err := os.UserHomeDir()
@@ -139,11 +146,40 @@ func main() {
 		dir = filepath.Join(home, "Documents", "Touch")
 	}
 	must(os.MkdirAll(dir, 0700))
-	a := &scenario{dir: dir, auto: *auto, motionAuto: *motion, nativeMotion: *native, fractional: *fractional, dark: *dark, deadline: time.Now().Add(20 * time.Second), value: ui.MakeState([2]int{})}
 	fmt.Println("TOUCH reports:", dir)
 	if *uiMode {
 		viewMode = "ui"
 	}
+	if *launcher || !*auto && !*transform && !*fractional && !*motion && !*native {
+		defaults := launcherSettings{View: viewMode, Painter: painterName, Scale: os.Getenv("GOUI_PLAT_SCALE"), Dark: *dark}
+		if defaults.Painter == "" {
+			defaults.Painter = os.Getenv("GOUI_PLAT_PAINTER")
+		}
+		settings, err := loadLauncherSettings(filepath.Join(dir, "settings.json"), defaults)
+		flag.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "painter":
+				settings.Painter = painterName
+			case "ui":
+				if *uiMode {
+					settings.View = "ui"
+				} else {
+					settings.View = "gui"
+				}
+			case "dark":
+				settings.Dark = *dark
+			}
+		})
+		painterName = settings.Painter
+		must(os.Setenv("GOUI_PLAT_PAINTER", settings.Painter))
+		must(os.Setenv("GOUI_PLAT_SCALE", settings.Scale))
+		runLauncher(dir, settings, *auto, err)
+		return
+	}
+	if painterName != "" {
+		must(os.Setenv("GOUI_PLAT_PAINTER", painterName))
+	}
+	a := newScenario(dir, *auto, *motion, *native, *fractional, *dark)
 	if *transform {
 		runTransformScenario(dir, *auto, *native)
 		return
@@ -187,6 +223,11 @@ func main() {
 		must(app.Run())
 	}
 }
+
+func newScenario(dir string, auto, motion, native, fractional, dark bool) *scenario {
+	return &scenario{dir: dir, auto: auto, motionAuto: motion, nativeMotion: native, fractional: fractional, dark: dark, deadline: time.Now().Add(20 * time.Second), value: ui.MakeState([2]int{})}
+}
+
 func (a *scenario) afterPaint(p gui.Painter) {
 	a.frames++
 	a.fractionalScale = p.PixelScale()
@@ -282,20 +323,16 @@ func (a *scenario) uiContent() ui.View {
 func (a *scenario) start(app gui.Application, host gui.Surface) {
 	require(host != nil, "没有呈现宿主")
 	a.app, a.host = app, host
-	var err error
-	a.capture, err = diagnostics.Start(app, diagnostics.Options{})
-	must(err)
-	host.Widget().AddEventController(&observer{EventControllerBase: gui.NewEventControllerBase(gui.PhaseCapture), owner: a})
-	app.ConnectShutdown(func() {
-		a.stopped = true
-		if a.capture != nil {
-			defer a.capture.Stop()
-		}
-		if a.timer != nil {
-			a.timer.Stop()
-		}
-		a.save()
-	})
+	if a.capture == nil {
+		var err error
+		a.capture, err = diagnostics.Start(app, diagnostics.Options{})
+		must(err)
+		a.ownsCapture = true
+	}
+	a.observed = gui.FindWidget(host, "safe-area")
+	a.inputObserver = &observer{EventControllerBase: gui.NewEventControllerBase(gui.PhaseCapture), owner: a}
+	a.observed.AddEventController(a.inputObserver)
+	a.shutdown = app.ConnectShutdown(a.close)
 	a.timer = app.NewTimer()
 	a.timer.ConnectTimeout(a.tick)
 	interval := 50 * time.Millisecond
@@ -303,6 +340,37 @@ func (a *scenario) start(app gui.Application, host gui.Surface) {
 		interval = 10 * time.Millisecond
 	}
 	must(a.timer.Start(interval))
+}
+
+func (a *scenario) close() {
+	if a.stopped {
+		return
+	}
+	a.stopped = true
+	if a.timer != nil {
+		a.timer.Stop()
+	}
+	if a.shutdown != nil {
+		a.shutdown.Disconnect()
+	}
+	if a.observed != nil {
+		a.observed.RemoveEventController(a.inputObserver)
+	}
+	a.save()
+	if a.ownsCapture {
+		a.capture.Stop()
+	}
+}
+
+func (a *scenario) complete() {
+	a.finished = true
+	a.timer.Stop()
+	a.save()
+	if a.onComplete != nil {
+		a.onComplete()
+	} else {
+		a.app.Quit()
+	}
 }
 
 type observer struct {
@@ -333,6 +401,9 @@ func (a *scenario) touch(id gui.PointerID, kind events.EventType, p geometry.Poi
 	must(a.host.DispatchEvent(events.PointerEvent{PointerType: gui.PointerTypeTouch, ID: id, EventType: kind, Position: p}))
 }
 func (a *scenario) tick() {
+	if a.stopped || a.finished {
+		return
+	}
 	if _, err := os.Stat(filepath.Join(a.dir, "stop")); err == nil {
 		a.app.Quit()
 		return
@@ -434,7 +505,7 @@ func (a *scenario) exercise() {
 		a.verified = true
 		a.save()
 		fmt.Println("TOUCH PASS", viewMode, a.backend)
-		a.app.Quit()
+		a.complete()
 	}
 }
 func (a *scenario) save() {
@@ -578,7 +649,7 @@ func (a *scenario) exerciseMotion() {
 		a.verified = true
 		a.save()
 		fmt.Println("MOTION PASS", viewMode, a.backend, "native=", a.nativeMotion)
-		a.app.Quit()
+		a.complete()
 	}
 }
 
@@ -621,7 +692,7 @@ func (a *scenario) exerciseFractional() {
 		require(a.rows == 1, "连续小数滚动后鼠标未命中实际行")
 		a.verified = true
 		fmt.Println("FRACTIONAL PASS", viewMode, a.backend, "geometry and hit testing")
-		a.app.Quit()
+		a.complete()
 		return
 	}
 	next := actual + .1

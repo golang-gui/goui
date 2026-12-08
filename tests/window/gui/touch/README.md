@@ -8,9 +8,28 @@ UI 构建相同场景，按压、点击、选择和滚动都由正常事件分�
 顶部间距代替系统建议区域。没有 SafeArea 能力的桌面仍使用完整客户区。滚动视口
 位于 ContentBox 内，列表从 Row 00 到 Row 63，共64项，便于连续滑动、惯性与首尾测试。
 
+## 功能首页
+
+默认启动即显示首页，移动端无需传递命令行或环境变量，也无需为每种功能重新构建。
+先选择 GUI/UI 和明暗主题，再进入基础滑动、小数连续滚动或双指变换。自动校验入口
+分别检查点击与滑动、惯性、小数滚动和双指变换，完成后显示“校验通过”，保留页面
+供检查。点击“返回首页”后可重选，重新进入会建立新的计数、滚动及手势状态。
+
+后端和缩放属于宿主启动设置：首页选择自动、Software 或 OpenGL（Windows 另有
+Direct2D），以及自动、1、1.5、2、3倍率，点击“保存启动设置”。在系统中结束应用
+进程后重开生效，首页始终显示当前实际后端与 px/DIP，和待保存的选择分开。移动端
+显式 OpenGL 要求设备提供 OpenGL ES3；不支持时可清除此测试应用数据恢复默认选择。
+设置保存在应用报告目录的 settings.json；清除报告时可保留该文件。
+
+首页自身使用 UI；选择 GUI 时通过普通 WidgetView 挂载原有命令式场景，选择 UI 时
+使用原有声明式场景，共用一个应用与宿主。返回会停止场景计时器、断开观察和信号，
+UI 协调移除旧子树；校验完成只停止该校验，不退出应用。
+
 ## 桌面
 
 ```sh
+go run ./tests/window/gui/touch
+go run ./tests/window/gui/touch -launcher -auto -painter software
 go run ./tests/window/gui/touch -auto
 go run ./tests/window/gui/touch -auto -ui -painter opengl
 ```
@@ -20,6 +39,8 @@ go run ./tests/window/gui/touch -auto -ui -painter opengl
 成功输出与报告的 `backend` 均记录实际后端，`painter` 只记录显式请求（默认空）。
 `GOUI_PLAT_SCALE=1/2` 检查布局和像素倍率。
 自动场景等待有效布局、绘制和宿主焦点，20 秒超时；成功输出 TOUCH PASS 并退出。
+`-launcher -auto`通过正常事件分发进入全部七个入口的GUI/UI版本，检查校验结果、
+手动点击和变换复位、返回后旧计时器停止，90秒上限；全部通过后退出。
 场景验证有效轻点、按钮上的滑动与输入框上的滑动不误触业务动作/选区，UI 的
 计数标签在后续协调后正确更新。普通按钮与滚动容器内按钮的短轻点都立即执行，
 且必须观察到完成反馈实际绘制并随后消失；快速滑动不闪现按压色。按住等实际
@@ -37,12 +58,9 @@ go run ./cmd/goui build -config tests/window/gui/touch/goui.toml -target android
 go run ./cmd/goui build -config tests/window/gui/touch/goui.toml -target ios/arm64 -variant simulator -package app -unsigned -o /tmp/Touch.app
 ```
 
-移动端默认优先OpenGL ES，初始化失败时自动降级Software；报告中的`backend`给出
-实际选择。构建UI模式追加`-ldflags '-X main.viewMode=ui'`；固定Software或GLES分别使用
-`-ldflags '-X main.painterName=software'`或`-ldflags '-X main.painterName=opengl'`，
-同时选择UI时合并到同一`-ldflags`参数。显式GLES失败时报错。
-目标模拟器只提供ES2时按其实际能力使用`-feature GLESDynamicVersion`，
-不把默认降级当作GLES通过。
+安装后直接从功能首页选择。自动后端默认优先OpenGL ES，初始化失败时自动降级
+Software；报告中的`backend`给出实际选择。显式选择后端时会核对，不把降级计为
+请求的后端通过。GUI/UI、主题和功能可在应用内切换，后端和缩放按上述方式保存。
 设备包另行签名后安装，模拟器结果不代表物理触屏、Pencil 或系统键盘通过。
 
 1. 轻点滚动容器内的 Tap 或容器外的 Tap outside scroll：Count／Plain 立即增加一次，
@@ -73,6 +91,8 @@ selection、控件宿主局部边界、可见性、实际后端和自动模式�
 `plainFeedbackPainted`表示成功短轻点反馈实际绘制，`feedbackPainted`表示后续按住
 反馈实际绘制。自动模式必须观察到三者后才能完成；最终两按钮均不按压，三个
 绘制标记均为true，count=1、plainCount=1、scroll=40、verified=true。
+首页另写`launcher.json`，包含当前功能、实际后端/倍率、下次启动设置、结果和宿主
+快照；操作仍通过正常输入分发。返回会保存本次场景的最终报告，重新进入后覆盖。
 
 - 桌面：标准输出给出临时报告目录；可设置独立 TMPDIR 分隔不同进程。
 - Android：包 `org.golanggui.Touch`，自身 cache/goui-touch/touch.json。
