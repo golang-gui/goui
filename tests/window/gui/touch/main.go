@@ -5,6 +5,8 @@
 // 选择 GLES/OpenGL。默认跟随平台与已有 GOUI_PLAT_PAINTER 配置；显式 -painter
 // 或构建时 -X 才覆盖并核对实际后端。支持时以 GOUI_PLAT_SCALE 检查不同倍率。
 // 初始：Count: 0 | Plain: 0、滚动容器外的普通按钮、输入框、Tap、Switch 和行按钮。
+// 页面由 ContentBox 按四边建议区域摆放，内部保留16 DIP间距；列表共64项 Row 00—63。
+// 旋转后状态栏、普通按钮和滚动视口仍在建议区域内；上下滑动可到达列表首尾。
 // 操作及预期：轻点 Tap 仅抬起后计数；从 Tap/输入框上纵向滑动只滚动，不点击、
 // 不改变选区；Switch 横向拖动切换、纵向滑动滚动。两指分别操作不同控件互不覆盖。
 // 快速触摸滑动不出现按钮按压色；按住约100ms显示按压色，再滑动立即撤销。
@@ -53,6 +55,8 @@ import (
 
 var painterName string
 var viewMode = "gui"
+
+const rowCount = 64
 
 func must(err error) {
 	if err != nil {
@@ -216,7 +220,8 @@ func (a *scenario) updateCounts() {
 }
 func (a *scenario) guiContent() gui.Widget {
 	root := gui.NewLinearBox(layout.DirectionVertical)
-	root.SetPadding(geometry.Insets{Left: 16, Top: 64, Right: 16, Bottom: 16})
+	root.SetID("page")
+	root.SetPadding(geometry.UniformInsets(16))
 	root.SetSpacing(12)
 	root.SetCrossAlign(layout.CrossStretch)
 	status := gui.NewLabel(a.statusText())
@@ -247,7 +252,7 @@ func (a *scenario) guiContent() gui.Widget {
 	toggle.SetChild(gui.NewLabel("Horizontal switch / vertical scroll"))
 	toggle.SetMinSize(geometry.Size{Height: 40})
 	content.AddChild(toggle)
-	for i := range 24 {
+	for i := range rowCount {
 		b := gui.NewButton()
 		b.SetChild(gui.NewLabel(fmt.Sprintf("Row %02d", i)))
 		b.SetID(fmt.Sprintf("row-%02d", i))
@@ -261,14 +266,18 @@ func (a *scenario) guiContent() gui.Widget {
 	scroll.SetChild(content)
 	scroll.SetMainWeight(1)
 	root.AddChild(scroll)
-	return root
+	box := gui.NewContentBox()
+	box.SetID("safe-area")
+	box.SetChild(root)
+	return box
 }
 func (a *scenario) uiContent() ui.View {
 	children := []ui.View{ui.TextInput().ID("editor").Text("Touch to focus; slide to scroll").MinSize(0, 40), ui.Button("Tap").ID("action").MinSize(0, 48).OnClick(a.tapped), wui.Switch("Horizontal switch / vertical scroll").ID("switch").MinSize(0, 40)}
-	for i := range 24 {
+	for i := range rowCount {
 		children = append(children, ui.Button(fmt.Sprintf("Row %02d", i)).ID(fmt.Sprintf("row-%02d", i)).MinSize(0, a.rowHeight(i)).OnClick(func() { a.rows++ }))
 	}
-	return ui.VBox(ui.Build(func() ui.View { return ui.Label(a.statusText()).ID("status") }), ui.Button("Tap outside scroll").ID("plain-action").MinSize(0, 48).OnClick(a.plainTapped), ui.ScrollView(ui.VBox(children...).Spacing(12).CrossAlign(layout.CrossStretch)).Direction(ui.ScrollVertical).ID("scroll")).Spacing(12).CrossAlign(layout.CrossStretch).Paddings(geometry.Insets{Left: 16, Top: 64, Right: 16, Bottom: 16})
+	page := ui.VBox(ui.Build(func() ui.View { return ui.Label(a.statusText()).ID("status") }), ui.Button("Tap outside scroll").ID("plain-action").MinSize(0, 48).OnClick(a.plainTapped), ui.ScrollView(ui.VBox(children...).Spacing(12).CrossAlign(layout.CrossStretch)).Direction(ui.ScrollVertical).ID("scroll")).Spacing(12).CrossAlign(layout.CrossStretch).Padding(16).ID("page")
+	return ui.ContentBox(page).ID("safe-area")
 }
 func (a *scenario) start(app gui.Application, host gui.Surface) {
 	require(host != nil, "没有呈现宿主")
@@ -433,18 +442,20 @@ func (a *scenario) save() {
 		return
 	}
 	bounds := map[string]geometry.Rectangle{}
-	for _, id := range []string{"editor", "action", "plain-action", "switch", "scroll", "status"} {
+	for _, id := range []string{"safe-area", "page", "editor", "action", "plain-action", "switch", "scroll", "status", "row-00", fmt.Sprintf("row-%02d", rowCount-1)} {
 		if w := gui.FindWidget(a.host, id); w != nil {
 			bounds[id] = w.Snapshot().Bounds
 		}
 	}
 	scroll := float32(0)
+	maxScroll := float32(0)
 	selection := gui.TextSelection{}
 	checked := false
 	pressed := false
 	plainPressed := false
 	if w := gui.FindWidget(a.host, "scroll"); w != nil {
 		scroll = w.(*gui.ScrollView).ScrollY()
+		maxScroll = w.Snapshot().MaxScrollY
 	}
 	if w := gui.FindWidget(a.host, "editor"); w != nil {
 		selection = w.(*gui.TextInput).Selection()
@@ -458,7 +469,7 @@ func (a *scenario) save() {
 	if w := gui.FindWidget(a.host, "plain-action"); w != nil {
 		plainPressed = w.Snapshot().Pressed
 	}
-	data, err := json.MarshalIndent(map[string]any{"pid": os.Getpid(), "focused": a.host.Focused(), "view": viewMode, "painter": painterName, "backend": a.backend, "auto": a.auto || a.motionAuto, "motion": a.motionAuto, "fractional": a.fractional, "stage": a.stage, "sampleTime": a.sampledTime.String(), "samples": a.nativeSamples, "verified": a.verified, "stopped": a.stopped, "count": a.count, "plainCount": a.plainCount, "rows": a.rows, "frames": a.frames, "down": a.down, "up": a.up, "cancel": a.cancel, "bounds": bounds, "scroll": scroll, "selection": selection, "checked": checked, "pressed": pressed, "plainPressed": plainPressed, "feedbackPainted": a.feedbackPainted, "tapFeedbackPainted": a.tapFeedbackPainted, "plainFeedbackPainted": a.plainFeedbackPainted, "visible": a.host.Visible()}, "", "  ")
+	data, err := json.MarshalIndent(map[string]any{"pid": os.Getpid(), "focused": a.host.Focused(), "view": viewMode, "painter": painterName, "backend": a.backend, "auto": a.auto || a.motionAuto, "motion": a.motionAuto, "fractional": a.fractional, "stage": a.stage, "sampleTime": a.sampledTime.String(), "samples": a.nativeSamples, "verified": a.verified, "stopped": a.stopped, "count": a.count, "plainCount": a.plainCount, "rows": a.rows, "rowCount": rowCount, "frames": a.frames, "down": a.down, "up": a.up, "cancel": a.cancel, "bounds": bounds, "scroll": scroll, "maxScroll": maxScroll, "selection": selection, "checked": checked, "pressed": pressed, "plainPressed": plainPressed, "feedbackPainted": a.feedbackPainted, "tapFeedbackPainted": a.tapFeedbackPainted, "plainFeedbackPainted": a.plainFeedbackPainted, "visible": a.host.Visible()}, "", "  ")
 	must(err)
 	path := filepath.Join(a.dir, "touch.json")
 	must(os.WriteFile(path+".tmp", data, 0600))
