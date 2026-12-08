@@ -46,6 +46,7 @@ const (
 	slotGetIntArrayRegion         = 203
 	slotGetFloatArrayRegion       = 205
 	slotSetIntArrayRegion         = 211
+	slotRegisterNatives           = 215
 	slotGetStringRegion           = 220
 	slotExceptionCheck            = 228
 )
@@ -66,6 +67,10 @@ func (v VM) DetachCurrentThread() int32 {
 	return cgo.CallRet[int32](function(uintptr(v), vmDetachCurrentThread), v)
 }
 func (e Env) GetVersion() int32 { return cgo.CallRet[int32](function(uintptr(e), slotGetVersion), e) }
+
+func (e Env) RegisterNatives(class Object, methods []NativeMethod) int32 {
+	return cgo.CallRet[int32](function(uintptr(e), slotRegisterNatives), e, class, slicePointer(methods), int32(len(methods)))
+}
 func (e Env) FindClass(name string) Object {
 	return cgo.CallRet[Object](function(uintptr(e), slotFindClass), e, cgo.CStringTemp(name))
 }

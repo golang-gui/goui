@@ -47,6 +47,9 @@ func (w *Window) bind() {
 		}
 		h := w.application
 		h.bound = w
+		if a := h.activity; a != nil {
+			h.queueSafeArea(a)
+		}
 		h.publishTarget()
 		if w.Destroyed() || h.bound != w {
 			return
@@ -133,6 +136,12 @@ func (h *nativeApplication) updateTarget(handle uintptr, force bool) {
 		return
 	}
 	h.target = drawingTarget{handle: handle, width: width, height: height, generation: h.target.generation + 1}
+	if a := h.activity; a != nil {
+		if width > 0 && height > 0 && (a.safeAreaWidth != width || a.safeAreaHeight != height) {
+			a.safeAreaKnown = false
+		}
+		h.queueSafeArea(a)
+	}
 	generation := h.target.generation
 	if w := h.bound; w != nil {
 		w.Source().Revoke()

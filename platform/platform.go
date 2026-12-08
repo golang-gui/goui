@@ -32,6 +32,7 @@ type (
 	Surface            = common.Surface
 	SurfaceState       = common.SurfaceState
 	Window             = common.Window
+	WindowSafeArea     = common.WindowSafeArea
 	WindowManagement   = common.WindowManagement
 	DesktopWindow      = common.DesktopWindow
 	WindowOptions      = common.WindowOptions

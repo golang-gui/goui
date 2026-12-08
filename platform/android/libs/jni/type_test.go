@@ -16,4 +16,10 @@ func TestJNIValueLayout(t *testing.T) {
 	if unsafe.Sizeof(uintptr(0)) == 8 && (unsafe.Sizeof(AttachArgs{}) != 24 || unsafe.Offsetof(AttachArgs{}.Name) != 8) {
 		t.Fatal("JavaVMAttachArgs 64 位布局错误")
 	}
+	if unsafe.Sizeof(uintptr(0)) == 8 && (unsafe.Sizeof(NativeMethod{}) != 24 || unsafe.Offsetof(NativeMethod{}.Function) != 16) {
+		t.Fatal("JNINativeMethod 64 位布局错误")
+	}
+	if Long(-1) != Value(^uint64(0)) {
+		t.Fatal("jlong 的符号位丢失")
+	}
 }

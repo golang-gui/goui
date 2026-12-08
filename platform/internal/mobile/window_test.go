@@ -14,6 +14,33 @@ import (
 
 type testWindowHost struct{ closed int }
 
+func TestSafeAreaNotificationWithoutDrawingTarget(t *testing.T) {
+	loop := newTestEventLoop(t)
+	defer loop.Destroy()
+	count := 0
+	w, err := NewWindow(loop, func(event events.Event) {
+		if _, ok := event.(events.SafeAreaEvent); ok {
+			count++
+		}
+	}, &testWindowHost{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := any(w).(common.WindowSafeArea); ok {
+		t.Fatal("共享移动 Window 不应通过空实现提供 SafeArea 能力")
+	}
+	loop.Post(func() {
+		w.Source().SafeAreaChanged()
+		w.Destroy()
+		w.Source().SafeAreaChanged()
+		loop.Quit()
+	})
+	loop.Run()
+	if count != 1 || w.SurfaceState().Ready {
+		t.Fatalf("通知依赖绘制目标或销毁后仍交付：count=%d", count)
+	}
+}
+
 func (*testWindowHost) SetVisible(bool) error { return nil }
 func (h *testWindowHost) Close()              { h.closed++ }
 

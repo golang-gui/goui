@@ -58,6 +58,12 @@ func (s *Source) Focused(value bool) {
 	s.window.loop.Deliver(func() { s.window.emit(events.FocusEvent{Focused: value}) })
 }
 
+// SafeAreaChanged invalidates an observation owned by the platform adapter.
+// It adds no safe-area capability to the shared logical Window.
+func (s *Source) SafeAreaChanged() {
+	s.window.loop.Deliver(func() { s.window.emit(events.SafeAreaEvent{}) })
+}
+
 // Redraw completes a required native redraw inline on the UI thread. It must
 // never wait for work posted to that same thread.
 func (s *Source) Redraw() {
