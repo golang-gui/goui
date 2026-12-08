@@ -23,6 +23,22 @@ type Window interface {
 	Destroy()
 }
 
+// WindowSafeArea is an optional capability of the same native Window. It has
+// the window's lifetime and uses its existing event handler for SafeAreaEvent.
+// Support depends on the host, not on whether its current area needs insetting.
+// All calls belong to the window's owning thread.
+type WindowSafeArea interface {
+	Window
+	// SafeArea returns the latest observed recommended placement rectangle in
+	// client-local DIP, including the application scale override. It lies within
+	// the client bounds and does not restrict drawing or change the client size.
+	// A full rectangle means no restricted edges; an empty rectangle is a valid
+	// observation of no available space. Missing observations and destroyed hosts
+	// return ErrUnavailable. Unsupported native facilities return ErrUnsupported;
+	// other native failures are preserved. A query does not drive native layout.
+	SafeArea() (geometry.Rectangle, error)
+}
+
 // WindowAppearanceMode is a request for the native appearance of one window.
 type WindowAppearanceMode uint8
 

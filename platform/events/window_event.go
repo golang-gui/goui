@@ -2,6 +2,14 @@ package events
 
 import "github.com/golang-gui/goui/platform/common"
 
+// SafeAreaEvent reports that a WindowSafeArea observation may have changed.
+// Query the capability for the current result, including availability. Native
+// observations are updated before delivery; notifications may be coalesced.
+type SafeAreaEvent struct{}
+
+func (SafeAreaEvent) Type() EventType { return SafeArea }
+func (SafeAreaEvent) isEvent()        {}
+
 // SurfaceEvent reports a replaceable drawing target becoming available or lost.
 // It does not unmount the logical window. Terminal destruction uses DestroyEvent.
 type SurfaceEvent struct{ State common.SurfaceState }

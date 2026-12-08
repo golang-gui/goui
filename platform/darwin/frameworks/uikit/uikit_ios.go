@@ -36,6 +36,7 @@ func InitUIKit() (err error) {
 	initUIApplicationDelegate()
 	initUIWindowSceneDelegate()
 	initUIView()
+	initUILayoutGuide()
 	initUITouch()
 	initUIWindow()
 	initUIViewController()
@@ -229,7 +230,7 @@ func (c UIWindowSceneDelegateClass) Alloc() UIWindowSceneDelegate {
 // UIView
 
 var UIViewClassId UIViewClass
-var UIViewSel struct{ InitWithFrame, Bounds, Layer, SetHidden, Hidden, SetContentScaleFactor, SetBackgroundColor, SetMultipleTouchEnabled, TouchesBegan, TouchesMoved, TouchesEnded, TouchesCancelled objc.SEL }
+var UIViewSel struct{ InitWithFrame, Bounds, Layer, Window, SafeAreaLayoutGuide, SafeAreaInsetsDidChange, SetHidden, Hidden, SetContentScaleFactor, SetBackgroundColor, SetMultipleTouchEnabled, TouchesBegan, TouchesMoved, TouchesEnded, TouchesCancelled objc.SEL }
 
 type UIViewClass struct{ UIResponderClass }
 type UIView struct{ UIResponder }
@@ -243,6 +244,9 @@ func initUIView() {
 	UIViewSel.TouchesEnded = objc.RegisterName("touchesEnded:withEvent:")
 	UIViewSel.TouchesCancelled = objc.RegisterName("touchesCancelled:withEvent:")
 	UIViewSel.Bounds = objc.RegisterName("bounds")
+	UIViewSel.Window = objc.RegisterName("window")
+	UIViewSel.SafeAreaLayoutGuide = objc.RegisterName("safeAreaLayoutGuide")
+	UIViewSel.SafeAreaInsetsDidChange = objc.RegisterName("safeAreaInsetsDidChange")
 	UIViewSel.Layer = objc.RegisterName("layer")
 	UIViewSel.SetHidden = objc.RegisterName("setHidden:")
 	UIViewSel.Hidden = objc.RegisterName("isHidden")
@@ -254,7 +258,11 @@ func (c UIViewClass) Alloc() UIView { return Cast[UIView](c.Send(NSObjectSel.All
 func (v UIView) InitWithFrame(rect cg.CGRect) UIView {
 	return Cast[UIView](cgo.CallRet[ID](message, v.ID, UIViewSel.InitWithFrame, rect))
 }
-func (v UIView) Bounds() cg.CGRect     { return cgo.CallRet[cg.CGRect](message, v.ID, UIViewSel.Bounds) }
+func (v UIView) Bounds() cg.CGRect { return cgo.CallRet[cg.CGRect](message, v.ID, UIViewSel.Bounds) }
+func (v UIView) Window() UIWindow  { return Cast[UIWindow](v.Send(UIViewSel.Window)) }
+func (v UIView) SafeAreaLayoutGuide() UILayoutGuide {
+	return Cast[UILayoutGuide](v.Send(UIViewSel.SafeAreaLayoutGuide))
+}
 func (v UIView) Layer() ID             { return v.Send(UIViewSel.Layer) }
 func (v UIView) SetHidden(hidden bool) { v.Send(UIViewSel.SetHidden, hidden) }
 func (v UIView) Hidden() bool          { return objc.Send[bool](v.ID, UIViewSel.Hidden) }
@@ -267,14 +275,20 @@ func (v UIView) SetBackgroundColor(color UIColor) { v.Send(UIViewSel.SetBackgrou
 // UIViewOverride receives borrowed touch sets synchronously on UIKit's thread.
 // A subclass owns the decision whether to invoke superclass implementations.
 type UIViewOverride struct {
-	TouchesBegan     func(UIView, NSSet, UIEvent)
-	TouchesMoved     func(UIView, NSSet, UIEvent)
-	TouchesEnded     func(UIView, NSSet, UIEvent)
-	TouchesCancelled func(UIView, NSSet, UIEvent)
+	SafeAreaInsetsDidChange func(UIView)
+	TouchesBegan            func(UIView, NSSet, UIEvent)
+	TouchesMoved            func(UIView, NSSet, UIEvent)
+	TouchesEnded            func(UIView, NSSet, UIEvent)
+	TouchesCancelled        func(UIView, NSSet, UIEvent)
 }
 
 func ImplementUIView(name string, override UIViewOverride) (class UIViewClass, err error) {
 	var methods []objc.MethodDef
+	if override.SafeAreaInsetsDidChange != nil {
+		methods = append(methods, objc.MethodDef{Cmd: UIViewSel.SafeAreaInsetsDidChange, Fn: func(self objc.ID, _ objc.SEL) {
+			override.SafeAreaInsetsDidChange(Cast[UIView](self))
+		}})
+	}
 	for _, item := range []struct {
 		sel objc.SEL
 		fn  func(UIView, NSSet, UIEvent)
@@ -295,6 +309,18 @@ func ImplementUIView(name string, override UIViewOverride) (class UIViewClass, e
 }
 func (v UIView) SetMultipleTouchEnabled(enabled bool) {
 	v.Send(UIViewSel.SetMultipleTouchEnabled, enabled)
+}
+
+// UILayoutGuide
+
+type UILayoutGuide struct{ NSObject }
+
+var UILayoutGuideSel struct{ LayoutFrame objc.SEL }
+
+func initUILayoutGuide() { UILayoutGuideSel.LayoutFrame = objc.RegisterName("layoutFrame") }
+
+func (g UILayoutGuide) LayoutFrame() cg.CGRect {
+	return cgo.CallRet[cg.CGRect](message, g.ID, UILayoutGuideSel.LayoutFrame)
 }
 
 // UITouch and UIEvent

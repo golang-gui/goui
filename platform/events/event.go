@@ -39,6 +39,7 @@ const (
 	PointerCancel
 	PointerFrame
 	NativeGesture
+	SafeArea
 )
 
 type EventHandler func(event Event)

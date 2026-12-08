@@ -9,6 +9,7 @@ import (
 	"unsafe"
 
 	"github.com/goexlib/cgo"
+	"github.com/golang-gui/goui/core/geometry"
 	native "github.com/golang-gui/goui/platform/android/libs/android"
 	"github.com/golang-gui/goui/platform/android/libs/jni"
 	"github.com/golang-gui/goui/platform/android/sdk"
@@ -30,14 +31,23 @@ type nativeApplication struct {
 	bound         *Window
 	target        drawingTarget
 	onHostReady   func()
+	safeAreaNext  int64
 }
 
 // activityState borrows system objects only until the matching destroy callback.
 type activityState struct {
-	native           *native.Activity
-	input            uintptr
-	started, focused bool
-	density          float32
+	native                        *native.Activity
+	input                         uintptr
+	started, focused              bool
+	density                       float32
+	safeAreaView                  sdk.View
+	safeAreaPeer                  jni.Object
+	safeAreaToken                 int64
+	safeAreaQueued                bool
+	safeAreaKnown                 bool
+	safeArea                      geometry.Rectangle
+	safeAreaErr                   error
+	safeAreaWidth, safeAreaHeight int32
 }
 
 var androidApplication nativeApplication
@@ -77,6 +87,7 @@ func onCreate(address, _ uintptr, _ uintptr) {
 		h.activity = a
 		*n.Callbacks = h.callbacks
 		h.configure(a)
+		h.startSafeArea(a)
 		if h.onHostReady != nil {
 			h.onHostReady()
 		}
@@ -223,11 +234,17 @@ func (h *nativeApplication) detachActivity(a *activityState) {
 		return
 	}
 	h.activity = nil
+	a.closeSafeArea()
 	a.detachInput()
 	h.updateTarget(0, false)
 	if w := h.bound; w != nil {
 		w.Source().Visible(false)
 		w.Source().Focused(false)
+	}
+	if h.activity == nil {
+		if w := h.bound; w != nil && !w.Destroyed() {
+			w.Source().SafeAreaChanged()
+		}
 	}
 }
 func (h *nativeApplication) configure(a *activityState) {

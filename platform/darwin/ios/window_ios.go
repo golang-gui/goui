@@ -77,6 +77,8 @@ type nativeState struct {
 	image         pendingImage
 	touches       mobile.Touches
 	inputRevision uint64
+	safeArea      geometry.Rectangle // Latest completed UIView observation, in UIKit points.
+	safeAreaKnown bool
 }
 
 var iosHost nativeState
@@ -86,6 +88,14 @@ var contentViewClass ui.UIViewClass
 func initWindow() (err error) {
 	h := &iosHost
 	contentViewClass, err = ui.ImplementUIView("GoUITouchView", ui.UIViewOverride{
+		SafeAreaInsetsDidChange: func(v ui.UIView) {
+			onSystemThread(func() {
+				objc.SendSuper[uintptr](v.ID, ui.UIViewSel.SafeAreaInsetsDidChange)
+				if h.view.ID == v.ID {
+					h.refreshSafeArea()
+				}
+			})
+		},
 		TouchesBegan: func(v ui.UIView, t NSSet, _ ui.UIEvent) { onSystemThread(func() { h.touch(v, t, events.PointerDown) }) },
 		TouchesMoved: func(v ui.UIView, t NSSet, _ ui.UIEvent) { onSystemThread(func() { h.touch(v, t, events.PointerMove) }) },
 		TouchesEnded: func(v ui.UIView, t NSSet, _ ui.UIEvent) { onSystemThread(func() { h.touch(v, t, events.PointerUp) }) },
@@ -229,6 +239,7 @@ func (h *nativeState) target(force bool) {
 		return
 	}
 	if !force && width == h.width && height == h.height && float32(scale) == h.scale {
+		h.refreshSafeArea()
 		return
 	}
 	generation := h.generation + 1
@@ -247,6 +258,54 @@ func (h *nativeState) target(force bool) {
 	h.layer.SetContentsScale(scale)
 	qc.CATransactionClassId.Commit()
 	h.publishTarget()
+	if h.scene.ID == scene.ID && h.view.ID == view.ID && h.generation == generation {
+		h.refreshSafeArea()
+	}
+}
+
+// SafeArea observes the current Scene's content view, independently of its GPU target.
+func (w *Window) SafeArea() (geometry.Rectangle, error) {
+	h := w.state
+	if w.Destroyed() || h.bound != w || h.scene.ID == 0 || !h.safeAreaKnown || h.scale <= 0 {
+		return geometry.Rectangle{}, common.ErrUnavailable
+	}
+	scale := h.scale
+	if override := common.GetPreferScale(); override > 0 {
+		scale = override
+	}
+	area := h.safeArea.Scale(h.scale / scale)
+	// The drawable's rounded backing extent is the public client extent.
+	width, height := float32(h.width)/scale, float32(h.height)/scale
+	x0, y0 := min(max(area.X, 0), width), min(max(area.Y, 0), height)
+	x1, y1 := min(max(area.X+area.Width, x0), width), min(max(area.Y+area.Height, y0), height)
+	return geometry.Rect(x0, y0, x1-x0, y1-y0), nil
+}
+
+func (h *nativeState) refreshSafeArea() {
+	view, scene := h.view, h.scene
+	var area geometry.Rectangle
+	known := view.ID != 0 && scene.ID != 0 && h.window.ID != 0 && h.scale > 0
+	if known {
+		bounds := view.Bounds()
+		known = view.Window().ID == h.window.ID && h.width > 0 && h.height > 0 &&
+			int32(math.Round(bounds.Size.Width*float64(h.scale))) == h.width &&
+			int32(math.Round(bounds.Size.Height*float64(h.scale))) == h.height
+		if known {
+			frame := view.SafeAreaLayoutGuide().LayoutFrame()
+			area = geometry.Rect(float32(frame.Origin.X-bounds.Origin.X), float32(frame.Origin.Y-bounds.Origin.Y), float32(frame.Size.Width), float32(frame.Size.Height))
+			for _, value := range []float32{area.X, area.Y, area.Width, area.Height} {
+				known = known && !math.IsNaN(float64(value)) && !math.IsInf(float64(value), 0) && value >= 0
+			}
+			known = known && area.X+area.Width <= float32(bounds.Size.Width) && area.Y+area.Height <= float32(bounds.Size.Height)
+		}
+	}
+	if h.view.ID != view.ID || h.scene.ID != scene.ID || h.safeAreaKnown == known && (!known || h.safeArea == area) {
+		return
+	}
+	h.safeArea, h.safeAreaKnown = area, known
+	if w := h.bound; w != nil && !w.Destroyed() {
+		w.Source().SafeAreaChanged()
+	}
 }
 
 func (h *nativeState) publishTarget() {
@@ -322,6 +381,9 @@ func (h *nativeState) disconnect() {
 	}
 	if scene.ID != 0 {
 		scene.Release()
+	}
+	if h.scene.ID == 0 {
+		h.refreshSafeArea()
 	}
 }
 
