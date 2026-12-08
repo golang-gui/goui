@@ -19,6 +19,7 @@ import (
 )
 
 // -transform 显示蓝色不对称图形和红色定位点。双指平移、捏合和旋转应同时生效；
+// 整个页面通过 ContentBox 退让，状态、画布与 Reset 共用建议摆放区域。
 // 增减手指不跳变，切换应用取消且不回滚已应用的图形。普通鼠标仍可操作 Reset。
 // -auto 使用正常分发的采样包断言两指合成变换；-native 使用系统触摸注入（Windows）。
 // 输入到达不等待绘制；自动退出前等待变换后的下一帧。30秒上限。
@@ -51,7 +52,7 @@ func runTransformScenario(dir string, auto, native bool) {
 	}
 	if viewMode == "ui" {
 		must(ui.Run("org.golanggui.Touch", func(app ui.App) ui.RootView {
-			content := ui.VBox(ui.Build(func() ui.View { return ui.Label(a.viewValue.Get()).ID("transform-status") }), ui.DrawingArea(a.draw).MinSize(300, 320).OnShouldDraw(func(v *bool) { *v = true }).ID("canvas").TransformGesture(ui.TransformGesture().OnBegin(a.begin).OnUpdate(a.update).OnEnd(a.end).OnCanceled(a.cancel)), ui.Button("Reset").OnClick(a.reset)).CrossAlign(layout.CrossStretch).Spacing(12).Padding(16)
+			content := ui.ContentBox(ui.VBox(ui.Build(func() ui.View { return ui.Label(a.viewValue.Get()).ID("transform-status") }), ui.DrawingArea(a.draw).MinSize(300, 320).OnShouldDraw(func(v *bool) { *v = true }).ID("canvas").TransformGesture(ui.TransformGesture().OnBegin(a.begin).OnUpdate(a.update).OnEnd(a.end).OnCanceled(a.cancel)), ui.Button("Reset").OnClick(a.reset)).CrossAlign(layout.CrossStretch).Spacing(12).Padding(16))
 			after := func(gui.Painter, geometry.Rectangle) {
 				a.frames++
 				if a.host == nil {
@@ -99,7 +100,9 @@ func runTransformScenario(dir string, auto, native bool) {
 		reset.SetChild(gui.NewLabel("Reset"))
 		reset.ConnectClicked(a.reset)
 		root.AddChild(reset)
-		host.SetWidget(root)
+		box := gui.NewContentBox()
+		box.SetChild(root)
+		host.SetWidget(box)
 		host.ConnectAfterPaint(func(gui.Painter, geometry.Rectangle) { a.frames++ })
 		a.start(app, host)
 		if w, ok := host.(gui.Window); ok {

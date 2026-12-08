@@ -1,8 +1,12 @@
 # 基础触摸与 GUI/UI 操作验收
 
-本例使用普通 Surface/Window、Button、TextInput、Switch、ScrollView。GUI 与声明式
+本例使用普通 Surface/Window、ContentBox、Button、TextInput、Switch、ScrollView。GUI 与声明式
 UI 构建相同场景，按压、点击、选择和滚动都由正常事件分发驱动，不依赖 DevServer。
 入口注释列出初始状态、操作、预期、副作用与退出；以下补充构建及报告。
+
+整个页面由 ContentBox 按四边安全区域摆放，页面内部保留16 DIP间距，不使用固定
+顶部间距代替系统建议区域。没有 SafeArea 能力的桌面仍使用完整客户区。滚动视口
+位于 ContentBox 内，列表从 Row 00 到 Row 63，共64项，便于连续滑动、惯性与首尾测试。
 
 ## 桌面
 
@@ -54,12 +58,17 @@ go run ./cmd/goui build -config tests/window/gui/touch/goui.toml -target ios/arm
    重新轻点正常。模拟器自身可能先结束模拟接触再执行 Home，这种情况应记录
    为正常 Up，不能据此断言 Cancel 路径已经覆盖。
 6. 旋转和前后台恢复后重复以上动作，检查坐标、滚动和既有 Widget 状态。
+7. 连续上滑直到 Row 63，确认尾项可完整进入视口；下滑返回 Row 00。滚动只移动
+   列表内容，顶部状态和普通按钮保持原位，视口仍位于建议摆放区域内。
 
 ## 报告、复位与退出
 
 每 50 ms 原子更新 `touch.json`，包含 count、rows、down/up/cancel、scroll、checked、
 selection、控件宿主局部边界、可见性、实际后端和自动模式结果。边界可用于生成
 原生操作坐标，最终效果仍须断言；不把固定等待当作布局或原生窗口已就绪。
+`rowCount`为列表总项数，`rows`仍表示行点击次数；`maxScroll`为最大纵向偏移。
+`bounds`包含完整 ContentBox（safe-area）、退让后的页面（page）及首尾行，方便
+对照旋转后的实际布局和列表首尾位置。
 `pressed`／`plainPressed`表示两类按钮当前的视觉／语义反馈；`tapFeedbackPainted`、
 `plainFeedbackPainted`表示成功短轻点反馈实际绘制，`feedbackPainted`表示后续按住
 反馈实际绘制。自动模式必须观察到三者后才能完成；最终两按钮均不按压，三个
@@ -71,8 +80,8 @@ selection、控件宿主局部边界、可见性、实际后端和自动模式�
 
 在报告目录创建 `stop` 请求正常 Quit；完成后 stopped=true。删除 stop 并重新
 启动可复位；也可卸载本测试应用。只清理本次测试自己的文件和宿主，不影响其他
-应用。测试不访问用户文件、剪贴板或账户；原生 IME、SafeArea、触摸长按、惯性和
-联合多指缩放/旋转不属于本例支持承诺。
+应用。测试不访问用户文件、剪贴板或账户；原生 IME 和触摸长按尚未覆盖。安全区域、
+惯性及联合多指缩放/旋转只按本文对应场景和实际运行环境验收。
 
 
 ## 多指变换画布
@@ -85,6 +94,7 @@ go run ./tests/window/gui/touch -transform -auto -ui -painter opengl
 画布显示带红点的不对称蓝色图形。两指可同时平移、缩放和旋转；第三指加入、
 移除后结果应连续，跨半圈的旋转不能跳变。Reset 复位。原生触控板缩放和旋转
 仅在系统实际交付对应手势时生效；单指触控板移动仍由原有鼠标路径处理。
+该模式同样由 ContentBox 包住整个页面，状态、画布与 Reset 共用系统建议区域。
 `-ui` 与 GUI 使用同一场景、同一控制器契约；视觉效果必须与报告值相符。
 
 `-auto` 使用 PointerFrameEvent 经正常分发：两指按下，从水平 80 DIP 间距变为
