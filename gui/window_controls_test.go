@@ -590,10 +590,19 @@ func TestWindowControlsSoftwareFrame(t *testing.T) {
 
 type captionPixelRecorder struct {
 	captionIconRecorder
-	scale float32
+	origin geometry.Point
+	scale  float32
 }
 
-func (p *captionPixelRecorder) PixelScale() float32 { return p.scale }
+func (p *captionPixelRecorder) SnapRect(r geometry.Rectangle) geometry.Rectangle {
+	if p.scale > 0 {
+		snap := func(v, origin float32) float32 {
+			return float32(math.Floor(float64((v+origin)*p.scale)+.5))/p.scale - origin
+		}
+		r.X, r.Y = snap(r.X, p.origin.X), snap(r.Y, p.origin.Y)
+	}
+	return r
+}
 
 // 标题高度和分数窗口宽度只影响图标的整体定位，不能改变 X 的几何或按钮布局。
 func TestCloseCaptionGlyphDevicePlacement(t *testing.T) {
@@ -618,7 +627,7 @@ func TestCloseCaptionGlyphDevicePlacement(t *testing.T) {
 				icon := button.content
 				bounds, hit := icon.base().windowRect(), button.windowRect()
 				for _, scale := range []float32{0, 1, 1.25, 1.5, 1.75, 2} {
-					p := &captionPixelRecorder{scale: scale}
+					p := &captionPixelRecorder{origin: bounds.Pos, scale: scale}
 					icon.Paint(p)
 					span, stroke := float32(10), float32(1)
 					if circular {

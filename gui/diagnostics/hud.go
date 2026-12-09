@@ -161,7 +161,7 @@ func (h *HUD) setText(text string) error {
 	return nil
 }
 
-func (h *HUD) draw(p gui.Painter, bounds geometry.Rectangle) {
+func (h *HUD) draw(p gui.Painter, _ geometry.Rectangle) {
 	if h.window == nil {
 		return
 	}
@@ -188,9 +188,6 @@ func (h *HUD) draw(p gui.Painter, bounds geometry.Rectangle) {
 		// A transient native text failure retains the previous readable sample.
 		_ = h.setText(hudText(sample, ok))
 	}
-	p.Save()
-	defer p.Restore()
-	p.SetClipRect(bounds)
 	p.FillRoundRect(geometry.Rectangle{Pos: h.position, Size: h.size}, 6, graphics.RGBA(20, 24, 30, 230))
 	p.DrawTextLayout(h.position.Add(geometry.Point{X: 10, Y: 8}), h.layout)
 }
