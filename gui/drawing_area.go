@@ -196,7 +196,7 @@ func (a *DrawingArea) rasterize(size geometry.Size, scale float32, valid func() 
 		defer r.painter.End()
 		r.painter.Clear(graphics.Color{})
 		bounds := geometry.Rectangle{Size: size}
-		local := newPainter(r.painter, bounds, scale)
+		local := newPainter(r.painter, bounds)
 		local.paintInBounds("DrawingArea.Draw", func(p Painter) { draw(p, size) }, bounds)
 	}()
 	if !valid() {

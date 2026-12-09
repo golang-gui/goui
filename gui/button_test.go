@@ -235,7 +235,7 @@ func TestButtonUsesWidgetBaseLayoutAndPaint(t *testing.T) {
 	child.Arrange(manager.arrangeRect)
 
 	backend := new(recordingPainterBackend)
-	paintWidget(button, newPainter(backend, geometry.Rect(0, 0, 80, 30), 1))
+	paintWidget(button, newPainter(backend, geometry.Rect(0, 0, 80, 30)))
 	if child.paints != 1 {
 		t.Fatalf("automatic traversal should paint the child, got %d", child.paints)
 	}

@@ -591,7 +591,7 @@ func TestScrollViewViewportDrivesPaintClipAndHitTesting(t *testing.T) {
 	}
 
 	backend := new(recordingPainterBackend)
-	paintWidget(sv, newPainter(backend, geometry.Rect(0, 0, 200, 200), 1))
+	paintWidget(sv, newPainter(backend, geometry.Rect(0, 0, 200, 200)))
 	if len(backend.fills) != 2 {
 		t.Fatalf("期望角区与正文各一次填充，实际 %d 次", len(backend.fills))
 	}

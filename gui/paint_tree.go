@@ -5,7 +5,6 @@ import (
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/internal/diagnostic"
-	"github.com/golang-gui/goui/internal/viewport"
 )
 
 type paintTree struct {
@@ -14,16 +13,16 @@ type paintTree struct {
 }
 
 func (t paintTree) draw(widget Widget, clip geometry.Rectangle) {
-	space := paintSpace{clip: clip}
+	var origin widgetOrigin
 	if t.offscreen && widget != nil {
 		// A standalone rendering starts at the root's own origin.
 		pos := widget.Rect().Pos
-		space.x, space.y = -float64(pos.X), -float64(pos.Y)
+		origin.x, origin.y = -float64(pos.X), -float64(pos.Y)
 	}
-	t.paint(widget, space, space, nil)
+	t.paint(widget, origin, clip)
 }
 
-func (t paintTree) paint(widget Widget, logical, target paintSpace, parent *viewport.Layout) {
+func (t paintTree) paint(widget Widget, origin widgetOrigin, clip geometry.Rectangle) {
 	if widget == nil || !windowVisible(widget) {
 		return
 	}
@@ -32,13 +31,9 @@ func (t paintTree) paint(widget Widget, logical, target paintSpace, parent *view
 		return
 	}
 	rect := widget.Rect()
-	logical = logical.child(float64(rect.X), float64(rect.Y), rect.Size)
-	if emptyRect(logical.clip) {
-		return
-	}
-	x, y := viewport.Origin(parent, widget, rect, t.p.scale)
-	target = target.child(x, y, rect.Size)
-	if emptyRect(target.clip) {
+	origin = origin.child(rect.Pos)
+	clip = intersectLocalRect(clip, origin.point(), geometry.Rectangle{Size: rect.Size})
+	if emptyRect(clip) {
 		return
 	}
 
@@ -57,10 +52,9 @@ func (t paintTree) paint(widget Widget, logical, target paintSpace, parent *view
 	} else {
 		name = fmt.Sprintf("%T.Paint", widget)
 	}
-	t.p.drawIn(name, logical, target, widget.Paint)
+	t.p.drawIn(name, origin.point(), clip, widget.Paint)
 
-	placements := viewport.Of(widget)
 	for _, child := range widget.base().children {
-		t.paint(child, logical, target, placements)
+		t.paint(child, origin, clip)
 	}
 }

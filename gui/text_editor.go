@@ -13,7 +13,6 @@ import (
 	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/gui/textedit"
 	"github.com/golang-gui/goui/internal/resource"
-	"github.com/golang-gui/goui/internal/viewport"
 	"github.com/golang-gui/goui/layout"
 	"github.com/golang-gui/goui/mlang"
 	"github.com/golang-gui/goui/platform/events"
@@ -1382,12 +1381,7 @@ func (t *textEditor) paint(p Painter) {
 	defer p.Restore()
 	p.IntersectClipRect(geometry.Rect(t.padding.Left, t.padding.Top,
 		max(0, t.owner.Rect().Width-t.horizontalPadding()), max(0, t.owner.Rect().Height-t.verticalPadding())))
-	scale := p.PixelScale()
-	scrollX := viewport.AlignedOffset(t.offset.X, scale)
-	scrollY := float64(t.offset.Y)
-	if !t.singleLine {
-		scrollY = viewport.AlignedOffset(t.offset.Y, scale)
-	}
+	scrollX, scrollY := float64(t.offset.X), float64(t.offset.Y)
 	selected := t.selection.Range()
 	if t.preedit != nil {
 		selected = TextRange{}

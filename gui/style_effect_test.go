@@ -74,7 +74,7 @@ func TestStyledFrameStraightCoverage(t *testing.T) {
 									rule = rule.BackgroundColor(ink)
 								}
 								img, err := backend.RenderImage(int(48*scale), int(40*scale), scale, func() {
-									p := newPainter(backend, geometry.Rect(0, 0, 48, 40), scale)
+									p := newPainter(backend, geometry.Rect(0, 0, 48, 40))
 									p.SetTransform(geometry.Translate(offset, offset))
 									switch entry {
 									case "background":
@@ -151,7 +151,7 @@ func TestStyledOpaqueMatchingFillPixels(t *testing.T) {
 					for _, width := range []float32{1, 2, 10} {
 						s := style.Default().BackgroundColor(ink).BorderColor(ink).BorderWidth(width).CornerRadius(radius).Style
 						im, err := backend.RenderImage(int(48*scale), int(48*scale), scale, func() {
-							p := newPainter(backend, geometry.Rect(0, 0, 48, 48), scale)
+							p := newPainter(backend, geometry.Rect(0, 0, 48, 48))
 							p.SetTransform(transform)
 							PaintStyledBox(p, rect, s)
 						})
@@ -221,7 +221,7 @@ func TestStyledBorderSidesPixels(t *testing.T) {
 							s := style.Default().CornerRadius(radius).BackgroundColor(bg).BorderColor(border).BorderWidth(4).BorderSides(sides).Style
 							clip := geometry.Rect(5, 6, 68, 52)
 							im, err := backend.RenderImage(int(96*scale), int(96*scale), scale, func() {
-								p := newPainter(backend, geometry.Rect(0, 0, 96, 96), scale)
+								p := newPainter(backend, geometry.Rect(0, 0, 96, 96))
 								p.SetTransform(transform)
 								p.SetClipRect(clip)
 								PaintStyledBox(p, rect, s)
@@ -351,7 +351,7 @@ func TestStyledBorderSidesThickAndNone(t *testing.T) {
 		{0, 100, image.Pt(8, 32), color.RGBA{}},
 	} {
 		im, err := backend.RenderImage(96, 96, 1, func() {
-			p := newPainter(backend, geometry.Rect(0, 0, 96, 96), 1)
+			p := newPainter(backend, geometry.Rect(0, 0, 96, 96))
 			s := style.Default().Radius(12).BorderWidth(tc.width).BorderColor(color.NRGBA{A: 128}).BorderSides(tc.sides).Style
 			PaintStyledBorder(p, geometry.Rect(8, 8, 64, 48), s)
 		})
@@ -374,7 +374,7 @@ func TestStyledBorderSidesDefaultAndBackground(t *testing.T) {
 		BorderColor(color.White).BackgroundColor(color.NRGBA{R: 60, G: 110, B: 160, A: 128})
 	render := func(s style.Style, background bool) image.Image {
 		im, err := backend.RenderImage(96, 96, 1, func() {
-			p := newPainter(backend, geometry.Rect(0, 0, 96, 96), 1)
+			p := newPainter(backend, geometry.Rect(0, 0, 96, 96))
 			if background {
 				PaintStyledBackground(p, geometry.Rect(8, 8, 64, 48), s)
 			} else {
@@ -415,7 +415,7 @@ func TestStyledBorderSidesThickCornerBounds(t *testing.T) {
 				s := style.Default().CornerRadius(radius).BorderWidth(width).BorderSides(style.BorderTop).
 					BorderColor(color.NRGBA{A: alpha}).BackgroundColor(color.White).Style
 				im, err := backend.RenderImage(96, 96, 1, func() {
-					p := newPainter(backend, geometry.Rect(0, 0, 96, 96), 1)
+					p := newPainter(backend, geometry.Rect(0, 0, 96, 96))
 					PaintStyledBox(p, rect, s)
 				})
 				if err != nil {
@@ -467,7 +467,7 @@ func TestStyledBoxOpaqueBorderOuterPixels(t *testing.T) {
 						s := style.Default().CornerRadius(radius).BackgroundColor(color.NRGBA{R: 60, G: 110, B: 160, A: alpha}).BorderWidth(4).BorderColor(color.Gray{Y: 230}).Style
 						render := func(mode int) image.Image {
 							im, err := backend.RenderImage(int(96*scale), int(96*scale), scale, func() {
-								p := newPainter(backend, geometry.Rect(0, 0, 96, 96), scale)
+								p := newPainter(backend, geometry.Rect(0, 0, 96, 96))
 								p.SetTransform(transform)
 								p.SetClipRect(geometry.Rect(3, 3, 85, 85))
 								r := geometry.Rect(8, 8, 64, 48)
@@ -540,7 +540,7 @@ func TestStyledBoxAlphaComposition(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := style.Default().Radius(12).BorderWidth(4).BackgroundColor(tc.background).BorderColor(tc.border).Style
 			im, err := backend.RenderImage(96, 96, 1, func() {
-				p := newPainter(backend, geometry.Rect(0, 0, 96, 96), 1)
+				p := newPainter(backend, geometry.Rect(0, 0, 96, 96))
 				PaintStyledBox(p, geometry.Rect(8, 8, 64, 48), s)
 			})
 			if err != nil {
@@ -817,7 +817,7 @@ func TestStyledOpaqueDifferentColorsStayOpaque(t *testing.T) {
 						t.Run(fmt.Sprintf("scale=%g/offset=%g/radius=%v/transform=%v/width=%g", scale, offset, radius, transform, width), func(t *testing.T) {
 							s := style.Default().BackgroundColor(background).BorderColor(border).BorderWidth(width).CornerRadius(radius).Style
 							img, err := backend.RenderImage(int(64*scale), int(48*scale), scale, func() {
-								p := newPainter(backend, geometry.Rect(0, 0, 64, 48), scale)
+								p := newPainter(backend, geometry.Rect(0, 0, 64, 48))
 								p.SetTransform(transform)
 								p.SetClipRect(geometry.Rect(2, 2, 58, 42))
 								PaintStyledBox(p, rect, s)

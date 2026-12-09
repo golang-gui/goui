@@ -247,7 +247,7 @@ func (b *rootBase) drawSurfaceFrame(content Widget, background, border style.Sty
 	}
 
 	bounds := geometry.Rect(0, 0, size.Width, size.Height)
-	guiPainter := newPainter(b.painter, bounds, scale)
+	guiPainter := newPainter(b.painter, bounds)
 	drawn := false
 	b.traceFramePhase("goui.begin")
 	if f := b.frameCapture; f != nil {
@@ -374,7 +374,7 @@ func (b *rootBase) renderWidgetImage(widget Widget, scale float32) (image.Image,
 		r.Offscreen++
 	}
 	return b.painter.RenderImage(int(w), int(h), scale, func() {
-		p := newPainter(b.painter, geometry.Rect(0, 0, rect.Width, rect.Height), scale)
+		p := newPainter(b.painter, geometry.Rect(0, 0, rect.Width, rect.Height))
 		tree := paintTree{p: p, offscreen: true}
 		tree.draw(widget, p.bounds)
 	})

@@ -1137,7 +1137,7 @@ func TestMenuCheckIndicatorPartAndBounds(t *testing.T) {
 				}
 				backend.Begin(80*scale, 28*scale, scale)
 				backend.Clear(graphics.Color{})
-				row.Paint(newPainter(backend, geometry.Rect(0, 0, 80, 28), scale))
+				row.Paint(newPainter(backend, geometry.Rect(0, 0, 80, 28)))
 				backend.End()
 				ink := 0
 				for y := 0; y < int(28*scale); y++ {

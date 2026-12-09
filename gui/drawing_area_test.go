@@ -390,7 +390,7 @@ func TestDrawingAreaRespectsCallerClip(t *testing.T) {
 	area.Arrange(geometry.Rect(0, 0, 6, 4))
 	bounds := geometry.Rect(0, 0, 8, 4)
 	img, err := backend.RenderImage(8, 4, 1, func() {
-		p := newPainter(backend, bounds, 1)
+		p := newPainter(backend, bounds)
 		p.paintInBounds("drawing area", func(draw Painter) {
 			draw.SetClipRect(geometry.Rect(2, 0, 5, 4))
 			area.Paint(draw)

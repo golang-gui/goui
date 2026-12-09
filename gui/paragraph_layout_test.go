@@ -287,7 +287,7 @@ func TestParagraphPaintIntersectsCallerClip(t *testing.T) {
 	backend := &textGridRecordingBackend{scale: 1}
 	bounds := geometry.Rect(0, 0, 160, 40)
 	strip := geometry.Rect(13, 6, 9, 7)
-	p := newPainter(backend, bounds, 1)
+	p := newPainter(backend, bounds)
 	p.paintInBounds("paragraph", func(draw Painter) {
 		draw.SetClipRect(strip)
 		paragraph.Paint(forwardingPainter{draw}, geometry.Point{X: 5, Y: 4})

@@ -81,7 +81,6 @@ type painter struct {
 	state    painterState
 	saves    []painterState
 	callback paintCallback
-	scale    float32
 
 	appliedSnapDisabled bool
 	appliedClip         geometry.Rectangle
@@ -91,62 +90,34 @@ type painter struct {
 }
 
 type painterState struct {
-	// The caller supplies layout and drawing origins with their clip limits.
-	logical, target paintSpace
-	// userXform is the transform supplied in callback-local coordinates.
+	origin            geometry.Point
+	clip              geometry.Rectangle
 	userXform         geometry.Transform
 	pixelSnapDisabled bool
 }
 
 type paintCallback struct {
-	name                    string
-	saveDepth               int
-	logicalClip, targetClip geometry.Rectangle // immutable limits for SetClipRect
+	name      string
+	saveDepth int
+	clip      geometry.Rectangle // immutable limit for SetClipRect
 }
 
-// Accumulate origins in float64 so an offscreen content origin and a distant
-// child can cancel before converting viewport-local coordinates to float32.
-type paintSpace struct {
-	x, y float64
-	clip geometry.Rectangle
-}
-
-func (s paintSpace) intersect(r geometry.Rectangle) geometry.Rectangle {
-	x, y := s.x+float64(r.X), s.y+float64(r.Y)
-	left, top := max(float64(s.clip.X), x), max(float64(s.clip.Y), y)
-	right := min(float64(s.clip.X)+float64(s.clip.Width), x+float64(r.Width))
-	bottom := min(float64(s.clip.Y)+float64(s.clip.Height), y+float64(r.Height))
-	if right <= left || bottom <= top {
-		return geometry.Rectangle{}
-	}
-	return geometry.Rect(float32(left), float32(top), float32(right-left), float32(bottom-top))
-}
-
-func (s paintSpace) child(x, y float64, size geometry.Size) paintSpace {
-	s.x += x
-	s.y += y
-	s.clip = s.intersect(geometry.Rectangle{Size: size})
-	return s
-}
-
-func newPainter(base graphics.Painter, bounds geometry.Rectangle, scale float32) *painter {
-	space := paintSpace{clip: bounds}
+func newPainter(base graphics.Painter, bounds geometry.Rectangle) *painter {
 	return &painter{
 		base:     base,
-		scale:    scale,
 		bounds:   bounds,
-		state:    painterState{logical: space, target: space, userXform: geometry.Identity()},
-		callback: paintCallback{logicalClip: bounds, targetClip: bounds},
+		state:    painterState{clip: bounds, userXform: geometry.Identity()},
+		callback: paintCallback{clip: bounds},
 	}
 }
 
 // drawIn isolates one synchronous drawing callback. Its caller supplies the
-// coordinate spaces, structural clips and diagnostic name.
-func (p *painter) drawIn(name string, logical, target paintSpace, draw func(Painter)) {
+// origin, structural clip and diagnostic name.
+func (p *painter) drawIn(name string, origin geometry.Point, clip geometry.Rectangle, draw func(Painter)) {
 	parent, caller := p.state, p.callback
 	depth := len(p.saves)
-	p.callback = paintCallback{name: name, saveDepth: depth, logicalClip: logical.clip, targetClip: target.clip}
-	p.state = painterState{logical: logical, target: target, userXform: geometry.Identity()}
+	p.callback = paintCallback{name: name, saveDepth: depth, clip: clip}
+	p.state = painterState{origin: origin, clip: clip, userXform: geometry.Identity()}
 	defer func() {
 		failure := recover()
 		unbalanced := len(p.saves) - depth
@@ -165,8 +136,7 @@ func (p *painter) drawIn(name string, logical, target paintSpace, draw func(Pain
 }
 
 func (p *painter) paintInBounds(name string, draw func(Painter), bounds geometry.Rectangle) {
-	space := paintSpace{clip: bounds}
-	p.drawIn(name, space, space, draw)
+	p.drawIn(name, geometry.Point{}, bounds, draw)
 }
 
 func (p *painter) Save() {
@@ -219,14 +189,12 @@ func (p *painter) applyPixelSnap() {
 }
 
 func (p *painter) SetClipRect(rect geometry.Rectangle) {
-	p.state.logical.clip = p.callback.logicalClip
-	p.state.target.clip = p.callback.targetClip
+	p.state.clip = p.callback.clip
 	p.IntersectClipRect(rect)
 }
 
 func (p *painter) IntersectClipRect(rect geometry.Rectangle) {
-	p.state.logical.clip = p.state.logical.intersect(rect)
-	p.state.target.clip = p.state.target.intersect(rect)
+	p.state.clip = intersectLocalRect(p.state.clip, p.state.origin, rect)
 	p.applyClip()
 }
 
@@ -238,7 +206,7 @@ func (p *painter) SetTransform(matrix geometry.Transform) {
 // fullTransform maps Widget-local coordinates through the Widget's own
 // transform and then into window coordinates.
 func (p *painter) fullTransform() geometry.Transform {
-	return geometry.Translate(float32(p.state.target.x), float32(p.state.target.y)).Multiply(p.state.userXform)
+	return geometry.Translate(p.state.origin.X, p.state.origin.Y).Multiply(p.state.userXform)
 }
 
 func (p *painter) applyState() {
@@ -333,11 +301,11 @@ func (p *painter) DrawImage(rect geometry.Rectangle, img graphics.Image) {
 }
 
 func (p *painter) canDraw() bool {
-	return !emptyRect(p.state.logical.clip) && !emptyRect(p.state.target.clip)
+	return !emptyRect(p.state.clip)
 }
 
 func (p *painter) applyClip() {
-	clip := p.state.target.clip
+	clip := p.state.clip
 	// graphics.Painter uses the zero rectangle to disable native clipping. A
 	// full-target GUI clip has the same native representation. An empty GUI
 	// clip is also represented this way at the backend, but canDraw suppresses

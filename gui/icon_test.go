@@ -184,7 +184,7 @@ func TestIconSoftwarePixels(t *testing.T) {
 		func() {
 			defer backend.Destroy()
 			spy := &iconUploadBackend{Painter: backend}
-			p := newPainter(spy, geometry.Rect(0, 0, 40, 20), scale)
+			p := newPainter(spy, geometry.Rect(0, 0, 40, 20))
 			i := NewIcon(iconTestDraw(func(p Painter, rect geometry.Rectangle, c Color) {
 				p.Save()
 				defer p.Restore()
@@ -235,7 +235,7 @@ func TestIconSoftwareMatchesDirectTranslucentDrawing(t *testing.T) {
 	i.Arrange(geometry.Rect(0, 0, 8, 8))
 	backend.Begin(16, 8, 1)
 	backend.Clear(Color{})
-	paintWidget(i, newPainter(backend, geometry.Rect(0, 0, 16, 8), 1))
+	paintWidget(i, newPainter(backend, geometry.Rect(0, 0, 16, 8)))
 	backend.FillRect(graphics.Rect(8, 0, 8, 8), graphics.ColorOf(c))
 	backend.End()
 	for y := 0; y < 8; y++ {
@@ -289,7 +289,7 @@ func (f iconTestDraw) Image(w, h int, c Color) image.Image {
 		panic(err)
 	}
 	defer p.Destroy()
-	gp := newPainter(p, geometry.Rect(0, 0, float32(w), float32(h)), 1)
+	gp := newPainter(p, geometry.Rect(0, 0, float32(w), float32(h)))
 	p.Begin(float32(w), float32(h), 1)
 	func() {
 		defer p.End()
@@ -374,7 +374,7 @@ func (n *iconCachedImage) Destroy() {
 }
 
 func iconFrame(p *iconCacheBackend, scale float32, draw func(*painter)) {
-	gp := newPainter(p, geometry.Rect(0, 0, 200, 200), scale)
+	gp := newPainter(p, geometry.Rect(0, 0, 200, 200))
 	p.Begin(200*scale, 200*scale, scale)
 	defer p.End()
 	draw(gp)
@@ -610,7 +610,7 @@ func TestIconImageUploadRetryAndInvalidOutput(t *testing.T) {
 }
 
 func TestPainterRasterScaleAndFrameCleanup(t *testing.T) {
-	p := newPainter(&recordingPainterBackend{scale: 2}, geometry.Rect(0, 0, 10, 10), 2)
+	p := newPainter(&recordingPainterBackend{scale: 2}, geometry.Rect(0, 0, 10, 10))
 	p.SetTransform(geometry.Translate(200, 300).Rotate(20).Scale(-2, 3))
 	if math.Abs(float64(p.PixelScale()-6)) > 1e-5 {
 		t.Fatal(p.PixelScale())
@@ -647,7 +647,7 @@ func TestIconImageSoftwarePixels(t *testing.T) {
 		n := 0
 		i := NewIcon(solidIconSource(&n))
 		i.Arrange(geometry.Rect(4, 4, 8, 8))
-		gp := newPainter(backend, geometry.Rect(0, 0, 20, 20), scale)
+		gp := newPainter(backend, geometry.Rect(0, 0, 20, 20))
 		backend.Begin(20*scale, 20*scale, scale)
 		backend.Clear(Color{})
 		paintWidget(i, gp)
@@ -680,7 +680,7 @@ func TestIconMissingPlaceholderPixels(t *testing.T) {
 				spy := &iconUploadBackend{Painter: base}
 				i := NewIcon(testIconImage(func(int, int, Color) image.Image { return nil }))
 				i.Arrange(geometry.Rect(0, 0, 16, 16))
-				gp := newPainter(spy, geometry.Rect(0, 0, 40, 40), scale)
+				gp := newPainter(spy, geometry.Rect(0, 0, 40, 40))
 				base.Begin(40*scale, 40*scale, scale)
 				base.Clear(Color{})
 				// Explicit clockwise matrix in Y-down coordinates; keep the pixel

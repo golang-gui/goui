@@ -3,7 +3,6 @@ package widgets
 import (
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/gui"
-	viewlayout "github.com/golang-gui/goui/internal/viewport"
 	"github.com/golang-gui/goui/layout"
 	"github.com/golang-gui/goui/style"
 )
@@ -158,7 +157,6 @@ func (v *TreeView) rowState(flat flatTreeRow) TreeRow {
 
 type treeRow struct {
 	gui.WidgetBase
-	viewlayout.Layout
 	view         *TreeView
 	delegate     TreeItemDelegate
 	bound        TreeRow
@@ -188,7 +186,8 @@ func (l *treeRowLayout) Measure(children []layout.Child, c layout.Constraint) la
 func (l *treeRowLayout) Arrange(children []layout.Child, rect geometry.Rectangle) {
 	if len(children) > 0 {
 		size := children[0].Measure(layout.Unbounded()).Size
-		viewlayout.Arrange(&l.row.Layout, l.row.content, geometry.Rect(rect.X, rect.Y, max(rect.Width, size.Width), rect.Height), geometry.Point{X: l.row.scrollX})
+		x := float32(float64(rect.X) - float64(l.row.scrollX))
+		l.row.content.Arrange(geometry.Rect(x, rect.Y, max(rect.Width, size.Width), rect.Height))
 	}
 }
 

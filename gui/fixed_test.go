@@ -151,7 +151,7 @@ func TestFixedPaintingClippingAndSemanticBounds(t *testing.T) {
 	}
 	fixed.Arrange(geometry.Rect(10, 20, 100, 80))
 	backend := new(recordingPainterBackend)
-	paintWidget(fixed, newPainter(backend, geometry.Rect(0, 0, 200, 200), 1))
+	paintWidget(fixed, newPainter(backend, geometry.Rect(0, 0, 200, 200)))
 	if len(backend.fills) != 2 || backend.fills[0].rect.X != 1 || backend.fills[1].rect.X != 2 {
 		t.Fatal("容器额外绘制、层次错误或视口外子项仍被绘制")
 	}

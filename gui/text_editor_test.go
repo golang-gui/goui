@@ -1839,9 +1839,8 @@ func TestTextEditorInputFilterReentry(t *testing.T) {
 	}
 }
 
-// 正文段落共享整数物理像素位移，固定外框和布局 clip 保持原位。
-// 仅模拟最终设备坐标吸附；用独立取整公式检查跨段位移，不依赖原生字体。
-func TestTextViewPaintSharesBodyGridWithFixedViewport(t *testing.T) {
+// 正文段落将小数位移交给文字后端，固定外框和布局 clip 保持原位。
+func TestTextViewPaintUsesContinuousBodyOriginWithFixedViewport(t *testing.T) {
 	for _, scale := range []float32{1, 1.25, 1.5, 2} {
 		t.Run(fmt.Sprintf("scale=%g", scale), func(t *testing.T) {
 			v, _, _ := newEditorFixture(t, strings.Repeat("paragraph\n", 20))
@@ -1849,7 +1848,7 @@ func TestTextViewPaintSharesBodyGridWithFixedViewport(t *testing.T) {
 			v.im = im
 			App.SetStyleSheet(style.Sheet(style.Name("text-view").BackgroundColor(color.White)))
 			v.Arrange(geometry.Rect(7.25, 9.5, 209, 108))
-			// 模拟含不同小数高度的已分配段落，防止整数行高掩盖独立吸附。
+			// 模拟含不同小数高度的已分配段落。
 			v.heights.Set(0, 20.25)
 			v.heights.Set(1, 20.75)
 			v.heights.Set(2, 20.5)
@@ -1860,7 +1859,7 @@ func TestTextViewPaintSharesBodyGridWithFixedViewport(t *testing.T) {
 				v.offset.Y = offset
 				caret, _ := v.caretRect()
 				backend := &textGridRecordingBackend{scale: scale}
-				paintWidget(v, newPainter(backend, geometry.Rect(0, 0, 250, 150), scale))
+				paintWidget(v, newPainter(backend, geometry.Rect(0, 0, 250, 150)))
 				if len(backend.origins) < 3 || len(backend.fills) == 0 {
 					t.Fatal("没有绘制完整段落或背景")
 				}
@@ -1868,9 +1867,9 @@ func TestTextViewPaintSharesBodyGridWithFixedViewport(t *testing.T) {
 					reference = append([]geometry.Point(nil), backend.origins...)
 					clip = backend.textClip
 				}
-				dy := -float32((step*int(scale*4) + 16) / 32)
+				dy := -offset * scale
 				for i := range 3 {
-					if got, want := backend.origins[i], reference[i].Add(geometry.Point{Y: dy}); got != want {
+					if got, want := backend.origins[i], reference[i].Add(geometry.Point{Y: dy}); got.X != want.X || math.Abs(float64(got.Y-want.Y)) > 1e-5 {
 						t.Fatalf("offset=%g paragraph=%d device=%v want=%v", offset, i, got, want)
 					}
 				}
@@ -1909,7 +1908,7 @@ func (p *textGridRecordingBackend) PixelScale() float32 {
 
 func (p *textGridRecordingBackend) DrawTextLayout(origin geometry.Point, _ typography.TextLayout) {
 	point := p.transform.TransformPoint(origin)
-	p.origins = append(p.origins, geometry.Point{X: float32(math.Floor(float64(point.X*p.scale) + .5)), Y: float32(math.Floor(float64(point.Y*p.scale) + .5))})
+	p.origins = append(p.origins, geometry.Point{X: point.X * p.scale, Y: point.Y * p.scale})
 	p.textClip = p.clip
 }
 
@@ -1944,7 +1943,7 @@ func TestTextViewPaintThroughForwardingPainter(t *testing.T) {
 				})
 				w.Arrange(v.Rect())
 				img, err := native.RenderImage(int(230*scale), int(130*scale), scale, func() {
-					paintWidget(w, newPainter(native, geometry.Rect(0, 0, 230, 130), scale))
+					paintWidget(w, newPainter(native, geometry.Rect(0, 0, 230, 130)))
 				})
 				if err != nil {
 					t.Fatal(err)

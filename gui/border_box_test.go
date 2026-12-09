@@ -272,7 +272,7 @@ func TestBorderBoxStyledSoftwareClip(t *testing.T) {
 		}
 		p.Begin(80*scale, 60*scale, scale)
 		p.Clear(Color{})
-		paintWidget(b, newPainter(p, geometry.Rect(0, 0, 80, 60), scale))
+		paintWidget(b, newPainter(p, geometry.Rect(0, 0, 80, 60)))
 		p.End()
 		for _, sample := range []struct {
 			x, y int

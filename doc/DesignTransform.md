@@ -7,8 +7,8 @@
 ## 坐标变换的职责
 
 QPainter 公开世界变换和设备映射，Direct2D 使用目标变换，NanoVG 的
-`nvgTranslate` 组合当前矩阵。GOUI 也向后端提交普通仿射矩阵。滚动内容共享
-整数物理位移是 GUI 对真实滚动布局选择的呈现策略，适用范围由布局决定。
+`nvgTranslate` 组合当前矩阵。GOUI 也向后端提交普通仿射矩阵。滚动内容的矩阵使用连续 DIP 位移，
+Painter 根据图元及设备坐标应用像素对齐。
 [Qt 6 QPainter](https://doc.qt.io/qt-6/qpainter.html#coordinate-transformations) ·
 [Direct2D transforms](https://learn.microsoft.com/en-us/windows/win32/direct2d/direct2d-transforms-overview) ·
 [NanoVG 源码](https://github.com/memononen/nanovg/blob/ce3bf745eb2d2dbc14a50bf2446783f691ac4353/src/nanovg.c#L711)
@@ -146,7 +146,7 @@ GUI 按 Widget 的实际分配遍历，组合绘制原点与当前局部矩阵�
 `graphics.Painter`。用户设置的小数平移、缩放、错切和旋转保留其数学含义。
 
 `Save/Restore` 保存本次回调内的绘图状态，子控件和兄弟控件从各自分配开始。
-跨控件的真实滚动分配由 GUI 遍历换算成目标位置，命中与语义沿逻辑几何换算。
+滚动布局提交父局部矩形，GUI 绘制、命中和语义查询按相同规则累计这些分配。
 [Widget Painter 的坐标与裁剪](DesignWidgetPainter.md#5-坐标transform-与-clip)
 
 ### 7. clip 与 transform 的交互（重要）

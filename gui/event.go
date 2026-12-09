@@ -836,7 +836,9 @@ func hitTest(widget Widget, point geometry.Point) Widget {
 	if widget == nil {
 		return nil
 	}
-	return Pick(widget, subtractPoint(point, widget.Rect().Pos))
+	parent := widgetParentOrigin(widget.base())
+	offset := parent.point()
+	return pickWidget(widget, float64(offset.X)+float64(point.X), float64(offset.Y)+float64(point.Y), parent.child(widget.Rect().Pos))
 }
 
 func (d *EventDispatcher) pick(content Widget, point geometry.Point) Widget {
@@ -869,10 +871,7 @@ func widgetPath(root, target Widget) []Widget {
 }
 
 func containsPoint(rect geometry.Rectangle, point geometry.Point) bool {
-	return point.X >= rect.X &&
-		point.Y >= rect.Y &&
-		point.X < rect.X+rect.Width &&
-		point.Y < rect.Y+rect.Height
+	return containsPointAt(rect, float64(point.X), float64(point.Y))
 }
 
 func subtractPoint(p, q geometry.Point) geometry.Point {
