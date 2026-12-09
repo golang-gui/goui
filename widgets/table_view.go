@@ -7,7 +7,6 @@ import (
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/gui"
-	viewlayout "github.com/golang-gui/goui/internal/viewport"
 	"github.com/golang-gui/goui/layout"
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/graphics"
@@ -1398,12 +1397,10 @@ func (l *tableLayout) Arrange(children []layout.Child, rect geometry.Rectangle) 
 
 type tableHeaderViewport struct {
 	gui.WidgetBase
-	viewlayout.Layout
 }
 
 func (v *TableView) arrangeHeaderRow(width, scrollX float32) {
-	bounds := geometry.Rect(0, 0, max(width, v.columnWidth), v.headerViewport.Rect().Height)
-	viewlayout.Arrange(&v.headerViewport.Layout, v.headerRow, bounds, geometry.Point{X: scrollX})
+	v.headerRow.Arrange(geometry.Rect(-scrollX, 0, max(width, v.columnWidth), v.headerViewport.Rect().Height))
 }
 
 type tableHeaderLayout struct{ view *TableView }

@@ -10,7 +10,6 @@ import (
 	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/gui/textformat"
 	"github.com/golang-gui/goui/internal/diagnostic"
-	"github.com/golang-gui/goui/internal/viewport"
 	"github.com/golang-gui/goui/layout"
 	"github.com/golang-gui/goui/style"
 )
@@ -624,13 +623,7 @@ func (w *WidgetBase) Snapshot() WidgetInfo {
 }
 
 func (w *WidgetBase) windowRect() geometry.Rectangle {
-	rect := w.rect
-	for parent := w.parentWidget; parent != nil; parent = parent.Parent() {
-		parentRect := parent.Rect()
-		rect.X += parentRect.X
-		rect.Y += parentRect.Y
-	}
-	return rect
+	return geometry.Rectangle{Pos: widgetParentOrigin(w).child(w.rect.Pos).point(), Size: w.rect.Size}
 }
 
 func (w *WidgetBase) RequestLayout() {
@@ -780,12 +773,12 @@ func IsDrawable(widget Widget) bool {
 	return !emptyRect(clip)
 }
 
-func allocatedWidgetClip(widget Widget, clip geometry.Rectangle) (geometry.Point, geometry.Rectangle) {
+func allocatedWidgetClip(widget Widget, clip geometry.Rectangle) (widgetOrigin, geometry.Rectangle) {
 	base := widget.base()
 	if base.destroyed || base.unmounting || !widget.Visible() {
-		return geometry.Point{}, geometry.Rectangle{}
+		return widgetOrigin{}, geometry.Rectangle{}
 	}
-	var origin geometry.Point
+	var origin widgetOrigin
 	if parent := base.parentWidget; parent != nil {
 		origin, clip = allocatedWidgetClip(parent, clip)
 	}
@@ -793,8 +786,8 @@ func allocatedWidgetClip(widget Widget, clip geometry.Rectangle) (geometry.Point
 		return origin, clip
 	}
 	rect := widget.Rect()
-	origin = origin.Add(rect.Pos)
-	return origin, clip.Intersect(geometry.Rectangle{Pos: origin, Size: rect.Size})
+	origin = origin.child(rect.Pos)
+	return origin, intersectLocalRect(clip, origin.point(), geometry.Rectangle{Size: rect.Size})
 }
 
 // liveRoot returns root, or nil if it has been destroyed — letting a host drop
@@ -1047,7 +1040,6 @@ func (w *WidgetBase) detach(child Widget) {
 	}
 	if w.parentWidget != nil {
 		parent := w.parentWidget
-		viewport.Forget(parent, child)
 		parentBase := parent.base()
 		index := slices.Index(parentBase.children, child)
 		if index >= 0 {
@@ -1296,13 +1288,28 @@ func (c widgetLayoutChild) MainWeight() float32 {
 // It searches only this subtree, not covering siblings or window decorations,
 // and causes no input, hover or focus changes.
 func Pick(widget Widget, point geometry.Point) Widget {
+	if widget == nil {
+		return nil
+	}
+	origin := widgetParentOrigin(widget.base()).child(widget.Rect().Pos)
+	offset := origin.point()
+	return pickWidget(widget, float64(offset.X)+float64(point.X), float64(offset.Y)+float64(point.Y), origin)
+}
+
+// pickWidget uses the same projected origin as painting and snapshots. The
+// input position stays in the initial coordinate space throughout traversal.
+func pickWidget(widget Widget, x, y float64, origin widgetOrigin) Widget {
 	if widget == nil || widget.base().destroyed || !windowVisible(widget) ||
-		!containsPoint(geometry.Rect(0, 0, widget.Rect().Width, widget.Rect().Height), point) {
+		!containsPointAt(geometry.Rectangle{Pos: origin.point(), Size: widget.Rect().Size}, x, y) {
 		return nil
 	}
 	children := widget.Children()
 	for i := len(children) - 1; i >= 0; i-- {
-		if target := hitTest(children[i], point); target != nil {
+		child := children[i]
+		if child == nil {
+			continue
+		}
+		if target := pickWidget(child, x, y, origin.child(child.Rect().Pos)); target != nil {
 			return target
 		}
 	}

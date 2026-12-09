@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/golang-gui/goui/core/geometry"
-	"github.com/golang-gui/goui/internal/viewport"
 	"github.com/golang-gui/goui/layout"
 	"github.com/golang-gui/goui/platform/dragdrop"
 	"github.com/golang-gui/goui/platform/events"
@@ -804,7 +803,7 @@ func TestRenderWidgetSubtree(t *testing.T) {
 	// Warm the widget's image cache on its normal painter.
 	p.Begin(200, 200, 2)
 	p.Clear(graphics.Color{})
-	paintWidget(parent, newPainter(p, geometry.Rect(0, 0, 100, 100), 2))
+	paintWidget(parent, newPainter(p, geometry.Rect(0, 0, 100, 100)))
 	p.End()
 	native := picture.paintImage
 	original := child.Rect()
@@ -855,7 +854,7 @@ func TestRenderWidgetExcludesIncomingScroll(t *testing.T) {
 	win.SetWidget(root)
 	root.Arrange(geometry.Rect(0, 0, 20, 10))
 	for _, offset := range []float32{0, .375, .625} {
-		viewport.Arrange(&root.Layout, item, geometry.Rect(4.25, 1, 6, 4), geometry.Point{X: offset})
+		item.Arrange(geometry.Rect(4.25-offset, 1, 6, 4))
 		img, err := RenderWidget(item, 1)
 		if err != nil {
 			t.Fatal(err)
@@ -1097,7 +1096,7 @@ func TestWidgetRelativeMoveOrder(t *testing.T) {
 				id := child.ID()
 				child.(*painterTestWidget).paint = func(Painter) { painted += id }
 			}
-			paintWidget(parent, newPainter(new(recordingPainterBackend), bounds, 1))
+			paintWidget(parent, newPainter(new(recordingPainterBackend), bounds))
 			if painted != tc.want {
 				t.Fatalf("paint order=%s want=%s", painted, tc.want)
 			}

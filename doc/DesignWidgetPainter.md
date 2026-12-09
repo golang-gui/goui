@@ -282,20 +282,30 @@ GOUI 的实际阶段按上图与回归测试确定。
 
 ## 5. 坐标、Transform 与 Clip
 
-Widget 局部、窗口局部都使用 DIP。遍历同时保留逻辑位置和绘制位置。
-普通分配沿父局部位置累加。滚动分配保留原始内容原点，按当前目标倍率换算其位移，
-在 float64 中完成相减后再向后端提交 float32 矩阵。这样视口附近的子项能保留
-小数位置，即使它与父级在内容空间中都有很大的坐标。
+Widget 局部和窗口局部都使用 DIP。Widget.Rect 保存布局提交的父局部矩形。
+普通滚动内容以负偏移分配，虚拟内容在 LayoutVisible 中提交可见项的位置。
+绘制、命中、窗口坐标查询和可绘制判断共同消费这些矩形。
 
-有效矩阵为 `Translate(绘制原点).Multiply(用户变换)`。`SetTransform` 替换当前
-Widget 的局部变换。每个子项从自己的分配和单位用户矩阵开始，父级在 Paint
-中设置的旋转、缩放及显式裁剪仅在该回调中有效。
+父局部位置按根到叶的顺序在 float64 中累计，在统一位置投影为 float32 的
+窗口局部原点。绘制平移和 Snapshot 的 Bounds 使用相同投影。命中遍历保持输入
+点所在的初始坐标空间，使用相同的窗口原点检查各层矩形。Pick 的输入仍是目标
+控件的局部 DIP，事件的局部位置由窗口位置减去该控件的投影原点得到。
+矩形的点包含规则是左上包含、右下排除。
 
-每一层先检查分配与祖先在逻辑空间是否相交，再将该层边界映射到自己的绘制位置，
-与祖先的目标 DIP 裁剪求交。这样固定视口留在原位，滚动行的边界随行移动。
-`SetClipRect` 在结构边界内替换显式裁剪。`IntersectClipRect` 对当前有效范围
-继续求交。两者的输入都是局部布局 DIP，独立于用户绘制矩阵。相交操作保留空交集，
-`Restore` 可恢复先前范围，`SetClipRect` 可在结构边界内重新指定范围。
+每层先将自己的已分配矩形与祖先结构裁剪求交，空交集停止该子树遍历。
+IsDrawable 复用相同的原点和求交计算，并应用宿主的实际屏幕裁剪。
+Snapshot 的 Bounds 保留完整分配，Visible 表达控件可见状态，绘制裁出由
+IsDrawable 单独描述。RenderWidget 以目标控件自身左上角作为输出原点，使用
+离屏目标裁剪和相同的遍历算法，子树内部的分配正常参与绘制。
+
+Painter 每个回调持有一份原点、有效裁剪、用户矩阵和像素对齐状态。
+有效矩阵为 Translate(原点).Multiply(用户变换)。SetTransform 替换当前回调的
+局部绘制矩阵。子项从自身分配和单位用户矩阵开始建立绘制上下文。
+
+SetClipRect 在当前回调的结构边界内替换显式裁剪，IntersectClipRect 继续求交。
+两者接收局部布局 DIP，独立于用户绘制矩阵。转换时先在 float64 中平移并求交，
+保留大局部原点附近的有效宽高，再转换为窗口局部矩形。空交集抑制绘制，
+Restore 恢复保存的范围，SetClipRect 可从回调结构上限重新指定范围。
 复合绘制如 ParagraphLayout 的分页用 `Save → IntersectClipRect → Draw → Restore`，
 使外层编辑视口和每页裁剪同时生效。实现自定义 Painter 时须支持这两个操作。
 [Qt 6 QPainter 裁剪](https://doc.qt.io/qt-6/qpainter.html#clipping)
@@ -322,7 +332,7 @@ Software、OpenGL 和 Direct2D 对最终交集各取一次物理像素包络，�
 
 ## 7. ScrollView viewport
 
-ScrollView 使用真实的内部结构节点表达裁剪，而不是特殊 Painter 调用：
+ScrollView 使用内部结构节点表达内容可见区域和裁剪。
 
 ```text
 ScrollView
@@ -343,7 +353,7 @@ ScrollView
 ## 8. 验证要点
 
 - Widget-local 坐标、嵌套窗口原点和祖先结构裁剪。
-- 父 Paint 状态不影响子节点，兄弟节点相互隔离。
+- 每个绘制回调独立管理状态，子节点和兄弟节点从自己的结构几何开始。
 - 可见性、树顺序、空 clip 和连续替换 clip。
 - Save/Restore 嵌套、越界、遗漏以及 Paint panic 后恢复。
 - ScrollView viewport 的绘制裁剪、滚动条命中顺序和语义过滤。

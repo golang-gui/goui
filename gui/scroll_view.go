@@ -8,7 +8,6 @@ import (
 	"github.com/golang-gui/goui/animation"
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/core/signal"
-	"github.com/golang-gui/goui/internal/viewport"
 	"github.com/golang-gui/goui/layout"
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/graphics"
@@ -115,7 +114,6 @@ type ScrollView struct {
 // automatically and intersects that child's clip with the viewport bounds.
 type scrollViewport struct {
 	WidgetBase
-	viewport.Layout
 }
 
 // ScrollGeometry describes the last completed allocation in ScrollView-local
@@ -946,7 +944,7 @@ func (sv *ScrollView) arrangeContent() {
 		sv.content.Arrange(geometry.Rect(0, 0, area.Width, area.Height))
 		sc.LayoutVisible(area, geometry.Point{X: sv.scrollX, Y: sv.scrollY})
 	} else {
-		viewport.Arrange(&sv.viewport.Layout, sv.content, geometry.Rect(0, 0, sv.contentWidth, sv.contentHeight), geometry.Point{X: sv.scrollX, Y: sv.scrollY})
+		sv.content.Arrange(geometry.Rect(-sv.scrollX, -sv.scrollY, sv.contentWidth, sv.contentHeight))
 	}
 }
 

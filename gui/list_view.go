@@ -6,7 +6,6 @@ import (
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/core/signal"
-	viewlayout "github.com/golang-gui/goui/internal/viewport"
 	"github.com/golang-gui/goui/layout"
 )
 
@@ -33,8 +32,6 @@ type ListItemLayoutDelegate interface {
 	ItemLayout(index int, item Widget, bounds, viewport geometry.Rectangle) (contentBounds geometry.Rectangle, scrollOffset geometry.Point)
 }
 
-type listViewportLayout = viewlayout.Layout
-
 // ListView is a virtualized list: it implements Scrollable and keeps only the
 // items visible in the viewport attached to the tree. It must be wrapped in a
 // ScrollView, which owns the scroll offset, wheel input and scrollbar.
@@ -45,7 +42,6 @@ type listViewportLayout = viewlayout.Layout
 // and images size themselves.
 type ListView struct {
 	WidgetBase
-	listViewportLayout
 	model    ListModel
 	delegate ListItemDelegate
 
@@ -589,7 +585,9 @@ func (lv *ListView) LayoutVisible(viewport geometry.Size, offset geometry.Point)
 				return
 			}
 		}
-		viewlayout.Arrange(&lv.listViewportLayout, w, bounds, itemOffset)
+		bounds.X = float32(float64(bounds.X) - float64(itemOffset.X))
+		bounds.Y = float32(float64(bounds.Y) - float64(itemOffset.Y))
+		w.Arrange(bounds)
 		if lv.Destroyed() || revision != lv.revision {
 			return
 		}

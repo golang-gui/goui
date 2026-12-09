@@ -191,7 +191,7 @@ func TestCircularCaptionGlyphPixels(t *testing.T) {
 				glyph := &captionIcon{controls: win.controls, index: index}
 				glyph.Arrange(geometry.Rect(8, 8, 12, 12))
 				img, err := backend.RenderImage(32, 32, 1, func() {
-					paintWidget(glyph, newPainter(backend, geometry.Rect(0, 0, 32, 32), 1))
+					paintWidget(glyph, newPainter(backend, geometry.Rect(0, 0, 32, 32)))
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -686,7 +686,7 @@ func TestCloseCaptionGlyphPixelCoverage(t *testing.T) {
 					glyph := &captionIcon{controls: win.controls, index: 2}
 					glyph.Arrange(geometry.Rect(x, (height-12)/2, 12, 12))
 					img, err := backend.RenderImage(128, 128, scale, func() {
-						paintWidget(glyph, newPainter(backend, geometry.Rect(0, 0, 128/scale, 128/scale), scale))
+						paintWidget(glyph, newPainter(backend, geometry.Rect(0, 0, 128/scale, 128/scale)))
 					})
 					if err != nil {
 						t.Fatal(err)

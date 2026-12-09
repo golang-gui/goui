@@ -582,10 +582,23 @@ ScrollView 维护真实的小数 DIP 偏移和可见范围。普通内容的实�
 表头可以与正文共享水平位置并拥有独立的纵向位置和裁剪。
 [Qt Quick ScrollBar 的独立摆放](https://doc.qt.io/qt-6/qml-qtquick-controls-scrollbar.html#attaching-scrollbar-to-a-flickable)
 
-内置视口保留自己分配的子内容原点和实际偏移。呈现时，同一片移动内容共享
-`-floor(offset * scale + 0.5)` 个物理像素的位移。先在 float64 中将内容原点
-与呈现偏移相减，再将视口附近的局部变换交给 Painter。屏外内容长度、视口尺寸
-及输入事件的类型均不参与取整。分配、替换或回收子项时，其定位由所属容器管理。
+普通内容的最终 Rect 由 ScrollView 直接安排。虚拟内容和特殊行布局在所属控件中
+计算最终位置，ListItemLayoutDelegate 返回的内容矩形与偏移在 ListView 安排时
+应用一次。TreeView 行的横向内容和 TableView 表头也通过自己的布局提交位置。
+
+GUI 通用遍历累计已提交的父局部矩形并求结构裁剪，命中、Snapshot 与
+IsDrawable 使用同一坐标规则。内容实现中的高精度文档位置先减去滚动偏移，
+再生成视口附近的局部 DIP 几何。公开 float32 坐标按其可表达精度提交。
+像素对齐由最终图元、变换和 Painter 状态决定。
+
+该布局分工参考 Qt Widgets 6.8.3 的内容移动、GTK 4.18.6 对普通内容与
+GtkScrollable 的协作、Avalonia 11.3.0 的负偏移安排，以及 Flutter 3.29.0
+绘制与命中共用滚动偏移的坐标契约。GOUI 采用已经提交的 Widget.Rect 统一定位，
+内部 viewport Widget 提供结构裁剪，像素对齐使用 Painter 的图元规则。
+[Qt Widgets](https://github.com/qt/qtbase/blob/v6.8.3/src/widgets/widgets/qscrollarea.cpp#L135) ·
+[GTK](https://github.com/GNOME/gtk/blob/4.18.6/gtk/gtkscrolledwindow.c#L4318) ·
+[Avalonia](https://github.com/AvaloniaUI/Avalonia/blob/11.3.0/src/Avalonia.Controls/Presenters/ScrollContentPresenter.cs#L396) ·
+[Flutter](https://github.com/flutter/flutter/blob/3.29.0/packages/flutter/lib/src/widgets/single_child_scroll_view.dart#L509)
 
 | 组件 | 布局与绘制 |
 | --- | --- |
@@ -593,7 +606,7 @@ ScrollView 维护真实的小数 DIP 偏移和可见范围。普通内容的实�
 | ListView | 默认行跟随双轴。可选 `ListItemLayoutDelegate.ItemLayout` 返回未滚动的行矩形及要应用的偏移，ListView 统一分配和回收 |
 | TreeView | 行背景随 Y，行内容随 X，左右留白固定 |
 | TableView | 表头使用正文视口的实际 X 和宽度。列与正文共用水平位移 |
-| TextView / TextInput | 自绘正文使用同一个呈现起点。分页、选区、预编辑、占位和绘制光标遵循同一位置。单行垂直居中取布局值，IME 光标取逻辑位置 |
+| TextView / TextInput | 自绘正文使用同一个连续 DIP 起点。分页、选区、预编辑、占位和绘制光标遵循同一位置。单行垂直居中取布局值，IME 光标取逻辑位置 |
 
 Software/OpenGL 的文字位图按最终设备位置 `floor(x+0.5)` 定位。Direct2D
 以 `NO_SNAP` 提交布局，保留原生文字呈现参数。原尺寸图片保持源像素，

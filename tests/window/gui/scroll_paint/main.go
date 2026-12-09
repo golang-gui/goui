@@ -2,7 +2,7 @@
 // 环境：独立桌面；Linux/X11 的 Software/OpenGL，Windows 另验 Direct2D。
 // 启动：go run ./tests/window/gui/scroll_paint [-auto]；通过 GOUI_PLAT_PAINTER
 // 与 GOUI_PLAT_SCALE 选择后端和倍率。建议 1、1.25、1.5、2；后端不得意外回退。
-// -text 改为 TextView 多段正文，检查共同位移、固定外框及选区裁剪。
+// -text 改为 TextView 多段正文，检查正文位移、固定外框及选区裁剪。
 // 初始：绿色固定侧栏和 Fixed 标签，蓝色正文块、文字及半透明圆角随内容移动。
 // 操作：拖动下方外部滚动条，正文横移，绿色侧栏和 Fixed 标签留在原位。
 // -auto 每次等待布局与绘制确认后前进 0.125 DIP，检查 25 帧的固定像素、正文边缘、
@@ -162,13 +162,14 @@ func main() {
 					check(img.At(x, y) == reference.At(x, y), "固定文字或背景发生位移")
 				}
 			}
-			shift := int(math.Floor(float64(offset)*float64(scale) + .5))
-			bx := int(math.Floor(float64((view.X+80.25)*scale)+.5)) - shift
-			by := int((view.Y+51)*scale) - shift
+			originX, originY := view.X-offset, view.Y-offset
+			bx := int(math.Floor(float64((originX+80.25)*scale) + .5))
+			by := int((originY + 51) * scale)
 			check(pixel(bx, by) == (color.RGBA{B: 255, A: 255}) && pixel(bx-1, by).B != 255, "正文未使用实际 DIP 坐标")
-			clipRight := int(math.Ceil(float64(view.X+260.25)*float64(scale))) - shift
-			check(pixel(clipRight-1, int((view.Y+145)*scale)-shift) == (color.RGBA{R: 200, B: 200, A: 255}), "显式裁剪缺少内部像素")
-			check(pixel(clipRight, int((view.Y+145)*scale)-shift) == (color.RGBA{R: 245, G: 245, B: 245, A: 255}), "显式裁剪向外漂移")
+			clipRight := int(math.Ceil(float64((originX + 260.25) * scale)))
+			py := int((originY + 145) * scale)
+			check(pixel(clipRight-1, py) == (color.RGBA{R: 200, B: 200, A: 255}), "显式裁剪缺少内部像素")
+			check(pixel(clipRight, py) == (color.RGBA{R: 245, G: 245, B: 245, A: 255}), "显式裁剪向外漂移")
 			if step == 24 {
 				point := bounds.Pos.Add(geometry.Point{X: 16, Y: 65})
 				for _, kind := range []events.EventType{events.PointerDown, events.PointerUp} {
