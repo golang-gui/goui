@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/golang-gui/goui/core/geometry"
+	"github.com/golang-gui/goui/internal/viewport"
 	"github.com/golang-gui/goui/layout"
 	"github.com/golang-gui/goui/platform/dragdrop"
 	"github.com/golang-gui/goui/platform/events"
@@ -836,6 +837,38 @@ func TestRenderWidgetSubtree(t *testing.T) {
 	}
 	if parent.paints != 1 || child.paints != 4 || surface.presents != 1 {
 		t.Fatal("incorrect subtree painting/presentation")
+	}
+}
+
+// 独立子树的原点在自己的左上角，即使父布局正在滚动。透明 RGBA8 与
+// 不透明绿条的边缘逐像素比较，0.375 DIP 的残余位移会改变该边缘。
+func TestRenderWidgetExcludesIncomingScroll(t *testing.T) {
+	backend, err := software.NewPainter(&widgetRenderSurface{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Destroy()
+	win := testWindowWithSurface(&window{surfaceBase: surfaceBase{rootBase: rootBase{painter: backend}}})
+	root := new(testViewport)
+	item := newPainterTestWidget(func(p Painter) { p.FillRect(geometry.Rect(.25, 0, 2, 3), graphics.RGB(0, 255, 0)) })
+	root.AddChild(item)
+	win.SetWidget(root)
+	root.Arrange(geometry.Rect(0, 0, 20, 10))
+	for _, offset := range []float32{0, .375, .625} {
+		viewport.Arrange(&root.Layout, item, geometry.Rect(4.25, 1, 6, 4), geometry.Point{X: offset})
+		img, err := RenderWidget(item, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for x := 0; x < 6; x++ {
+			want := color.RGBA{}
+			if x < 2 {
+				want = color.RGBA{G: 255, A: 255}
+			}
+			if got := img.(*image.RGBA).RGBAAt(x, 1); got != want {
+				t.Fatalf("offset=%g x=%d got=%v want=%v", offset, x, got, want)
+			}
+		}
 	}
 }
 

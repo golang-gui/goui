@@ -46,8 +46,8 @@ func TestDiagnosticsCountsActualWorkAndFreezesCopies(t *testing.T) {
 	widget.Arrange(geometry.Rect(0, 0, 200, 40))
 	p := newPainter(&testGraphicsPainter{}, widget.Rect(), 1)
 	paintWidget(widget, p)
-	p.offscreen = true
-	paintWidget(widget, p)
+	tree := paintTree{p: p, offscreen: true}
+	tree.draw(widget, widget.Rect())
 	widget.RequestPaint()
 	widget.RequestLayout()
 	s := d.Snapshot()

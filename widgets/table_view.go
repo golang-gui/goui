@@ -7,6 +7,7 @@ import (
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/gui"
+	viewlayout "github.com/golang-gui/goui/internal/viewport"
 	"github.com/golang-gui/goui/layout"
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/graphics"
@@ -66,7 +67,7 @@ func NewTableView() *TableView {
 		headers: make(map[*TableColumn]*tableHeader), realized: make(map[string]*tableRow)}
 	v.SetFocusable(true)
 	v.SetMainWeight(1)
-	v.headerViewport, v.headerRow = &tableHeaderViewport{view: v}, new(gui.WidgetBase)
+	v.headerViewport, v.headerRow = new(tableHeaderViewport), new(gui.WidgetBase)
 	v.headerViewport.SetLayoutManager(layout.NewFillLayout())
 	v.headerViewport.AddChild(v.headerViewport, v.headerRow)
 	v.headerRow.SetLayoutManager(&tableHeaderLayout{view: v})
@@ -884,19 +885,6 @@ type tableHeader struct {
 	handle *tableResizeHandle
 }
 
-// The independently clipped header shares the body's horizontal paint grid.
-type tableHeaderViewport struct {
-	gui.WidgetBase
-	view *TableView
-}
-
-func (v *tableHeaderViewport) ChildPaintOffset() (geometry.Point, geometry.Point) {
-	// Match the body's window-space anchor even when the scroll frame has
-	// fractional insets. Both independently clipped subtrees move together.
-	bodyX := v.view.scroll.Rect().X + v.view.scroll.ScrollGeometry().Viewport.X
-	return v.view.headerRow.Rect().Pos, geometry.Point{X: v.view.columnWidth + bodyX - v.Rect().X}
-}
-
 func newTableHeader(v *TableView, c *TableColumn) *tableHeader {
 	h := &tableHeader{view: v, column: c, label: gui.NewLabel(c.title)}
 	h.label.SetStyleName(v.styleName())
@@ -1397,9 +1385,25 @@ func (l *tableLayout) Arrange(children []layout.Child, rect geometry.Rectangle) 
 	v.columnLayoutSize = size
 	header := children[0].Measure(layout.Loose(geometry.Size{Width: width, Height: layout.Inf}))
 	headerHeight := min(height, header.Height)
-	v.headerViewport.Arrange(geometry.Rect(w, h, width, headerHeight))
 	children[1].Measure(layout.Tight(geometry.Size{Width: width, Height: max(0, height-headerHeight)}))
 	children[1].Arrange(geometry.Rect(w, h+headerHeight, width, max(0, height-headerHeight)))
+	if v.Destroyed() {
+		return
+	}
+	// The body's frame and bars determine the actual column viewport.
+	page := v.scroll.ScrollGeometry().Viewport
+	v.headerViewport.Arrange(geometry.Rect(w+page.X, h, page.Width, headerHeight))
+	v.arrangeHeaderRow(page.Width, v.scroll.ScrollX())
+}
+
+type tableHeaderViewport struct {
+	gui.WidgetBase
+	viewlayout.Layout
+}
+
+func (v *TableView) arrangeHeaderRow(width, scrollX float32) {
+	bounds := geometry.Rect(0, 0, max(width, v.columnWidth), v.headerViewport.Rect().Height)
+	viewlayout.Arrange(&v.headerViewport.Layout, v.headerRow, bounds, geometry.Point{X: scrollX})
 }
 
 type tableHeaderLayout struct{ view *TableView }
@@ -1453,10 +1457,7 @@ func (b *tableBody) LayoutVisible(viewport geometry.Size, offset geometry.Point)
 	// ScrollView owns scrollbar occupancy. Allocate from its actual viewport,
 	// never from the TableView's outer width or the sum of column preferences.
 	v.setColumnViewportWidth(viewport.Width)
-	headerRect := v.headerViewport.Rect()
-	headerRect.Width = max(0, viewport.Width)
-	v.headerViewport.Arrange(headerRect)
-	v.headerRow.Arrange(geometry.Rect(-offset.X, 0, max(viewport.Width, v.columnWidth), v.headerViewport.Rect().Height))
+	v.arrangeHeaderRow(viewport.Width, offset.X)
 	v.list.Arrange(geometry.Rect(0, 0, max(0, viewport.Width), max(0, viewport.Height)))
 	version := v.revision
 	for _, index := range v.list.VisibleIndexes() {

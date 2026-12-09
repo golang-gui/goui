@@ -1787,7 +1787,8 @@ func (p *testLabelPainter) NewImage(src image.Image) (graphics.Image, error) {
 	return newTestNativeImage(src), nil
 }
 
-func (p *testLabelPainter) SetClipRect(rect geometry.Rectangle) {}
+func (p *testLabelPainter) IntersectClipRect(rect geometry.Rectangle) {}
+func (p *testLabelPainter) SetClipRect(rect geometry.Rectangle)       {}
 
 func (p *testLabelPainter) FillRect(rect geometry.Rectangle, brush graphics.Brush) {}
 
@@ -1870,7 +1871,8 @@ func (p *testTextInputPainter) FillPath(path graphics.Path, brush graphics.Brush
 	p.fillPath, p.fillPathBrush = path, brush
 }
 
-func (p *testTextInputPainter) SetClipRect(rect geometry.Rectangle) { p.clipRect = rect }
+func (p *testTextInputPainter) IntersectClipRect(rect geometry.Rectangle) { p.clipRect = rect }
+func (p *testTextInputPainter) SetClipRect(rect geometry.Rectangle)       { p.clipRect = rect }
 
 func (p *testTextInputPainter) FillRoundRect(rect geometry.Rectangle, radius float32, brush graphics.Brush) {
 	p.fillRect = rect

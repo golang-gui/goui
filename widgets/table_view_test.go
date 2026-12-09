@@ -3219,8 +3219,8 @@ func TestTableViewTouchRowSelection(t *testing.T) {
 	}
 }
 
-// 固定表头与正文分别裁剪，但在小数内缩/倍率下必须共享同一横向绘制网格。
-// GUI的离屏回归验证该契约的实际遍历，这里验证表格真实布局提供的两个参考点。
+// 表头与每个正文行按相同横向位置分配，两个视口及表头高度固定。
+// 离屏的共同位移断言在 GUI 中运行，实际列边线通过 table_borders 窗口验证。
 func TestTableHeaderSharesBodyPaintGrid(t *testing.T) {
 	old := gui.App
 	gui.App = &separatorApp{sheet: style.Sheet(style.Name("table-view").Part("frame").BorderWidth(.25))}
@@ -3231,21 +3231,19 @@ func TestTableHeaderSharesBodyPaintGrid(t *testing.T) {
 	c.SetMinWidth(600.5)
 	tableArrange(v, 240, 180)
 	v.Arrange(geometry.Rect(13.25, 7.5, 240, 180))
-	body := v.scroll.Child().Parent().(interface {
-		ChildPaintOffset() (geometry.Point, geometry.Point)
-	})
-	for _, scale := range []float32{1, 1.25, 2} {
-		for step := 0; step <= 20; step++ {
-			v.scroll.SetScrollX(float32(step) / 10)
-			ho, ha := v.headerViewport.ChildPaintOffset()
-			bo, ba := body.ChildPaintOffset()
-			headerX := v.Rect().X + v.headerViewport.Rect().X
-			bodyX := v.Rect().X + v.scroll.Rect().X + v.scroll.ScrollGeometry().Viewport.X
-			snap := func(anchor, offset float32) float64 {
-				return math.Floor(float64((anchor+offset)*scale)+.5) - math.Floor(float64(anchor*scale)+.5)
-			}
-			if got, want := snap(headerX+ha.X, ho.X), snap(bodyX+ba.X, bo.X); got != want || ho.Y != 0 {
-				t.Fatalf("倍率%g 偏移%g 表头位移%g 正文%g", scale, v.scroll.ScrollX(), got, want)
+	header, body := v.headerViewport.Snapshot().Bounds, v.body.Snapshot().Bounds
+	for step := 0; step <= 20; step++ {
+		offset := float32(step) / 10
+		v.scroll.SetScrollX(offset)
+		if v.headerRow.Rect().Pos != (geometry.Point{X: -offset}) || v.headerViewport.Snapshot().Bounds != header || v.body.Snapshot().Bounds != body {
+			t.Fatalf("offset=%g 表头或固定视口分配错误", offset)
+		}
+		if len(v.realized) == 0 {
+			t.Fatal("缺少已分配的正文行")
+		}
+		for _, row := range v.realized {
+			if row.Snapshot().Bounds.X != v.headerRow.Snapshot().Bounds.X || row.Rect().X != -offset {
+				t.Fatalf("offset=%g 表头与正文行错位 %v vs %v", offset, v.headerRow.Snapshot().Bounds, row.Snapshot().Bounds)
 			}
 		}
 	}

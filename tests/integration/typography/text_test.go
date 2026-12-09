@@ -396,8 +396,15 @@ func (p *textPainter) Restore() {
 	p.SetClipRect(p.stack[last])
 	p.stack = p.stack[:last]
 }
+func (p *textPainter) IntersectClipRect(r geometry.Rectangle) {
+	p.SetClipRect(p.clip.Intersect(r))
+}
 func (p *textPainter) SetClipRect(r geometry.Rectangle) {
 	p.clip = r
+	// 全零在后端表示撤销裁剪。
+	if r.Width <= 0 || r.Height <= 0 {
+		r = geometry.Rect(1, 1, 0, 0)
+	}
 	p.Painter.SetClipRect(r)
 }
 func (p *textPainter) DrawTextLayout(at geometry.Point, l typography.TextLayout) {
