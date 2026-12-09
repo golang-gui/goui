@@ -37,8 +37,8 @@ func SnapOrigin(origin geometry.Point, transform geometry.Transform, deviceScale
 	if !finitePoint(deviceOrigin) {
 		return origin
 	}
-	deviceOrigin.X = float32(math.Round(float64(deviceOrigin.X)))
-	deviceOrigin.Y = float32(math.Round(float64(deviceOrigin.Y)))
+	deviceOrigin.X = float32(math.Floor(float64(deviceOrigin.X) + 0.5))
+	deviceOrigin.Y = float32(math.Floor(float64(deviceOrigin.Y) + 0.5))
 	snapped := deviceTransform.Inverse().TransformPoint(deviceOrigin)
 	if !finitePoint(snapped) {
 		return origin

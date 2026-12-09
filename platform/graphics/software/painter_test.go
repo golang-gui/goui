@@ -2153,7 +2153,8 @@ func TestLongTextRegionPlacementAtFractionalScale(t *testing.T) {
 			origin := geometry.Point{X: -14999.75}
 			base.DrawTextLayout(origin, l)
 			base.End()
-			start := int(math.Round(float64(origin.X * scale)))
+			// 绝对原点的半像素取舍与图片一致，保留跨零点的整数平移协变。
+			start := int(math.Floor(float64(origin.X*scale) + 0.5))
 			for x := 0; x < 100; x++ {
 				want := color.RGBA{}
 				if x >= 8 && x < 92 {
@@ -2173,5 +2174,43 @@ func TestLongTextRegionPlacementAtFractionalScale(t *testing.T) {
 				}
 			}
 		}()
+	}
+}
+
+// 独立输入的单个实色源像素，在设备整数平移后必须保持原像素，仅移动同样距离。
+func TestDrawTextLayoutPreservesIntegerTranslationAcrossZero(t *testing.T) {
+	pixels := make([]byte, 4*4*4)
+	pixels[(1*4+2)*4] = 255
+	pixels[(1*4+2)*4+3] = 255
+	layout := &testTextLayout{bitmap: typography.TextBitmap{Width: 4, Height: 4, Stride: 16, Pixels: pixels}}
+	base, err := NewPainter(&testDrawer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer base.Destroy()
+	var reference *image.RGBA
+	for shift := 0; shift < 2; shift++ {
+		img, err := base.RenderImage(12, 12, 1, func() {
+			base.SetTransform(geometry.Translate(float32(shift), 0))
+			base.DrawTextLayout(geometry.Point{X: -.5, Y: 3}, layout)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rgba := img.(*image.RGBA)
+		if got := rgba.RGBAAt(2+shift, 4); got != (color.RGBA{R: 255, A: 255}) {
+			t.Fatalf("平移 %d 后预期的实色源像素丢失：%v", shift, got)
+		}
+		if reference == nil {
+			reference = rgba
+			continue
+		}
+		for y := 2; y < 9; y++ {
+			for x := 0; x < 8; x++ {
+				if got, want := rgba.RGBAAt(x+1, y), reference.RGBAAt(x, y); got != want {
+					t.Fatalf("整数设备平移未保留源像素：(%d,%d) got=%v want=%v", x+1, y, got, want)
+				}
+			}
+		}
 	}
 }
