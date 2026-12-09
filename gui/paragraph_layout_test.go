@@ -194,9 +194,9 @@ type paragraphPaintPositions struct {
 	points []geometry.Point
 }
 
-func (p *paragraphPaintPositions) Save()                          {}
-func (p *paragraphPaintPositions) Restore()                       {}
-func (p *paragraphPaintPositions) SetClipRect(geometry.Rectangle) {}
+func (p *paragraphPaintPositions) Save()                                {}
+func (p *paragraphPaintPositions) Restore()                             {}
+func (p *paragraphPaintPositions) IntersectClipRect(geometry.Rectangle) {}
 func (p *paragraphPaintPositions) DrawTextLayout(at geometry.Point, _ typography.TextLayout) {
 	p.points = append(p.points, at)
 }
@@ -274,5 +274,26 @@ func TestParagraphCoordinatesProvidedMetrics(t *testing.T) {
 				t.Fatal("原生绘制与局部几何未衔接", draw.points, origin, a.width)
 			}
 		})
+	}
+}
+
+// 分页裁剪应保留调用者已经设置的可见条带，返回后仍可在同一条带内绘制。
+func TestParagraphPaintIntersectsCallerClip(t *testing.T) {
+	const text = "abcdefghijk"
+	paragraph := NewParagraphLayout(&editorTypography{}, typography.TextFormat{WrapMode: WrapNone}, 160, len(text),
+		func(r textedit.Range) (string, error) { return text[r.Start:r.End], nil })
+	defer paragraph.Destroy()
+	paragraph.Prepare(geometry.Rect(0, 0, 160, 40), true)
+	backend := &textGridRecordingBackend{scale: 1}
+	bounds := geometry.Rect(0, 0, 160, 40)
+	strip := geometry.Rect(13, 6, 9, 7)
+	p := newPainter(backend, bounds, 1)
+	p.paintInBounds("paragraph", func(draw Painter) {
+		draw.SetClipRect(strip)
+		paragraph.Paint(forwardingPainter{draw}, geometry.Point{X: 5, Y: 4})
+		fillAt(14)(draw)
+	}, bounds)
+	if len(backend.origins) != 1 || backend.textClip != strip || len(backend.fills) != 1 || backend.fills[0].clip != strip {
+		t.Fatalf("分页未保留外层裁剪：文字 %v %v，后续绘制 %v", backend.origins, backend.textClip, backend.fills)
 	}
 }
