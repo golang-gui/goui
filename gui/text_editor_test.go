@@ -1,8 +1,11 @@
 package gui
 
 import (
+	"bytes"
 	"fmt"
+	"image"
 	"image/color"
+	"math"
 	"runtime"
 	"strings"
 	"testing"
@@ -16,6 +19,7 @@ import (
 	"github.com/golang-gui/goui/platform"
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/graphics"
+	"github.com/golang-gui/goui/platform/graphics/software"
 	"github.com/golang-gui/goui/platform/typography"
 	"github.com/golang-gui/goui/style"
 )
@@ -1832,5 +1836,125 @@ func TestTextEditorInputFilterReentry(t *testing.T) {
 				t.Fatal("回调后继续提交过期编辑")
 			}
 		})
+	}
+}
+
+// 正文段落共享整数物理像素位移，固定外框和布局 clip 保持原位。
+// 仅模拟最终设备坐标吸附；用独立取整公式检查跨段位移，不依赖原生字体。
+func TestTextViewPaintSharesBodyGridWithFixedViewport(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		t.Run(fmt.Sprintf("scale=%g", scale), func(t *testing.T) {
+			v, _, _ := newEditorFixture(t, strings.Repeat("paragraph\n", 20))
+			im := &paintCaretRecorder{IMContext: v.im}
+			v.im = im
+			App.SetStyleSheet(style.Sheet(style.Name("text-view").BackgroundColor(color.White)))
+			v.Arrange(geometry.Rect(7.25, 9.5, 209, 108))
+			// 模拟含不同小数高度的已分配段落，防止整数行高掩盖独立吸附。
+			v.heights.Set(0, 20.25)
+			v.heights.Set(1, 20.75)
+			v.heights.Set(2, 20.5)
+			var reference []geometry.Point
+			var clip geometry.Rectangle
+			for step := 0; step <= 24; step++ {
+				offset := float32(step) / 8
+				v.offset.Y = offset
+				caret, _ := v.caretRect()
+				backend := &textGridRecordingBackend{scale: scale}
+				paintWidget(v, newPainter(backend, geometry.Rect(0, 0, 250, 150), scale))
+				if len(backend.origins) < 3 || len(backend.fills) == 0 {
+					t.Fatal("没有绘制完整段落或背景")
+				}
+				if reference == nil {
+					reference = append([]geometry.Point(nil), backend.origins...)
+					clip = backend.textClip
+				}
+				dy := -float32((step*int(scale*4) + 16) / 32)
+				for i := range 3 {
+					if got, want := backend.origins[i], reference[i].Add(geometry.Point{Y: dy}); got != want {
+						t.Fatalf("offset=%g paragraph=%d device=%v want=%v", offset, i, got, want)
+					}
+				}
+				if backend.textClip != clip || backend.fills[0].transform != geometry.Translate(v.Rect().X, v.Rect().Y) {
+					t.Fatal("正文校正移动了固定裁剪或背景")
+				}
+				if after, _ := v.caretRect(); after != caret || v.offset.Y != offset || im.calls != step+1 || im.rect != caret.Translate(geometry.Point{Y: -offset}) {
+					t.Fatal("绘制校正改变了逻辑滚动或光标坐标")
+				}
+			}
+		})
+	}
+}
+
+type paintCaretRecorder struct {
+	IMContext
+	rect  geometry.Rectangle
+	calls int
+}
+
+func (c *paintCaretRecorder) SetCaretRect(rect geometry.Rectangle) {
+	c.rect = rect
+	c.calls++
+}
+
+type textGridRecordingBackend struct {
+	recordingPainterBackend
+	scale    float32
+	origins  []geometry.Point
+	textClip geometry.Rectangle
+}
+
+func (p *textGridRecordingBackend) DrawTextLayout(origin geometry.Point, _ typography.TextLayout) {
+	point := p.transform.TransformPoint(origin)
+	p.origins = append(p.origins, geometry.Point{X: float32(math.Floor(float64(point.X*p.scale) + .5)), Y: float32(math.Floor(float64(point.Y*p.scale) + .5))})
+	p.textClip = p.clip
+}
+
+type forwardingPainter struct{ Painter }
+
+// 同一编辑器用原始 Painter 或只做接口转发的 Painter 绘制。选择第二段，
+// 使选区上下边缘落在视口内部。透明背景和不透明绿色选区的 RGBA8 均逐字节比较。
+
+func TestTextViewPaintThroughForwardingPainter(t *testing.T) {
+	v, _, _ := newEditorFixture(t, "first row\nsecond row\nthird row")
+	App.SetStyleSheet(style.Sheet(style.Name("text-view").Part("selection").BackgroundColor(color.RGBA{G: 255, A: 255})))
+	v.SetSelection(TextSelection{Anchor: 11, Caret: 16})
+	v.Arrange(geometry.Rect(7.25, 9.5, 209, 108))
+	v.heights.Set(0, 20.25)
+	v.caretVisible = false
+	native, err := software.NewPainter(&widgetRenderSurface{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer native.Destroy()
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		for step := 0; step <= 16; step++ {
+			offset := float32(step) / 8
+			v.offset = geometry.Point{X: offset, Y: offset}
+			var direct *image.RGBA
+			for _, forward := range []bool{false, true} {
+				w := newPainterTestWidget(func(p Painter) {
+					if forward {
+						p = forwardingPainter{p}
+					}
+					v.Paint(p)
+				})
+				w.Arrange(v.Rect())
+				img, err := native.RenderImage(int(230*scale), int(130*scale), scale, func() {
+					paintWidget(w, newPainter(native, geometry.Rect(0, 0, 230, 130), scale))
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				rgba := img.(*image.RGBA)
+				if direct == nil {
+					direct = rgba
+					if got := rgba.RGBAAt(int((v.Rect().X+26)*scale), int((v.Rect().Y+28)*scale)); got != (color.RGBA{G: 255, A: 255}) {
+						t.Fatalf("scale=%g offset=%g 预期选区内的像素为绿色，得到 %v", scale, offset, got)
+					}
+				} else if !bytes.Equal(rgba.Pix, direct.Pix) {
+					t.Fatalf("scale=%g offset=%g 透明转发改变了编辑器像素", scale, offset)
+				}
+			}
+		}
 	}
 }

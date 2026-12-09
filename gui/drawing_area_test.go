@@ -46,11 +46,11 @@ func (i *drawingAreaImage) Update(src image.Image) error {
 	}
 	return nil
 }
-func (i *drawingAreaImage) Destroy()                      { i.destroyed = true }
-func (p *drawingAreaTarget) PixelScale() float32          { return p.scale }
-func (*drawingAreaTarget) Save()                          {}
-func (*drawingAreaTarget) Restore()                       {}
-func (*drawingAreaTarget) SetClipRect(geometry.Rectangle) {}
+func (i *drawingAreaImage) Destroy()                            { i.destroyed = true }
+func (p *drawingAreaTarget) PixelScale() float32                { return p.scale }
+func (*drawingAreaTarget) Save()                                {}
+func (*drawingAreaTarget) Restore()                             {}
+func (*drawingAreaTarget) IntersectClipRect(geometry.Rectangle) {}
 func (p *drawingAreaTarget) NewImage(src image.Image) (graphics.Image, error) {
 	p.uploads++
 	if p.fail {
@@ -372,6 +372,47 @@ func TestDrawingAreaPixelsClipScaleAndRetainedSize(t *testing.T) {
 	info := a.Snapshot()
 	if info.Role != RoleWidget || info.Focusable || len(info.Actions) != 0 {
 		t.Fatal("伪造了焦点或交互语义")
+	}
+}
+
+// 缓存图限于控件和调用者裁剪的交集；后续蓝线仍使用调用者的完整裁剪。
+// 整数物理像素上的预乘 RGBA8 实色与透明零值逐点精确比较。
+func TestDrawingAreaRespectsCallerClip(t *testing.T) {
+	backend, err := software.NewPainter(&widgetRenderSurface{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Destroy()
+	area := NewDrawingArea(func(p Painter, size geometry.Size) {
+		p.FillRect(geometry.Rectangle{Size: size}, graphics.RGB(0, 255, 0))
+	})
+	defer area.releaseDrawing()
+	area.Arrange(geometry.Rect(0, 0, 6, 4))
+	bounds := geometry.Rect(0, 0, 8, 4)
+	img, err := backend.RenderImage(8, 4, 1, func() {
+		p := newPainter(backend, bounds, 1)
+		p.paintInBounds("drawing area", func(draw Painter) {
+			draw.SetClipRect(geometry.Rect(2, 0, 5, 4))
+			area.Paint(draw)
+			draw.FillRect(geometry.Rect(0, 0, 8, 1), graphics.RGB(0, 0, 255))
+		}, bounds)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for y := range 4 {
+		for x := range 8 {
+			want := color.RGBA{}
+			switch {
+			case y == 0 && x >= 2 && x < 7:
+				want = color.RGBA{B: 255, A: 255}
+			case y > 0 && x >= 2 && x < 6:
+				want = color.RGBA{G: 255, A: 255}
+			}
+			if got := img.(*image.RGBA).RGBAAt(x, y); got != want {
+				t.Fatalf("像素 (%d,%d) 为 %v，预期 %v", x, y, got, want)
+			}
+		}
 	}
 }
 

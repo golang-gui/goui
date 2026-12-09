@@ -113,9 +113,10 @@ type paragraphDraw struct {
 	layouts []typography.TextLayout
 }
 
-func (*paragraphDraw) Save()                          {}
-func (*paragraphDraw) Restore()                       {}
-func (*paragraphDraw) SetClipRect(geometry.Rectangle) {}
+func (*paragraphDraw) Save()                                {}
+func (*paragraphDraw) Restore()                             {}
+func (*paragraphDraw) PixelScale() float32                  { return 0 } // 逻辑位置记录器没有设备像素目标。
+func (*paragraphDraw) IntersectClipRect(geometry.Rectangle) {}
 func (p *paragraphDraw) DrawTextLayout(at geometry.Point, l typography.TextLayout) {
 	p.points = append(p.points, at)
 	p.layouts = append(p.layouts, l)

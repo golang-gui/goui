@@ -13,6 +13,7 @@ import (
 	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/gui/textedit"
 	"github.com/golang-gui/goui/internal/resource"
+	"github.com/golang-gui/goui/internal/viewport"
 	"github.com/golang-gui/goui/layout"
 	"github.com/golang-gui/goui/mlang"
 	"github.com/golang-gui/goui/platform/events"
@@ -1317,23 +1318,42 @@ func (t *textEditor) caretRect() (geometry.Rectangle, bool) {
 
 // paragraphOrigin maps the active local metrics directly into the viewport.
 func (t *textEditor) paragraphOrigin(index int, p *textParagraph) geometry.Point {
+	return t.paragraphOriginAt(index, p, float64(t.offset.X), float64(t.offset.Y))
+}
+func (t *textEditor) paragraphOriginAt(index int, p *textParagraph, scrollX, scrollY float64) geometry.Point {
 	var x, y float64
 	if p.paged != nil {
 		frame := p.paged.Geometry()
 		x, y = frame.X, frame.Y
 	}
-	return geometry.Point{X: t.padding.Left + float32(x-float64(t.offset.X)), Y: float32(float64(t.padding.Top) + t.heights.Top64(index) + float64(p.textOffset) + y - float64(t.offset.Y))}
+	return geometry.Point{X: float32(float64(t.padding.Left) + x - scrollX), Y: float32(float64(t.padding.Top) + t.heights.Top64(index) + float64(p.textOffset) + y - scrollY)}
+}
+
+// Native caret metrics are page-local. Keep the document position in float64
+// until projecting to the requested layout or drawing viewport.
+type documentCaret struct {
+	x, y float64
+	size geometry.Size
+}
+
+func (c documentCaret) rect(scrollX, scrollY float64) geometry.Rectangle {
+	return geometry.Rectangle{Pos: geometry.Point{X: float32(c.x - scrollX), Y: float32(c.y - scrollY)}, Size: c.size}
 }
 
 func (t *textEditor) paragraphCaret(index int, p *textParagraph) (geometry.Rectangle, bool) {
-	return t.paragraphCaretIn(index, p, false)
+	c, ok := t.documentCaret(index, p)
+	return c.rect(0, 0), ok
 }
 func (t *textEditor) viewportCaret(index int, p *textParagraph) (geometry.Rectangle, bool) {
-	return t.paragraphCaretIn(index, p, true)
-}
-func (t *textEditor) paragraphCaretIn(index int, p *textParagraph, viewport bool) (geometry.Rectangle, bool) {
-	if p == nil {
+	c, ok := t.documentCaret(index, p)
+	if !ok {
 		return geometry.Rectangle{}, false
+	}
+	return c.rect(float64(t.offset.X), float64(t.offset.Y)), true
+}
+func (t *textEditor) documentCaret(index int, p *textParagraph) (documentCaret, bool) {
+	if p == nil {
+		return documentCaret{}, false
 	}
 	rng := t.displayLineRange(index)
 	pos := t.displayCaret()
@@ -1343,20 +1363,14 @@ func (t *textEditor) paragraphCaretIn(index int, p *textParagraph, viewport bool
 	if p.paged != nil {
 		frame := p.paged.CachedGeometryAt(pos.Offset)
 		if frame == nil {
-			return geometry.Rectangle{}, false
+			return documentCaret{}, false
 		}
 		g, x, y = &frame.Geometry, frame.X, frame.Y
 	}
 	r := g.Caret(pos)
 	x += float64(t.padding.Left)
 	y += float64(t.padding.Top) + t.heights.Top64(index) + float64(p.textOffset)
-	if viewport {
-		x -= float64(t.offset.X)
-		y -= float64(t.offset.Y)
-	}
-	r.X = float32(x + float64(r.X))
-	r.Y = float32(y + float64(r.Y))
-	return r, true
+	return documentCaret{x: x + float64(r.X), y: y + float64(r.Y), size: r.Size}, true
 }
 
 func (t *textEditor) paint(p Painter) {
@@ -1364,8 +1378,16 @@ func (t *textEditor) paint(p Painter) {
 		return
 	}
 	PaintStyledBox(p, geometry.Rect(0, 0, t.owner.Rect().Width, t.owner.Rect().Height), t.resolvedStyle(style.PartDefault))
-	p.SetClipRect(geometry.Rect(t.padding.Left, t.padding.Top,
+	p.Save()
+	defer p.Restore()
+	p.IntersectClipRect(geometry.Rect(t.padding.Left, t.padding.Top,
 		max(0, t.owner.Rect().Width-t.horizontalPadding()), max(0, t.owner.Rect().Height-t.verticalPadding())))
+	scale := p.PixelScale()
+	scrollX := viewport.AlignedOffset(t.offset.X, scale)
+	scrollY := float64(t.offset.Y)
+	if !t.singleLine {
+		scrollY = viewport.AlignedOffset(t.offset.Y, scale)
+	}
 	selected := t.selection.Range()
 	if t.preedit != nil {
 		selected = TextRange{}
@@ -1373,15 +1395,15 @@ func (t *textEditor) paint(p Painter) {
 	selectionColor, hasSelection := t.resolvedStyle("selection").BackgroundColor()
 	start := t.heights.At(max(0, t.offset.Y-t.padding.Top))
 	for i := start; i < t.displayLineCount(); i++ {
-		y := t.padding.Top + t.heights.Top(i) - t.offset.Y
-		if y >= t.viewport.Height {
+		y := float64(t.padding.Top) + t.heights.Top64(i) - float64(t.offset.Y)
+		if y >= float64(t.viewport.Height) {
 			break
 		}
 		paragraph := t.paragraphs[i]
 		if paragraph == nil {
 			continue
 		}
-		origin := t.paragraphOrigin(i, paragraph)
+		origin := t.paragraphOriginAt(i, paragraph, scrollX, scrollY)
 		rng := t.displayLineRange(i)
 		if hasSelection && selected.Start < selected.End && selected.Start <= rng.End && selected.End > rng.Start {
 			for _, rect := range t.visibleSelection(paragraph, TextRange{Start: selected.Start - rng.Start, End: selected.End - rng.Start}, origin) {
@@ -1409,16 +1431,19 @@ func (t *textEditor) paint(p Painter) {
 			}
 		}
 	}
-	t.paintPlaceholder(p)
+	t.paintPlaceholder(p, scrollX, scrollY)
 	if t.owner.base().destroyed || t.suspended {
 		return
 	}
 	if t.owner.Focused() {
 		index := t.displayLineAt(t.displayCaret().Offset)
-		if rect, ok := t.viewportCaret(index, t.paragraphs[index]); ok {
-			t.im.SetCaretRect(rect)
+		if caret, ok := t.documentCaret(index, t.paragraphs[index]); ok {
+			t.im.SetCaretRect(caret.rect(float64(t.offset.X), float64(t.offset.Y)))
+			if t.owner.base().destroyed || t.suspended {
+				return
+			}
 			if c, has := t.resolvedStyle("caret").ForegroundColor(); has && t.caretVisible {
-				p.FillRect(rect, graphics.ColorOf(c))
+				p.FillRect(caret.rect(scrollX, scrollY), graphics.ColorOf(c))
 			}
 		}
 	}
@@ -3151,12 +3176,12 @@ func (t *textEditor) ensurePlaceholder() *textPlaceholderLayout {
 	return cached
 }
 
-func (t *textEditor) paintPlaceholder(p Painter) {
+func (t *textEditor) paintPlaceholder(p Painter, scrollX, scrollY float64) {
 	cached := t.ensurePlaceholder()
 	if cached == nil {
 		return
 	}
-	origin := geometry.Point{X: t.padding.Left - t.offset.X, Y: t.padding.Top - t.offset.Y}
+	origin := geometry.Point{X: float32(float64(t.padding.Left) - scrollX), Y: float32(float64(t.padding.Top) - scrollY)}
 	if cached.hasBaseline {
 		if t.singleLine && t.hasBaseline {
 			origin.Y += t.baseline - cached.baseline

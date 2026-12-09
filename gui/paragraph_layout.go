@@ -899,16 +899,19 @@ func (p *ParagraphLayout) SetTextColor(r textedit.Range, c color.Color) {
 }
 
 // Paint draws prepared windows at the supplied widget-local geometry origin,
-// using the same relative coordinates as Geometry. Uncommitted tails are clipped.
+// using the same relative coordinates as Geometry. Each page intersects the
+// caller's clip to hide uncommitted tails. The caller's drawing state is restored.
 func (p *ParagraphLayout) Paint(draw Painter, origin geometry.Point) {
 	for _, index := range p.active {
 		page := p.pages[index]
 		x, y := p.origin(page)
 		at := geometry.Point{X: origin.X + float32(x-p.geometry.X), Y: origin.Y + float32(y-p.geometry.Y)}
-		draw.Save()
-		draw.SetClipRect(geometry.Rect(at.X, at.Y, max(p.width, page.width), page.height))
-		draw.DrawTextLayout(at, page.layout)
-		draw.Restore()
+		func() {
+			draw.Save()
+			defer draw.Restore()
+			draw.IntersectClipRect(geometry.Rect(at.X, at.Y, max(p.width, page.width), page.height))
+			draw.DrawTextLayout(at, page.layout)
+		}()
 	}
 }
 

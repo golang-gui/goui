@@ -158,7 +158,7 @@ func (a *DrawingArea) Paint(p Painter) {
 	if a.image != nil {
 		p.Save()
 		defer p.Restore()
-		p.SetClipRect(geometry.Rectangle{Size: size})
+		p.IntersectClipRect(geometry.Rectangle{Size: size})
 		p.DrawImage(geometry.Rectangle{Size: a.imageSize}, a.image)
 	}
 }
