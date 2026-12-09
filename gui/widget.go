@@ -10,6 +10,7 @@ import (
 	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/gui/textformat"
 	"github.com/golang-gui/goui/internal/diagnostic"
+	"github.com/golang-gui/goui/internal/viewport"
 	"github.com/golang-gui/goui/layout"
 	"github.com/golang-gui/goui/style"
 )
@@ -779,13 +780,6 @@ func IsDrawable(widget Widget) bool {
 	return !emptyRect(clip)
 }
 
-// widgetClip is shared by screen queries and paint traversal. All geometry is
-// logical; a widget's local transform cannot enlarge its structural bounds.
-func widgetClip(origin geometry.Point, clip, rect geometry.Rectangle) (geometry.Point, geometry.Rectangle) {
-	origin = origin.Add(rect.Pos)
-	return origin, clip.Intersect(geometry.Rectangle{Pos: origin, Size: rect.Size})
-}
-
 func allocatedWidgetClip(widget Widget, clip geometry.Rectangle) (geometry.Point, geometry.Rectangle) {
 	base := widget.base()
 	if base.destroyed || base.unmounting || !widget.Visible() {
@@ -798,7 +792,9 @@ func allocatedWidgetClip(widget Widget, clip geometry.Rectangle) (geometry.Point
 	if emptyRect(clip) {
 		return origin, clip
 	}
-	return widgetClip(origin, clip, widget.Rect())
+	rect := widget.Rect()
+	origin = origin.Add(rect.Pos)
+	return origin, clip.Intersect(geometry.Rectangle{Pos: origin, Size: rect.Size})
 }
 
 // liveRoot returns root, or nil if it has been destroyed — letting a host drop
@@ -1051,6 +1047,7 @@ func (w *WidgetBase) detach(child Widget) {
 	}
 	if w.parentWidget != nil {
 		parent := w.parentWidget
+		viewport.Forget(parent, child)
 		parentBase := parent.base()
 		index := slices.Index(parentBase.children, child)
 		if index >= 0 {

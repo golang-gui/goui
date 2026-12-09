@@ -8,6 +8,7 @@ import (
 	"github.com/golang-gui/goui/animation"
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/core/signal"
+	"github.com/golang-gui/goui/internal/viewport"
 	"github.com/golang-gui/goui/layout"
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/graphics"
@@ -23,8 +24,8 @@ type Scrollable interface {
 	// scroll offset and for the scrollbar proportions).
 	ContentSize() geometry.Size
 	// LayoutVisible lays out the visible portion of the content. viewport is
-	// the visible area size; offset is the scroll offset (the content places
-	// its children at -offset).
+	// the visible area size; offset is the exact logical scroll position. The
+	// widget stays at the viewport origin and owns its internal placement.
 	LayoutVisible(viewport geometry.Size, offset geometry.Point)
 }
 
@@ -114,15 +115,7 @@ type ScrollView struct {
 // automatically and intersects that child's clip with the viewport bounds.
 type scrollViewport struct {
 	WidgetBase
-}
-
-// ChildPaintOffset aligns the common content translation, preserving the
-// original text hinting and one-to-one images. Logical offsets remain exact.
-func (v *scrollViewport) ChildPaintOffset() (geometry.Point, geometry.Point) {
-	if owner, ok := v.Parent().(*ScrollView); ok {
-		return geometry.Point{X: -owner.scrollX, Y: -owner.scrollY}, geometry.Point{X: owner.contentWidth, Y: owner.contentHeight}
-	}
-	return geometry.Point{}, geometry.Point{}
+	viewport.Layout
 }
 
 // ScrollGeometry describes the last completed allocation in ScrollView-local
@@ -953,7 +946,7 @@ func (sv *ScrollView) arrangeContent() {
 		sv.content.Arrange(geometry.Rect(0, 0, area.Width, area.Height))
 		sc.LayoutVisible(area, geometry.Point{X: sv.scrollX, Y: sv.scrollY})
 	} else {
-		sv.content.Arrange(geometry.Rect(-sv.scrollX, -sv.scrollY, sv.contentWidth, sv.contentHeight))
+		viewport.Arrange(&sv.viewport.Layout, sv.content, geometry.Rect(0, 0, sv.contentWidth, sv.contentHeight), geometry.Point{X: sv.scrollX, Y: sv.scrollY})
 	}
 }
 

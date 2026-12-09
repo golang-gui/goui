@@ -295,17 +295,14 @@ func (b *rootBase) drawSurfaceFrame(content Widget, background, border style.Sty
 			guiPainter.FillRect(body, graphics.ColorOf(bg))
 		}
 	}
-	guiPainter.state.scopeClip, guiPainter.state.clip = safe, safe
 	b.screenClip, b.screenClipValid = safe.Intersect(bounds), true
-	guiPainter.applyState()
 	if !emptyRect(safe) {
-		paintWidget(content, guiPainter)
+		tree := paintTree{p: guiPainter}
+		tree.draw(content, safe)
 		for _, decoration := range decorations {
-			paintWidget(decoration, guiPainter)
+			tree.draw(decoration, safe)
 		}
 	}
-	guiPainter.state.scopeClip, guiPainter.state.clip = bounds, bounds
-	guiPainter.applyState()
 	// A final shape erasure supplies the outer AA boundary. Move the border's
 	// outer contour beyond that boundary while preserving its inner contour,
 	// so its own AA is not multiplied by the same boundary a second time.
@@ -356,7 +353,7 @@ func (b *rootBase) ConnectAfterPaint(fn func(Painter, geometry.Rectangle)) signa
 	}
 	return b.afterPaint.Connect(func(p *painter, bounds geometry.Rectangle) {
 		if !b.frameDestroyed {
-			p.paintAfter(fn, bounds)
+			p.paintInBounds("Root.AfterPaint", func(draw Painter) { fn(draw, bounds) }, bounds)
 		}
 	})
 }
@@ -378,11 +375,8 @@ func (b *rootBase) renderWidgetImage(widget Widget, scale float32) (image.Image,
 	}
 	return b.painter.RenderImage(int(w), int(h), scale, func() {
 		p := newPainter(b.painter, geometry.Rect(0, 0, rect.Width, rect.Height), scale)
-		p.offscreen = true
-		// Cancel only this root's parent-relative position. Descendants keep
-		// their ordinary local allocations and structural clips.
-		p.state.offset = geometry.Point{X: -rect.X, Y: -rect.Y}
-		paintWidget(widget, p)
+		tree := paintTree{p: p, offscreen: true}
+		tree.draw(widget, p.bounds)
 	})
 }
 

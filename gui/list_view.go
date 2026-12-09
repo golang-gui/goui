@@ -6,6 +6,7 @@ import (
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/core/signal"
+	viewlayout "github.com/golang-gui/goui/internal/viewport"
 	"github.com/golang-gui/goui/layout"
 )
 
@@ -24,16 +25,15 @@ type ListItemDelegate interface {
 	Unbind(index int, w Widget)
 }
 
-// ListItemLayoutDelegate optionally controls item allocation after measurement.
-// The default allocation uses each item's natural width, at least the viewport
-// width. bounds is that default rectangle in ListView-local DIP, including the
-// scroll offset. viewport excludes scrollbars; offset is the host's scroll
-// position. Implementations can keep a row in the viewport and scroll its child
-// content instead. They must arrange item and must not change the model or view.
-// Measurement, recycling and semantic ownership remain with ListView.
+// ListItemLayoutDelegate optionally chooses an item's unscrolled bounds and
+// the portion of the viewport offset applied to it. Both rectangles are in
+// content DIP. The default is (bounds, viewport.Pos). ListView owns arrangement,
+// measurement and recycling. Do not change the model or view from ItemLayout.
 type ListItemLayoutDelegate interface {
-	ArrangeItem(index int, item Widget, bounds geometry.Rectangle, viewport geometry.Size, offset geometry.Point)
+	ItemLayout(index int, item Widget, bounds, viewport geometry.Rectangle) (contentBounds geometry.Rectangle, scrollOffset geometry.Point)
 }
+
+type listViewportLayout = viewlayout.Layout
 
 // ListView is a virtualized list: it implements Scrollable and keeps only the
 // items visible in the viewport attached to the tree. It must be wrapped in a
@@ -45,6 +45,7 @@ type ListItemLayoutDelegate interface {
 // and images size themselves.
 type ListView struct {
 	WidgetBase
+	listViewportLayout
 	model    ListModel
 	delegate ListItemDelegate
 
@@ -542,6 +543,7 @@ func (lv *ListView) LayoutVisible(viewport geometry.Size, offset geometry.Point)
 			lv.pool = append(lv.pool, w)
 		}
 	}
+	visible := geometry.Rectangle{Pos: offset, Size: viewport}
 	last := first
 	y := firstY
 	for last < n && y < lv.scrollY+viewport.Height {
@@ -579,12 +581,15 @@ func (lv *ListView) LayoutVisible(viewport geometry.Size, offset geometry.Point)
 		if rowW > lv.contentWidth {
 			lv.contentWidth = rowW
 		}
-		bounds := geometry.Rect(-lv.scrollX, y-lv.scrollY, rowW, h)
+		bounds := geometry.Rect(0, y, rowW, h)
+		itemOffset := offset
 		if d, ok := lv.delegate.(ListItemLayoutDelegate); ok {
-			d.ArrangeItem(last, w, bounds, viewport, offset)
-		} else {
-			w.Arrange(bounds)
+			bounds, itemOffset = d.ItemLayout(last, w, bounds, visible)
+			if lv.Destroyed() || revision != lv.revision || w.Parent() != lv {
+				return
+			}
 		}
+		viewlayout.Arrange(&lv.listViewportLayout, w, bounds, itemOffset)
 		if lv.Destroyed() || revision != lv.revision {
 			return
 		}

@@ -1044,16 +1044,18 @@ func TestListViewSnapshot(t *testing.T) {
 
 type viewportItemDelegate struct {
 	*mockListDelegate
-	bounds []geometry.Rectangle
-	during func()
+	bounds   []geometry.Rectangle
+	viewport geometry.Rectangle
+	during   func()
 }
 
-func (d *viewportItemDelegate) ArrangeItem(_ int, item Widget, bounds geometry.Rectangle, viewport geometry.Size, offset geometry.Point) {
+func (d *viewportItemDelegate) ItemLayout(_ int, item Widget, bounds, viewport geometry.Rectangle) (geometry.Rectangle, geometry.Point) {
 	d.bounds = append(d.bounds, bounds)
-	item.Arrange(geometry.Rect(0, bounds.Y, viewport.Width, bounds.Height))
+	d.viewport = viewport
 	if d.during != nil {
 		d.during()
 	}
+	return geometry.Rect(0, bounds.Y, viewport.Width, bounds.Height), geometry.Point{Y: viewport.Y}
 }
 
 func TestListViewOptionalItemAllocationAndDefault(t *testing.T) {
@@ -1077,7 +1079,7 @@ func TestListViewOptionalItemAllocationAndDefault(t *testing.T) {
 			want := geometry.Rect(-400, 10, 100, 10)
 			if custom {
 				want.X = 0
-				if len(delegate.bounds) != 2 || delegate.bounds[0] != (geometry.Rect(-400, 0, 600, 10)) {
+				if len(delegate.bounds) != 2 || delegate.bounds[0] != (geometry.Rect(0, 0, 600, 10)) || delegate.viewport != geometry.Rect(400, 0, 100, 20) {
 					t.Fatal("分配委托未收到原始内容几何", delegate.bounds)
 				}
 			}

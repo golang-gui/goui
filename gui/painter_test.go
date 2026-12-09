@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/golang-gui/goui/core/geometry"
+	"github.com/golang-gui/goui/internal/viewport"
 	"github.com/golang-gui/goui/layout"
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/graphics/software"
@@ -334,6 +335,11 @@ func fillAt(x float32) func(Painter) {
 	}
 }
 
+func paintWidget(widget Widget, p *painter) {
+	tree := paintTree{p: p}
+	tree.draw(widget, p.bounds)
+}
+
 type painterTestWidget struct {
 	WidgetBase
 	paint  func(Painter)
@@ -450,7 +456,7 @@ func (p *recordingPainterBackend) ClearPath(path graphics.Path) {}
 
 func TestPainterSnapRectTracksWidgetScope(t *testing.T) {
 	// 使用真实 Software Painter，验证 GUI 局部坐标到后端像素网格的完整边界。
-	for _, scale := range []float32{1, 1.25, 2} {
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
 		for _, transform := range []geometry.Transform{
 			geometry.Identity(), geometry.Translate(.25, -.5),
 			geometry.Rotate(90), geometry.Scale(1.2, .8),
@@ -690,7 +696,7 @@ func TestDrawableDoesNotRestrictRenderWidgetTarget(t *testing.T) {
 // 比较远离裁剪边界的内容块，要求每帧仅整体平移整数物理像素，逐字节相同。
 // 旧实现的相邻小数行高会使不同子项在不同帧跳动，不能满足此断言。
 func TestScrollViewPaintSharesDeviceGrid(t *testing.T) {
-	for _, scale := range []float32{1, 1.25, 2} {
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
 		for _, extent := range []float32{400, 1 << 25} {
 			t.Run(fmt.Sprintf("scale=%g/extent=%g", scale, extent), func(t *testing.T) {
 				backend, err := software.NewPainter(&widgetRenderSurface{})
@@ -724,8 +730,6 @@ func TestScrollViewPaintSharesDeviceGrid(t *testing.T) {
 				view.SetChild(content)
 				view.Measure(layout.Tight(geometry.Size{Width: 120, Height: 130}))
 				view.Arrange(geometry.Rect(7.25, 9.5, 120, 130))
-				viewportY := view.Rect().Y + view.viewport.Rect().Y
-				origin := math.Floor(float64(viewportY*scale) + .5)
 				var reference *image.RGBA
 				for frame := 0; frame <= 20; frame++ {
 					offset := float32(frame) / 10
@@ -735,7 +739,7 @@ func TestScrollViewPaintSharesDeviceGrid(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if view.ScrollY() != offset || content.Rect() != rect || view.Snapshot().ScrollY != offset {
+					if rect.Y != -offset || view.ScrollY() != offset || content.Rect() != rect || view.Snapshot().ScrollY != offset {
 						t.Fatal("绘制改变了逻辑几何")
 					}
 					rgba := img.(*image.RGBA)
@@ -743,7 +747,8 @@ func TestScrollViewPaintSharesDeviceGrid(t *testing.T) {
 						reference = rgba
 						continue
 					}
-					dy := int(math.Floor(float64((viewportY-offset)*scale)+.5) - origin)
+					// frame/10 DIP，倍率均为 1/4 的整倍数；用整数算术确定跨像素的帧。
+					dy := -((frame*int(scale*4) + 20) / 40)
 					for y := int(32 * scale); y < int(105*scale); y++ {
 						for x := int(21 * scale); x < int(87*scale); x++ {
 							if got, want := rgba.RGBAAt(x, y+dy), reference.RGBAAt(x, y); got != want {
@@ -758,7 +763,7 @@ func TestScrollViewPaintSharesDeviceGrid(t *testing.T) {
 }
 
 func TestScrollViewPaintShowsFractionalTrailingEdge(t *testing.T) {
-	for _, scale := range []float32{1, 1.25, 2} {
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
 		for _, origin := range []float32{0, .25, .5, .8} {
 			for _, height := range []float32{100.25, 100.5, 100.7} {
 				for _, page := range []float32{40, 40.5, 39.2} {
@@ -794,5 +799,387 @@ func TestScrollViewPaintShowsFractionalTrailingEdge(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// 同一 Scrollable 自绘固定侧栏和移动正文；另有固定子控件。
+// 采样不透明绿色填充的全部水平边缘（RGBA8，无容差），预期直接来自窗口 DIP * scale。
+// 正文及显式 clip 使用相同局部坐标，父级不得因逻辑滚动给它追加平移。
+func TestScrollViewScrollableKeepsFixedPaintOrigin(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		for _, origin := range []float32{0, .25, .8} {
+			t.Run(fmt.Sprintf("scale=%g/origin=%g", scale, origin), func(t *testing.T) {
+				backend, err := software.NewPainter(&widgetRenderSurface{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer backend.Destroy()
+				content := &painterScrollableContent{}
+				content.paint = func(p Painter) {
+					p.Save()
+					p.SetClipRect(geometry.Rect(23.75, 0, 70, 80))
+					p.FillRect(geometry.Rect(50.25-content.offset.X, 26.25-content.offset.Y, 15.5, 12.5), graphics.RGB(0, 0, 255))
+					p.Restore()
+					p.FillRect(geometry.Rect(.25, 0, 23.5, 80), graphics.RGB(0, 255, 0))
+				}
+				marker := newPainterTestWidget(func(p Painter) { p.FillRect(geometry.Rect(0, 0, 3.5, 3.5), graphics.RGB(255, 0, 0)) })
+				content.WidgetBase.AddChild(content, marker)
+				marker.Arrange(geometry.Rect(8.25, 8.25, 5, 5))
+				view := NewScrollView()
+				view.SetChild(content)
+				view.Measure(layout.Tight(geometry.Size{Width: 100, Height: 80}))
+				view.Arrange(geometry.Rect(4+origin, 5+origin, 100, 80))
+				base := view.Rect().Pos.Add(view.viewport.Rect().Pos)
+				var fixed *image.RGBA
+				for step := 0; step <= 24; step++ {
+					offset := float32(step) / 8
+					view.SetScrollX(offset)
+					view.SetScrollY(offset)
+					rect, bounds := content.Rect(), content.Snapshot().Bounds
+					img, err := backend.RenderImage(int(130*scale), int(110*scale), scale, func() {
+						paintWidget(view, newPainter(backend, geometry.Rect(0, 0, 130, 110), scale))
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if content.Rect() != rect || content.Snapshot().Bounds != bounds || view.ScrollX() != offset || view.ScrollY() != offset || content.offset != (geometry.Point{X: offset, Y: offset}) {
+						t.Fatal("绘制改变了逻辑偏移或几何")
+					}
+					rgba := img.(*image.RGBA)
+					left := int(math.Floor(float64((base.X+.25)*scale) + .5))
+					right := int(math.Floor(float64((base.X+23.75)*scale) + .5))
+					y := int((base.Y + 45) * scale)
+					for x := 0; x < int(35*scale); x++ {
+						want := color.RGBA{}
+						if x >= left && x < right {
+							want = color.RGBA{G: 255, A: 255}
+						}
+						if got := rgba.RGBAAt(x, y); got != want {
+							t.Fatalf("offset=%g 固定侧栏 x=%d got=%v want=%v，预期边缘 [%d,%d)", offset, x, got, want, left, right)
+						}
+					}
+					if fixed == nil {
+						fixed = rgba
+					}
+					for y := int((base.Y + 4) * scale); y < int((base.Y+20)*scale); y++ {
+						for x := int((base.X + 4) * scale); x < int((base.X+18)*scale); x++ {
+							if rgba.RGBAAt(x, y) != fixed.RGBAAt(x, y) {
+								t.Fatalf("offset=%g 固定子控件发生位移 (%d,%d)", offset, x, y)
+							}
+						}
+					}
+					// 正文自己的小数 DIP 位置由底层原语吸附，不借用父级滚动修正。
+					bx := int(math.Floor(float64((base.X+50.25-offset)*scale) + .5))
+					by := int((base.Y + 30 - offset) * scale)
+					if rgba.RGBAAt(bx, by) != (color.RGBA{B: 255, A: 255}) || rgba.RGBAAt(bx-1, by).B != 0 {
+						t.Fatalf("offset=%g 正文没有按实际 DIP 绘制", offset)
+					}
+				}
+			})
+		}
+	}
+}
+
+type painterScrollableContent struct {
+	WidgetBase
+	offset geometry.Point
+	paint  func(Painter)
+}
+
+func (c *painterScrollableContent) ContentSize() geometry.Size {
+	return geometry.Size{Width: 400, Height: 400}
+}
+func (c *painterScrollableContent) LayoutVisible(_ geometry.Size, offset geometry.Point) {
+	c.offset = offset
+}
+func (c *painterScrollableContent) Paint(p Painter) { c.paint(p) }
+
+// 默认虚拟行仍共享整数物理像素位移；自定义布局的固定 X 不受水平滚动影响。
+// 透明背景、预乘 RGBA8，远离视口边界逐像素比较，不允许颜色误差。
+func TestListViewPaintTranslationScope(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		for _, mode := range []string{"default", "fixed", "vertical"} {
+			t.Run(fmt.Sprintf("scale=%g/layout=%s", scale, mode), func(t *testing.T) {
+				backend, err := software.NewPainter(&widgetRenderSurface{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer backend.Destroy()
+				list := NewListView()
+				delegate := &painterListDelegate{}
+				switch mode {
+				case "fixed":
+					list.SetDelegate(&painterFixedListDelegate{painterListDelegate: delegate})
+				case "vertical":
+					list.SetDelegate(&painterVerticalListDelegate{painterFixedListDelegate: &painterFixedListDelegate{painterListDelegate: delegate}})
+				default:
+					list.SetDelegate(delegate)
+				}
+				list.SetModel(NewSliceListModel(make([]int, 8)))
+				defer list.SetModel(nil)
+				view := NewScrollView()
+				view.SetChild(list)
+				for range 3 {
+					view.Measure(layout.Tight(geometry.Size{Width: 120, Height: 145}))
+					view.Arrange(geometry.Rect(7.25, 9.5, 120, 145))
+				}
+				var reference *image.RGBA
+				for step := 0; step <= 24; step++ {
+					offset := float32(step) / 8
+					view.SetScrollX(offset)
+					if mode != "fixed" {
+						view.SetScrollY(offset)
+					}
+					img, err := backend.RenderImage(int(160*scale), int(180*scale), scale, func() {
+						paintWidget(view, newPainter(backend, geometry.Rect(0, 0, 160, 180), scale))
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					rgba := img.(*image.RGBA)
+					if reference == nil {
+						reference = rgba
+					}
+					shift := -((step*int(scale*4) + 16) / 32)
+					dx, dy := 0, 0
+					if mode == "default" {
+						dx = shift
+					}
+					if mode != "fixed" {
+						dy = shift
+					}
+					for y := int(36 * scale); y < int(115*scale); y++ {
+						for x := int(20 * scale); x < int(85*scale); x++ {
+							if got, want := rgba.RGBAAt(x+dx, y+dy), reference.RGBAAt(x, y); got != want {
+								t.Fatalf("offset=%g (%d,%d) got=%v want=%v", offset, x, y, got, want)
+							}
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+type painterListDelegate struct{}
+
+func (*painterListDelegate) Setup() Widget {
+	return newPainterTestWidget(func(p Painter) {
+		p.FillRoundRect(geometry.Rect(8.25, 5.5, 70.5, 25.5), 4, graphics.RGBA(70, 130, 190, 180))
+		p.DrawLine(geometry.Point{X: 20, Y: 18.25}, geometry.Point{X: 55, Y: 18.25}, 1, graphics.RGB(0, 0, 0))
+	})
+}
+func (*painterListDelegate) Bind(index int, w Widget) {
+	w.SetMinSize(geometry.Size{Width: 400.5, Height: 40.25 + float32(index%2)*.5})
+}
+func (*painterListDelegate) Unbind(int, Widget) {}
+
+type painterFixedListDelegate struct {
+	*painterListDelegate
+}
+
+func (d *painterFixedListDelegate) ItemLayout(_ int, item Widget, bounds, viewport geometry.Rectangle) (geometry.Rectangle, geometry.Point) {
+	return geometry.Rect(0, bounds.Y-viewport.Y, viewport.Width, bounds.Height), geometry.Point{}
+}
+
+type painterVerticalListDelegate struct{ *painterFixedListDelegate }
+
+func (d *painterVerticalListDelegate) ItemLayout(_ int, item Widget, bounds, viewport geometry.Rectangle) (geometry.Rectangle, geometry.Point) {
+	return geometry.Rect(0, bounds.Y, viewport.Width, bounds.Height), geometry.Point{Y: viewport.Y}
+}
+
+// 仅改变屏幕外的内容高度或视口的远端边缘。可见区域内的不透明绿条及其
+// 两侧透明 RGBA8 像素应逐字节相同，两个变量分别与同一帧比较。
+func TestScrollViewPaintIsIndependentOfExtentAndViewportSize(t *testing.T) {
+	backend, err := software.NewPainter(&widgetRenderSurface{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Destroy()
+	content := new(painterTestContainer)
+	child := newPainterTestWidget(func(p Painter) { p.FillRect(geometry.Rect(0, 0, 50, 18), graphics.RGB(0, 255, 0)) })
+	content.AddChild(child)
+	child.Arrange(geometry.Rect(10.25, 30.25, 60, 24))
+	view := NewScrollView()
+	view.SetChild(content)
+	var ref *image.RGBA
+	for _, size := range []struct{ extent, page float32 }{{400, 130}, {400.5, 130}, {400, 130.5}} {
+		content.SetMinSize(geometry.Size{Width: 160, Height: size.extent})
+		view.Measure(layout.Tight(geometry.Size{Width: 120, Height: size.page}))
+		view.Arrange(geometry.Rect(7.25, 9.5, 120, size.page))
+		view.SetScrollY(.375)
+		img, err := backend.RenderImage(160, 170, 1, func() { paintWidget(view, newPainter(backend, geometry.Rect(0, 0, 160, 170), 1)) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		current := img.(*image.RGBA)
+		if ref == nil {
+			if current.RGBAAt(30, 45) != (color.RGBA{G: 255, A: 255}) {
+				t.Fatal("缺少用于比较的绿条")
+			}
+			ref = current
+			continue
+		}
+		for y := 20; y < 80; y++ {
+			for x := 10; x < 100; x++ {
+				if got, want := current.RGBAAt(x, y), ref.RGBAAt(x, y); got != want {
+					t.Fatalf("extent/page=%v (%d,%d)=%v want=%v", size, x, y, got, want)
+				}
+			}
+		}
+	}
+}
+
+type testViewport struct {
+	scrollViewport
+}
+
+func (v *testViewport) AddChild(child Widget) { v.WidgetBase.AddChild(v, child) }
+
+// 三层真实内容原点均为 -.375 DIP，渲染均不移动；底线和其结构 clip 必须一致。
+func TestPainterNestedContentOriginsKeepClipAttached(t *testing.T) {
+	backend, err := software.NewPainter(&widgetRenderSurface{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Destroy()
+	root := new(testViewport)
+	root.Arrange(geometry.Rect(5, 5, 20, 20))
+	parent := root
+	for range 3 {
+		body := new(testViewport)
+		parent.AddChild(body)
+		viewport.Arrange(&parent.Layout, body, geometry.Rect(0, 0, 20, 20), geometry.Point{Y: .375})
+		parent = body
+	}
+	marker := newPainterTestWidget(func(p Painter) { p.FillRect(geometry.Rect(0, 0, 5, 1), graphics.RGB(0, 255, 0)) })
+	marker.Arrange(geometry.Rect(2, 19, 5, 1))
+	parent.AddChild(marker)
+	img, err := backend.RenderImage(40, 40, 1, func() { paintWidget(root, newPainter(backend, geometry.Rect(0, 0, 40, 40), 1)) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := color.RGBAModel.Convert(img.At(8, 24)).(color.RGBA); got != (color.RGBA{G: 255, A: 255}) {
+		t.Fatal("嵌套结构 clip 裁掉可见底线", got)
+	}
+}
+
+// 外层平移使远处的行回到视口；减去滚动量时的 float32 舍入不能改变半像素的取舍。
+func TestScrolledAllocationKeepsContentOrigin(t *testing.T) {
+	root := new(testViewport)
+	root.Arrange(geometry.Rect(.25, 0, 40, 20))
+	content := new(testViewport)
+	root.AddChild(content)
+	viewport.Arrange(&root.Layout, content, geometry.Rect(0, 0, 8192, 20), geometry.Point{X: 4096})
+	row := newPainterTestWidget(fillAt(0))
+	content.AddChild(row)
+	for _, offset := range []float32{0, .1, .3, .5, .625} {
+		viewport.Arrange(&content.Layout, row, geometry.Rect(4100.25, 2, 8, 6), geometry.Point{X: offset})
+		b := new(recordingPainterBackend)
+		paintWidget(root, newPainter(b, geometry.Rect(0, 0, 40, 20), 1))
+		want := float32(4.5)
+		if offset >= .5 {
+			want--
+		}
+		if len(b.fills) != 1 || b.fills[0].transform.TX != want {
+			t.Fatalf("滚动 %g 后行原点应为 %g：%v", offset, want, b.fills)
+		}
+	}
+}
+
+func TestScrolledAllocationClearsOnArrangeAndReparent(t *testing.T) {
+	root := new(testViewport)
+	root.Arrange(geometry.Rect(0, 0, 30, 10))
+	item := newPainterTestWidget(fillAt(0))
+	root.AddChild(item)
+	check := func(want float32) {
+		t.Helper()
+		b := new(recordingPainterBackend)
+		paintWidget(root, newPainter(b, geometry.Rect(0, 0, 30, 10), 1))
+		if len(b.fills) != 1 || b.fills[0].transform.TX != want {
+			t.Fatalf("原点应为 %g：%v", want, b.fills)
+		}
+	}
+	bounds, offset := geometry.Rect(4, 0, 10, 5), geometry.Point{X: .375}
+	viewport.Arrange(&root.Layout, item, bounds, offset)
+	check(4)
+	// 重复提交相同的 Rect 保留父视口的放置；独立放置由父布局显式提交。
+	item.Arrange(item.Rect())
+	check(4)
+	viewport.Arrange(&root.Layout, item, item.Rect(), geometry.Point{})
+	check(3.625)
+	viewport.Arrange(&root.Layout, item, bounds, offset)
+	root.RemoveChild(item)
+	root.AddChild(item)
+	check(3.625)
+}
+
+// 映射后和视口重叠的裁剪矩形，在逻辑空间仅接触边缘；后端不得收到绘制。
+func TestScrolledExplicitClipRejectsLogicallyEmptyIntersection(t *testing.T) {
+	root := new(testViewport)
+	root.Arrange(geometry.Rect(0, 0, 10, 10))
+	item := newPainterTestWidget(func(p Painter) {
+		p.SetClipRect(geometry.Rect(10.625, 0, .25, 5))
+		p.FillRect(geometry.Rect(0, 0, 20, 5), graphics.RGB(255, 0, 0))
+		p.SetClipRect(geometry.Rect(9.625, 0, 1, 5))
+		p.FillRect(geometry.Rect(0, 0, 20, 5), graphics.RGB(0, 255, 0))
+	})
+	root.AddChild(item)
+	viewport.Arrange(&root.Layout, item, geometry.Rect(0, 0, 20, 5), geometry.Point{X: .625})
+	b := new(recordingPainterBackend)
+	paintWidget(root, newPainter(b, geometry.Rect(0, 0, 30, 20), 1))
+	if len(b.fills) != 1 || b.fills[0].clip != geometry.Rect(8.625, 0, 1, 5) {
+		t.Fatal("页面裁剪保留了逻辑空交集或错误移动了视口", b.fills)
+	}
+}
+
+// 直接用数值原点和裁剪调用 Painter。相交、替换、空交集和恢复均独立于控件树。
+func TestPainterIntersectClipRectInDrawingCallback(t *testing.T) {
+	b := new(recordingPainterBackend)
+	p := newPainter(b, geometry.Rect(0, 0, 40, 40), 1.25)
+	area := paintSpace{x: 3.25, y: 4.5, clip: geometry.Rect(4, 6, 20, 18)}
+	fill := func(draw Painter) { draw.FillRect(geometry.Rect(0, 0, 30, 30), graphics.RGB(255, 0, 0)) }
+	p.drawIn("test", area, area, func(draw Painter) {
+		draw.SetTransform(geometry.Scale(2, 3))
+		draw.SetClipRect(geometry.Rect(2, 3, 12, 11))
+		draw.Save()
+		draw.IntersectClipRect(geometry.Rect(7, 1, 12, 6))
+		fill(draw)
+		draw.IntersectClipRect(geometry.Rect(19, 2, 2, 2))
+		fill(draw)
+		draw.IntersectClipRect(geometry.Rect(7, 1, 12, 6))
+		fill(draw)
+		draw.Restore()
+		fill(draw)
+		draw.SetClipRect(geometry.Rect(0, 0, 30, 30))
+		fill(draw)
+	})
+	want := []geometry.Rectangle{geometry.Rect(10.25, 7.5, 7, 4), geometry.Rect(5.25, 7.5, 12, 11), area.clip}
+	if len(b.fills) != len(want) {
+		t.Fatalf("空交集仍有绘制 %v", b.fills)
+	}
+	for i, r := range want {
+		if b.fills[i].clip != r {
+			t.Fatalf("第%d次裁剪 %v，预期 %v", i, b.fills[i].clip, r)
+		}
+	}
+	if b.clip != (geometry.Rectangle{}) || b.transform != geometry.Identity() {
+		t.Fatal("回调结束后绘制状态泄漏")
+	}
+}
+
+func TestPainterIntersectClipRebasesLargeLocalCoordinates(t *testing.T) {
+	const origin = 1 << 28
+	b := new(recordingPainterBackend)
+	bounds := geometry.Rect(0, 0, 20, 10)
+	p := newPainter(b, bounds, 1)
+	space := paintSpace{x: -origin, clip: bounds}
+	p.drawIn("clip", space, space, func(p Painter) {
+		p.SetClipRect(geometry.Rect(origin, 1, 6, 6))
+		p.IntersectClipRect(geometry.Rect(origin, 3, 4, 8))
+		p.FillRect(geometry.Rect(origin, 0, 10, 10), graphics.RGB(0, 255, 0))
+	})
+	if len(b.fills) != 1 || b.fills[0].clip != geometry.Rect(0, 3, 4, 4) {
+		t.Fatal("大坐标相交应保留视口内的局部宽高", b.fills)
 	}
 }

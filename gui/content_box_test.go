@@ -332,7 +332,7 @@ func TestContentBoxStyledSoftwarePainting(t *testing.T) {
 		h.layoutFrame(b)
 		p.Begin(80*scale, 60*scale, scale)
 		p.Clear(Color{})
-		paintWidget(b, newPainter(p, geometry.Rect(0, 0, 80, 60), scale))
+		paintWidget(b, newPainter(p, geometry.Rect(0, 0, 80, 60)))
 		p.End()
 		// 预乘 RGBA、全不透明内部像素、零误差；采样远离裁剪边界和任何抗锯齿轮廓。
 		for _, sample := range []struct {

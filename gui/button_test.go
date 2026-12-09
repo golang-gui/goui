@@ -776,7 +776,8 @@ func (p *testButtonBackgroundPainter) NewImage(src image.Image) (graphics.Image,
 	return newTestNativeImage(src), nil
 }
 
-func (p *testButtonBackgroundPainter) SetClipRect(rect geometry.Rectangle) {}
+func (p *testButtonBackgroundPainter) IntersectClipRect(rect geometry.Rectangle) {}
+func (p *testButtonBackgroundPainter) SetClipRect(rect geometry.Rectangle)       {}
 
 func (p *testButtonBackgroundPainter) FillRect(rect geometry.Rectangle, brush graphics.Brush) {
 	p.rect = rect

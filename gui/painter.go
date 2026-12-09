@@ -6,7 +6,6 @@ import (
 	"math"
 
 	"github.com/golang-gui/goui/core/geometry"
-	"github.com/golang-gui/goui/internal/diagnostic"
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/typography"
 )
@@ -17,13 +16,6 @@ import (
 // or a Root.AfterPaint callback.
 // Widgets draw themselves in local logical coordinates; the GUI traversal
 // owns child painting and restores state before entering a child or sibling.
-// A container may implement ChildPaintOffset() (offset, anchor geometry.Point)
-// to align a shared child translation to device pixels. Both values are local
-// DIP: offset is already included in child layout, and anchor is a stable point
-// before that translation. Only child painting is corrected. Logical layout,
-// input and semantic coordinates stay fractional and the container clip stays
-// fixed. A scroll viewport anchors its trailing content edge so the final row
-// remains visible; zero offset preserves its original raster placement.
 type Painter interface {
 	// Save pushes the current clip and transform. Every Save must be paired
 	// with Restore before the current paint callback returns.
@@ -33,6 +25,7 @@ type Painter interface {
 	Restore()
 	// NewImage snapshots src into a resource owned by the current platform
 	// Painter. The returned Image follows graphics.Image's lifecycle contract.
+	// Images created in a DrawingArea draw function are local to that callback.
 	NewImage(src image.Image) (graphics.Image, error)
 	// PixelScale is the physical-pixels-per-DIP scale needed for raster content
 	// under the current transform (including its maximum stretch and HiDPI).
@@ -43,6 +36,9 @@ type Painter interface {
 	// intersections precede conservative rounding to intersecting physical
 	// pixels; adjacent clips can share a boundary pixel. Path AA is preserved.
 	SetClipRect(rect geometry.Rectangle)
+	// IntersectClipRect narrows the current clip by a local layout rectangle.
+	// Restore can return to the outer clip after nested drawing.
+	IntersectClipRect(rect geometry.Rectangle)
 	// SetTransform replaces the current Widget-local drawing transform. It
 	// affects only the current Widget, not its descendants.
 	SetTransform(matrix geometry.Transform)
@@ -76,207 +72,115 @@ type Painter interface {
 	DrawBoxShadow(rect geometry.Rectangle, radius geometry.CornerRadius, shadow graphics.BoxShadow)
 }
 
-// painter adapts a surface graphics.Painter to the local drawing context used
-// by Widgets. There is one painter per frame traversal: widget scopes are
-// represented by state, not by chains of delegating Painter objects.
+// painter maps local drawing commands onto a surface. The caller supplies
+// origins and clip limits for each callback.
 type painter struct {
-	base   graphics.Painter
-	bounds geometry.Rectangle
-	state  painterState
-	saves  []painterState
-	frames []painterFrame
-	scale  float32
+	base     graphics.Painter
+	bounds   geometry.Rectangle
+	state    painterState
+	saves    []painterState
+	callback paintCallback
+	scale    float32
 
 	appliedClip  geometry.Rectangle
 	appliedXform geometry.Transform
 	clipApplied  bool
 	xformApplied bool
-	offscreen    bool
 }
 
 type painterState struct {
-	// scopeClip is the structural clip established by the Widget tree. A
-	// Widget may replace its explicit clip within this boundary but cannot
-	// widen it.
-	scopeClip geometry.Rectangle
-	clip      geometry.Rectangle
-	// offset maps the current Widget's local origin to window coordinates.
-	offset geometry.Point
-	// userXform is the absolute transform set by the current Widget, expressed
-	// in its local coordinates.
+	// The caller supplies layout and drawing origins with their clip limits.
+	logical, target paintSpace
+	// userXform is the transform supplied in callback-local coordinates.
 	userXform geometry.Transform
 }
 
-type painterFrame struct {
-	widget    Widget
-	saveDepth int
+type paintCallback struct {
+	name                    string
+	saveDepth               int
+	logicalClip, targetClip geometry.Rectangle // immutable limits for SetClipRect
+}
+
+// Accumulate origins in float64 so an offscreen content origin and a distant
+// child can cancel before converting viewport-local coordinates to float32.
+type paintSpace struct {
+	x, y float64
+	clip geometry.Rectangle
+}
+
+func (s paintSpace) intersect(r geometry.Rectangle) geometry.Rectangle {
+	x, y := s.x+float64(r.X), s.y+float64(r.Y)
+	left, top := max(float64(s.clip.X), x), max(float64(s.clip.Y), y)
+	right := min(float64(s.clip.X)+float64(s.clip.Width), x+float64(r.Width))
+	bottom := min(float64(s.clip.Y)+float64(s.clip.Height), y+float64(r.Height))
+	if right <= left || bottom <= top {
+		return geometry.Rectangle{}
+	}
+	return geometry.Rect(float32(left), float32(top), float32(right-left), float32(bottom-top))
+}
+
+func (s paintSpace) child(x, y float64, size geometry.Size) paintSpace {
+	s.x += x
+	s.y += y
+	s.clip = s.intersect(geometry.Rectangle{Size: size})
+	return s
 }
 
 func newPainter(base graphics.Painter, bounds geometry.Rectangle, scale float32) *painter {
+	space := paintSpace{clip: bounds}
 	return &painter{
-		base:   base,
-		scale:  scale,
-		bounds: bounds,
-		state: painterState{
-			scopeClip: bounds,
-			clip:      bounds,
-			userXform: geometry.Identity(),
-		},
+		base:     base,
+		scale:    scale,
+		bounds:   bounds,
+		state:    painterState{logical: space, target: space, userXform: geometry.Identity()},
+		callback: paintCallback{logicalClip: bounds, targetClip: bounds},
 	}
 }
 
-// paintWidget is the single GUI entry point for painting a Widget subtree.
-// Each visible Widget paints itself first; its visible children are then
-// painted in tree order with independent local drawing state.
-func paintWidget(widget Widget, p *painter) {
-	if widget == nil || !windowVisible(widget) {
-		return
-	}
-	if !ensureWidgetStyle(widget) || !windowVisible(widget) {
-		return
-	}
-	p.paintWidget(widget)
-}
-
-func (p *painter) paintWidget(widget Widget) {
-	parentState := p.state
-	offset, scopeClip := widgetClip(parentState.offset, parentState.scopeClip, widget.Rect())
-	if emptyRect(scopeClip) {
-		return
-	}
-	saveDepth := len(p.saves)
-	p.frames = append(p.frames, painterFrame{widget: widget, saveDepth: saveDepth})
-	p.state = painterState{
-		scopeClip: scopeClip,
-		clip:      scopeClip,
-		offset:    offset,
-		userXform: geometry.Identity(),
-	}
-	p.applyState()
-
-	defer func() {
-		// Every exit path, including a panic from Widget.Paint, restores the
-		// parent before control reaches a sibling or the host.
-		p.saves = p.saves[:saveDepth]
-		p.state = parentState
-		p.frames = p.frames[:len(p.frames)-1]
-		p.applyState()
-	}()
-
-	p.paintSelf(widget, saveDepth)
-	if scope, ok := widget.(interface {
-		ChildPaintOffset() (geometry.Point, geometry.Point)
-	}); ok {
-		offset, anchor := scope.ChildPaintOffset()
-		// Only the device-pixel phase matters. Reduce before snapping so
-		// subtracting distant content edges cannot lose a fractional DIP.
-		phase := func(v float32) float32 {
-			if p.scale > 0 {
-				return float32(math.Mod(float64(v)*float64(p.scale), 1) / float64(p.scale))
-			}
-			return v
-		}
-		anchor = geometry.Point{X: phase(anchor.X), Y: phase(anchor.Y)}
-		before := p.base.SnapRect(geometry.Rectangle{Pos: anchor}).Pos
-		after := p.base.SnapRect(geometry.Rectangle{Pos: geometry.Point{X: anchor.X + offset.X, Y: anchor.Y + offset.Y}}).Pos
-		// SnapRect returns local DIP, whose subtraction can retain rounding
-		// noise at fractional DPI. Recover the integral device displacement.
-		aligned := func(v float32) float32 { return float32(math.Round(float64(v)*float64(p.scale))) / p.scale }
-		dx, dy := aligned(after.X-before.X)-offset.X, aligned(after.Y-before.Y)-offset.Y
-		if !math.IsNaN(float64(dx)) && !math.IsInf(float64(dx), 0) && !math.IsNaN(float64(dy)) && !math.IsInf(float64(dy), 0) {
-			p.state.offset.X += dx
-			p.state.offset.Y += dy
-		}
-	}
-
-	// WidgetBase owns the canonical child slice. Reading it directly avoids a
-	// defensive Children() copy for every Widget on every frame. Paint is
-	// required not to mutate the tree.
-	for _, child := range widget.base().children {
-		paintWidget(child, p)
-	}
-}
-
-func (p *painter) paintSelf(widget Widget, saveDepth int) {
-	if session := diagnostic.Current(); session != nil && session.WidgetsEnabled() {
-		if s := diagnosticWidgetFor(session, widget.base()); s != nil {
-			if p.offscreen {
-				s.OffscreenPaintCalls++
-			} else {
-				s.PaintCalls++
-			}
-		}
-	}
-	p.paintCall(widgetPaintName(widget), saveDepth, func() { widget.Paint(p) })
-}
-
-func (p *painter) paintAfter(fn func(Painter, geometry.Rectangle), bounds geometry.Rectangle) {
-	p.paintInBounds("Root.AfterPaint", func(p Painter) { fn(p, bounds) }, bounds)
-}
-
-func (p *painter) paintInBounds(name string, fn func(Painter), bounds geometry.Rectangle) {
-	state := p.state
+// drawIn isolates one synchronous drawing callback. Its caller supplies the
+// coordinate spaces, structural clips and diagnostic name.
+func (p *painter) drawIn(name string, logical, target paintSpace, draw func(Painter)) {
+	parent, caller := p.state, p.callback
 	depth := len(p.saves)
-	p.frames = append(p.frames, painterFrame{saveDepth: depth})
-	p.state = painterState{scopeClip: bounds, clip: bounds, userXform: geometry.Identity()}
-	p.applyState()
+	p.callback = paintCallback{name: name, saveDepth: depth, logicalClip: logical.clip, targetClip: target.clip}
+	p.state = painterState{logical: logical, target: target, userXform: geometry.Identity()}
 	defer func() {
-		p.frames = p.frames[:len(p.frames)-1]
-		p.state = state
+		failure := recover()
+		unbalanced := len(p.saves) - depth
+		p.saves = p.saves[:depth]
+		p.state, p.callback = parent, caller
 		p.applyState()
-	}()
-	p.paintCall(name, depth, func() { fn(p) })
-}
-
-func (p *painter) paintCall(name string, saveDepth int, draw func()) {
-	entryState := p.state
-	defer func() {
-		recovered := recover()
-		unbalanced := len(p.saves) - saveDepth
-		p.saves = p.saves[:saveDepth]
-		p.state = entryState
-		p.applyState()
-
-		if recovered != nil {
-			panic(recovered)
+		if failure != nil {
+			panic(failure)
 		}
 		if unbalanced != 0 {
-			panic(fmt.Sprintf(
-				"gui: %s returned with %d unbalanced Painter.Save call(s)",
-				name, unbalanced,
-			))
+			panic(fmt.Sprintf("gui: %s returned with %d unbalanced Painter.Save call(s)", name, unbalanced))
 		}
 	}()
-
-	draw()
+	p.applyState()
+	draw(p)
 }
 
-func widgetPaintName(widget Widget) string {
-	if widget == nil {
-		return "Root.AfterPaint"
-	}
-	if id := widget.ID(); id != "" {
-		return fmt.Sprintf("%T.Paint (id %q)", widget, id)
-	}
-	return fmt.Sprintf("%T.Paint", widget)
+func (p *painter) paintInBounds(name string, draw func(Painter), bounds geometry.Rectangle) {
+	space := paintSpace{clip: bounds}
+	p.drawIn(name, space, space, draw)
 }
 
 func (p *painter) Save() {
-	if len(p.frames) == 0 {
+	if p.callback.name == "" {
 		panic("gui: Painter.Save called outside a paint callback")
 	}
 	p.saves = append(p.saves, p.state)
 }
 
 func (p *painter) Restore() {
-	if len(p.frames) == 0 {
+	if p.callback.name == "" {
 		panic("gui: Painter.Restore called outside a paint callback")
 	}
-	frame := p.frames[len(p.frames)-1]
-	if len(p.saves) <= frame.saveDepth {
+	if len(p.saves) <= p.callback.saveDepth {
 		panic(fmt.Sprintf(
 			"gui: Painter.Restore without matching Save in %s",
-			widgetPaintName(frame.widget),
+			p.callback.name,
 		))
 	}
 	last := len(p.saves) - 1
@@ -302,9 +206,14 @@ func (p *painter) PixelScale() float32 {
 }
 
 func (p *painter) SetClipRect(rect geometry.Rectangle) {
-	// Clip rectangles are layout-space rectangles: translate the Widget-local
-	// value to window coordinates, then restrict it to the immutable tree clip.
-	p.state.clip = p.state.scopeClip.Intersect(rect.Translate(p.state.offset))
+	p.state.logical.clip = p.callback.logicalClip
+	p.state.target.clip = p.callback.targetClip
+	p.IntersectClipRect(rect)
+}
+
+func (p *painter) IntersectClipRect(rect geometry.Rectangle) {
+	p.state.logical.clip = p.state.logical.intersect(rect)
+	p.state.target.clip = p.state.target.intersect(rect)
 	p.applyClip()
 }
 
@@ -316,7 +225,7 @@ func (p *painter) SetTransform(matrix geometry.Transform) {
 // fullTransform maps Widget-local coordinates through the Widget's own
 // transform and then into window coordinates.
 func (p *painter) fullTransform() geometry.Transform {
-	return geometry.Translate(p.state.offset.X, p.state.offset.Y).Multiply(p.state.userXform)
+	return geometry.Translate(float32(p.state.target.x), float32(p.state.target.y)).Multiply(p.state.userXform)
 }
 
 func (p *painter) applyState() {
@@ -410,16 +319,16 @@ func (p *painter) DrawImage(rect geometry.Rectangle, img graphics.Image) {
 }
 
 func (p *painter) canDraw() bool {
-	return !emptyRect(p.state.clip)
+	return !emptyRect(p.state.logical.clip) && !emptyRect(p.state.target.clip)
 }
 
 func (p *painter) applyClip() {
-	clip := p.state.clip
+	clip := p.state.target.clip
 	// graphics.Painter uses the zero rectangle to disable native clipping. A
 	// full-target GUI clip has the same native representation. An empty GUI
 	// clip is also represented this way at the backend, but canDraw suppresses
 	// every draw until a non-empty state is restored.
-	if emptyRect(clip) || clip == p.bounds {
+	if !p.canDraw() || clip == p.bounds {
 		clip = geometry.Rectangle{}
 	}
 	if p.clipApplied && p.appliedClip == clip {
