@@ -536,6 +536,7 @@ func (w *layoutPassWidget) Paint(p Painter) {
 }
 
 type testGraphicsPainter struct {
+	scale  float32
 	begins int
 	ends   int
 }
@@ -552,7 +553,11 @@ func (p *testGraphicsPainter) NewImage(src image.Image) (graphics.Image, error) 
 	return newTestNativeImage(src), nil
 }
 
+func (p *testGraphicsPainter) PixelScale() float32 { return p.scale }
+func (p *testGraphicsPainter) SetPixelSnap(bool)   {}
+
 func (p *testGraphicsPainter) Begin(width, height, scale float32) {
+	p.scale = scale
 	p.begins++
 }
 

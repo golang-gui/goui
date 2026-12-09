@@ -1377,7 +1377,7 @@ func TestRawRasterizerReference(t *testing.T) {
 }
 
 // 交集面积独立给出覆盖率，检查负坐标不会把画布外面积计入最外行/列。
-// 普通矩形按 UI 像素对齐；这里通过显式缩放保留小数边界，Path 不进行像素对齐。
+// 关闭自动对齐以比较矩形与 Path 的小数边界覆盖。
 // 预乘 sRGB 各分量乘面积，允许 scanFT 12 位覆盖率到 8 位通道的 1/255 量化误差。
 func TestSubpixelCoverageAtCanvasBounds(t *testing.T) {
 	ink := graphics.Color{R: .5, G: .25, B: .125, A: .5}
@@ -1405,8 +1405,8 @@ func TestSubpixelCoverageAtCanvasBounds(t *testing.T) {
 								brush = graphics.LinearGradient{End: graphics.Point{X: 4}, StartColor: ink, EndColor: ink}
 							}
 							if shape == "rect" {
-								p.SetTransform(geometry.Scale(2, 2))
-								p.FillRect(rect.Scale(.5), brush)
+								p.SetPixelSnap(false)
+								p.FillRect(rect, brush)
 								return
 							}
 							x0, y0, x1, y1 := rect.X, rect.Y, rect.X+rect.Width, rect.Y+rect.Height
@@ -1456,6 +1456,68 @@ func TestFixedPointConversionRoundsNearest(t *testing.T) {
 		if int32(point.X) != test.want || int32(point.Y) != -test.want || int32(toFixedI(test.value)) != test.want {
 			t.Fatalf("%g 的 26.6 定点转换=%v/%v，期望 %d", test.value, point, toFixedI(test.value), test.want)
 		}
+	}
+}
+
+// 取不透明白色图元直边上的像素。关闭对齐后覆盖 3/4 像素面积，
+// 预乘 RGBA8 的各通道相等，只允许扫描到 8 位通道的 1/255 量化误差。
+func TestSetPixelSnapControlsPrimitiveCoverage(t *testing.T) {
+	p, err := NewPainter(&renderImageSurface{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Destroy()
+	white := graphics.RGB(255, 255, 255)
+	source := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	for y := range 8 {
+		for x := range 8 {
+			source.SetRGBA(x, y, color.RGBA{255, 255, 255, 255})
+		}
+	}
+	bitmap, err := p.NewImage(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bitmap.Destroy()
+	box := graphics.Rect(4.25, 4.25, 8, 8)
+	line := geometry.Point{X: 4.25, Y: 4.75}
+	for _, tc := range []struct {
+		name string
+		at   image.Point
+		draw func()
+	}{
+		{"FillRect", image.Pt(8, 4), func() { p.FillRect(box, white) }},
+		{"FillRoundRect", image.Pt(8, 4), func() { p.FillRoundRect(box, 2, white) }},
+		{"DrawRect", image.Pt(8, 4), func() { p.DrawRect(box.Inset(.5), 1, white) }},
+		{"DrawRoundRect", image.Pt(8, 4), func() { p.DrawRoundRect(box.Inset(.5), 1.5, 1, white) }},
+		{"DrawLine", image.Pt(8, 4), func() { p.DrawLine(line, line.Add(geometry.Point{X: 8}), 1, white) }},
+		{"DrawImage", image.Pt(8, 4), func() { p.DrawImage(box, bitmap) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, enabled := range []bool{true, false} {
+				p.SetPixelSnap(false)
+				img, err := p.RenderImage(16, 16, 1, func() {
+					if !enabled {
+						p.SetPixelSnap(false)
+					}
+					if p.SnapRect(box) != graphics.Rect(4, 4, 8, 8) || p.PixelScale() != 1 {
+						t.Fatal("对齐开关影响了显式查询")
+					}
+					tc.draw()
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := uint8(255)
+				if !enabled {
+					want = 191
+				}
+				assertColorNear(t, img.At(tc.at.X, tc.at.Y), color.RGBA{want, want, want, want}, 1)
+				if !p.(*Painter).snapDisabled {
+					t.Fatal("离屏绘制改变了原绘制目标的对齐状态")
+				}
+			}
+		})
 	}
 }
 

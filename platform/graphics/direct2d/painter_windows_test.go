@@ -25,6 +25,39 @@ import (
 	"github.com/golang-gui/goui/platform/windows/sdk/dxgi"
 )
 
+// 用 WARP 离屏目标验证同一个小数边界在不同对齐状态下的覆盖率。
+func TestPixelSnapStateInRenderImage(t *testing.T) {
+	p := newRenderImageTestPainter(t)
+	p.SetPixelSnap(false)
+	rect := graphics.Rect(4.25, 4.25, 8, 8)
+	img, err := p.RenderImage(16, 20, 1, func() {
+		white := graphics.RGB(255, 255, 255)
+		p.FillRect(rect, white)
+		p.SetPixelSnap(false)
+		p.FillRect(rect.Translate(geometry.Point{Y: 8}), white)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sample := range []struct {
+		y, alpha int
+	}{
+		{4, 255},
+		{12, 191},
+	} {
+		// 预乘白色通道等于覆盖率，允许 8 位量化产生的 1/255 误差。
+		r, g, b, a := img.At(8, sample.y).RGBA()
+		for _, channel := range []uint32{r, g, b, a} {
+			if math.Abs(float64(int(channel>>8)-sample.alpha)) > 1 {
+				t.Fatalf("第 %d 行覆盖率为 %d，预期 %d", sample.y, channel>>8, sample.alpha)
+			}
+		}
+	}
+	if !p.snapDisabled {
+		t.Fatal("临时绘制目标没有恢复原来的对齐状态")
+	}
+}
+
 // 原生 Direct2D 是本后端的曲线参考，不要求原生 AA 逼近理想面积积分。
 // 两幅图只共用 WARP 目标创建/回读；参考独立设置 DPI、矩阵、clip、颜色，
 // 并直接调用原生图元或手写 GeometrySink，不调用生产路径转换、细分或像素对齐 helper。

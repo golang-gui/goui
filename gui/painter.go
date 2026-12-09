@@ -3,7 +3,6 @@ package gui
 import (
 	"fmt"
 	"image"
-	"math"
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/platform/graphics"
@@ -17,8 +16,8 @@ import (
 // Widgets draw themselves in local logical coordinates; the GUI traversal
 // owns child painting and restores state before entering a child or sibling.
 type Painter interface {
-	// Save pushes the current clip and transform. Every Save must be paired
-	// with Restore before the current paint callback returns.
+	// Save pushes the current clip, transform and pixel snapping state.
+	// Pair every Save with Restore before the current paint callback returns.
 	Save()
 	// Restore restores the state most recently pushed by Save. Restore panics
 	// if it would cross the current paint callback boundary.
@@ -29,7 +28,7 @@ type Painter interface {
 	NewImage(src image.Image) (graphics.Image, error)
 	// PixelScale is the physical-pixels-per-DIP scale needed for raster content
 	// under the current transform (including its maximum stretch and HiDPI).
-	// A zero result means the scale is degenerate or non-finite.
+	// A zero result means the effective scale is zero or non-finite.
 	PixelScale() float32
 	// SetClipRect replaces the current explicit clip within the Widget's
 	// structural bounds. rect is in Widget-local layout coordinates. Logical
@@ -42,11 +41,14 @@ type Painter interface {
 	// SetTransform replaces the current Widget-local drawing transform. It
 	// affects only the current Widget, not its descendants.
 	SetTransform(matrix geometry.Transform)
-	// SnapRect returns a Widget-local rectangle aligned to the device pixel
-	// grid, using the same rules as FillRect/FillRoundRect. Widget placement,
-	// the current translation and HiDPI are included. Other user transforms
-	// leave rect unchanged. It does not draw or change state; compound shapes
-	// can use the returned rectangle as their common geometry.
+	// SetPixelSnap controls automatic device-grid alignment for rectangular
+	// primitives, axis-aligned lines and one-to-one bitmaps. Each paint
+	// callback starts with it enabled. Save and Restore include this setting.
+	SetPixelSnap(enabled bool)
+	// SnapRect returns a Widget-local DIP rectangle using the same device-grid
+	// alignment as FillRect. It includes Widget placement, the drawing
+	// transform and device scale. The query is idempotent and independent of
+	// SetPixelSnap. Compound shapes can use the result as common geometry.
 	SnapRect(rect geometry.Rectangle) geometry.Rectangle
 	FillRect(rect geometry.Rectangle, brush graphics.Brush)
 	FillRoundRect(rect geometry.Rectangle, radius float32, brush graphics.Brush)
@@ -62,10 +64,9 @@ type Painter interface {
 	DrawEllipse(center geometry.Point, xRadius, yRadius, strokeWidth float32, brush graphics.Brush)
 	DrawPath(path graphics.Path, strokeWidth float32, brush graphics.Brush)
 	DrawTextLayout(origin geometry.Point, layout typography.TextLayout)
-	// DrawImage maps immutable pixels to rect. One-to-one physical-pixel images
-	// under pure translation have their final origin aligned by the backend,
-	// including Widget placement and HiDPI; size and structural clip stay intact.
-	// Scaling and other user transforms retain their ordinary filtered geometry.
+	// DrawImage maps immutable pixels to rect. With pixel snapping enabled,
+	// a one-to-one bitmap under a translation or positive uniform scale has
+	// its origin aligned by the backend.
 	DrawImage(rect geometry.Rectangle, img graphics.Image)
 	// DrawBoxShadow draws in local DIP under the ordinary structural clip.
 	// Reserve room inside the widget bounds for the shadow.
@@ -82,17 +83,19 @@ type painter struct {
 	callback paintCallback
 	scale    float32
 
-	appliedClip  geometry.Rectangle
-	appliedXform geometry.Transform
-	clipApplied  bool
-	xformApplied bool
+	appliedSnapDisabled bool
+	appliedClip         geometry.Rectangle
+	appliedXform        geometry.Transform
+	clipApplied         bool
+	xformApplied        bool
 }
 
 type painterState struct {
 	// The caller supplies layout and drawing origins with their clip limits.
 	logical, target paintSpace
 	// userXform is the transform supplied in callback-local coordinates.
-	userXform geometry.Transform
+	userXform         geometry.Transform
+	pixelSnapDisabled bool
 }
 
 type paintCallback struct {
@@ -198,11 +201,21 @@ func (p *painter) SnapRect(rect geometry.Rectangle) geometry.Rectangle {
 }
 
 func (p *painter) PixelScale() float32 {
-	result := float64(p.scale) * float64(p.state.userXform.MaxScale())
-	if result <= 0 || result > math.MaxFloat32 || math.IsNaN(result) {
-		return 0
+	return p.base.PixelScale()
+}
+
+func (p *painter) SetPixelSnap(enabled bool) {
+	p.state.pixelSnapDisabled = !enabled
+	p.applyPixelSnap()
+}
+
+func (p *painter) applyPixelSnap() {
+	disabled := p.state.pixelSnapDisabled
+	if p.appliedSnapDisabled == disabled {
+		return
 	}
-	return float32(result)
+	p.base.SetPixelSnap(!disabled)
+	p.appliedSnapDisabled = disabled
 }
 
 func (p *painter) SetClipRect(rect geometry.Rectangle) {
@@ -231,6 +244,7 @@ func (p *painter) fullTransform() geometry.Transform {
 func (p *painter) applyState() {
 	p.applyClip()
 	p.applyTransform()
+	p.applyPixelSnap()
 }
 
 func (p *painter) applyTransform() {

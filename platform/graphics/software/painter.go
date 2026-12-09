@@ -40,6 +40,7 @@ type Painter struct {
 	textPixels    []byte
 	pendingImages int
 	scale         float32
+	snapDisabled  bool
 	transform     geometry.Transform
 	clip          image.Rectangle
 	clipActive    bool
@@ -161,6 +162,7 @@ func (p *Painter) flushPendingImages() {
 }
 
 func (p *Painter) Begin(width, height, scale float32) {
+	p.snapDisabled = false
 	p.frameID++
 	// TODO: scale
 	viewport := graphics.Rect(0, 0, width, height)
@@ -275,7 +277,9 @@ func (p *Painter) DrawBoxShadow(rect graphics.Rectangle, radius geometry.CornerR
 func (p *Painter) FillRect(rect graphics.Rectangle, brush graphics.Brush) {
 	if p.setBrush(brush) {
 		defer p.filler.Clear()
-		rect = pixelsnap.Rect(rect, p.transform, p.scale)
+		if !p.snapDisabled {
+			rect = pixelsnap.Rect(rect, p.transform, p.scale)
+		}
 		clip := p.addRect(p.filler, rect)
 		if !p.setShapeClip(clip) {
 			return
@@ -288,7 +292,9 @@ func (p *Painter) FillRect(rect graphics.Rectangle, brush graphics.Brush) {
 func (p *Painter) FillRoundRect(rect graphics.Rectangle, radius float32, brush graphics.Brush) {
 	if p.setBrush(brush) {
 		defer p.filler.Clear()
-		rect = pixelsnap.Rect(rect, p.transform, p.scale)
+		if !p.snapDisabled {
+			rect = pixelsnap.Rect(rect, p.transform, p.scale)
+		}
 		clip := p.addRoundRect(p.filler, rect, radius)
 		if !p.setShapeClip(clip) {
 			return
@@ -372,7 +378,9 @@ func (p *Painter) ClearPath(path graphics.Path) {
 func (p *Painter) DrawLine(p0, p1 graphics.Point, strokeWidth float32, brush graphics.Brush) {
 	if p.setBrush(brush) {
 		defer p.stroker.Clear()
-		p0, p1 = pixelsnap.Line(p0, p1, strokeWidth, p.transform, p.scale)
+		if !p.snapDisabled {
+			p0, p1 = pixelsnap.Line(p0, p1, strokeWidth, p.transform, p.scale)
+		}
 		p0, p1 = p.devicePoint(p0), p.devicePoint(p1)
 		strokeWidth = p.deviceStrokeWidth(strokeWidth)
 		if !p.setShapeClip(p.clipForPoints([]graphics.Point{p0, p1}, strokeWidth/2)) {
@@ -392,7 +400,9 @@ func (p *Painter) DrawLine(p0, p1 graphics.Point, strokeWidth float32, brush gra
 func (p *Painter) DrawRect(rect graphics.Rectangle, strokeWidth float32, brush graphics.Brush) {
 	if p.setBrush(brush) {
 		defer p.stroker.Clear()
-		rect = pixelsnap.StrokeRect(rect, strokeWidth, p.transform, p.scale)
+		if !p.snapDisabled {
+			rect = pixelsnap.StrokeRect(rect, strokeWidth, p.transform, p.scale)
+		}
 		strokeWidth = p.deviceStrokeWidth(strokeWidth)
 		// rasterx expands the stroke while path segments are added, so the
 		// requested width must be configured before building the path.
@@ -409,7 +419,9 @@ func (p *Painter) DrawRect(rect graphics.Rectangle, strokeWidth float32, brush g
 func (p *Painter) DrawRoundRect(rect graphics.Rectangle, radius, strokeWidth float32, brush graphics.Brush) {
 	if p.setBrush(brush) {
 		defer p.stroker.Clear()
-		rect = pixelsnap.StrokeRect(rect, strokeWidth, p.transform, p.scale)
+		if !p.snapDisabled {
+			rect = pixelsnap.StrokeRect(rect, strokeWidth, p.transform, p.scale)
+		}
 		strokeWidth = p.deviceStrokeWidth(strokeWidth)
 		p.stroker.SetStroke(toFixedI(strokeWidth), toFixedI(4), rasterx.ButtCap, nil, rasterx.FlatGap, rasterx.MiterClip)
 		clip := p.addRoundRect(p.stroker, rect, radius)
@@ -459,7 +471,7 @@ func (p *Painter) DrawTextLayout(origin graphics.Point, layout typography.TextLa
 	if layout == nil {
 		return
 	}
-	rasterScale := textbitmap.RasterScale(p.scale, p.transform)
+	rasterScale := p.PixelScale()
 	if rasterScale <= 0 {
 		return
 	}
@@ -486,11 +498,19 @@ func (p *Painter) DrawTextLayout(origin graphics.Point, layout typography.TextLa
 		}
 		p.textImages.Store(layout, rasterScale, region, img)
 	}
-	p.DrawImage(textbitmap.DrawRect(origin, region, rasterScale), img)
+	p.drawImage(textbitmap.DrawRect(origin, region, rasterScale), img, false)
 }
 
 func (p *Painter) SetTransform(t geometry.Transform) {
 	p.transform = t
+}
+
+func (p *Painter) SetPixelSnap(enabled bool) {
+	p.snapDisabled = !enabled
+}
+
+func (p *Painter) PixelScale() float32 {
+	return pixelsnap.RasterScale(p.scale, p.transform)
 }
 
 func (p *Painter) SnapRect(rect graphics.Rectangle) graphics.Rectangle {
@@ -631,6 +651,10 @@ func (p *Painter) addEllipse(add rasterx.Adder, center graphics.Point, xRadius, 
 }
 
 func (p *Painter) DrawImage(rect graphics.Rectangle, img graphics.Image) {
+	p.drawImage(rect, img, !p.snapDisabled)
+}
+
+func (p *Painter) drawImage(rect graphics.Rectangle, img graphics.Image, snap bool) {
 	if rect.Width <= 0 || rect.Height <= 0 {
 		return
 	}
@@ -639,7 +663,9 @@ func (p *Painter) DrawImage(rect graphics.Rectangle, img graphics.Image) {
 		panic("software: image does not belong to painter or was destroyed")
 	}
 	native.lastDrawFrame = p.frameID
-	rect = pixelsnap.Image(rect, native.bitmap.Width, native.bitmap.Height, p.transform, p.scale)
+	if snap {
+		rect = pixelsnap.Image(rect, native.bitmap.Width, native.bitmap.Height, p.transform, p.scale)
+	}
 	if !p.drawAxisAlignedBitmap(rect, native.bitmap) {
 		p.drawBitmap(rect, native.bitmap)
 	}
@@ -1010,7 +1036,9 @@ func (p *Painter) RenderImage(width, height int, scale float32, draw func()) (im
 	scanner, filler, stroker := p.scanner, p.filler, p.stroker
 	pixels, lines := p.pixelBuf, p.lineBuf
 	oldScale, transform, clip, clipActive := p.scale, p.transform, p.clip, p.clipActive
+	oldSnapDisabled := p.snapDisabled
 	defer func() {
+		p.snapDisabled = oldSnapDisabled
 		p.activeFrame = false
 		p.flushPendingImages()
 		p.bgra, p.line, p.viewport = bgra, line, viewport

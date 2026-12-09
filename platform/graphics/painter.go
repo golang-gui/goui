@@ -40,6 +40,7 @@ type Painter interface {
 	RenderImage(width, height int, scale float32, draw func()) (image.Image, error)
 	// Begin starts a frame with a surface size in physical pixels. scale is the
 	// number of physical pixels per DIP; subsequent drawing coordinates are DIP.
+	// Each frame starts with automatic pixel snapping enabled.
 	Begin(width, height, scale float32)
 	End()
 	// SetClipRect replaces clipping in window-local DIP, independently of the
@@ -51,12 +52,20 @@ type Painter interface {
 	// and drawing primitives respect clipping.
 	SetClipRect(rect Rectangle)
 	SetTransform(transform geometry.Transform)
-	// SnapRect returns rect in local DIP with its edges rounded to the same
-	// device pixel boundaries used by FillRect and FillRoundRect. It includes
-	// the current translation and frame scale. User rotation, scale or shear
-	// leaves rect unchanged. This query does not draw or change painter state.
-	// Compound shapes can derive their contents from this shared outer frame.
+	// SetPixelSnap controls automatic device-grid alignment for rectangular
+	// primitives, axis-aligned lines and one-to-one bitmap draws. It is
+	// enabled by default for each frame and offscreen draw. SnapRect, clip
+	// rounding, antialiasing, image filtering and text rendering are independent.
+	SetPixelSnap(enabled bool)
+	// SnapRect returns the rectangle in local DIP using the same device-grid
+	// boundaries as automatic FillRect and FillRoundRect alignment. It is
+	// idempotent and independent of SetPixelSnap. Translation and positive
+	// uniform scale are supported, including the frame's device scale.
 	SnapRect(rect Rectangle) Rectangle
+	// PixelScale returns physical pixels per DIP for raster content. It
+	// includes the maximum stretch of the current transform and device scale.
+	// A zero result means the effective scale is zero or non-finite.
+	PixelScale() float32
 	Clear(color Color)
 	// ClearPath erases the filled path to transparent black under the current
 	// transform and clip. Antialias coverage attenuates all premultiplied RGBA
@@ -75,11 +84,9 @@ type Painter interface {
 	DrawEllipse(center Point, xRadius, yRadius, strokeWidth float32, brush Brush)
 	DrawPath(path Path, strokeWidth float32, brush Brush)
 	DrawTextLayout(origin Point, layout typography.TextLayout)
-	// DrawImage draws img into rect using premultiplied linear sampling. Under
-	// a translation-only transform, if both DIP extents times the frame scale
-	// equal the source pixel dimensions, the final origin is rounded to device
-	// pixels (half-pixel ties toward positive infinity). Size and clip do not
-	// change; one-to-one translation advances in physical-pixel steps. Other
-	// scales and user rotation, scale, shear or reflection retain their geometry.
+	// DrawImage draws img into rect using premultiplied linear sampling. With
+	// pixel snapping enabled and a translation or positive uniform scale, the
+	// origin is aligned if the physical extents equal the source dimensions.
+	// The destination size and clip are preserved.
 	DrawImage(rect Rectangle, img Image)
 }

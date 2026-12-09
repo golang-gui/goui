@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/golang-gui/goui/core/geometry"
+	"github.com/golang-gui/goui/platform/graphics/internal/pixelsnap"
 	"github.com/golang-gui/goui/platform/typography"
 )
 
@@ -56,7 +57,7 @@ func TestRegionContainsInverseTransformedClip(t *testing.T) {
 	for _, transform := range []geometry.Transform{geometry.Translate(30, 40).Rotate(27).Scale(1.2, .75), geometry.Translate(900, 20).Scale(-1, 2), {A11: 1, A12: .8, A22: 1}} {
 		scale := float32(1.25)
 		origin := SnapOrigin(geometry.Point{X: -40, Y: -60}, transform, scale)
-		rasterScale := RasterScale(scale, transform)
+		rasterScale := pixelsnap.RasterScale(scale, transform)
 		clip := image.Rect(100, 100, 400, 300)
 		r := Region(l, origin, transform, scale, rasterScale, clip)
 		inv := geometry.Scale(scale, scale).Multiply(transform).Inverse()

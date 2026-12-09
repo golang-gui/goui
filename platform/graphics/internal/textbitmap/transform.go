@@ -6,21 +6,6 @@ import (
 	"github.com/golang-gui/goui/core/geometry"
 )
 
-// RasterScale returns the bitmap scale needed to avoid magnifying
-// pre-rasterized text after an affine transform is applied.
-func RasterScale(deviceScale float32, transform geometry.Transform) float32 {
-	if deviceScale <= 0 || !finite(float64(deviceScale)) {
-		return 0
-	}
-
-	stretch := float64(transform.MaxScale())
-	rasterScale := float64(deviceScale) * stretch
-	if rasterScale <= 0 || rasterScale > math.MaxFloat32 || !finite(rasterScale) {
-		return 0
-	}
-	return float32(rasterScale)
-}
-
 // SnapOrigin aligns a text bitmap's transformed origin to physical pixels.
 func SnapOrigin(origin geometry.Point, transform geometry.Transform, deviceScale float32) geometry.Point {
 	if deviceScale <= 0 || !finite(float64(deviceScale)) {
