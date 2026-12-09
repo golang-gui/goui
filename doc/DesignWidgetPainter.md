@@ -64,6 +64,7 @@ type Painter interface {
     NewImage(src image.Image) (graphics.Image, error)
     PixelScale() float32
     SetClipRect(rect geometry.Rectangle)
+    IntersectClipRect(rect geometry.Rectangle)
     ClearPath(path graphics.Path)
     SetTransform(matrix geometry.Transform)
     SnapRect(rect geometry.Rectangle) geometry.Rectangle
@@ -79,6 +80,7 @@ type Painter interface {
     DrawPath(path graphics.Path, strokeWidth float32, brush graphics.Brush)
     DrawTextLayout(origin geometry.Point, layout typography.TextLayout)
     DrawImage(rect geometry.Rectangle, img graphics.Image)
+    DrawBoxShadow(rect geometry.Rectangle, radius geometry.CornerRadius, shadow graphics.BoxShadow)
 }
 ```
 
@@ -89,9 +91,10 @@ type Painter interface {
 - `Clear`：清理 surface 是 host 的帧操作，不是局部 Widget 操作。
 - 单独的 `DeviceScale`：栅格内容使用包含当前变换的 PixelScale，避免只处理 DPI。
 
-Painter 只能在同步执行的 `Widget.Paint` 内使用，不能保存到字段、异步调用或
-并发调用。`NewImage` 返回的 `graphics.Image` 除外：Image 是独立的后端资源，
-可以按其生命周期契约跨帧持有，但创建它时使用的 Painter 仍不能被持有。
+Painter 的有效期是当前同步回调，包括 `Widget.Paint`、`DrawingArea` 的绘图函数
+和宿主的 `AfterPaint`。窗口 Painter 创建的 `graphics.Image` 按后端资源的
+生命周期管理，可以跨帧持有。`DrawingArea` 绘图函数中的 Painter 和它创建的图片
+只在该次软件绘图回调内使用。
 
 PixelScale 返回物理像素/DIP 比例：surface HiDPI 乘当前变换的最大伸长，包含
 非均匀缩放与剪切；退化/非有限比例为零。平移不影响它。Icon 等资源使用实际
@@ -120,17 +123,17 @@ GUI 的 Icon／Image 无须调用 SnapRect 或声明专用选项。具体规则�
 替换资源时直接 Destroy。Icon 从已准备资源获取图像，不通过 Painter 或 App.Post
 发送渲染错误通知；Post 不表示 GPU 已完成，也不用来释放绘制资源。
 
-### 滚动内容的共同绘制位移（2026-12-03）
+### 绘制上下文的边界
 
-容器可实现ChildPaintOffset() (offset, anchor geometry.Point)，请求把已有子项位移
-作为一个整体对齐。GUI遍历通过底层SnapRect计算Snap(anchor+offset)-Snap(anchor)，
-只对后续子树绘制追加与原位移的差值。自身绘制及视口clip不移动，不改Widget.Rect、
-命中或Snapshot；离开子树恢复父状态。零位移与原有画面相同。
+给定绘制目标、倍率、局部原点和裁剪边界，`gui.painter` 就能执行一个绘制回调。
+它只持有数值坐标、裁剪、用户矩阵和保存栈。控件可见性、父子关系、分配矩形和
+控件级诊断由 GUI 的树遍历处理。宿主的 AfterPaint、DrawingArea 离屏绘制和
+Widget.Paint 使用相同的回调隔离规则。只转发 `gui.Painter` 全部方法的包装器
+必须得到相同的绘制结果，包括文字、选区和分页裁剪。
 
-ScrollView及TableView独立表头使用这项能力，保留字体hinting和图片采样。
-Direct2D只通过NO_SNAP关闭重复的布局基线吸附，不改变原生字形抗锯齿模式。可见移动以物理像素为粒度，逻辑位置保留小数；不将物理像素对齐等同于
-整数DIP滚动或任意子像素呈现。末端参考、超长列表及验证边界见
-[滚动设计](DesignScrolling.md#134-连续内容的绘制)。
+控件按照局部 DIP 提交形状。图标和位图缓存可用 `PixelScale` 选择采样分辨率，
+复合边框、背景或轨道可用 `SnapRect` 取得共同外框。具体内容在视口中的位置
+由布局所有者提供。[滚动布局](DesignScrolling.md#134-连续内容的绘制)
 
 ## 3. Widget 的使用方式
 
@@ -189,7 +192,7 @@ func (c *Chart) Paint(p gui.Painter) {
     p.FillRect(bounds, c.background)
 
     p.Save()
-    p.SetClipRect(geometry.Rect(8, 8, bounds.Width-16, bounds.Height-16))
+    p.IntersectClipRect(geometry.Rect(8, 8, bounds.Width-16, bounds.Height-16))
     p.SetTransform(c.dataTransform)
     c.drawSeries(p)
     p.Restore()
@@ -213,29 +216,22 @@ func (p *Panel) Paint(painter gui.Painter) {
 
 ## 4. 自动遍历
 
-每个 Window 和原生 Popup 在一帧中只创建一个 GUI `painter`。内部遍历等价于：
+每个 Window 和原生 Popup 在一帧中共享一个绘制上下文。树遍历为每个可见
+Widget 计算相对于目标的局部原点、逻辑可见范围和目标裁剪，更新控件诊断计数，
+再将这些数值及一个同步绘制回调交给 Painter。回调的名称用于报告 Save/Restore 错误。
 
 ```text
-paintWidget(widget):
-    忽略 nil 或不可见 Widget
-    保存父结构状态
-    建立 Widget 窗口原点和结构 clip
-    调用 widget.Paint
-    恢复 Widget 入口绘图状态
-    按顺序 paintWidget(visible child)
-    恢复父结构状态
+遍历一个节点
+    检查可见性和样式
+    根据父级与当前分配求出节点的原点及结构裁剪
+    在该几何范围中调用 widget.Paint，并恢复入口绘图状态
+    按树顺序遍历子节点，传入该节点的结构几何
 ```
 
-遍历直接读取 `WidgetBase` 的规范 children slice，不调用会复制 slice 的公开
-`Children()`。因此 `Paint` 必须只读 Widget 状态，不能在绘制过程中修改树。
-
-父 Widget 的显式 clip 和 transform 在进入第一个子节点前已经恢复。子 Widget
-只继承由 Widget 层级形成的窗口原点和结构 clip，不继承父 Widget 的绘图状态。
-
-2026-11-04：进入 Widget 时若结构 clip 为空，跳过自身 Paint 与整个子树。
-部分可见照常调用 Paint；布局、状态和 Snapshot 不因剔除改变。Paint 不是时钟或
-生命周期回调。屏幕查询、请求过滤及 RenderWidget 的独立目标规则见
-[DesignDrawable](DesignDrawable.md)。
+父级 Paint 中的显式裁剪和局部变换仅属于本次回调。遍历直接读取规范的
+children slice，绘制期间应保持树结构稳定。空结构交集剔除整棵子树，部分可见
+节点照常进入 Paint。独立渲染某个节点时，`RenderWidget` 以该节点的左上角为
+目标原点，后代使用自己的正常分配。[可绘制性与离屏目标](DesignDrawable.md)
 
 ### 布局后绘制准备（2026-11-09）
 
@@ -276,48 +272,26 @@ GOUI 的实际阶段按上图与回归测试确定。
 
 ## 5. 坐标、Transform 与 Clip
 
-Painter 内部状态为：
+Widget 局部、窗口局部都使用 DIP。遍历同时保留逻辑位置和绘制位置。
+普通分配沿父局部位置累加。滚动分配保留原始内容原点，按当前目标倍率换算其位移，
+在 float64 中完成相减后再向后端提交 float32 矩阵。这样视口附近的子项能保留
+小数位置，即使它与父级在内容空间中都有很大的坐标。
 
-```go
-type painterState struct {
-    scopeClip geometry.Rectangle // Widget 树确定的窗口坐标裁剪
-    clip      geometry.Rectangle // 当前有效窗口坐标裁剪
-    offset    geometry.Point     // Widget local -> window 的原点
-    userXform geometry.Transform // 当前 Widget 的局部绝对变换
-}
-```
+有效矩阵为 `Translate(绘制原点).Multiply(用户变换)`。`SetTransform` 替换当前
+Widget 的局部变换。每个子项从自己的分配和单位用户矩阵开始，父级在 Paint
+中设置的旋转、缩放及显式裁剪仅在该回调中有效。
 
-进入 Widget 时：
+每一层先检查分配与祖先在逻辑空间是否相交，再将该层边界映射到自己的绘制位置，
+与祖先的目标 DIP 裁剪求交。这样固定视口留在原位，滚动行的边界随行移动。
+`SetClipRect` 在结构边界内替换显式裁剪。`IntersectClipRect` 对当前有效范围
+继续求交。两者的输入都是局部布局 DIP，独立于用户绘制矩阵。相交操作保留空交集，
+`Restore` 可恢复先前范围，`SetClipRect` 可在结构边界内重新指定范围。
+复合绘制如 ParagraphLayout 的分页用 `Save → IntersectClipRect → Draw → Restore`，
+使外层编辑视口和每页裁剪同时生效。实现自定义 Painter 时须支持这两个操作。
+[Qt 6 QPainter 裁剪](https://doc.qt.io/qt-6/qpainter.html#clipping)
 
-```text
-offset    = parent.offset + widget.Rect().Pos
-scopeClip = parent.scopeClip ∩ Translate(widget local bounds, offset)
-clip      = scopeClip
-userXform = Identity
-```
-
-绘制图元仍接收 Widget-local 坐标，有效矩阵为：
-
-```go
-geometry.Translate(offset.X, offset.Y).Multiply(userXform)
-```
-
-`SetTransform` 是替换操作，只影响当前 Widget。本设计不把 paint transform 传播
-给子树，因为布局、命中测试和语义边界目前都没有相应变换。未来若需要整体缩放
-或旋转控件树，应增加统一影响绘制、输入和语义的 Widget/scene 能力。
-
-`SetClipRect` 也接收 Widget-local 矩形，但它属于布局空间：先平移到窗口坐标，
-再与不可扩大的 `scopeClip` 求交。它不随 `userXform` 旋转或缩放。当前底层只提供
-轴对齐矩形裁剪；精确的变换路径裁剪留给单独的 ClipPath 设计。
-
-连续调用 `SetClipRect` 会在 `scopeClip` 内替换前一次显式 clip，而不是持续求交。
-要临时缩小后恢复，应使用 `Save/Restore`。空有效 clip 会在 GUI 层抑制所有绘制，
-底层仅以全零 `Rectangle{}` 表达“取消平台裁剪”，其他零面积矩形保持为空裁剪。
-
-GUI 保留 DIP 交集，Software、OpenGL 和 Direct2D 只对最终交集换算一次物理像素
-包络：左上向下取整、右下向上取整。边界相交的像素完整保留，包络外不得写入；
-空逻辑交集不能因取整而重新参与绘制。裁剪不重复叠加抗锯齿覆盖率，任意路径仍
-保留自身的抗锯齿和小数坐标。普通轴对齐图元继续按 `SnapRect` 的就近取整契约绘制。
+Software、OpenGL 和 Direct2D 对最终交集各取一次物理像素包络，左上向下取整，
+右下向上取整。路径保留自身抗锯齿，轴对齐图元按各自的绘制契约取整。
 
 这是硬矩形裁剪，邻接的小数逻辑区域可以共用一个边界像素，不承诺精确子像素蒙版
 或圆角子树裁剪。不要分别扩大祖先后再求交，也不靠修改控件位置或增加固定留白

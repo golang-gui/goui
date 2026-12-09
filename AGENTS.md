@@ -110,7 +110,7 @@ gui -> platform
 
 - `graphics.Color` 始终表示预乘颜色，图片和文字位图的像素格式也必须明确。原生颜色接口需要非预乘分量时，只在对应后端边界转换；控件和样式层不能为后端错误反向补偿。详见 [绘制颜色契约](doc/DesignGraphicsColor.md)。
 - 明确 DIP 与物理像素，以及控件局部、窗口局部和原生坐标。变换、裁剪、布局约束和 HiDPI 必须沿既定边界换算，不靠经验比例或偏移修正。
-- Painter 只提供通用绘制能力，不主动承载窗口装饰、控件、布局或主题策略。Widget.Paint 只绘制自身，子树遍历和绘图状态隔离由 GUI 内核负责，见 [Widget Painter 设计](doc/DesignWidgetPainter.md)。
+- Painter 只提供通用绘制能力，不主动承载窗口装饰、控件、布局或主题策略。GUI 的树遍历负责读取 Widget 状态和分配，向绘制上下文传入数值原点与裁剪。gui.painter 的实现独立于 Widget。Widget.Paint 只绘制自身，回调内的绘图状态由 Painter 隔离，见 [Widget Painter 设计](doc/DesignWidgetPainter.md)。
 - 修改公共绘制行为时同时审视 Software、OpenGL、Direct2D；验证颜色、透明合成、clip、Transform、HiDPI 及其组合，不能只检查不透明颜色或无变换场景。
 
 ## 测试组织与质量

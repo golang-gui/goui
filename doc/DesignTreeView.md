@@ -462,8 +462,9 @@ RowStyle控制相同行外壳的各Part；content的逻辑起点继续按RowCont
 再减去水平偏移，并在行视口内裁剪。已滚出左侧的content左边框不钉到视口边缘。
 改变装饰深度继续只影响绘制，不移动内容或改写展开／选择／真实焦点。
 
-ListView新增可选ListItemLayoutDelegate.ArrangeItem分配入口，提供索引、Widget、
-默认行矩形、实际视口及滚动偏移。测量、绑定、池化及回收仍由ListView负责；
+ListView 的可选 `ListItemLayoutDelegate.ItemLayout` 提供索引、Widget，以及
+同一内容坐标系中的默认行矩形和可见矩形。可见矩形的原点给出实际滚动偏移。
+委托返回行矩形与实际采用的偏移，ListView 负责分配、测量、绑定和回收。
 TreeView的内部委托实现该入口，再由私有行布局排列内容。普通ListView未启用该
 委托时仍按各行自然宽度（至少视口宽）分配，不统一拉伸至最宽行。TableView继续
 使用自己的列几何和原有分配路径；不让树的背景或选择策略进入GUI内核。

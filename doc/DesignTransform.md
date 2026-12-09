@@ -4,17 +4,14 @@
 
 为 GOUI 绘制系统添加 2D 变换支持，使控件能够实现旋转、缩放、平移等效果。
 
-## 业界方案对比
+## 坐标变换的职责
 
-| 框架 | 变换位置 | 实现方式 |
-|------|---------|---------|
-| Qt（QPainter） | 绘制层 | `QTransform`，GPU 加速 |
-| GTK（Cairo） | 绘制层 | `cairo_matrix_t`，CPU 变换 |
-| Flutter（Canvas） | 绘制层 | `Float64List` 矩阵，GPU 加速 |
-
-**结论**：变换应放在 `graphics.Painter` 层，利用后端原生支持。越接近底层，
-越能利用 GPU 硬件加速；`gui.Painter` 只负责把 widget-local 偏移与用户变换
-合成后透传给 `graphics.Painter`。
+QPainter 公开世界变换和设备映射，Direct2D 使用目标变换，NanoVG 的
+`nvgTranslate` 组合当前矩阵。GOUI 也向后端提交普通仿射矩阵。滚动内容共享
+整数物理位移是 GUI 对真实滚动布局选择的呈现策略，适用范围由布局决定。
+[Qt 6 QPainter](https://doc.qt.io/qt-6/qpainter.html#coordinate-transformations) ·
+[Direct2D transforms](https://learn.microsoft.com/en-us/windows/win32/direct2d/direct2d-transforms-overview) ·
+[NanoVG 源码](https://github.com/memononen/nanovg/blob/ce3bf745eb2d2dbc14a50bf2446783f691ac4353/src/nanovg.c#L711)
 
 ## 后端支持情况
 
@@ -144,36 +141,13 @@ Software 后端的位图（`DrawImage`/`DrawTextLayout`）走 `drawBitmap`：把
 
 ### 6. 嵌套语义（gui.Painter 集成）
 
-`gui.Painter` 的 `painterState` 保存当前 Widget 的窗口原点和用户变换。
-`Save/Restore` 用于同一次 `Widget.Paint` 内的显式状态嵌套；Widget 返回后，
-GUI 自动恢复入口状态，再遍历子节点：
+GUI 按 Widget 的实际分配遍历，组合绘制原点与当前局部矩阵，
+有效变换为 `Translate(绘制原点).Multiply(userXform)`。局部图元原样传给
+`graphics.Painter`。用户设置的小数平移、缩放、错切和旋转保留其数学含义。
 
-```go
-type painterState struct {
-	scopeClip geometry.Rectangle
-	clip      geometry.Rectangle
-	offset    geometry.Point      // widget-local → window-local 的累计位移
-	userXform geometry.Transform  // widget 通过 SetTransform 设置的变换
-}
-
-// 有效变换：先应用用户变换（widget 局部空间），再平移到窗口坐标。
-func (p *painter) fullTransform() geometry.Transform {
-	return geometry.Translate(p.state.offset.X, p.state.offset.Y).Multiply(p.state.userXform)
-}
-
-func (p *painter) applyTransform() {
-	p.base.SetTransform(p.fullTransform())
-}
-```
-
-- 所有绘制方法直接透传 widget-local 坐标，不手动加 offset；位移统一由
-  effective transform 处理。
-- GUI 使用单一扁平 Painter 自动遍历 Widget 树。进入子 Widget 时只累加结构
-  offset，局部用户变换重置为 Identity，因此父 Paint transform 不传给子树。
-- 需要同时影响子树绘制、命中测试和语义边界的变换属于未来 Widget/scene
-  能力，不通过 Painter 状态隐式实现。
-
-完整遍历和状态契约见 [`DesignWidgetPainter.md`](DesignWidgetPainter.md)。
+`Save/Restore` 保存本次回调内的绘图状态，子控件和兄弟控件从各自分配开始。
+跨控件的真实滚动分配由 GUI 遍历换算成目标位置，命中与语义沿逻辑几何换算。
+[Widget Painter 的坐标与裁剪](DesignWidgetPainter.md#5-坐标transform-与-clip)
 
 ### 7. clip 与 transform 的交互（重要）
 
