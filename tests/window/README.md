@@ -53,6 +53,7 @@
 | 样式驱动 Icon、UI 协调、矢量缩放 | [ui/icon](ui/icon/main.go) | Linux / Windows / macOS；Software / OpenGL，Windows 另有 Direct2D |
 | SVG 孔洞/描边/渐变、主题/原色、缓存与共享资源 | [ui/svgicon](ui/svgicon/main.go) | Linux / Windows / macOS；Software / OpenGL，Windows 另有 Direct2D；1x / 2x |
 | 图片帧内销毁、替换及已记录绘制的有效期 | [graphics/image_lifetime](graphics/image_lifetime/main.go) | 三平台；Software / OpenGL，Windows 另有 Direct2D；1x / 2x |
+| 滚动视口与外部滚动条 | [gui/scroll_paint](gui/scroll_paint/main.go) | 三平台桌面；`-auto` 检查普通正文、固定兄弟节点、命中与外部条双向同步，`-auto -text` 检查多段文字与选区 |
 | 滚轮平滑、直接触摸惯性与连续滚动命中 | [gui/touch](gui/touch/main.go) | 桌面／移动；`-motion`运动状态、`-fractional -auto`小数行高与命中，`-ui`声明式，`-dark`暗色；物理触控板另用`platform/input -kind=touchpad` |
 | 预乘颜色、渐变、文字 alpha、透明 Clear | [graphics/alpha](graphics/alpha/main.go) | Linux / Windows / macOS；Software / OpenGL / Direct2D；可选透明模式 |
 | TextView 共享模型、独立视图、Cluster 选择与滚动 | [gui/textview](gui/textview/main.go) | 三平台；1/10 MiB；含 IME、闪烁、拖选自动滚动步骤，实际平台覆盖见 DesignTextEditing |
