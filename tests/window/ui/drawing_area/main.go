@@ -14,7 +14,8 @@
 //  5. F6/Check 输出 DRAWING CHECK、DIP 边界、实际目标 Image 类型和 PixelScale。
 //     DRAW 始终报告 Software Image，目标可为 OpenGL／Direct2D；1x/2x 重复观察。
 //
-// 自动场景断言缓存、闭包更新、显式请求、否决尺寸变化、主题、逐帧绘图及停止。
+// 自动场景在窗口 AfterPaint 后逐步断言缓存、闭包更新、显式请求、否决尺寸变化、
+// 主题、逐帧绘图及停止。20 秒内未完成时报告所处步骤。
 // 副作用仅测试窗口、焦点、鼠标与日志；不写用户文件、设置、剪贴板。重启复位，
 // 关闭退出；自动验收成功输出 DRAWING AUTO PASS，提前退出或断言失败为失败。
 package main
@@ -47,43 +48,6 @@ func must(err error) {
 	}
 }
 
-type probe struct {
-	gui.WidgetBase
-	image graphics.Image
-	kind  string
-	scale float32
-}
-
-func newProbe() *probe {
-	p := new(probe)
-	p.ConnectUnmount(func() {
-		if p.image != nil {
-			p.image.Destroy()
-			p.image = nil
-		}
-	})
-	return p
-}
-func (p *probe) Paint(draw gui.Painter) {
-	if p.image == nil {
-		var err error
-		p.image, err = draw.NewImage(image.NewRGBA(image.Rect(0, 0, 1, 1)))
-		must(err)
-		p.kind = fmt.Sprintf("%T", p.image)
-	}
-	p.scale = draw.PixelScale()
-}
-
-type probeView struct {
-	ui.ViewBase[probeView]
-	probe *probe
-}
-
-func newProbeView(p *probe) ui.View                    { v := &probeView{probe: p}; v.Self = v; return v }
-func (v *probeView) Mount(ui.BuildContext) gui.Widget  { return v.probe }
-func (*probeView) Update(ui.BuildContext, gui.Widget)  {}
-func (*probeView) Unmount(ui.BuildContext, gui.Widget) {}
-
 func main() {
 	auto := flag.Bool("auto", false, "通过窗口事件路径自动验收")
 	dark := flag.Bool("dark", false, "初始暗色")
@@ -95,7 +59,9 @@ func main() {
 	width := float32(360)
 	var baseline int
 	var original *gui.DrawingArea
-	target := newProbe()
+	var targetKind string
+	var targetScale float32
+	painted, lastPaint := 0, 0
 	area := func() *gui.DrawingArea { return app.FindWidget("drawing", "area").(*gui.DrawingArea) }
 	paint := func() { must(app.FindWindow("drawing").RequestPaint()) }
 	toggleFrames := func() {
@@ -119,7 +85,7 @@ func main() {
 		info := a.Snapshot()
 		require(info.Role == gui.RoleWidget && len(info.Actions) == 0 && !info.Focusable, "绘图区域伪造了交互语义")
 		r := info.Bounds
-		fmt.Printf("DRAWING CHECK draws=%d queries=%d generation=%d observed=%d target=%s scale=%g bounds=%g,%g,%g,%g\n", draws, queries, generation, observed, target.kind, target.scale, r.X, r.Y, r.Width, r.Height)
+		fmt.Printf("DRAWING CHECK draws=%d queries=%d generation=%d observed=%d target=%s scale=%g bounds=%g,%g,%g,%g\n", draws, queries, generation, observed, targetKind, targetScale, r.X, r.Y, r.Width, r.Height)
 		for _, id := range []string{"paint", "rebuild", "regenerate", "wider", "default", "veto", "each", "frames", "theme"} {
 			r := app.FindWidget("drawing", id).Snapshot().Bounds
 			fmt.Printf("BOUNDS %s %g %g %g %g\n", id, r.X, r.Y, r.Width, r.Height)
@@ -130,10 +96,13 @@ func main() {
 		if !started {
 			started = true
 			if *auto {
-				app.TickFunc(200*time.Millisecond, func() {
-					if target.scale == 0 || area().Rect().Width == 0 {
+				deadline := time.Now().Add(20 * time.Second)
+				app.TickFunc(50*time.Millisecond, func() {
+					require(time.Now().Before(deadline), fmt.Sprintf("等待第 %d 步的窗口绘制超时", step))
+					if painted == lastPaint || targetScale == 0 || area().Rect().Width == 0 {
 						return
 					}
+					lastPaint = painted
 					w := app.FindWindow("drawing")
 					click := func(id string) {
 						r := app.FindWidget("drawing", id).Snapshot().Bounds
@@ -237,9 +206,18 @@ func main() {
 				ui.HWrap(ui.Button("Default").ID("default").OnClick(func() { policy = 0; paint() }), ui.Button("Veto").ID("veto").OnClick(func() { policy = 1; paint() }), ui.Button("Each paint").ID("each").OnClick(func() { policy = 2; paint() }), ui.Button("Frames on / off").ID("frames").OnClick(toggleFrames), ui.Button("Light / Dark").ID("theme").OnClick(func() { *dark = !*dark; update() })).Spacing(8).LineSpacing(8),
 				ui.Label(fmt.Sprintf("Build generation %d — drawing counters are in stdout", generation)),
 				ui.Label("F6 checks. Default caches pixels; Veto retains original size; Each paint regenerates.").WrapMode(gui.WrapWordChar),
-				ui.Button("Check (F6)").OnClick(check), newProbeView(target),
+				ui.Button("Check (F6)").OnClick(check),
 			).Padding(16).Spacing(16).CrossAlign(layout.CrossStart).Shortcuts(ui.Shortcut(ui.KeyF6).OnActivate(check)),
-		).OnDestroy(func() {
+		).OnAfterPaint(func(p gui.Painter, _ geometry.Rectangle) {
+			painted++
+			targetScale = p.PixelScale()
+			if targetKind == "" {
+				img, err := p.NewImage(image.NewRGBA(image.Rect(0, 0, 1, 1)))
+				must(err)
+				targetKind = fmt.Sprintf("%T", img)
+				img.Destroy()
+			}
+		}).OnDestroy(func() {
 			if frames != nil {
 				frames.Disconnect()
 				frames = nil
