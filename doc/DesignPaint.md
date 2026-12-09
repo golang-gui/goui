@@ -112,15 +112,13 @@ Label 的 cachedLayout 由 Measure／Paint 复用，SetText／换行／对齐及
 
 ### 3.3 gui.Painter 与 Widget 子树遍历
 
-`platform/graphics.Painter` 仍是 Surface 帧绘制器；`gui.Painter` 则是只在
-一次 `Widget.Paint` 中有效的局部绘图上下文。GUI 内核使用一个扁平 Painter
-自动遍历 Widget 树，不再创建 `SubPainter` 链，也不再让父 Widget 调用
-`PaintChildren`。
+`platform/graphics.Painter` 面向 Surface 处理帧和绘制命令。GUI 的树遍历读取
+Widget 分配、可见性及子节点，确定局部原点和祖先裁剪，并调用每个控件的
+`Paint`。一帧可复用一个 `gui.painter`，它的输入只有绘制目标、倍率和回调几何。
 
-`gui.Painter` 使用 `Save/Restore` 保存当前 Widget 内的 clip 和 transform。
-父 Widget 的显式绘图状态会在其 `Paint` 返回后恢复，再进入子 Widget，因此
-不会影响子树。Widget-local 原点、祖先结构 clip、空 clip 抑制和 transform
-组合仍由 GUI Painter 统一处理。
+`gui.Painter` 使用 `Save/Restore` 隔离回调内的裁剪和变换。
+`SetClipRect` 替换结构范围内的显式裁剪，`IntersectClipRect` 继续缩小当前范围。
+兄弟控件各自从树遍历提供的几何开始。控件级诊断由遍历记录。
 
 ScrollView 使用内部 `scrollViewport` Widget 表达内容裁剪；content 是
 viewport 的子节点，滚动条是后置兄弟节点。绘制层级、输入命中和布局边界因而
@@ -171,8 +169,7 @@ typography 只返回一次性的 CPU 像素，不依赖 graphics 包的类型。
 - `gui.Painter` 使用 `Save/Restore`；`graphics.Painter` 的帧接口不变。
 - Window 和原生 Popup host 通过同一入口自动遍历完整 Widget 子树。
 - 删除 `SubPainter` 与 `PaintChildren`，Widget 的 `Paint` 只画自身。
-- GUI Painter 分离 Widget 结构状态和局部绘图状态，支持嵌套恢复、错误诊断
-  和空 clip 绘制抑制。
+- 遍历管理 Widget 结构状态，Painter 管理局部绘图状态、嵌套恢复及空裁剪抑制。
 - ScrollView 使用真实结构 viewport 裁剪内容。
 
 **验证**：局部坐标正确转换，ScrollView 内容偏移不移动 viewport clip，父

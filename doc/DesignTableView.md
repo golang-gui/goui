@@ -347,7 +347,7 @@ TableAlignment。UI 的内部承载容器也使用填满布局，不能重新把
 
 TableBody.LayoutVisible(viewport, offset) 接收 ScrollView 给出的实际表体视口：
 
-1. 表头裁剪宽度使用实际 viewport.Width，不重复猜测滚动条宽度。
+1. 表头的固定裁剪范围取自正文完成布局后的视口 X 和宽度，包含 ScrollView 的边框内缩及滚动条占位。
 2. 表头每列位置为 x[i]-offset.X，Y 不跟随 offset.Y。
 3. 内部 ListView 使用同一个 offset，行内单元格使用共享列分配。
 4. 表体 ContentSize.Width 由列总宽决定，Height 来自列表测量与估计。

@@ -571,54 +571,38 @@ EventDispatcher 为有原生阶段的滚动保留窗口内序列。首次实际�
 
 ### 13.4 连续内容的绘制
 
-逐个 TextLayout、矩形边缘和原尺寸图片分别取整，会在共同的小数位移中先后跨过
-像素阈值。两行相距40.5物理像素时，独立吸附可能使实际间距在40与41之间交替。
-保留 ScrollX/Y 小数只是几何前提，还需要一致的绘制策略。
+ScrollView 维护真实的小数 DIP 偏移和可见范围。普通内容的实际分配起点为
+`(-ScrollX, -ScrollY)`。虚拟内容通过 `LayoutVisible(viewport, offset)` 确定
+应实现的行或段落。布局、命中、Reveal、语义快照和 IME 始终使用这份逻辑几何。
 
-曾尝试关闭整个滚动子树的像素吸附，并在Direct2D改用NATURAL_SYMMETRIC。
-原生及离屏质心指标有改善，但实际使用反馈静止和滚动时都变模糊，不能作为修复。
-该绘制实现、通用吸附开关及自动作用域均已撤回，不将实验API作为交付接口。
-普通ScrollView及TableView不切换文字抗锯齿模式，不对内容进行图片重采样。
+固定工具栏、表头和侧栏优先放在相应滚动轴的视口之外，由父布局组合。需要独立
+摆放滚动条时，用 `scroll.BindScroll(layout.DirectionHorizontal, bar)` 或纵向
+绑定。将对应内置条的策略设为 `ScrollBarHidden` 仍可滚动。ScrollView 负责
+范围、页长和位置，外部条通过正常输入发出位置请求，解绑由返回的 handle 管理。
+表头可以与正文共享水平位置并拥有独立的纵向位置和裁剪。
+[Qt Quick ScrollBar 的独立摆放](https://doc.qt.io/qt-6/qml-qtquick-controls-scrollbar.html#attaching-scrollbar-to-a-flickable)
 
-最终改为在GUI绘制遍历中对共同的子内容位移建立设备像素网格，保留既有字形、
-hinting、原尺寸图片和图元路径。不增加Painter开关；Software/OpenGL保留原有实现。Direct2D保留默认字形hinting
-与抗锯齿参数，DrawTextLayout使用NO_SNAP关闭其额外的布局基线吸附。
-实测默认基线吸附在1.25x下，即使共同内容移动一个物理像素，也会改变部分字形像素；
-NO_SNAP与共同位移组合消除此变化。它不等于NATURAL_SYMMETRIC，也不关闭图元
-或原尺寸图片对齐。1x用例的静止整幅图与原生默认选项逐像素相同；不承诺所有
-字体、字号、小数位置下的基线位置均与旧版本相同。
+内置视口保留自己分配的子内容原点和实际偏移。呈现时，同一片移动内容共享
+`-floor(offset * scale + 0.5)` 个物理像素的位移。先在 float64 中将内容原点
+与呈现偏移相减，再将视口附近的局部变换交给 Painter。屏外内容长度、视口尺寸
+及输入事件的类型均不参与取整。分配、替换或回收子项时，其定位由所属容器管理。
 
-容器可实现 `ChildPaintOffset() (offset, anchor geometry.Point)`。两个值均为本地DIP：
-offset 是已经体现在子项布局中的当前位移，anchor 是未平移时的固定参考点。
-遍历只为子树绘制追加校正：
+| 组件 | 布局与绘制 |
+| --- | --- |
+| 普通 ScrollView | 内容整体移动，视口和内外滚动条各有自己的分配 |
+| ListView | 默认行跟随双轴。可选 `ListItemLayoutDelegate.ItemLayout` 返回未滚动的行矩形及要应用的偏移，ListView 统一分配和回收 |
+| TreeView | 行背景随 Y，行内容随 X，左右留白固定 |
+| TableView | 表头使用正文视口的实际 X 和宽度。列与正文共用水平位移 |
+| TextView / TextInput | 自绘正文使用同一个呈现起点。分页、选区、预编辑、占位和绘制光标遵循同一位置。单行垂直居中取布局值，IME 光标取逻辑位置 |
 
-```text
-alignedOffset = Snap(anchor + offset) - Snap(anchor)
-paintCorrection = alignedOffset - offset
-```
+Software/OpenGL 的文字位图按最终设备位置 `floor(x+0.5)` 定位。Direct2D
+以 `NO_SNAP` 提交布局，保留原生文字呈现参数。原尺寸图片保持源像素，
+缩放后的图片使用过滤采样。[绘制上下文与裁剪](DesignWidgetPainter.md#5-坐标transform-与-clip)
 
-Snap复用已有底层SnapRect，包含最终窗口位置与倍率。这样零位移保持原有画面，
-后续内容按共同的整数物理像素移动，各行不再分别跨过取整阈值；位移不经过图片
-插值，也不改变DirectWrite原生字形或抗锯齿模式。一个物理像素在2x为0.5 DIP，
-在1.25x为0.8 DIP；逻辑输入及滚动状态仍可以小于这些值，不按整数DIP跳过像素。
-这是清晰度优先的呈现选择，不宣称具有可见的任意子像素位移。
-
-- ScrollView视口提供负实际偏移和内容末端参考点，布局、Snapshot、命中与
-  ScrollClient保持原有小数值。末端参考使最后一行/列仍能沿视口边界完整呈现，
-  避免只对原点取最近整数时，在半像素末端把整条底线挤出裁剪区。
-- 参考点先按物理像素取相位并移至近零位置再查询；相减后恢复整数物理像素位移，
-  避免大数相减吞掉小位移，或在1.25x等小数倍率留下非整数物理像素残差。
-- 独立表头使用相同内容宽度及正文的窗口空间参考，包含框架内部间距/内缩，
-  因而表头和正文的水平移动保持同步。
-- 容器自身绘制和视口裁剪保持原位；只平移子树的绘制位置。父子/兄弟作用域、
-  局部Transform及Save/Restore沿用既有隔离，嵌套视口各自量化共同位移。
-- 输入、惯性和静止采用同一网格，不根据超时切换渲染参数。固定区域不受影响。
-  普通物理像素对齐会使可见边缘与逻辑边界存在像素覆盖差异，事件与语义仍走既有
-  实际几何路径，不增加另一份可写布局状态。
-
-验收同时检查字重、清晰度、相邻行、停止瞬间、固定表头、末端边线和裁剪。
-GUI逻辑像素回归要求整个内容块与初始图像只相差整数物理像素平移；真实文字窗口
-对照容许每通道1/255的覆盖率量化差异，不能为局部跳动或重采样放宽成整像素容差。
+从 0.8.3 迁移的自定义控件继续使用局部 DIP 和普通 `Arrange`，可移除
+`ChildPaintOffset`。自定义列表分配委托用 `ItemLayout(index, item, bounds, viewport)`
+返回布局结果。默认结果是 `bounds, viewport.Pos`。使用
+`var _ gui.ListItemLayoutDelegate = (*myDelegate)(nil)` 可在编译时检查这个可选接口。
 
 ### 13.5 参考及采用边界
 
