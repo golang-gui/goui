@@ -55,6 +55,7 @@ type Painter struct {
 	width                uint32
 	height               uint32
 	scale                float32
+	snapDisabled         bool
 	transform            geometry.Transform
 	matrix               d2d1.Matrix3x2F
 	frameID              uint64
@@ -580,6 +581,7 @@ func (p *Painter) destroyAllImages() {
 }
 
 func (p *Painter) Begin(width, height, scale float32) {
+	p.snapDisabled = false
 	p.frameID++
 	p.activeFrame = false
 	p.deferredFrame = false
@@ -872,7 +874,10 @@ func (p *Painter) FillRect(rect graphics.Rectangle, brush graphics.Brush) {
 		return
 	}
 	if d2dBrush := p.setBrush(brush); d2dBrush != nil {
-		p.setRect(pixelsnap.Rect(rect, p.transform, p.scale))
+		if !p.snapDisabled {
+			rect = pixelsnap.Rect(rect, p.transform, p.scale)
+		}
+		p.setRect(rect)
 		p.render.FillRectangle(&p.rect, d2dBrush)
 	}
 }
@@ -882,7 +887,9 @@ func (p *Painter) FillRoundRect(rect graphics.Rectangle, radius float32, brush g
 		return
 	}
 	if d2dBrush := p.setBrush(brush); d2dBrush != nil {
-		rect = pixelsnap.Rect(rect, p.transform, p.scale)
+		if !p.snapDisabled {
+			rect = pixelsnap.Rect(rect, p.transform, p.scale)
+		}
 		p.setRoundRect(rect, radius)
 		p.render.FillRoundedRectangle(&p.roundRect, d2dBrush)
 	}
@@ -941,7 +948,9 @@ func (p *Painter) DrawLine(p0, p1 graphics.Point, strokeWidth float32, brush gra
 		return
 	}
 	if d2dBrush := p.setBrush(brush); d2dBrush != nil {
-		p0, p1 = pixelsnap.Line(p0, p1, strokeWidth, p.transform, p.scale)
+		if !p.snapDisabled {
+			p0, p1 = pixelsnap.Line(p0, p1, strokeWidth, p.transform, p.scale)
+		}
 		point0 := d2d1.Point2F{X: p0.X, Y: p0.Y}
 		point1 := d2d1.Point2F{X: p1.X, Y: p1.Y}
 		p.render.DrawLine(point0, point1, d2dBrush, strokeWidth, nil) // TODO: strokeStyle
@@ -953,7 +962,10 @@ func (p *Painter) DrawRect(rect graphics.Rectangle, strokeWidth float32, brush g
 		return
 	}
 	if d2dBrush := p.setBrush(brush); d2dBrush != nil {
-		p.setRect(pixelsnap.StrokeRect(rect, strokeWidth, p.transform, p.scale))
+		if !p.snapDisabled {
+			rect = pixelsnap.StrokeRect(rect, strokeWidth, p.transform, p.scale)
+		}
+		p.setRect(rect)
 		p.render.DrawRectangle(&p.rect, d2dBrush, strokeWidth, nil)
 	}
 }
@@ -963,7 +975,9 @@ func (p *Painter) DrawRoundRect(rect graphics.Rectangle, radius, strokeWidth flo
 		return
 	}
 	if d2dBrush := p.setBrush(brush); d2dBrush != nil {
-		rect = pixelsnap.StrokeRect(rect, strokeWidth, p.transform, p.scale)
+		if !p.snapDisabled {
+			rect = pixelsnap.StrokeRect(rect, strokeWidth, p.transform, p.scale)
+		}
 		p.setRoundRect(rect, radius)
 		p.render.DrawRoundedRectangle(&p.roundRect, d2dBrush, strokeWidth, nil)
 	}
@@ -1005,6 +1019,14 @@ func (p *Painter) DrawTextLayout(origin graphics.Point, layout typography.TextLa
 		// fractional DPI; the existing drawing transform is the placement.
 		textLayout.Draw(&p.render.RenderTarget, point, d2d1.D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT|d2d1.D2D1_DRAW_TEXT_OPTIONS_NO_SNAP)
 	}
+}
+
+func (p *Painter) SetPixelSnap(enabled bool) {
+	p.snapDisabled = !enabled
+}
+
+func (p *Painter) PixelScale() float32 {
+	return pixelsnap.RasterScale(p.scale, p.transform)
 }
 
 func (p *Painter) SnapRect(rect graphics.Rectangle) graphics.Rectangle {
@@ -1054,7 +1076,9 @@ func (p *Painter) DrawImage(rect graphics.Rectangle, img graphics.Image) {
 		native.bitmap = bitmap
 	}
 	native.lastDrawFrame = p.frameID
-	rect = pixelsnap.Image(rect, native.width, native.height, p.transform, p.scale)
+	if !p.snapDisabled {
+		rect = pixelsnap.Image(rect, native.width, native.height, p.transform, p.scale)
+	}
 	p.drawNativeImage(rect, native.bitmap)
 }
 
@@ -1439,6 +1463,7 @@ func (p *Painter) RenderImage(width, height int, scale float32, draw func()) (im
 	}
 	defer target.Release()
 	oldScale, oldTransform, oldMatrix, oldClip := p.scale, p.transform, p.matrix, p.clip
+	oldSnapDisabled := p.snapDisabled
 	dpiX, dpiY := p.render.GetDpi()
 	textMode := p.render.GetTextAntialiasMode()
 	nativeTransform := p.render.GetTransform()
@@ -1447,12 +1472,14 @@ func (p *Painter) RenderImage(width, height int, scale float32, draw func()) (im
 	p.render.SetTextAntialiasMode(d2d1.D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE)
 	p.render.BeginDraw()
 	p.frameID++
+	p.snapDisabled = false
 	p.activeFrame, p.scale = true, scale
 	defer func() {
 		if p.activeFrame {
 			p.SetClipRect(graphics.Rectangle{})
 			deviceFailure = p.render.EndDraw(nil, nil)
 		}
+		p.snapDisabled = oldSnapDisabled
 		p.activeFrame = false
 		p.flushPendingImages()
 		p.render.SetTarget((*d2d1.Image)(unsafe.Pointer(p.target)))

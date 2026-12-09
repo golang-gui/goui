@@ -330,7 +330,10 @@ type iconCachedImage struct {
 	released bool
 }
 
-func (p *iconCacheBackend) Begin(_, _, _ float32) { p.active = true }
+func (p *iconCacheBackend) Begin(width, height, scale float32) {
+	p.recordingPainterBackend.Begin(width, height, scale)
+	p.active = true
+}
 func (p *iconCacheBackend) End() {
 	p.active = false
 	for _, img := range p.images {
@@ -607,7 +610,7 @@ func TestIconImageUploadRetryAndInvalidOutput(t *testing.T) {
 }
 
 func TestPainterRasterScaleAndFrameCleanup(t *testing.T) {
-	p := newPainter(new(recordingPainterBackend), geometry.Rect(0, 0, 10, 10), 2)
+	p := newPainter(&recordingPainterBackend{scale: 2}, geometry.Rect(0, 0, 10, 10), 2)
 	p.SetTransform(geometry.Translate(200, 300).Rotate(20).Scale(-2, 3))
 	if math.Abs(float64(p.PixelScale()-6)) > 1e-5 {
 		t.Fatal(p.PixelScale())

@@ -1903,6 +1903,10 @@ type textGridRecordingBackend struct {
 	textClip geometry.Rectangle
 }
 
+func (p *textGridRecordingBackend) PixelScale() float32 {
+	return p.scale * p.transform.MaxScale()
+}
+
 func (p *textGridRecordingBackend) DrawTextLayout(origin geometry.Point, _ typography.TextLayout) {
 	point := p.transform.TransformPoint(origin)
 	p.origins = append(p.origins, geometry.Point{X: float32(math.Floor(float64(point.X*p.scale) + .5)), Y: float32(math.Floor(float64(point.Y*p.scale) + .5))})

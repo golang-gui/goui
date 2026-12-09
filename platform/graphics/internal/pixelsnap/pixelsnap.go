@@ -1,12 +1,11 @@
 // Package pixelsnap aligns axis-aligned UI primitives to the device pixel grid.
-// It leaves arbitrary paths and user rotation/scale/shear transforms untouched.
+// It leaves arbitrary paths and transforms that distort stroke geometry untouched.
 package pixelsnap
 
 import (
 	"image"
 	"math"
 
-	"github.com/goexlib/mathx"
 	"github.com/golang-gui/goui/core/geometry"
 )
 
@@ -45,58 +44,97 @@ func Clip(rect geometry.Rectangle, scale float32) image.Rectangle {
 	return image.Rectangle{Min: image.Pt(left, top), Max: image.Pt(right, bottom)}
 }
 
-func canSnap(t geometry.Transform, scale float32) bool {
-	return scale > 0 && t.A11 == 1 && t.A22 == 1 && t.A12 == 0 && t.A21 == 0
+// RasterScale returns the device resolution needed for content drawn under t.
+func RasterScale(deviceScale float32, t geometry.Transform) float32 {
+	scale := float64(deviceScale) * float64(t.MaxScale())
+	if scale <= 0 || scale > math.MaxFloat32 || math.IsNaN(scale) {
+		return 0
+	}
+	return float32(scale)
 }
 
-// Edge rounds a device-space edge and maps it back to local coordinates. Layout
-// and font metrics can give widgets fractional DIP translations, so rounding
-// only the local coordinate is insufficient.
-func Edge(x, offset, scale float32) float32 {
-	if scale <= 0 {
+// grid accepts transforms that preserve the pixel axes and scale stroke widths
+// equally in both directions. Native backends handle other transforms as-is.
+func grid(t geometry.Transform, scale float32) (x, y pixelAxis) {
+	if t.A11 <= 0 || t.A11 != t.A22 || t.A12 != 0 || t.A21 != 0 ||
+		scale <= 0 || !finiteFloat32(scale) || !finiteFloat32(t.A11) ||
+		!finiteFloat32(t.TX) || !finiteFloat32(t.TY) {
+		return x, y
+	}
+	return pixelAxis{t.A11, t.TX, scale}, pixelAxis{t.A22, t.TY, scale}
+}
+
+func finiteFloat32(x float32) bool {
+	return x >= -math.MaxFloat32 && x <= math.MaxFloat32
+}
+
+type pixelAxis struct {
+	stretch, offset, scale float32
+}
+
+func (a pixelAxis) deviceEdge(x float32) float64 {
+	return math.Floor(float64((x*a.stretch+a.offset)*a.scale) + .5)
+}
+
+func (a pixelAxis) localEdge(pixel float64) float32 {
+	return float32((pixel/float64(a.scale) - float64(a.offset)) / float64(a.stretch))
+}
+
+func (a pixelAxis) edge(x float32) float32 {
+	snapped := a.localEdge(a.deviceEdge(x))
+	if !finiteFloat32(snapped) {
 		return x
 	}
-	return mathx.Floor((x+offset)*scale+0.5)/scale - offset
+	return snapped
+}
+
+func (a pixelAxis) extent(min, size float32) (float32, float32) {
+	first, last := a.deviceEdge(min), a.deviceEdge(min+size)
+	start := a.localEdge(first)
+	extent := a.localEdge(last) - start
+	// Keep the original axis if its snapped edges cannot be represented by
+	// the public float32 origin-and-size pair. A repeated query stays stable.
+	if !finiteFloat32(start) || !finiteFloat32(extent) ||
+		a.deviceEdge(start) != first || a.deviceEdge(start+extent) != last {
+		return min, size
+	}
+	return start, extent
 }
 
 func Rect(rect geometry.Rectangle, t geometry.Transform, scale float32) geometry.Rectangle {
-	if !canSnap(t, scale) {
+	x, y := grid(t, scale)
+	if x.scale == 0 {
 		return rect
 	}
-	left := Edge(rect.X, t.TX, scale)
-	top := Edge(rect.Y, t.TY, scale)
-	right := Edge(rect.X+rect.Width, t.TX, scale)
-	bottom := Edge(rect.Y+rect.Height, t.TY, scale)
-	return geometry.Rect(left, top, right-left, bottom-top)
+	rect.X, rect.Width = x.extent(rect.X, rect.Width)
+	rect.Y, rect.Height = y.extent(rect.Y, rect.Height)
+	return rect
 }
 
-// Image aligns the origin of a one-to-one bitmap under translation and HiDPI.
-// Match physical extents in the same float32 arithmetic as drawing: genuine
-// fractional scaling must not become one-to-one through a tolerance. Preserve
-// the size, aspect ratio and all other transforms, including reflection.
+// Image aligns only the origin of an exactly one-to-one bitmap. Compare the
+// extents at drawing precision so fractional scaling retains its filtering.
 func Image(rect geometry.Rectangle, width, height int, t geometry.Transform, scale float32) geometry.Rectangle {
-	if !canSnap(t, scale) || width <= 0 || height <= 0 ||
-		rect.Width*scale != float32(width) || rect.Height*scale != float32(height) {
+	x, y := grid(t, scale)
+	if x.scale == 0 || width <= 0 || height <= 0 ||
+		rect.Width*(x.stretch*x.scale) != float32(width) ||
+		rect.Height*(y.stretch*y.scale) != float32(height) {
 		return rect
 	}
-	x, y := Edge(rect.X, t.TX, scale), Edge(rect.Y, t.TY, scale)
-	if math.IsNaN(float64(x)) || math.IsInf(float64(x), 0) ||
-		math.IsNaN(float64(y)) || math.IsInf(float64(y), 0) {
-		return rect
-	}
-	rect.X, rect.Y = x, y
+	rect.X, rect.Y = x.edge(rect.X), y.edge(rect.Y)
 	return rect
 }
 
 func StrokeRect(rect geometry.Rectangle, width float32, t geometry.Transform, scale float32) geometry.Rectangle {
-	if !canSnap(t, scale) || width <= 0 {
+	x, y := grid(t, scale)
+	if x.scale == 0 || width <= 0 || !finiteFloat32(width) {
 		return rect
 	}
-	// Both Direct2D and NanoVG center strokes on their path. Snap the outer
-	// silhouette to the same edges as the fill/clip, then restore the centerline.
-	// Odd physical widths need half-pixel centers; even widths need integers.
-	// Preserve fractional widths: partial coverage of the inner edge is correct.
-	outer := Rect(rect.Inset(-width/2), t, scale)
+	// Centered strokes share their outer silhouette with fills. Retaining the
+	// requested width gives integer widths two sharp edges and fractional
+	// widths the same partial inner coverage at every position.
+	outer := rect.Inset(-width / 2)
+	outer.X, outer.Width = x.extent(outer.X, outer.Width)
+	outer.Y, outer.Height = y.extent(outer.Y, outer.Height)
 	if outer.Width < width || outer.Height < width {
 		return rect
 	}
@@ -104,15 +142,19 @@ func StrokeRect(rect geometry.Rectangle, width float32, t geometry.Transform, sc
 }
 
 func Line(p0, p1 geometry.Point, width float32, t geometry.Transform, scale float32) (geometry.Point, geometry.Point) {
-	if !canSnap(t, scale) || width <= 0 {
+	if p0 == p1 || p0.X != p1.X && p0.Y != p1.Y || width <= 0 || !finiteFloat32(width) {
+		return p0, p1
+	}
+	x, y := grid(t, scale)
+	if x.scale == 0 {
 		return p0, p1
 	}
 	half := width / 2
 	if p0.X == p1.X {
-		p0.X = Edge(p0.X-half, t.TX, scale) + half
+		p0.X = x.edge(p0.X-half) + half
 		p1.X = p0.X
-	} else if p0.Y == p1.Y {
-		p0.Y = Edge(p0.Y-half, t.TY, scale) + half
+	} else {
+		p0.Y = y.edge(p0.Y-half) + half
 		p1.Y = p0.Y
 	}
 	return p0, p1

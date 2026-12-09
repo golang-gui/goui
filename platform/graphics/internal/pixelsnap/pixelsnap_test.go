@@ -66,11 +66,31 @@ func TestFillAndStrokeShareDeviceEdges(t *testing.T) {
 	}
 }
 
+// 在统一的 2x 用户缩放和 1.25x 帧缩放下验证共同边界及幂等。
+func TestRectWithUniformTransform(t *testing.T) {
+	transform := geometry.Translate(.4, -.4).Scale(2, 2)
+	const scale = 1.25
+	left := Rect(geometry.Rect(.19, .24, 1.42, 2.41), transform, scale)
+	right := Rect(geometry.Rect(1.61, .24, 2.13, 2.41), transform, scale)
+	if left.X+left.Width != right.X || left.Y != right.Y || left.Height != right.Height {
+		t.Fatalf("相邻矩形失去共同边界：%v %v", left, right)
+	}
+	for _, rect := range []geometry.Rectangle{left, right} {
+		if got := Rect(rect, transform, scale); got != rect {
+			t.Fatalf("重复对齐改变矩形：%v -> %v", rect, got)
+		}
+	}
+	topLeft := transform.TransformPoint(left.Pos)
+	if math.Abs(float64(topLeft.X*scale)-1) > 1e-6 || math.Abs(float64(topLeft.Y*scale)) > 1e-6 {
+		t.Fatalf("对齐左上角设备坐标应为 (1, 0)，得到 %v", geometry.Point{X: topLeft.X * scale, Y: topLeft.Y * scale})
+	}
+}
+
 func TestUserTransformsAndDiagonalsAreNotQuantized(t *testing.T) {
 	rect := geometry.Rect(0.2, 1.3, 23.4, 17.7)
 	p0, p1 := geometry.Point{X: 1.2, Y: 2.3}, geometry.Point{X: 13.2, Y: 2.3}
 	for _, transform := range []geometry.Transform{
-		geometry.Scale(1.2, 1.2), geometry.Rotate(20),
+		geometry.Scale(1.2, 1.3), geometry.Rotate(20),
 		{A11: 1, A12: 0.2, A22: 1}, geometry.Scale(-1, 1),
 	} {
 		if got := Rect(rect, transform, 1.5); got != rect {
@@ -91,7 +111,7 @@ func TestUserTransformsAndDiagonalsAreNotQuantized(t *testing.T) {
 
 func TestEdgeHalfPixelTiesAndDegenerateGeometry(t *testing.T) {
 	for _, test := range []struct{ x, want float32 }{{0.5, 1}, {-0.5, 0}, {1.5, 2}, {-1.5, -1}} {
-		if got := Edge(test.x, 0, 1); got != test.want {
+		if got := (pixelAxis{stretch: 1, scale: 1}).edge(test.x); got != test.want {
 			t.Fatalf("Edge(%g) = %g, want %g", test.x, got, test.want)
 		}
 	}
@@ -123,6 +143,7 @@ func TestImageOneToOneOriginAndSize(t *testing.T) {
 		{"fractional-size", geometry.Rect(.2, .2, 79.5, 80), geometry.Rect(.2, .2, 79.5, 80), 80, 80, geometry.Identity(), 1},
 		{"near-size", geometry.Rect(.2, .2, math.Nextafter32(80, 0), 80), geometry.Rect(.2, .2, math.Nextafter32(80, 0), 80), 80, 80, geometry.Identity(), 1},
 		{"other-height", geometry.Rect(.2, .2, 80, 79), geometry.Rect(.2, .2, 80, 79), 80, 80, geometry.Identity(), 1},
+		{"uniform-one-to-one", geometry.Rect(.19, .3, 40, 20), geometry.Rect(0, .4, 40, 20), 100, 50, geometry.Scale(2, 2), 1.25},
 		{"user-scale", geometry.Rect(.2, .2, 80, 80), geometry.Rect(.2, .2, 80, 80), 80, 80, geometry.Scale(2, 2), 1},
 		{"rotation", geometry.Rect(.2, .2, 80, 80), geometry.Rect(.2, .2, 80, 80), 80, 80, geometry.Rotate(20), 1},
 		{"shear", geometry.Rect(.2, .2, 80, 80), geometry.Rect(.2, .2, 80, 80), 80, 80, geometry.Transform{A11: 1, A12: .25, A22: 1}, 1},
@@ -141,5 +162,44 @@ func TestImageOneToOneOriginAndSize(t *testing.T) {
 				t.Fatalf("图片矩形=%v，预期%v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestRasterScaleFollowsMaximumTransformStretch(t *testing.T) {
+	tests := []struct {
+		name        string
+		deviceScale float32
+		transform   geometry.Transform
+		want        float32
+	}{
+		{name: "identity", deviceScale: 2, transform: geometry.Identity(), want: 2},
+		{name: "translation", deviceScale: 1.25, transform: geometry.Translate(30, 40), want: 1.25},
+		{name: "uniform scale", deviceScale: 2, transform: geometry.Scale(1.5, 1.5), want: 3},
+		{name: "rotation", deviceScale: 1.5, transform: geometry.Rotate(37), want: 1.5},
+		{name: "rotated non-uniform scale", deviceScale: 1, transform: geometry.Rotate(23).Scale(0.5, 2), want: 2},
+		{name: "reflection", deviceScale: 1, transform: geometry.Scale(-3, 2), want: 3},
+		{name: "shear", deviceScale: 1, transform: geometry.Transform{A11: 1, A12: 1, A22: 1}, want: float32((math.Sqrt(5) + 1) / 2)},
+		{name: "collapsed", deviceScale: 1, transform: geometry.Transform{}, want: 0},
+		{name: "invalid device scale", deviceScale: -1, transform: geometry.Identity(), want: 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := RasterScale(tt.deviceScale, tt.transform)
+			if math.Abs(float64(got-tt.want)) > 1e-5 {
+				t.Fatalf("RasterScale(%v, %+v) = %v, want %v", tt.deviceScale, tt.transform, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRasterScaleRejectsNonFiniteValues(t *testing.T) {
+	nan := float32(math.NaN())
+	inf := float32(math.Inf(1))
+	if got := RasterScale(nan, geometry.Identity()); got != 0 {
+		t.Fatalf("RasterScale(NaN, identity) = %v, want 0", got)
+	}
+	if got := RasterScale(1, geometry.Transform{A11: inf, A22: 1}); got != 0 {
+		t.Fatalf("RasterScale(1, infinite transform) = %v, want 0", got)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -376,10 +377,12 @@ type recordedFill struct {
 }
 
 type recordingPainterBackend struct {
-	clip      geometry.Rectangle
-	transform geometry.Transform
-	fills     []recordedFill
-	shadows   []recordedShadow
+	scale             float32
+	pixelSnapDisabled bool
+	clip              geometry.Rectangle
+	transform         geometry.Transform
+	fills             []recordedFill
+	shadows           []recordedShadow
 }
 
 func (p *recordingPainterBackend) Name() string                                     { return "recording" }
@@ -391,8 +394,16 @@ func (p *recordingPainterBackend) RenderImage(int, int, float32, func()) (image.
 func (p *recordingPainterBackend) NewImage(src image.Image) (graphics.Image, error) {
 	return newTestNativeImage(src), nil
 }
-func (p *recordingPainterBackend) Begin(width, height, scale float32) {}
-func (p *recordingPainterBackend) End()                               {}
+func (p *recordingPainterBackend) Begin(width, height, scale float32) {
+	p.scale = scale
+	p.transform = geometry.Identity()
+	p.pixelSnapDisabled = false
+}
+func (p *recordingPainterBackend) SetPixelSnap(enabled bool) { p.pixelSnapDisabled = !enabled }
+func (p *recordingPainterBackend) PixelScale() float32 {
+	return p.scale * p.transform.MaxScale()
+}
+func (p *recordingPainterBackend) End() {}
 func (p *recordingPainterBackend) SetClipRect(rect graphics.Rectangle) {
 	p.clip = rect
 }
@@ -454,6 +465,44 @@ func TestPainterBoxShadowUsesLocalStateAndSuppressesEmptyClip(t *testing.T) {
 
 func (p *recordingPainterBackend) ClearPath(path graphics.Path) {}
 
+// 像素对齐随保存栈恢复，每个绘制回调重新从启用状态开始。
+func TestPainterPixelSnapState(t *testing.T) {
+	backend := &recordingPainterBackend{scale: 1.25}
+	bounds := geometry.Rect(0, 0, 40, 40)
+	p := newPainter(backend, bounds, 1.25)
+	check := func(enabled bool) {
+		t.Helper()
+		if backend.pixelSnapDisabled == enabled {
+			t.Fatalf("像素对齐启用状态应为 %v", enabled)
+		}
+	}
+	parent := newPainterTestWidget(func(draw Painter) {
+		check(true)
+		draw.Save()
+		draw.SetPixelSnap(false)
+		draw.Save()
+		draw.SetPixelSnap(true)
+		check(true)
+		draw.Restore()
+		check(false)
+		draw.Restore()
+		check(true)
+		draw.SetPixelSnap(false)
+	})
+	parent.Arrange(bounds)
+	for range 2 {
+		child := newPainterTestWidget(func(draw Painter) {
+			check(true)
+			draw.SetPixelSnap(false)
+		})
+		child.Arrange(geometry.Rect(2, 2, 30, 30))
+		parent.AddChild(child)
+	}
+	paintWidget(parent, p)
+	p.paintInBounds("AfterPaint", func(draw Painter) { check(true) }, bounds)
+	check(true)
+}
+
 func TestPainterSnapRectTracksWidgetScope(t *testing.T) {
 	// 使用真实 Software Painter，验证 GUI 局部坐标到后端像素网格的完整边界。
 	for _, scale := range []float32{1, 1.25, 1.5, 2} {
@@ -487,12 +536,16 @@ func TestPainterSnapRectTracksWidgetScope(t *testing.T) {
 					p.SetTransform(transform)
 					check := func() {
 						t.Helper()
-						if got := p.SnapRect(r); got != want || p.SnapRect(got) != got {
+						got := p.SnapRect(r)
+						delta := []float32{got.X - want.X, got.Y - want.Y, got.Width - want.Width, got.Height - want.Height}
+						if p.SnapRect(got) != got || slices.ContainsFunc(delta, func(v float32) bool { return math.Abs(float64(v)) > 1e-5 }) {
 							t.Fatalf("局部对齐/幂等错误：got=%v want=%v", got, want)
 						}
 					}
 					check()
 					p.Save()
+					p.SetPixelSnap(false)
+					scaleBefore := p.PixelScale()
 					p.SetClipRect(geometry.Rect(1000, 1000, 1, 1))
 					check() // 空 clip 不应改变纯几何查询或变换。
 					p.SetTransform(geometry.Rotate(15))
@@ -501,6 +554,9 @@ func TestPainterSnapRectTracksWidgetScope(t *testing.T) {
 					}
 					p.Restore()
 					check()
+					if p.PixelScale() != scaleBefore {
+						t.Fatal("对齐开关或裁剪改变了栅格比例")
+					}
 				})
 				parent := newPainterTestWidget(nil)
 				parent.Arrange(geometry.Rect(4.25, 8.5, 100, 80))

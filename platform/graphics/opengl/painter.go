@@ -29,6 +29,7 @@ type Painter struct {
 	textPixels    []byte
 	pendingImages int
 	scale         float32
+	snapDisabled  bool
 	transform     geometry.Transform
 	viewport      image.Rectangle
 	clip          image.Rectangle
@@ -305,6 +306,7 @@ func (p *Painter) flushPendingImages() {
 }
 
 func (p *Painter) Begin(width, height, scale float32) {
+	p.snapDisabled = false
 	p.frameID++
 	p.frameSkipped = !p.surfaceAvailable()
 	if p.frameSkipped {
@@ -382,7 +384,7 @@ func (p *Painter) DrawBoxShadow(rect graphics.Rectangle, radius geometry.CornerR
 	defer p.vg.Restore()
 	p.vg.BeginPath()
 	if shape.BlurRadius <= 0 {
-		rect := pixelsnap.Rect(shape.Rect, p.transform, p.scale)
+		rect := shape.Rect
 		if shape.Radius.Uniform() {
 			p.vg.RoundedRect(rect.X, rect.Y, rect.Width, rect.Height, shape.Radius.TopLeft)
 		} else {
@@ -403,7 +405,9 @@ func (p *Painter) DrawBoxShadow(rect graphics.Rectangle, radius geometry.CornerR
 func (p *Painter) FillRect(rect graphics.Rectangle, brush graphics.Brush) {
 	if p.beginFill(brush) {
 		defer p.end()
-		rect = pixelsnap.Rect(rect, p.transform, p.scale)
+		if !p.snapDisabled {
+			rect = pixelsnap.Rect(rect, p.transform, p.scale)
+		}
 		p.vg.BeginPath()
 		p.vg.Rect(rect.X, rect.Y, rect.Width, rect.Height)
 		p.vg.Fill()
@@ -413,7 +417,9 @@ func (p *Painter) FillRect(rect graphics.Rectangle, brush graphics.Brush) {
 func (p *Painter) FillRoundRect(rect graphics.Rectangle, radius float32, brush graphics.Brush) {
 	if p.beginFill(brush) {
 		defer p.end()
-		rect = pixelsnap.Rect(rect, p.transform, p.scale)
+		if !p.snapDisabled {
+			rect = pixelsnap.Rect(rect, p.transform, p.scale)
+		}
 		p.vg.BeginPath()
 		p.vg.RoundedRect(rect.X, rect.Y, rect.Width, rect.Height, radius)
 		p.vg.Fill()
@@ -459,7 +465,9 @@ func (p *Painter) ClearPath(path graphics.Path) {
 func (p *Painter) DrawLine(p0, p1 graphics.Point, strokeWidth float32, brush graphics.Brush) {
 	if p.beginDraw(strokeWidth, brush) {
 		defer p.end()
-		p0, p1 = pixelsnap.Line(p0, p1, strokeWidth, p.transform, p.scale)
+		if !p.snapDisabled {
+			p0, p1 = pixelsnap.Line(p0, p1, strokeWidth, p.transform, p.scale)
+		}
 		p.vg.BeginPath()
 		p.vg.MoveTo(p0.X, p0.Y)
 		p.vg.LineTo(p1.X, p1.Y)
@@ -470,7 +478,9 @@ func (p *Painter) DrawLine(p0, p1 graphics.Point, strokeWidth float32, brush gra
 func (p *Painter) DrawRect(rect graphics.Rectangle, strokeWidth float32, brush graphics.Brush) {
 	if p.beginDraw(strokeWidth, brush) {
 		defer p.end()
-		rect = pixelsnap.StrokeRect(rect, strokeWidth, p.transform, p.scale)
+		if !p.snapDisabled {
+			rect = pixelsnap.StrokeRect(rect, strokeWidth, p.transform, p.scale)
+		}
 		p.vg.BeginPath()
 		p.vg.Rect(rect.X, rect.Y, rect.Width, rect.Height)
 		p.vg.Stroke()
@@ -480,7 +490,9 @@ func (p *Painter) DrawRect(rect graphics.Rectangle, strokeWidth float32, brush g
 func (p *Painter) DrawRoundRect(rect graphics.Rectangle, radius, strokeWidth float32, brush graphics.Brush) {
 	if p.beginDraw(strokeWidth, brush) {
 		defer p.end()
-		rect = pixelsnap.StrokeRect(rect, strokeWidth, p.transform, p.scale)
+		if !p.snapDisabled {
+			rect = pixelsnap.StrokeRect(rect, strokeWidth, p.transform, p.scale)
+		}
 		p.vg.BeginPath()
 		p.vg.RoundedRect(rect.X, rect.Y, rect.Width, rect.Height, radius)
 		p.vg.Stroke()
@@ -509,7 +521,7 @@ func (p *Painter) DrawTextLayout(origin graphics.Point, layout typography.TextLa
 	if layout == nil {
 		return
 	}
-	rasterScale := textbitmap.RasterScale(p.scale, p.transform)
+	rasterScale := p.PixelScale()
 	if rasterScale <= 0 {
 		return
 	}
@@ -536,7 +548,15 @@ func (p *Painter) DrawTextLayout(origin graphics.Point, layout typography.TextLa
 		}
 		p.textImages.Store(layout, rasterScale, region, img)
 	}
-	p.DrawImage(textbitmap.DrawRect(origin, region, rasterScale), img)
+	p.drawImage(textbitmap.DrawRect(origin, region, rasterScale), img, false)
+}
+
+func (p *Painter) SetPixelSnap(enabled bool) {
+	p.snapDisabled = !enabled
+}
+
+func (p *Painter) PixelScale() float32 {
+	return pixelsnap.RasterScale(p.scale, p.transform)
 }
 
 func (p *Painter) SnapRect(rect graphics.Rectangle) graphics.Rectangle {
@@ -562,6 +582,10 @@ func nanoVGTransformValues(t geometry.Transform) (a, b, c, d, e, f float32) {
 }
 
 func (p *Painter) DrawImage(rect graphics.Rectangle, img graphics.Image) {
+	p.drawImage(rect, img, !p.snapDisabled)
+}
+
+func (p *Painter) drawImage(rect graphics.Rectangle, img graphics.Image, snap bool) {
 	if p.frameSkipped || !p.surfaceAvailable() {
 		return
 	}
@@ -573,7 +597,9 @@ func (p *Painter) DrawImage(rect graphics.Rectangle, img graphics.Image) {
 		panic("opengl: image does not belong to painter or was destroyed")
 	}
 	native.lastDrawFrame = p.frameID
-	rect = pixelsnap.Image(rect, native.width, native.height, p.transform, p.scale)
+	if snap {
+		rect = pixelsnap.Image(rect, native.width, native.height, p.transform, p.scale)
+	}
 	p.drawImageHandle(rect, native.handle)
 }
 
@@ -811,8 +837,10 @@ func (p *Painter) RenderImage(width, height int, scale float32, draw func()) (im
 		return nil, fmt.Errorf("opengl: incomplete offscreen framebuffer %#x", status)
 	}
 	oldScale, oldTransform, oldViewport, oldClip, oldClipActive := p.scale, p.transform, p.viewport, p.clip, p.clipActive
+	oldSnapDisabled := p.snapDisabled
 	defer func() {
 		p.vg.CancelFrame()
+		p.snapDisabled = oldSnapDisabled
 		p.activeFrame = false
 		p.flushPendingImages()
 		p.scale, p.transform, p.viewport, p.clip = oldScale, oldTransform, oldViewport, oldClip
@@ -826,6 +854,7 @@ func (p *Painter) RenderImage(width, height int, scale float32, draw func()) (im
 	gl.Clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT)
 	p.frameID++
 	p.vg.BeginFrame(width, height, 1)
+	p.snapDisabled = false
 	p.activeFrame, p.scale = true, scale
 	p.viewport = image.Rect(0, 0, width, height)
 	p.SetTransform(geometry.Identity())

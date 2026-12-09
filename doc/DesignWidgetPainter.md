@@ -67,6 +67,7 @@ type Painter interface {
     IntersectClipRect(rect geometry.Rectangle)
     ClearPath(path graphics.Path)
     SetTransform(matrix geometry.Transform)
+    SetPixelSnap(enabled bool)
     SnapRect(rect geometry.Rectangle) geometry.Rectangle
 
     FillRect(rect geometry.Rectangle, brush graphics.Brush)
@@ -96,26 +97,35 @@ Painter 的有效期是当前同步回调，包括 `Widget.Paint`、`DrawingArea
 生命周期管理，可以跨帧持有。`DrawingArea` 绘图函数中的 Painter 和它创建的图片
 只在该次软件绘图回调内使用。
 
-PixelScale 返回物理像素/DIP 比例：surface HiDPI 乘当前变换的最大伸长，包含
-非均匀缩放与剪切；退化/非有限比例为零。平移不影响它。Icon 等资源使用实际
-分配尺寸与该比例决定栅格尺寸，而不是使用声明 Size 或仅屏幕 DPI。
+`SetPixelSnap` 控制自动像素对齐。每次帧、离屏绘制以及 GUI 绘制回调都默认开启。
+`gui.Painter.Save/Restore` 保存和恢复该设置。旋转、错切、反射和非均匀缩放
+保留原始几何。设备缩放与用户平移、正向等比缩放共同决定像素网格。
 
-内部 `newPainter(base, bounds, scale)` 显式接收本帧的基础缩放比例，与平台
-Painter.Begin 使用同一个值；构造后不再修改。普通测试显式传 `1`。
+非均匀缩放下，NanoVG v0.0.16 按矩阵平均伸长计算描边宽度，Software 按变换后两轴的
+最大长度计算宽度。两条路径继续处理连续几何，像素对齐仅用于两轴描边比例一致的正向变换。
+[NanoVG 描边实现](https://github.com/golang-gui/nanovgo/blob/v0.0.16/nanovgo.go#L750)
 
-`SnapRect` 查询与 FillRect/FillRoundRect 相同的外框对齐结果，输入/输出均为
-Widget 局部 DIP，包含控件在窗口内的平移、当前用户平移和帧缩放。四边分别取
-最近物理像素，复用各后端的 pixelsnap.Rect；用户旋转、缩放、错切时原样返回。
-查询不绘制、不修改状态，也不受 clip 是否为空影响。复合图形可以先求共同外框，
-再从中计算内部圆心等几何；不能仅按 PixelScale 取整局部位置，因为它不包含平移。
-平台 graphics.Painter 提供同名契约，gui.Painter 在已有绘制作用域内转发，不公开
-原生变换或 backend 对象。第三方 Painter 实现须补齐此方法。查询本身不会使
-Path、椭圆或动画位置自动取整，各图元遵循自己的绘制契约。
+| 图元 | 自动对齐 |
+| --- | --- |
+| FillRect / FillRoundRect | 对齐外框，保留圆角半径 |
+| DrawRect / DrawRoundRect | 对齐描边外框，保留宽度和圆角曲线 |
+| DrawLine | 对齐水平或垂直线的法向描边边界，保留线长 |
+| DrawImage | 源像素与物理目标一一对应时只对齐起点 |
+| Ellipse / Arc / Path | 保留原始几何 |
+| Text | 使用独立的文字排版和渲染机制 |
 
-普通图片的原尺寸对齐直接归 `graphics.Painter.DrawImage`：总变换只有平移且
-目标物理宽高分别等于源像素宽高时，只对齐最终起点，保留尺寸与结构裁剪。
-其他图片缩放和用户旋转、缩放、错切、镜像仍使用原坐标；原尺寸平移按物理像素步进。
-GUI 的 Icon／Image 无须调用 SnapRect 或声明专用选项。具体规则见
+`SnapRect` 在最终设备坐标中使用与自动矩形填充相同的边界算法。四边就近取整，
+半像素向正无穷方向取整。结果是 Widget 局部 DIP，重复查询得到相同结果。
+该查询独立于自动对齐开关和裁剪。组合图形可据此构造共同外框及内部几何，
+并用 `Save`、`SetPixelSnap(false)` 和 `Restore` 保留内部的相对位置及宽度。
+普通图元直接使用自动对齐。布局、命中与动画仍使用原始 DIP 几何。
+
+`PixelScale` 由平台 Painter 返回设备缩放与当前矩阵最大伸长的乘积。平移和
+自动对齐开关不影响它。零比例或非有限值返回零。非均匀变换下，此值用于选择
+位图、SVG 和离屏缓存的采样分辨率。像素位置、轮廓对齐和矢量几何由对应图元处理。
+
+裁剪包络取整、抗锯齿、图像插值与文字 Hinting 均独立于绘制原语的自动对齐。
+第三方 Painter 实现需提供新接口。原尺寸图片规则见
 [原尺寸图片的设备像素对齐](DesignGraphicsColor.md#原尺寸图片的设备像素对齐2026-11-26)。
 
 图片的帧内释放属于 platform Painter 的资源生命周期：Image.Destroy 立即逻辑失效，
@@ -126,7 +136,7 @@ GUI 的 Icon／Image 无须调用 SnapRect 或声明专用选项。具体规则�
 ### 绘制上下文的边界
 
 给定绘制目标、倍率、局部原点和裁剪边界，`gui.painter` 就能执行一个绘制回调。
-它只持有数值坐标、裁剪、用户矩阵和保存栈。控件可见性、父子关系、分配矩形和
+它持有数值坐标、裁剪、用户矩阵、对齐开关和保存栈。控件可见性、父子关系、分配矩形和
 控件级诊断由 GUI 的树遍历处理。宿主的 AfterPaint、DrawingArea 离屏绘制和
 Widget.Paint 使用相同的回调隔离规则。只转发 `gui.Painter` 全部方法的包装器
 必须得到相同的绘制结果，包括文字、选区和分页裁剪。
