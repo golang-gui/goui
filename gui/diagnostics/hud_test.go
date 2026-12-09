@@ -87,7 +87,6 @@ type hudPainter struct {
 
 func (p *hudPainter) Save()                                                     { p.saves++ }
 func (p *hudPainter) Restore()                                                  { p.saves-- }
-func (p *hudPainter) SetClipRect(geometry.Rectangle)                            {}
 func (p *hudPainter) FillRoundRect(geometry.Rectangle, float32, graphics.Brush) {}
 func (p *hudPainter) DrawTextLayout(geometry.Point, typography.TextLayout)      { p.draws++ }
 

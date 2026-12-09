@@ -231,9 +231,7 @@ func (r *treeRow) Paint(p gui.Painter) {
 		// Join only the selection background. The original radius and edges
 		// still describe this row's independent border, including drag feedback.
 		background := (style.Rule{Style: appearance}).CornerRadius(joined).Style
-		// Round shared edges on the same device grid even when one member
-		// uses a path and its neighbor uses the rectangular fill fast path.
-		gui.PaintStyledBackground(p, p.SnapRect(rect), background)
+		gui.PaintStyledBackground(p, rect, background)
 		gui.PaintStyledBorder(p, rect, appearance)
 	}
 	if focused {

@@ -2,7 +2,6 @@ package gui
 
 import (
 	"image/color"
-	"math"
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/core/signal"
@@ -292,14 +291,9 @@ func (i *captionIcon) Paint(p Painter) {
 		// Position the whole X on the device pixel grid. Centering in an odd
 		// titlebar height otherwise weakens both diagonals. Keep their slope,
 		// length and stroke width; only the glyph's visual center moves.
-		var offset geometry.Point
-		if scale := float64(p.PixelScale()); scale > 0 {
-			origin := i.windowRect().Pos
-			cx, cy := float64(origin.X)+6, float64(origin.Y)+6
-			offset.X = float32(math.Round(cx*scale)/scale - cx)
-			offset.Y = float32(math.Round(cy*scale)/scale - cy)
-		}
-		p.DrawLine(geometry.Point{X: left, Y: left}.Add(offset), geometry.Point{X: right, Y: right}.Add(offset), 1, brush)
-		p.DrawLine(geometry.Point{X: right, Y: left}.Add(offset), geometry.Point{X: left, Y: right}.Add(offset), 1, brush)
+		center := p.SnapRect(geometry.Rect(6, 6, 0, 0)).Pos
+		half := span / 2
+		p.DrawLine(geometry.Point{X: center.X - half, Y: center.Y - half}, geometry.Point{X: center.X + half, Y: center.Y + half}, 1, brush)
+		p.DrawLine(geometry.Point{X: center.X + half, Y: center.Y - half}, geometry.Point{X: center.X - half, Y: center.Y + half}, 1, brush)
 	}
 }
