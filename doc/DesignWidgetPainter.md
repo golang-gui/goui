@@ -67,7 +67,7 @@ type Painter interface {
     IntersectClipRect(rect geometry.Rectangle)
     ClearPath(path graphics.Path)
     SetTransform(matrix geometry.Transform)
-    SetPixelSnap(enabled bool)
+    SetPixelSnap(mode PixelSnapMode)
     SnapRect(rect geometry.Rectangle) geometry.Rectangle
 
     FillRect(rect geometry.Rectangle, brush graphics.Brush)
@@ -97,21 +97,19 @@ Painter 的有效期是当前同步回调，包括 `Widget.Paint`、`DrawingArea
 生命周期管理，可以跨帧持有。`DrawingArea` 绘图函数中的 Painter 和它创建的图片
 只在该次软件绘图回调内使用。
 
-`SetPixelSnap` 控制自动像素对齐。每次帧、离屏绘制以及 GUI 绘制回调都从进程默认
-策略开始；普通默认值为开启。环境变量 `GOUI_PIXEL_SNAP` 在包初始化时读取一次：
+`SetPixelSnap` 使用 `PixelSnapAuto`、`PixelSnapNone` 和 `PixelSnapPrefer` 控制自动像素对齐。每次帧、离屏绘制以及 GUI 绘制回调都从局部 `Auto` 开始，再由进程策略解析。环境变量 `GOUI_PIXEL_SNAP` 在包初始化时读取一次：
 
 | 配置 | 初始策略 |
 | --- | --- |
 | 未设置、空值或 `auto` | 开启自动对齐 |
 | `none` | 关闭自动对齐 |
+| `custom` | 仅 `Prefer` 请求自动对齐 |
 | 其他值（含 `true` / `false`） | 回退到 `auto` |
 
 值区分大小写，不在运行中重新读取。此配置只决定初始值，显式
-`Painter.SetPixelSnap(true/false)` 仍可覆盖；`gui.Painter.Save/Restore` 保存和恢复
-当前值，子控件、兄弟控件及 AfterPaint 各自重新从进程默认策略开始。
-Icon/Image 的 `PixelSnap(true)` 继续表示允许当前 Painter 策略，不强制开启对齐；
-false 在自身绘制期间关闭。`none` 不影响显式 SnapRect、PixelScale、文字、抗锯齿、
-图像过滤或裁剪取整。复合图形主动调用 SnapRect 时仍然对齐。
+`Painter.SetPixelSnap` 可在当前范围内选择模式；`gui.Painter.Save/Restore` 保存和恢复当前值，子控件、兄弟控件及 AfterPaint 各自重新从 `Auto` 开始。Icon/Image 的
+`PixelSnap(Auto)` 继承当前 Painter，`None` 在自身绘制期间关闭，`Prefer` 主动请求支持的图元对齐。进程级 `none` 覆盖所有模式并使 `SnapRect` 返回原始几何；局部
+`None` 不禁止显式查询。文字、抗锯齿、图像过滤和裁剪取整独立于该策略。
 
 默认值由 `platform/common` 统一提供，三后端的普通帧及离屏帧、GUI 绘制回调使用
 同一个值；首次应用绘制状态必须实际同步后端，不能因布尔缓存的零值而跳过。
@@ -134,7 +132,7 @@ false 在自身绘制期间关闭。`none` 不影响显式 SnapRect、PixelScale
 `SnapRect` 在最终设备坐标中使用与自动矩形填充相同的边界算法。四边就近取整，
 半像素向正无穷方向取整。结果是 Widget 局部 DIP，重复查询得到相同结果。
 该查询独立于自动对齐开关和裁剪。组合图形可据此构造共同外框及内部几何，
-并用 `Save`、`SetPixelSnap(false)` 和 `Restore` 保留内部的相对位置及宽度。
+并用 `Save`、`SetPixelSnap(PixelSnapNone)` 和 `Restore` 保留内部的相对位置及宽度。
 零尺寸矩形也受支持：`p.SnapRect(geometry.Rectangle{Pos: point}).Pos` 返回对齐点，
 宽高保持零。符合自动对齐条件的图片起点复用同一查询算法，包含 float32 可表示性
 和幂等保护；不适合对齐的变换返回原值。不增加 SnapPoint 等细粒度接口。
