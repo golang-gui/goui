@@ -77,7 +77,7 @@ type Painter interface {
 	// idempotent and independent of SetPixelSnap. Translation and positive
 	// uniform scale are supported, including the frame's device scale.
 	// Rectangle{Pos: point} aligns a point and retains zero width and height.
-	// Unsupported transforms return the original rectangle.
+	// Process-wide none and unsupported transforms return the original rectangle.
 	SnapRect(rect Rectangle) Rectangle
 	// PixelScale returns physical pixels per DIP for raster content. It
 	// includes the maximum stretch of the current transform and device scale.

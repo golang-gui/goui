@@ -27,7 +27,8 @@ func QueryRect(rect geometry.Rectangle, t geometry.Transform, scale float32) geo
 	return Rect(rect, t, scale)
 }
 
-// Image preserves the default mapping test until alignment is explicitly on.
+// ImageForMode resolves the local policy and aligns only the image origin.
+// Auto requires a one-to-one translation; Prefer accepts supported uniform scales.
 func ImageForMode(mode graphics.PixelSnapMode, rect geometry.Rectangle, width, height int, t geometry.Transform, scale float32) geometry.Rectangle {
 	if !Enabled(mode) {
 		return rect

@@ -266,9 +266,10 @@ GOUI_PLAT_PAINTER=software GOUI_PLAT_SCALE=1 go run ./example/demo
 GOUI_PLAT_PAINTER=opengl GOUI_PLAT_SCALE=2 go run ./example/demo
 ```
 
-可用 `GOUI_PIXEL_SNAP=none` 默认关闭自动像素对齐，或用 `auto` 保持默认开启。
-该配置在启动时读取；绘制代码仍可通过 `Painter.SetPixelSnap` 显式覆盖，
-`SnapRect` 查询在局部模式下仍然有效，进程级 `none` 则返回原始几何。尺寸动画示例通过
+`GOUI_PIXEL_SNAP=auto` 使用图元的默认对齐策略，`custom` 仅响应显式的
+`PixelSnapPrefer` 或 `SnapRect` 请求，`none` 禁用几何对齐并使 `SnapRect` 返回原始值。
+该配置在启动时读取；局部 `PixelSnapAuto / PixelSnapNone / PixelSnapPrefer` 均服从
+进程级 `none`。局部 `None` 不禁止显式 `SnapRect` 查询。尺寸动画示例通过
 `.PixelSnap(ui.PixelSnapNone)` 全程使用连续绘制。
 
 Windows 还可选择 `direct2d`；PowerShell 使用 `$env:GOUI_PLAT_PAINTER='direct2d'`。
