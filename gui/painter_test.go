@@ -5,8 +5,6 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +12,7 @@ import (
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/layout"
+	"github.com/golang-gui/goui/platform/common"
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/graphics/software"
@@ -381,6 +380,7 @@ type recordedFill struct {
 type recordingPainterBackend struct {
 	scale             float32
 	pixelSnapDisabled bool
+	pixelSnapMode     PixelSnapMode
 	clip              geometry.Rectangle
 	transform         geometry.Transform
 	fills             []recordedFill
@@ -402,7 +402,10 @@ func (p *recordingPainterBackend) Begin(width, height, scale float32) {
 	p.transform = geometry.Identity()
 	p.pixelSnapDisabled = false
 }
-func (p *recordingPainterBackend) SetPixelSnap(enabled bool) { p.pixelSnapDisabled = !enabled }
+func (p *recordingPainterBackend) SetPixelSnap(mode PixelSnapMode) {
+	p.pixelSnapMode = mode
+	p.pixelSnapDisabled = mode == PixelSnapNone || mode == PixelSnapAuto && common.GetPixelSnapMode() != common.PixelSnapAuto
+}
 func (p *recordingPainterBackend) PixelScale() float32 {
 	return p.scale * p.transform.MaxScale()
 }
@@ -435,13 +438,13 @@ func (p *recordingPainterBackend) DrawPath(path graphics.Path, strokeWidth float
 func (p *recordingPainterBackend) DrawTextLayout(origin graphics.Point, layout typography.TextLayout) {
 }
 func (p *recordingPainterBackend) DrawImage(rect graphics.Rectangle, img graphics.Image) {
-	p.images = append(p.images, recordedImage{rect, img, p.pixelSnapDisabled})
+	p.images = append(p.images, recordedImage{rect, img, p.pixelSnapMode})
 }
 
 type recordedImage struct {
-	rect              geometry.Rectangle
-	image             graphics.Image
-	pixelSnapDisabled bool
+	rect          geometry.Rectangle
+	image         graphics.Image
+	pixelSnapMode PixelSnapMode
 }
 
 func (p *recordingPainterBackend) SetTransform(matrix geometry.Transform) {
@@ -479,67 +482,40 @@ func (p *recordingPainterBackend) ClearPath(path graphics.Path) {}
 
 // 像素对齐随保存栈恢复，每个绘制回调重新从进程默认值开始，首次设置也不得被缓存跳过。
 func TestPainterPixelSnapState(t *testing.T) {
-	const child = "GOUI_TEST_PIXEL_SNAP_DEFAULT"
-	mode := os.Getenv(child)
-	if mode == "" {
-		executable, err := os.Executable()
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, setting := range []string{"auto", "none"} {
-			t.Run(setting, func(t *testing.T) {
-				t.Setenv("GOUI_PIXEL_SNAP", setting)
-				t.Setenv(child, setting)
-				command := exec.Command(executable, "-test.run=^TestPainterPixelSnapState$")
-				if output, err := command.CombinedOutput(); err != nil {
-					t.Fatalf("启动策略 %s：%v\n%s", setting, err, output)
-				}
-			})
-		}
-		return
-	}
-	defaultEnabled := mode == "auto"
-	// 默认值在启动时固定；后续绘制不得重新读取环境变量。
-	changed := "auto"
-	if defaultEnabled {
-		changed = "none"
-	}
-	t.Setenv("GOUI_PIXEL_SNAP", changed)
-
-	backend := &recordingPainterBackend{scale: 1.25, pixelSnapDisabled: defaultEnabled}
+	backend := &recordingPainterBackend{scale: 1.25, pixelSnapMode: PixelSnapPrefer}
 	bounds := geometry.Rect(0, 0, 40, 40)
 	p := newPainter(backend, bounds)
-	check := func(enabled bool) {
+	check := func(want PixelSnapMode) {
 		t.Helper()
-		if backend.pixelSnapDisabled == enabled {
-			t.Fatalf("像素对齐启用状态应为 %v", enabled)
+		if backend.pixelSnapMode != want {
+			t.Fatalf("模式=%v，预期%v", backend.pixelSnapMode, want)
 		}
 	}
 	parent := newPainterTestWidget(func(draw Painter) {
-		check(defaultEnabled)
+		check(PixelSnapAuto)
 		draw.Save()
-		draw.SetPixelSnap(!defaultEnabled)
+		draw.SetPixelSnap(PixelSnapNone)
 		draw.Save()
-		draw.SetPixelSnap(defaultEnabled)
-		check(defaultEnabled)
+		draw.SetPixelSnap(PixelSnapPrefer)
+		check(PixelSnapPrefer)
 		draw.Restore()
-		check(!defaultEnabled)
+		check(PixelSnapNone)
 		draw.Restore()
-		check(defaultEnabled)
-		draw.SetPixelSnap(!defaultEnabled)
+		check(PixelSnapAuto)
+		draw.SetPixelSnap(PixelSnapPrefer)
+		draw.SetPixelSnap(PixelSnapAuto)
+		check(PixelSnapAuto)
+		draw.SetPixelSnap(PixelSnapNone)
 	})
 	parent.Arrange(bounds)
 	for range 2 {
-		child := newPainterTestWidget(func(draw Painter) {
-			check(defaultEnabled)
-			draw.SetPixelSnap(!defaultEnabled)
-		})
+		child := newPainterTestWidget(func(draw Painter) { check(PixelSnapAuto); draw.SetPixelSnap(PixelSnapPrefer) })
 		child.Arrange(geometry.Rect(2, 2, 30, 30))
 		parent.AddChild(child)
 	}
 	paintWidget(parent, p)
-	p.paintInBounds("AfterPaint", func(draw Painter) { check(defaultEnabled) }, bounds)
-	check(defaultEnabled)
+	p.paintInBounds("AfterPaint", func(Painter) { check(PixelSnapAuto) }, bounds)
+	check(PixelSnapAuto)
 }
 
 func TestPainterSnapRectTracksWidgetScope(t *testing.T) {
@@ -583,7 +559,7 @@ func TestPainterSnapRectTracksWidgetScope(t *testing.T) {
 						}
 						check()
 						p.Save()
-						p.SetPixelSnap(false)
+						p.SetPixelSnap(graphics.PixelSnapNone)
 						scaleBefore := p.PixelScale()
 						p.SetClipRect(geometry.Rect(1000, 1000, 1, 1))
 						check() // 空 clip 不应改变纯几何查询或变换。

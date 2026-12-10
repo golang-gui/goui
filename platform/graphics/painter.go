@@ -16,6 +16,19 @@ type PresentationInvalidator interface {
 	InvalidatePresentation() error
 }
 
+// PixelSnapMode selects a local geometry alignment policy. Process-wide none
+// suppresses every mode. Antialiasing, filtering and font hinting are independent.
+type PixelSnapMode uint8
+
+const (
+	// PixelSnapAuto uses the primitive's default under the process policy.
+	PixelSnapAuto PixelSnapMode = iota
+	// PixelSnapNone preserves geometry. Explicit SnapRect queries remain available.
+	PixelSnapNone
+	// PixelSnapPrefer aligns supported geometry, including scaled image origins.
+	PixelSnapPrefer
+)
+
 // Painter is thread-affine and not safe for concurrent use.
 type Painter interface {
 	Name() string
@@ -40,7 +53,7 @@ type Painter interface {
 	RenderImage(width, height int, scale float32, draw func()) (image.Image, error)
 	// Begin starts a frame with a surface size in physical pixels. scale is the
 	// number of physical pixels per DIP; subsequent drawing coordinates are DIP.
-	// Each frame starts with automatic pixel snapping enabled.
+	// Each frame starts in PixelSnapAuto, which follows the process policy.
 	Begin(width, height, scale float32)
 	End()
 	// SetClipRect replaces clipping in window-local DIP, independently of the
@@ -52,12 +65,13 @@ type Painter interface {
 	// and drawing primitives respect clipping.
 	SetClipRect(rect Rectangle)
 	SetTransform(transform geometry.Transform)
-	// SetPixelSnap controls automatic device-grid alignment for rectangular
-	// primitives, axis-aligned lines and one-to-one bitmap draws. It is
-	// enabled at each frame and offscreen draw unless GOUI_PIXEL_SNAP=none was
-	// set at process startup. Explicit calls override that default. SnapRect,
-	// clip rounding, antialiasing, image filtering and text rendering are independent.
-	SetPixelSnap(enabled bool)
+	// SetPixelSnap selects automatic device-grid alignment for rectangular
+	// primitives, axis-aligned lines and bitmap draws. Auto follows the process
+	// policy, None preserves geometry, and Prefer requests supported alignment.
+	// The process policy is read once from GOUI_PIXEL_SNAP; its none value
+	// suppresses every mode. SnapRect, clip rounding, antialiasing, image
+	// filtering and text rendering are independent.
+	SetPixelSnap(mode PixelSnapMode)
 	// SnapRect returns the rectangle in local DIP using the same device-grid
 	// boundaries as automatic FillRect and FillRoundRect alignment. It is
 	// idempotent and independent of SetPixelSnap. Translation and positive
@@ -87,11 +101,12 @@ type Painter interface {
 	DrawEllipse(center Point, xRadius, yRadius, strokeWidth float32, brush Brush)
 	DrawPath(path Path, strokeWidth float32, brush Brush)
 	DrawTextLayout(origin Point, layout typography.TextLayout)
-	// DrawImage draws img into rect using premultiplied linear sampling. With
-	// pixel snapping enabled, only a pure translation with destination physical
-	// extents equal to the source pixel dimensions aligns the origin. Alignment
-	// is the same as SnapRect(Rectangle{Pos: rect.Pos}).Pos. Device scale does
-	// not count as a user transform. Size, aspect ratio, transform, clip and
-	// linear sampling are preserved; animation state does not affect alignment.
+	// DrawImage draws img into rect using premultiplied linear sampling. Auto
+	// aligns only a pure translation with destination physical extents equal to
+	// the source pixel dimensions; Prefer also aligns the origin for supported
+	// positive uniform transforms. Alignment is the same as
+	// SnapRect(Rectangle{Pos: rect.Pos}).Pos. Device scale does not count as a
+	// user transform. Size, aspect ratio, transform, clip and linear sampling
+	// are preserved; animation state does not affect alignment.
 	DrawImage(rect Rectangle, img Image)
 }

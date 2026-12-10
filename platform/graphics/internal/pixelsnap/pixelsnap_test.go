@@ -3,9 +3,12 @@ package pixelsnap
 import (
 	"image"
 	"math"
+	"os"
+	"os/exec"
 	"testing"
 
 	"github.com/golang-gui/goui/core/geometry"
+	"github.com/golang-gui/goui/platform/graphics"
 )
 
 func TestClipConservativePixelEnvelope(t *testing.T) {
@@ -251,5 +254,51 @@ func TestRasterScaleRejectsNonFiniteValues(t *testing.T) {
 	}
 	if got := RasterScale(1, geometry.Transform{A11: inf, A22: 1}); got != 0 {
 		t.Fatalf("RasterScale(1, infinite transform) = %v, want 0", got)
+	}
+}
+
+// 对照进程策略、显式请求和默认映射条件，所有计算复用矩形点查询。
+func TestPolicyQueriesAndExplicitImageOrigin(t *testing.T) {
+	const child = "GOUI_TEST_SNAP_POLICY"
+	mode := os.Getenv(child)
+	if mode == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, setting := range []string{"auto", "custom", "none"} {
+			t.Run(setting, func(t *testing.T) {
+				t.Setenv("GOUI_PIXEL_SNAP", setting)
+				t.Setenv(child, setting)
+				if out, err := exec.Command(exe, "-test.run=^TestPolicyQueriesAndExplicitImageOrigin$").CombinedOutput(); err != nil {
+					t.Fatalf("%s: %v\n%s", setting, err, out)
+				}
+			})
+		}
+		return
+	}
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		for _, transform := range []geometry.Transform{geometry.Translate(.37, -.13), geometry.Translate(.37, -.13).Scale(2, 2), geometry.Rotate(15), geometry.Scale(2, 1)} {
+			rect := geometry.Rect(.21875, .53125, 8/scale, 8/scale)
+			query := Rect(rect, transform, scale)
+			if mode == "none" {
+				query = rect
+			}
+			if got := QueryRect(rect, transform, scale); got != query || QueryRect(got, transform, scale) != got {
+				t.Fatalf("%s 查询或幂等错误：%v 预期%v", mode, got, query)
+			}
+			for _, state := range []graphics.PixelSnapMode{graphics.PixelSnapAuto, graphics.PixelSnapNone, graphics.PixelSnapPrefer} {
+				for _, source := range []int{8, 16} {
+					want := rect
+					if mode != "none" && (state == graphics.PixelSnapPrefer || state == graphics.PixelSnapAuto && mode == "auto" && source == 8 && transform.A11 == 1 && transform.A22 == 1 && transform.A12 == 0 && transform.A21 == 0) {
+						want.Pos = Rect(geometry.Rectangle{Pos: rect.Pos}, transform, scale).Pos
+					}
+					got := ImageForMode(state, rect, source, source, transform, scale)
+					if got != want || ImageForMode(state, got, source, source, transform, scale) != got {
+						t.Fatalf("mode=%s state=%d source=%d transform=%v：%v 预期%v", mode, state, source, transform, got, want)
+					}
+				}
+			}
+		}
 	}
 }

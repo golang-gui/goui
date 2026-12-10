@@ -21,19 +21,24 @@ func TestGetPreferScale(t *testing.T) {
 	}
 }
 
-func TestDefaultPixelSnap(t *testing.T) {
+func TestPixelSnapMode(t *testing.T) {
 	const child = "GOUI_TEST_PIXEL_SNAP_DEFAULT"
 	if expected := os.Getenv(child); expected != "" {
-		want := expected == "auto"
-		if DefaultPixelSnap() != want {
-			t.Fatalf("启动默认值=%v，预期 %v", DefaultPixelSnap(), want)
+		wantMode := PixelSnapAuto
+		if expected == "custom" {
+			wantMode = PixelSnapCustom
+		} else if expected == "none" {
+			wantMode = PixelSnapNone
+		}
+		if GetPixelSnapMode() != wantMode {
+			t.Fatalf("进程模式=%v，预期 %v", GetPixelSnapMode(), wantMode)
 		}
 		changed := "none"
-		if !want {
+		if wantMode != PixelSnapAuto {
 			changed = "auto"
 		}
 		t.Setenv("GOUI_PIXEL_SNAP", changed)
-		if DefaultPixelSnap() != want {
+		if GetPixelSnapMode() != wantMode {
 			t.Fatal("运行中修改环境变量改变了启动策略")
 		}
 		return
@@ -42,15 +47,15 @@ func TestDefaultPixelSnap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"", "auto", "none", "invalid", "false", "NONE", " none "} {
+	for _, mode := range []string{"", "auto", "custom", "none", "invalid", "false", "NONE", " none "} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("GOUI_PIXEL_SNAP", mode)
 			expected := "auto"
-			if mode == "none" {
-				expected = "none"
+			if mode == "none" || mode == "custom" {
+				expected = mode
 			}
 			t.Setenv(child, expected)
-			command := exec.Command(executable, "-test.run=^TestDefaultPixelSnap$")
+			command := exec.Command(executable, "-test.run=^TestPixelSnapMode$")
 			if output, err := command.CombinedOutput(); err != nil {
 				t.Fatalf("配置 %q 子进程失败：%v\n%s", mode, err, output)
 			}

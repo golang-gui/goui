@@ -5,9 +5,17 @@ import (
 	"image"
 
 	"github.com/golang-gui/goui/core/geometry"
-	"github.com/golang-gui/goui/platform/common"
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/typography"
+)
+
+// PixelSnapMode is shared with the graphics Painter.
+type PixelSnapMode = graphics.PixelSnapMode
+
+const (
+	PixelSnapAuto   = graphics.PixelSnapAuto
+	PixelSnapNone   = graphics.PixelSnapNone
+	PixelSnapPrefer = graphics.PixelSnapPrefer
 )
 
 // Painter is the widget-local drawing context supplied to Widget.Paint.
@@ -42,12 +50,11 @@ type Painter interface {
 	// SetTransform replaces the current Widget-local drawing transform. It
 	// affects only the current Widget, not its descendants.
 	SetTransform(matrix geometry.Transform)
-	// SetPixelSnap controls automatic device-grid alignment for rectangular
-	// primitives, axis-aligned lines and one-to-one bitmaps. Each paint
-	// callback starts with it enabled unless GOUI_PIXEL_SNAP=none was set at
-	// process startup. Explicit calls override that default. Save and Restore
-	// include this setting.
-	SetPixelSnap(enabled bool)
+	// SetPixelSnap selects automatic device-grid alignment for rectangular
+	// primitives, axis-aligned lines and bitmap draws. Auto inherits the process
+	// policy, None preserves geometry, and Prefer requests supported alignment.
+	// Each callback starts with Auto; Save and Restore include this setting.
+	SetPixelSnap(mode PixelSnapMode)
 	// SnapRect returns a Widget-local DIP rectangle using the same device-grid
 	// alignment as FillRect. It includes Widget placement, the drawing
 	// transform and device scale. The query is idempotent and independent of
@@ -68,11 +75,12 @@ type Painter interface {
 	DrawEllipse(center geometry.Point, xRadius, yRadius, strokeWidth float32, brush graphics.Brush)
 	DrawPath(path graphics.Path, strokeWidth float32, brush graphics.Brush)
 	DrawTextLayout(origin geometry.Point, layout typography.TextLayout)
-	// DrawImage maps immutable pixels to rect. With pixel snapping enabled,
-	// its origin is aligned only under a pure translation when the destination
-	// physical extents equal the source pixel dimensions. The backend shares
-	// SnapRect's point alignment. Size, aspect ratio, transform, clip and linear
-	// sampling are preserved. This policy does not depend on animation state.
+	// DrawImage maps immutable pixels to rect. Auto aligns the origin only under
+	// a pure translation when destination physical extents equal source pixels;
+	// Prefer also requests alignment for supported positive uniform transforms.
+	// The backend shares SnapRect's point alignment. Size, aspect ratio,
+	// transform, clip and linear sampling are preserved. This policy does not
+	// depend on animation state.
 	DrawImage(rect geometry.Rectangle, img graphics.Image)
 	// DrawBoxShadow draws in local DIP under the ordinary structural clip.
 	// Reserve room inside the widget bounds for the shadow.
@@ -88,19 +96,19 @@ type painter struct {
 	saves    []painterState
 	callback paintCallback
 
-	appliedSnapDisabled bool
-	snapApplied         bool
-	appliedClip         geometry.Rectangle
-	appliedXform        geometry.Transform
-	clipApplied         bool
-	xformApplied        bool
+	appliedSnap  PixelSnapMode
+	snapApplied  bool
+	appliedClip  geometry.Rectangle
+	appliedXform geometry.Transform
+	clipApplied  bool
+	xformApplied bool
 }
 
 type painterState struct {
-	origin            geometry.Point
-	clip              geometry.Rectangle
-	userXform         geometry.Transform
-	pixelSnapDisabled bool
+	origin    geometry.Point
+	clip      geometry.Rectangle
+	userXform geometry.Transform
+	pixelSnap PixelSnapMode
 }
 
 type paintCallback struct {
@@ -113,7 +121,7 @@ func newPainter(base graphics.Painter, bounds geometry.Rectangle) *painter {
 	return &painter{
 		base:     base,
 		bounds:   bounds,
-		state:    painterState{clip: bounds, userXform: geometry.Identity(), pixelSnapDisabled: !common.DefaultPixelSnap()},
+		state:    painterState{clip: bounds, userXform: geometry.Identity()},
 		callback: paintCallback{clip: bounds},
 	}
 }
@@ -124,7 +132,7 @@ func (p *painter) drawIn(name string, origin geometry.Point, clip geometry.Recta
 	parent, caller := p.state, p.callback
 	depth := len(p.saves)
 	p.callback = paintCallback{name: name, saveDepth: depth, clip: clip}
-	p.state = painterState{origin: origin, clip: clip, userXform: geometry.Identity(), pixelSnapDisabled: !common.DefaultPixelSnap()}
+	p.state = painterState{origin: origin, clip: clip, userXform: geometry.Identity()}
 	defer func() {
 		failure := recover()
 		unbalanced := len(p.saves) - depth
@@ -181,19 +189,18 @@ func (p *painter) PixelScale() float32 {
 	return p.base.PixelScale()
 }
 
-func (p *painter) SetPixelSnap(enabled bool) {
-	p.state.pixelSnapDisabled = !enabled
+func (p *painter) SetPixelSnap(mode PixelSnapMode) {
+	p.state.pixelSnap = mode
 	p.applyPixelSnap()
 }
 
 func (p *painter) applyPixelSnap() {
-	disabled := p.state.pixelSnapDisabled
-	if p.snapApplied && p.appliedSnapDisabled == disabled {
+	mode := p.state.pixelSnap
+	if p.snapApplied && p.appliedSnap == mode {
 		return
 	}
-	p.base.SetPixelSnap(!disabled)
-	p.appliedSnapDisabled = disabled
-	p.snapApplied = true
+	p.base.SetPixelSnap(mode)
+	p.appliedSnap, p.snapApplied = mode, true
 }
 
 func (p *painter) SetClipRect(rect geometry.Rectangle) {

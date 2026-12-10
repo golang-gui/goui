@@ -1775,7 +1775,7 @@ type testLabelPainter struct {
 	textLayout typography.TextLayout
 }
 
-func (*testLabelPainter) SetPixelSnap(bool)                                  {}
+func (*testLabelPainter) SetPixelSnap(PixelSnapMode)                         {}
 func (p *testLabelPainter) SnapRect(r geometry.Rectangle) geometry.Rectangle { return r }
 
 func (p *testLabelPainter) Save() {}
