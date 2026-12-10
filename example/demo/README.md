@@ -266,6 +266,10 @@ GOUI_PLAT_PAINTER=software GOUI_PLAT_SCALE=1 go run ./example/demo
 GOUI_PLAT_PAINTER=opengl GOUI_PLAT_SCALE=2 go run ./example/demo
 ```
 
+可用 `GOUI_PIXEL_SNAP=none` 默认关闭自动像素对齐，或用 `auto` 保持默认开启。
+该配置在启动时读取；绘制代码仍可通过 `Painter.SetPixelSnap` 显式覆盖，
+`SnapRect` 查询仍然有效。尺寸动画示例通过 `.PixelSnap(false)` 全程使用连续绘制。
+
 Windows 还可选择 `direct2d`；PowerShell 使用 `$env:GOUI_PLAT_PAINTER='direct2d'`。
 应用 2x 覆盖值不是混合 DPI / Retina 验证，建议桌面至少 2400×1700 物理像素。
 

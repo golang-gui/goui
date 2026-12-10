@@ -7,6 +7,7 @@ import (
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/internal/diagnostic"
+	"github.com/golang-gui/goui/platform/common"
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/graphics/internal/boxshadow"
 	"github.com/golang-gui/goui/platform/graphics/internal/offscreen"
@@ -581,7 +582,7 @@ func (p *Painter) destroyAllImages() {
 }
 
 func (p *Painter) Begin(width, height, scale float32) {
-	p.snapDisabled = false
+	p.snapDisabled = !common.DefaultPixelSnap()
 	p.frameID++
 	p.activeFrame = false
 	p.deferredFrame = false
@@ -1472,7 +1473,7 @@ func (p *Painter) RenderImage(width, height int, scale float32, draw func()) (im
 	p.render.SetTextAntialiasMode(d2d1.D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE)
 	p.render.BeginDraw()
 	p.frameID++
-	p.snapDisabled = false
+	p.snapDisabled = !common.DefaultPixelSnap()
 	p.activeFrame, p.scale = true, scale
 	defer func() {
 		if p.activeFrame {

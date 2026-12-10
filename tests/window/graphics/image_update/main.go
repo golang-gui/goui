@@ -3,6 +3,7 @@
 // 环境：Linux X11、Windows 或 macOS 桌面；记录实际后端和缩放。
 // 启动：go run ./tests/window/graphics/image_update [-auto]
 // GOUI_PLAT_PAINTER=software/opengl，Windows 另可 direct2d；GOUI_PLAT_SCALE=1/2。
+// 用 GOUI_PIXEL_SNAP=auto/none 分别启动，检查进程默认策略及显式覆盖。
 // 初始：自动执行 1x/1.5x/2x 离屏断言；窗口左侧蓝色或红色半透明块，右侧绿色块。
 // 操作与预期：
 //  1. 检查 PIXELS PASS：首次绘制前允许连续更新，绘制后更新被拒绝；拒绝不破坏
@@ -18,6 +19,9 @@
 //     SCALED ORIGIN PASS 检查缩放与小数尺寸图片的连续定位、宽高保持、
 //     线性过滤、预乘透明合成、clip 和显式关闭对齐。
 //     PIXEL MAPPING PASS 检查纯平移 1:1、非 1:1、用户 Scale(2) 及显式关闭。
+//     DEFAULT SNAP PASS 检查普通帧前后离屏绘制的启动默认值、显式反向覆盖、
+//     图片与矩形的覆盖率，以及 SnapRect/PixelScale/Transform/clip 不受配置影响。
+//     ONE-TO-ONE 的锐利源像素检查会显式开启对齐，不要求 none 模式隐式对齐。
 //     -auto 在两个原生帧提交及其间离屏检查后退出，不代替步骤 2 的视觉验收。
 //
 // 平台差异：窗口装饰使用原生样式；不依赖透明窗口或桌面合成器。
@@ -31,6 +35,7 @@ import (
 	"image/color"
 	"log"
 	"math"
+	"os"
 	"runtime"
 	"strings"
 
@@ -206,6 +211,9 @@ func rejected(img graphics.Image, src image.Image) (err error) {
 }
 
 func checkPixels(p graphics.Painter) error {
+	if err := checkPixelSnapDefault(p); err != nil {
+		return err
+	}
 	a, err := p.NewImage(solid(color.NRGBA{}))
 	if err != nil {
 		return err
@@ -356,6 +364,7 @@ func checkOneToOne(p graphics.Painter) error {
 					transform := geometry.Translate(.37, -.13)
 					result, err := p.RenderImage(20, 16, scale, func() {
 						p.Clear(graphics.ColorOf(matte))
+						p.SetPixelSnap(true)
 						p.SetTransform(transform)
 						if clipped {
 							p.SetClipRect(graphics.Rect(8.2/scale, 5.2/scale, 1/scale, 2/scale))
@@ -529,5 +538,83 @@ func checkPixelMapping(p graphics.Painter) error {
 		}
 	}
 	fmt.Printf("PIXEL MAPPING PASS backend=%s scales=1,1.25,1.5,2\n", p.Name())
+	return nil
+}
+
+func checkPixelSnapDefault(p graphics.Painter) error {
+	defaultEnabled := os.Getenv("GOUI_PIXEL_SNAP") != "none"
+	src := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	for y := 0; y < 8; y++ {
+		for x := 0; x < 8; x++ {
+			c := uint8(0)
+			if x%2 == 1 {
+				c = 255
+			}
+			src.SetRGBA(x, y, color.RGBA{c, c, c, 255})
+		}
+	}
+	bitmap, err := p.NewImage(src)
+	if err != nil {
+		return err
+	}
+	defer bitmap.Destroy()
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		for _, override := range []bool{false, true, false} {
+			enabled := defaultEnabled
+			if override {
+				enabled = !enabled
+			}
+			var queryError error
+			result, err := p.RenderImage(32, 24, scale, func() {
+				p.Clear(graphics.Color{})
+				if override {
+					p.SetPixelSnap(enabled)
+				}
+				transform := geometry.Translate(.37, -.13)
+				p.SetTransform(transform)
+				p.SetClipRect(graphics.Rect(0, 0, 16/scale, 16/scale))
+				origin := graphics.Point{X: 4.21875/scale - transform.TX, Y: 3.21875/scale - transform.TY}
+				point := p.SnapRect(graphics.Rectangle{Pos: origin})
+				at := transform.TransformPoint(point.Pos)
+				if point.Size != (geometry.Size{}) || p.SnapRect(point) != point || math.Abs(float64(at.X*scale-4)) > 1e-5 || math.Abs(float64(at.Y*scale-3)) > 1e-5 || p.PixelScale() != scale {
+					queryError = fmt.Errorf("default snap query scale=%g enabled=%v point=%v scale=%g", scale, enabled, point, p.PixelScale())
+				}
+				p.DrawImage(graphics.Rectangle{Pos: origin, Size: graphics.Size{Width: 8 / scale, Height: 8 / scale}}, bitmap)
+				p.FillRect(graphics.Rect(12.25/scale-transform.TX, 4.25/scale-transform.TY, 12/scale, 8/scale), graphics.RGB(255, 255, 255))
+			})
+			if err != nil {
+				return err
+			}
+			if queryError != nil {
+				return queryError
+			}
+			imageGray, edgeGray := uint8(199), uint8(191)
+			if enabled {
+				imageGray, edgeGray = 255, 255
+			}
+			// 预乘 sRGB/RGBA8；图片内部条纹按 .21875 像素线性插值，矩形边缘按 .75 面积覆盖。
+			// 容差 2 仅覆盖 GPU 插值及 8 位量化；clip 外的透明像素严格为零。
+			for _, sample := range []struct {
+				x, y int
+				want color.RGBA
+			}{
+				{5, 6, color.RGBA{imageGray, imageGray, imageGray, 255}},
+				{13, 4, color.RGBA{edgeGray, edgeGray, edgeGray, edgeGray}},
+				{20, 6, color.RGBA{}},
+			} {
+				got := color.RGBAModel.Convert(result.At(sample.x, sample.y)).(color.RGBA)
+				tolerance := 2
+				if sample.x == 20 {
+					tolerance = 0
+				}
+				for _, channels := range [][2]uint8{{got.R, sample.want.R}, {got.G, sample.want.G}, {got.B, sample.want.B}, {got.A, sample.want.A}} {
+					if abs(int(channels[0])-int(channels[1])) > tolerance {
+						return fmt.Errorf("default snap scale=%g default=%v override=%v at(%d,%d)=%v want=%v", scale, defaultEnabled, override, sample.x, sample.y, got, sample.want)
+					}
+				}
+			}
+		}
+	}
+	fmt.Printf("DEFAULT SNAP PASS painter=%s enabled=%v scales=1,1.25,1.5,2\n", p.Name(), defaultEnabled)
 	return nil
 }

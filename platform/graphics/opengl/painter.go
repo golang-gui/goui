@@ -9,6 +9,7 @@ import (
 	"github.com/goexlib/cgo"
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/internal/diagnostic"
+	"github.com/golang-gui/goui/platform/common"
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/graphics/internal/boxshadow"
 	"github.com/golang-gui/goui/platform/graphics/internal/offscreen"
@@ -306,7 +307,7 @@ func (p *Painter) flushPendingImages() {
 }
 
 func (p *Painter) Begin(width, height, scale float32) {
-	p.snapDisabled = false
+	p.snapDisabled = !common.DefaultPixelSnap()
 	p.frameID++
 	p.frameSkipped = !p.surfaceAvailable()
 	if p.frameSkipped {
@@ -854,7 +855,7 @@ func (p *Painter) RenderImage(width, height int, scale float32, draw func()) (im
 	gl.Clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT)
 	p.frameID++
 	p.vg.BeginFrame(width, height, 1)
-	p.snapDisabled = false
+	p.snapDisabled = !common.DefaultPixelSnap()
 	p.activeFrame, p.scale = true, scale
 	p.viewport = image.Rect(0, 0, width, height)
 	p.SetTransform(geometry.Identity())

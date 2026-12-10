@@ -162,7 +162,7 @@ func (p *Painter) flushPendingImages() {
 }
 
 func (p *Painter) Begin(width, height, scale float32) {
-	p.snapDisabled = false
+	p.snapDisabled = !common.DefaultPixelSnap()
 	p.frameID++
 	// TODO: scale
 	viewport := graphics.Rect(0, 0, width, height)

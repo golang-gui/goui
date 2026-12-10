@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -1469,11 +1470,48 @@ func TestFixedPointConversionRoundsNearest(t *testing.T) {
 // 取不透明白色图元直边上的像素。关闭对齐后覆盖 3/4 像素面积，
 // 预乘 RGBA8 的各通道相等，只允许扫描到 8 位通道的 1/255 量化误差。
 func TestSetPixelSnapControlsPrimitiveCoverage(t *testing.T) {
+	const child = "GOUI_TEST_PIXEL_SNAP_DEFAULT"
+	mode := os.Getenv(child)
+	if mode == "" {
+		executable, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, setting := range []string{"auto", "none"} {
+			t.Run(setting, func(t *testing.T) {
+				t.Setenv("GOUI_PIXEL_SNAP", setting)
+				t.Setenv(child, setting)
+				command := exec.Command(executable, "-test.run=^TestSetPixelSnapControlsPrimitiveCoverage$")
+				if output, err := command.CombinedOutput(); err != nil {
+					t.Fatalf("启动策略 %s：%v\n%s", setting, err, output)
+				}
+			})
+		}
+		return
+	}
+	defaultEnabled := mode == "auto"
+	// 默认值在启动时固定；后续绘制不得重新读取环境变量。
+	changed := "auto"
+	if defaultEnabled {
+		changed = "none"
+	}
+	t.Setenv("GOUI_PIXEL_SNAP", changed)
+
 	p, err := NewPainter(&renderImageSurface{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer p.Destroy()
+	// 普通帧须重置前一帧的显式策略。
+	for range 2 {
+		p.Begin(16, 16, 1)
+		enabled := !p.(*Painter).snapDisabled
+		p.SetPixelSnap(!defaultEnabled)
+		p.End()
+		if enabled != defaultEnabled {
+			t.Fatal("普通帧未采用启动策略")
+		}
+	}
 	white := graphics.RGB(255, 255, 255)
 	source := image.NewRGBA(image.Rect(0, 0, 8, 8))
 	for y := range 8 {
@@ -1501,11 +1539,14 @@ func TestSetPixelSnapControlsPrimitiveCoverage(t *testing.T) {
 		{"DrawImage", image.Pt(8, 4), func() { p.DrawImage(box, bitmap) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, enabled := range []bool{true, false} {
-				p.SetPixelSnap(false)
+			for _, policy := range []struct{ override, enabled bool }{
+				{false, defaultEnabled}, {true, true}, {false, defaultEnabled}, {true, false}, {false, defaultEnabled},
+			} {
+				enabled := policy.enabled
+				p.SetPixelSnap(!defaultEnabled)
 				img, err := p.RenderImage(16, 16, 1, func() {
-					if !enabled {
-						p.SetPixelSnap(false)
+					if policy.override {
+						p.SetPixelSnap(enabled)
 					}
 					if p.SnapRect(box) != graphics.Rect(4, 4, 8, 8) || p.PixelScale() != 1 {
 						t.Fatal("对齐开关影响了显式查询")
@@ -1520,7 +1561,7 @@ func TestSetPixelSnapControlsPrimitiveCoverage(t *testing.T) {
 					want = 191
 				}
 				assertColorNear(t, img.At(tc.at.X, tc.at.Y), color.RGBA{want, want, want, want}, 1)
-				if !p.(*Painter).snapDisabled {
+				if p.(*Painter).snapDisabled != defaultEnabled {
 					t.Fatal("离屏绘制改变了原绘制目标的对齐状态")
 				}
 			}

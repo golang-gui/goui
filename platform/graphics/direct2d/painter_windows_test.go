@@ -6,6 +6,8 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"os"
+	"os/exec"
 	"runtime"
 	"slices"
 	"syscall"
@@ -27,34 +29,70 @@ import (
 
 // 用 WARP 离屏目标验证同一个小数边界在不同对齐状态下的覆盖率。
 func TestPixelSnapStateInRenderImage(t *testing.T) {
-	p := newRenderImageTestPainter(t)
-	p.SetPixelSnap(false)
-	rect := graphics.Rect(4.25, 4.25, 8, 8)
-	img, err := p.RenderImage(16, 20, 1, func() {
-		white := graphics.RGB(255, 255, 255)
-		p.FillRect(rect, white)
-		p.SetPixelSnap(false)
-		p.FillRect(rect.Translate(geometry.Point{Y: 8}), white)
-	})
-	if err != nil {
-		t.Fatal(err)
+	const child = "GOUI_TEST_PIXEL_SNAP_DEFAULT"
+	mode := os.Getenv(child)
+	if mode == "" {
+		executable, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, setting := range []string{"auto", "none"} {
+			t.Run(setting, func(t *testing.T) {
+				t.Setenv("GOUI_PIXEL_SNAP", setting)
+				t.Setenv(child, setting)
+				command := exec.Command(executable, "-test.run=^TestPixelSnapStateInRenderImage$")
+				if output, err := command.CombinedOutput(); err != nil {
+					t.Fatalf("启动策略 %s：%v\n%s", setting, err, output)
+				}
+			})
+		}
+		return
 	}
-	for _, sample := range []struct {
-		y, alpha int
-	}{
-		{4, 255},
-		{12, 191},
-	} {
-		// 预乘白色通道等于覆盖率，允许 8 位量化产生的 1/255 误差。
-		r, g, b, a := img.At(8, sample.y).RGBA()
-		for _, channel := range []uint32{r, g, b, a} {
-			if math.Abs(float64(int(channel>>8)-sample.alpha)) > 1 {
-				t.Fatalf("第 %d 行覆盖率为 %d，预期 %d", sample.y, channel>>8, sample.alpha)
+	defaultEnabled := mode == "auto"
+	// 默认值在启动时固定；后续绘制不得重新读取环境变量。
+	changed := "auto"
+	if defaultEnabled {
+		changed = "none"
+	}
+	t.Setenv("GOUI_PIXEL_SNAP", changed)
+
+	p := newRenderImageTestPainter(t)
+	p.SetPixelSnap(!defaultEnabled)
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		rect := graphics.Rect(4.25/scale, 4.25/scale, 8/scale, 8/scale)
+		img, err := p.RenderImage(16, 20, scale, func() {
+			white := graphics.RGB(255, 255, 255)
+			if p.SnapRect(graphics.Rectangle{Pos: rect.Pos}).Size != (geometry.Size{}) || p.SnapRect(rect).X != 4/scale || p.PixelScale() != scale {
+				t.Fatal("默认策略影响显式查询")
+			}
+			p.FillRect(rect, white)
+			p.SetPixelSnap(!defaultEnabled)
+			p.FillRect(rect.Translate(geometry.Point{Y: 8 / scale}), white)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		firstAlpha, secondAlpha := 255, 191
+		if !defaultEnabled {
+			firstAlpha, secondAlpha = 191, 255
+		}
+		for _, sample := range []struct {
+			y, alpha int
+		}{
+			{4, firstAlpha},
+			{12, secondAlpha},
+		} {
+			// 预乘白色通道等于覆盖率，允许 8 位量化产生的 1/255 误差。
+			r, g, b, a := img.At(8, sample.y).RGBA()
+			for _, channel := range []uint32{r, g, b, a} {
+				if math.Abs(float64(int(channel>>8)-sample.alpha)) > 1 {
+					t.Fatalf("第 %d 行覆盖率为 %d，预期 %d", sample.y, channel>>8, sample.alpha)
+				}
 			}
 		}
-	}
-	if !p.snapDisabled {
-		t.Fatal("临时绘制目标没有恢复原来的对齐状态")
+		if p.snapDisabled != defaultEnabled {
+			t.Fatal("临时绘制目标没有恢复原来的对齐状态")
+		}
 	}
 }
 
