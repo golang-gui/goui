@@ -35,9 +35,10 @@ type Color = graphics.Color
 // It owns its image caches and does not inherit its parent's style.
 type Icon struct {
 	WidgetBase
-	source IconSource
-	size   float32
-	cache  iconImageCache
+	source            IconSource
+	size              float32
+	cache             iconImageCache
+	pixelSnapDisabled bool
 }
 
 // NewIcon creates an icon with a preferred size of 16 DIP. A nil source has
@@ -72,6 +73,21 @@ func (i *Icon) SetSource(source IconSource) {
 
 // Size returns the preferred square edge in DIP, not the allocated size.
 func (i *Icon) Size() float32 { return i.size }
+
+// PixelSnap reports whether the icon allows automatic pixel alignment. The
+// default is true; the current Painter policy and image geometry also apply.
+func (i *Icon) PixelSnap() bool { return !i.pixelSnapDisabled }
+
+// SetPixelSnap controls automatic alignment for this icon, including its
+// placeholder. Disable it for continuous size or position animations, including
+// their idle frames. It does not affect layout or raster resolution.
+func (i *Icon) SetPixelSnap(enabled bool) {
+	if i.PixelSnap() == enabled {
+		return
+	}
+	i.pixelSnapDisabled = !enabled
+	i.RequestPaint()
+}
 
 // SetSize sets the preferred edge. Negative and non-finite values become zero.
 // Parent constraints and Widget min/max sizes still determine allocation.
@@ -115,6 +131,11 @@ func (i *Icon) Paint(p Painter) {
 		foreground = graphics.ColorOf(c)
 	}
 	rect := geometry.Rect((bounds.Width-edge)/2, (bounds.Height-edge)/2, edge, edge)
+	if i.pixelSnapDisabled {
+		p.Save()
+		defer p.Restore()
+		p.SetPixelSnap(false)
+	}
 	i.paintImage(p, rect, foreground)
 }
 

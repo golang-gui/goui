@@ -12,8 +12,9 @@ type IconSource = gui.IconSource
 
 type IconView struct {
 	ViewBase[IconView]
-	source IconSource
-	size   optional.Optional[float32]
+	source            IconSource
+	size              optional.Optional[float32]
+	pixelSnapDisabled bool
 }
 
 // Icon declares drawing content whose foreground comes from its own style.
@@ -35,6 +36,13 @@ func (v *IconView) Size(size float32) *IconView {
 	return v
 }
 
+// PixelSnap allows automatic alignment by default. Disable it for continuous
+// animations; removing the modifier restores the default.
+func (v *IconView) PixelSnap(enabled bool) *IconView {
+	v.pixelSnapDisabled = !enabled
+	return v
+}
+
 func (v *IconView) Mount(ctx BuildContext) gui.Widget {
 	icon := gui.NewIcon(v.source)
 	ctx.SetState(icon.Size())
@@ -44,6 +52,7 @@ func (v *IconView) Mount(ctx BuildContext) gui.Widget {
 func (v *IconView) Update(ctx BuildContext, widget gui.Widget) {
 	icon := widget.(*gui.Icon)
 	icon.SetSource(v.source)
+	icon.SetPixelSnap(!v.pixelSnapDisabled)
 	if v.size.HasValue() {
 		icon.SetSize(v.size.Value())
 	} else {

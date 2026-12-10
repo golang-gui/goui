@@ -106,6 +106,12 @@ size 是请求的物理像素宽高，绘制原点固定为 (0, 0)，不再传�
 - 使用分配区域的居中正方形作为目标；返回图片再等比居中放入，不变形拉伸。
 - 从自己的 StyleName（默认 icon）、Normal 状态取前景色；缺失为透明色。
   Modern 的普通 icon 是正文色，AccentIcon 是主题色，不继承父控件样式/状态。
+- `PixelSnap() bool` / `SetPixelSnap(bool)` 默认允许对齐；false 在 Icon 自身绘制
+  （含占位符）期间关闭 Painter 自动对齐，并在返回时恢复状态。true 沿用调用方策略，
+  不强制开启调用方已关闭的对齐。图片是否实际对齐由 DrawImage 的几何条件决定。
+  setter 只请求重绘，不改变布局、语义、取图请求键或原生缓存。需要完整连续的尺寸／
+  平移动画时，全生命周期设置 false；不感知动画状态，也不自动保存动画中心锚点。
+  特殊组合可在自定义绘制中用 SnapRect 查询共同几何。
 - 复用 StyleChanged/RequestPaint 失效流程，不直接监听全局 Settings。
 - Snapshot 保持 RoleImage、边界、ID、可见性，无伪造交互；点击时组合 Button。
 
@@ -143,10 +149,10 @@ Paint 中替换或卸载时直接调用旧图片 Destroy；平台后端负责立
 
 ```go
 ui.Icon(source).Size(20).Style(modern.AccentIcon)
-ui.Icon(original).Size(32)
+ui.Icon(original).Size(32).PixelSnap(false)
 ```
 
-ui 暴露 IconSource 别名、Source/Size modifier，不保留 ui.IconImage 别名。
+ui 暴露 IconSource 别名、Source/Size/PixelSnap modifier，不保留 ui.IconImage 别名。
 使用者通过 icon.NewImage 创建位图资源，gui/ui 不反向依赖 icon。没有资源构造
 框架，也不向 Root/BuildContext 添加 Icon 特例。
 
@@ -155,7 +161,7 @@ UI 只保存恢复默认 Size 的状态，不推断资源身份或缓存有效�
 推荐在 build 外准备并复用 Source，使其内部缓存持续有效。UI 重建后重新调用 Image，
 不等于重新栅格化或上传：Source 复用生成结果，gui.Icon 复用相同不可变图片的原生资源。
 普通重绘仍直接使用 Icon 的请求缓存。自定义内容变化可以通过 UI 更新或 GUI SetSource
-显式刷新。Size modifier 移除恢复默认值；IconView 不管理渲染错误信号。
+显式刷新。Size、PixelSnap modifier 移除恢复各自默认值；IconView 不管理渲染错误信号。
 
 ## 验证与参考
 

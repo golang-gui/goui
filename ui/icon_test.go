@@ -13,9 +13,9 @@ func TestIconReconcile(t *testing.T) {
 		return func(int, int, Color) image.Image { value = v; return nil }
 	}
 	root := newRoot()
-	icon := root.update(Icon(draw(1)).Size(24).Style("custom")).(*gui.Icon)
+	icon := root.update(Icon(draw(1)).Size(24).PixelSnap(false).Style("custom")).(*gui.Icon)
 	icon.Source().Image(1, 1, Color{})
-	if value != 1 || icon.Size() != 24 || icon.StyleName() != "custom" {
+	if value != 1 || icon.Size() != 24 || icon.PixelSnap() || icon.StyleName() != "custom" {
 		t.Fatal("initial icon declaration lost")
 	}
 	updated := root.update(Icon(nil).Source(draw(2)).Size(32).Style("next"))
@@ -23,9 +23,15 @@ func TestIconReconcile(t *testing.T) {
 	if updated != icon || value != 2 || icon.Size() != 32 || icon.StyleName() != "next" {
 		t.Fatal("icon/closure not reconciled in place")
 	}
+	icon.SetPixelSnap(false)
+	root.update(Icon(draw(2)).PixelSnap(true))
+	if !icon.PixelSnap() {
+		t.Fatal("声明没有重新应用 PixelSnap")
+	}
+	icon.SetPixelSnap(false)
 	updated = root.update(Icon(draw(3)))
 	icon.Source().Image(1, 1, Color{})
-	if updated != icon || value != 3 || icon.Size() != 16 || icon.StyleName() != "" {
+	if updated != icon || value != 3 || icon.Size() != 16 || !icon.PixelSnap() || icon.StyleName() != "" {
 		t.Fatal("removed modifiers did not restore defaults")
 	}
 	root.update(Icon(nil))

@@ -315,12 +315,13 @@ func (f testIconImage) Image(w, h int, c Color) image.Image { return f(w, h, c) 
 
 type iconCacheBackend struct {
 	recordingPainterBackend
-	active       bool
-	images       []*iconCachedImage
-	draws        int
-	rect         geometry.Rectangle
-	err          error
-	placeholders int
+	active                       bool
+	images                       []*iconCachedImage
+	draws                        int
+	rect                         geometry.Rectangle
+	err                          error
+	placeholders                 int
+	placeholderPixelSnapDisabled bool
 }
 
 type iconCachedImage struct {
@@ -364,6 +365,25 @@ func (p *iconCacheBackend) DrawImage(rect geometry.Rectangle, img graphics.Image
 }
 func (p *iconCacheBackend) DrawRect(rect geometry.Rectangle, stroke float32, brush graphics.Brush) {
 	p.placeholders++
+	p.placeholderPixelSnapDisabled = p.pixelSnapDisabled
+}
+
+func TestIconPlaceholderPixelSnap(t *testing.T) {
+	i := NewIcon(testIconImage(func(int, int, Color) image.Image { return nil }))
+	i.Arrange(geometry.Rect(0, 0, 16, 16))
+	p := new(iconCacheBackend)
+	for _, enabled := range []bool{true, false, true} {
+		i.SetPixelSnap(enabled)
+		iconFrame(p, 1, func(gp *painter) {
+			i.Paint(gp)
+			if p.placeholderPixelSnapDisabled == enabled || p.pixelSnapDisabled {
+				t.Fatal("占位符没有应用自身策略，或泄漏了绘制状态")
+			}
+		})
+	}
+	if p.placeholders != 3 || len(p.images) != 0 {
+		t.Fatal("缺失资源应复用占位绘制，不上传图片")
+	}
 }
 
 func (n *iconCachedImage) Destroy() {
@@ -377,7 +397,7 @@ func iconFrame(p *iconCacheBackend, scale float32, draw func(*painter)) {
 	gp := newPainter(p, geometry.Rect(0, 0, 200, 200))
 	p.Begin(200*scale, 200*scale, scale)
 	defer p.End()
-	draw(gp)
+	gp.drawIn("icon test", geometry.Point{}, geometry.Rect(0, 0, 200, 200), func(Painter) { draw(gp) })
 }
 
 func solidIconSource(counter *int) testIconImage {
