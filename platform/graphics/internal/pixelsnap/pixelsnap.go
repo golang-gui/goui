@@ -7,7 +7,37 @@ import (
 	"math"
 
 	"github.com/golang-gui/goui/core/geometry"
+	"github.com/golang-gui/goui/platform/common"
+	"github.com/golang-gui/goui/platform/graphics"
 )
+
+// Enabled resolves a local request against the immutable process policy.
+func Enabled(mode graphics.PixelSnapMode) bool {
+	if common.GetPixelSnapMode() == common.PixelSnapNone {
+		return false
+	}
+	return mode == graphics.PixelSnapPrefer || mode != graphics.PixelSnapNone && common.GetPixelSnapMode() == common.PixelSnapAuto
+}
+
+// QueryRect is independent of local mode, except for process-wide none.
+func QueryRect(rect geometry.Rectangle, t geometry.Transform, scale float32) geometry.Rectangle {
+	if common.GetPixelSnapMode() == common.PixelSnapNone {
+		return rect
+	}
+	return Rect(rect, t, scale)
+}
+
+// Image preserves the default mapping test until alignment is explicitly on.
+func ImageForMode(mode graphics.PixelSnapMode, rect geometry.Rectangle, width, height int, t geometry.Transform, scale float32) geometry.Rectangle {
+	if !Enabled(mode) {
+		return rect
+	}
+	if mode == graphics.PixelSnapPrefer {
+		rect.Pos = Rect(geometry.Rectangle{Pos: rect.Pos}, t, scale).Pos
+		return rect
+	}
+	return Image(rect, width, height, t, scale)
+}
 
 // Clip returns the conservative device-pixel envelope of a window-local DIP
 // rectangle. It is independent of the drawing transform. Callers distinguish

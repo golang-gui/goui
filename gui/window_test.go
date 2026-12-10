@@ -553,8 +553,8 @@ func (p *testGraphicsPainter) NewImage(src image.Image) (graphics.Image, error) 
 	return newTestNativeImage(src), nil
 }
 
-func (p *testGraphicsPainter) PixelScale() float32 { return p.scale }
-func (p *testGraphicsPainter) SetPixelSnap(bool)   {}
+func (p *testGraphicsPainter) PixelScale() float32        { return p.scale }
+func (p *testGraphicsPainter) SetPixelSnap(PixelSnapMode) {}
 
 func (p *testGraphicsPainter) Begin(width, height, scale float32) {
 	p.scale = scale

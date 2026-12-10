@@ -32,66 +32,62 @@ func TestPixelSnapStateInRenderImage(t *testing.T) {
 	const child = "GOUI_TEST_PIXEL_SNAP_DEFAULT"
 	mode := os.Getenv(child)
 	if mode == "" {
-		executable, err := os.Executable()
+		exe, err := os.Executable()
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, setting := range []string{"auto", "none"} {
+		for _, setting := range []string{"auto", "custom", "none"} {
 			t.Run(setting, func(t *testing.T) {
 				t.Setenv("GOUI_PIXEL_SNAP", setting)
 				t.Setenv(child, setting)
-				command := exec.Command(executable, "-test.run=^TestPixelSnapStateInRenderImage$")
-				if output, err := command.CombinedOutput(); err != nil {
-					t.Fatalf("启动策略 %s：%v\n%s", setting, err, output)
+				if out, err := exec.Command(exe, "-test.run=^TestPixelSnapStateInRenderImage$").CombinedOutput(); err != nil {
+					t.Fatalf("%s: %v\n%s", setting, err, out)
 				}
 			})
 		}
 		return
 	}
-	defaultEnabled := mode == "auto"
-	// 默认值在启动时固定；后续绘制不得重新读取环境变量。
-	changed := "auto"
-	if defaultEnabled {
-		changed = "none"
+	changed := "none"
+	if mode == "none" {
+		changed = "auto"
 	}
 	t.Setenv("GOUI_PIXEL_SNAP", changed)
-
 	p := newRenderImageTestPainter(t)
-	p.SetPixelSnap(!defaultEnabled)
+	p.SetPixelSnap(graphics.PixelSnapPrefer)
 	for _, scale := range []float32{1, 1.25, 1.5, 2} {
-		rect := graphics.Rect(4.25/scale, 4.25/scale, 8/scale, 8/scale)
-		img, err := p.RenderImage(16, 20, scale, func() {
-			white := graphics.RGB(255, 255, 255)
-			if p.SnapRect(graphics.Rectangle{Pos: rect.Pos}).Size != (geometry.Size{}) || p.SnapRect(rect).X != 4/scale || p.PixelScale() != scale {
-				t.Fatal("默认策略影响显式查询")
+		for _, local := range []graphics.PixelSnapMode{graphics.PixelSnapAuto, graphics.PixelSnapNone, graphics.PixelSnapPrefer, graphics.PixelSnapAuto} {
+			rect := graphics.Rect(4.25/scale, 4.25/scale, 8/scale, 8/scale)
+			img, err := p.RenderImage(16, 20, scale, func() {
+				if p.snapMode != graphics.PixelSnapAuto {
+					t.Fatal("离屏默认模式未恢复为 Auto")
+				}
+				p.SetPixelSnap(local)
+				wantX := 4 / scale
+				if mode == "none" {
+					wantX = rect.X
+				}
+				if p.SnapRect(rect).X != wantX || p.PixelScale() != scale {
+					t.Fatal("显式查询或比例错误")
+				}
+				p.FillRect(rect, graphics.RGB(255, 255, 255))
+			})
+			if err != nil {
+				t.Fatal(err)
 			}
-			p.FillRect(rect, white)
-			p.SetPixelSnap(!defaultEnabled)
-			p.FillRect(rect.Translate(geometry.Point{Y: 8 / scale}), white)
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		firstAlpha, secondAlpha := 255, 191
-		if !defaultEnabled {
-			firstAlpha, secondAlpha = 191, 255
-		}
-		for _, sample := range []struct {
-			y, alpha int
-		}{
-			{4, firstAlpha},
-			{12, secondAlpha},
-		} {
-			// 预乘白色通道等于覆盖率，允许 8 位量化产生的 1/255 误差。
-			r, g, b, a := img.At(8, sample.y).RGBA()
-			for _, channel := range []uint32{r, g, b, a} {
-				if math.Abs(float64(int(channel>>8)-sample.alpha)) > 1 {
-					t.Fatalf("第 %d 行覆盖率为 %d，预期 %d", sample.y, channel>>8, sample.alpha)
+			want := 191
+			if mode != "none" && (local == graphics.PixelSnapPrefer || local == graphics.PixelSnapAuto && mode == "auto") {
+				want = 255
+			}
+			// 预乘 RGBA8，直边 .75 覆盖率；容差 1 仅覆盖 8 位量化。
+			r, g, b, a := img.At(8, 4).RGBA()
+			for _, v := range []uint32{r, g, b, a} {
+				if math.Abs(float64(int(v>>8)-want)) > 1 {
+					t.Fatalf("mode=%s local=%v scale=%g channel=%d want=%d", mode, local, scale, v>>8, want)
 				}
 			}
-		}
-		if p.snapDisabled != defaultEnabled {
-			t.Fatal("临时绘制目标没有恢复原来的对齐状态")
+			if p.snapMode != graphics.PixelSnapPrefer {
+				t.Fatal("离屏未恢复原模式")
+			}
 		}
 	}
 }
@@ -1385,19 +1381,19 @@ func TestDrawImageMappingEligibility(t *testing.T) {
 	for _, scale := range []float32{1, 1.25, 1.5, 2} {
 		for _, stretch := range []float32{1, 2} {
 			for _, extent := range []float32{7.99, 8, 8.01} {
-				for _, snap := range []bool{true, false} {
+				for _, local := range []graphics.PixelSnapMode{graphics.PixelSnapAuto, graphics.PixelSnapNone, graphics.PixelSnapPrefer} {
 					transform := geometry.Translate(.37, -.13).Scale(stretch, stretch)
 					rect := graphics.Rect((4.21875/scale-transform.TX)/stretch, (3.21875/scale-transform.TY)/stretch, extent/(scale*stretch), extent/(scale*stretch))
 					result, err := p.RenderImage(20, 16, scale, func() {
 						p.Clear(graphics.Color{})
-						p.SetPixelSnap(snap)
+						p.SetPixelSnap(local)
 						p.SetTransform(transform)
 						p.DrawImage(rect, img)
 					})
 					if err != nil {
 						t.Fatal(err)
 					}
-					aligned := snap && stretch == 1 && extent == 8
+					aligned := local == graphics.PixelSnapPrefer || local == graphics.PixelSnapAuto && stretch == 1 && extent == 8
 					left := float64(4.21875)
 					if aligned {
 						left = 4
@@ -1413,7 +1409,7 @@ func TestDrawImageMappingEligibility(t *testing.T) {
 						want := int(math.Round(c0*(1-fraction) + c1*fraction))
 						r, g, b, a := result.At(x, 6).RGBA()
 						if math.Abs(float64(r>>8)-float64(want)) > 2 || math.Abs(float64(g>>8)-float64(want)) > 2 || math.Abs(float64(b>>8)-float64(want)) > 2 || a != 65535 {
-							t.Fatalf("image mapping backend=%s scale=%g transformScale=%g extent=%g snap=%v pixel(%d,6)=%d,%d,%d,%d want gray=%d aligned=%v", p.Name(), scale, stretch, extent, snap, x, r>>8, g>>8, b>>8, a>>8, want, aligned)
+							t.Fatalf("image mapping backend=%s scale=%g transformScale=%g extent=%g mode=%v pixel(%d,6)=%d,%d,%d,%d want gray=%d aligned=%v", p.Name(), scale, stretch, extent, local, x, r>>8, g>>8, b>>8, a>>8, want, aligned)
 						}
 					}
 				}

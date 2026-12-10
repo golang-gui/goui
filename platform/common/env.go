@@ -6,13 +6,32 @@ import (
 	"strconv"
 )
 
-var defaultPixelSnap = os.Getenv("GOUI_PIXEL_SNAP") != "none"
+// PixelSnapMode selects the process-wide policy for geometric pixel alignment.
+type PixelSnapMode uint8
 
-// DefaultPixelSnap returns the process's initial automatic pixel alignment
-// policy. GOUI_PIXEL_SNAP=none disables it; auto, empty and invalid values
-// enable it. The environment is read once during package initialization.
-// Explicit Painter state can override this default.
-func DefaultPixelSnap() bool { return defaultPixelSnap }
+const (
+	// PixelSnapAuto enables each primitive's default alignment strategy.
+	PixelSnapAuto PixelSnapMode = iota
+	// PixelSnapCustom aligns only explicitly requested geometry.
+	PixelSnapCustom
+	// PixelSnapNone suppresses alignment, including explicit requests.
+	PixelSnapNone
+)
+
+var pixelSnapMode = func() PixelSnapMode {
+	switch os.Getenv("GOUI_PIXEL_SNAP") {
+	case "none":
+		return PixelSnapNone
+	case "custom":
+		return PixelSnapCustom
+	default:
+		return PixelSnapAuto
+	}
+}()
+
+// GetPixelSnapMode returns the policy read once during package initialization.
+// Empty, unset and invalid GOUI_PIXEL_SNAP values select auto.
+func GetPixelSnapMode() PixelSnapMode { return pixelSnapMode }
 
 func GetPreferPainter() string {
 	return os.Getenv("GOUI_PLAT_PAINTER")

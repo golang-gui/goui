@@ -785,7 +785,7 @@ func (p *testButtonBackgroundPainter) FillRect(rect geometry.Rectangle, brush gr
 	p.boxBrush = brush
 }
 
-func (*testButtonBackgroundPainter) SetPixelSnap(bool)                                  {}
+func (*testButtonBackgroundPainter) SetPixelSnap(PixelSnapMode)                         {}
 func (p *testButtonBackgroundPainter) SnapRect(r geometry.Rectangle) geometry.Rectangle { return r }
 
 func (p *testButtonBackgroundPainter) FillRoundRect(rect geometry.Rectangle, radius float32, brush graphics.Brush) {

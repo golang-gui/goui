@@ -579,14 +579,21 @@ func TestDrawImageAlignedScaleUsesBilinear(t *testing.T) {
 		for _, x := range []float32{0, .25, .75} {
 			result, err := p.RenderImage(40, 10, 1, func() {
 				p.Clear(graphics.Color{})
-				p.SetPixelSnap(snap)
+				if snap {
+					p.SetPixelSnap(graphics.PixelSnapPrefer)
+				} else {
+					p.SetPixelSnap(graphics.PixelSnapNone)
+				}
 				p.DrawImage(graphics.Rect(x, 0, 32, 8), im)
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
 			origin := float64(x)
-			// 独立按设备像素中心映射源像素中心。非 1:1 图片在两种策略下均连续采样；
+			if snap {
+				origin = math.Floor(origin + .5)
+			}
+			// 独立按设备像素中心映射源像素中心。显式开启只对齐原点，非 1:1 图片仍使用线性采样；
 			// 关闭时保留原有 .25 DIP 小数采样覆盖，容差 1 仅覆盖 8 位预乘 sRGB 舍入。
 			gray := uint8(math.Round(((16.5-origin)/16 - .5) * 255))
 			assertColorNear(t, result.At(16, 4), color.RGBA{gray, gray, gray, 255}, 1)
@@ -629,7 +636,7 @@ func TestDrawImageSamplingGeometryAndPremultipliedAlpha(t *testing.T) {
 				result, err := p.RenderImage(40, 32, scale, func() {
 					p.Clear(graphics.Color{})
 					// 本例核对原始仿射采样；默认起点对齐由独立用例覆盖。
-					p.SetPixelSnap(false)
+					p.SetPixelSnap(graphics.PixelSnapNone)
 					p.SetClipRect(graphics.Rect(6, 6, 14, 14))
 					p.SetTransform(transform)
 					p.DrawImage(graphics.Rect(4, 4, 16, 16), im)
@@ -1413,7 +1420,7 @@ func TestSubpixelCoverageAtCanvasBounds(t *testing.T) {
 								brush = graphics.LinearGradient{End: graphics.Point{X: 4}, StartColor: ink, EndColor: ink}
 							}
 							if shape == "rect" {
-								p.SetPixelSnap(false)
+								p.SetPixelSnap(graphics.PixelSnapNone)
 								p.FillRect(rect, brush)
 								return
 							}
@@ -1473,43 +1480,38 @@ func TestSetPixelSnapControlsPrimitiveCoverage(t *testing.T) {
 	const child = "GOUI_TEST_PIXEL_SNAP_DEFAULT"
 	mode := os.Getenv(child)
 	if mode == "" {
-		executable, err := os.Executable()
+		exe, err := os.Executable()
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, setting := range []string{"auto", "none"} {
+		for _, setting := range []string{"auto", "custom", "none"} {
 			t.Run(setting, func(t *testing.T) {
 				t.Setenv("GOUI_PIXEL_SNAP", setting)
 				t.Setenv(child, setting)
-				command := exec.Command(executable, "-test.run=^TestSetPixelSnapControlsPrimitiveCoverage$")
-				if output, err := command.CombinedOutput(); err != nil {
-					t.Fatalf("启动策略 %s：%v\n%s", setting, err, output)
+				if out, err := exec.Command(exe, "-test.run=^TestSetPixelSnapControlsPrimitiveCoverage$").CombinedOutput(); err != nil {
+					t.Fatalf("%s: %v\n%s", setting, err, out)
 				}
 			})
 		}
 		return
 	}
-	defaultEnabled := mode == "auto"
-	// 默认值在启动时固定；后续绘制不得重新读取环境变量。
-	changed := "auto"
-	if defaultEnabled {
-		changed = "none"
+	changed := "none"
+	if mode == "none" {
+		changed = "auto"
 	}
 	t.Setenv("GOUI_PIXEL_SNAP", changed)
-
 	p, err := NewPainter(&renderImageSurface{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer p.Destroy()
-	// 普通帧须重置前一帧的显式策略。
 	for range 2 {
 		p.Begin(16, 16, 1)
-		enabled := !p.(*Painter).snapDisabled
-		p.SetPixelSnap(!defaultEnabled)
+		got := p.(*Painter).snapMode
+		p.SetPixelSnap(graphics.PixelSnapPrefer)
 		p.End()
-		if enabled != defaultEnabled {
-			t.Fatal("普通帧未采用启动策略")
+		if got != graphics.PixelSnapAuto {
+			t.Fatal("普通帧没有恢复 Auto")
 		}
 	}
 	white := graphics.RGB(255, 255, 255)
@@ -1539,30 +1541,30 @@ func TestSetPixelSnapControlsPrimitiveCoverage(t *testing.T) {
 		{"DrawImage", image.Pt(8, 4), func() { p.DrawImage(box, bitmap) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, policy := range []struct{ override, enabled bool }{
-				{false, defaultEnabled}, {true, true}, {false, defaultEnabled}, {true, false}, {false, defaultEnabled},
-			} {
-				enabled := policy.enabled
-				p.SetPixelSnap(!defaultEnabled)
+			for _, local := range []graphics.PixelSnapMode{graphics.PixelSnapAuto, graphics.PixelSnapPrefer, graphics.PixelSnapNone, graphics.PixelSnapAuto} {
+				p.SetPixelSnap(graphics.PixelSnapPrefer)
 				img, err := p.RenderImage(16, 16, 1, func() {
-					if policy.override {
-						p.SetPixelSnap(enabled)
+					p.SetPixelSnap(local)
+					wantRect := graphics.Rect(4, 4, 8, 8)
+					if mode == "none" {
+						wantRect = box
 					}
-					if p.SnapRect(box) != graphics.Rect(4, 4, 8, 8) || p.PixelScale() != 1 {
-						t.Fatal("对齐开关影响了显式查询")
+					if p.SnapRect(box) != wantRect || p.PixelScale() != 1 {
+						t.Fatal("模式影响显式查询或像素比例")
 					}
 					tc.draw()
 				})
 				if err != nil {
 					t.Fatal(err)
 				}
-				want := uint8(255)
-				if !enabled {
-					want = 191
+				enabled := mode != "none" && (local == graphics.PixelSnapPrefer || local == graphics.PixelSnapAuto && mode == "auto")
+				want := uint8(191)
+				if enabled {
+					want = 255
 				}
 				assertColorNear(t, img.At(tc.at.X, tc.at.Y), color.RGBA{want, want, want, want}, 1)
-				if p.(*Painter).snapDisabled != defaultEnabled {
-					t.Fatal("离屏绘制改变了原绘制目标的对齐状态")
+				if p.(*Painter).snapMode != graphics.PixelSnapPrefer {
+					t.Fatal("离屏绘制未恢复原有模式")
 				}
 			}
 		})
