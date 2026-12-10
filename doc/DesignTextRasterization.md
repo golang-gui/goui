@@ -37,8 +37,10 @@ MeasureMetrics 使用原布局坐标。Pango、DirectWrite 不再减去 occupied
 
 ## Painter、缓存与像素对齐
 
-Software/OpenGL 按设备倍率乘以 Transform 的最大拉伸确定 rasterScale。先对整个
-布局绘制原点做一次设备像素对齐，再逆变换有效 clip 的四角得到布局光栅区域。
+Software/OpenGL 按设备倍率乘以 Transform 的最大拉伸确定 rasterScale。先根据
+Painter PixelSnap 策略解析整个布局绘制原点，再逆变换有效 clip 的四角得到布局光栅区域。
+默认 `auto/Auto` 对齐支持变换下的整体原点；连续定位保留输入值，所有区域共享
+同一原点。字形 Hinting 和抗锯齿保持独立，详见 [Widget Painter](DesignWidgetPainter.md)。
 有效 clip 是当前 target 与显式 clip 的交集；空 clip 不发起光栅化。
 
 区域向外取整、预留采样边缘，并按 1024 像素块扩展以复用小范围滚动的图片。
@@ -53,7 +55,7 @@ Software/OpenGL 按设备倍率乘以 Transform 的最大拉伸确定 rasterScal
 区域放置为：
 
 ```text
-regionOrigin = snappedLayoutOrigin + region.Min / rasterScale
+regionOrigin = resolvedLayoutOrigin + region.Min / rasterScale
 ```
 
 不再次对 regionOrigin 取整。裁剪窗口变化不会改变原生字形的像素相位。

@@ -91,7 +91,8 @@ type TextLayout interface {
 OpenGL 和 Software Painter 以 `(TextLayout 对象身份, rasterScale, region)` 为 key
 缓存 `graphics.Image`。每个 layout 最多四张区域图片，使用 LRU；平移、origin、clip
 通过区域选择间接影响 key。缓存 miss 时按有限原生块光栅化、拼接再 NewImage；
-命中时直接 DrawImage。布局原点只对齐一次，区域按同一网格放置。
+命中时直接合成文字位图。布局原点按 Painter PixelSnap 策略解析一次，区域按同一网格
+放置，不在图片合成时再次对齐；连续定位同样保留这个共同区域基准。
 changed 释放该 layout 的全部图片，destroy 额外断开订阅并删除记录。同一 layout
 可以被多个 Painter 使用，各 Painter 独立持有资源。
 

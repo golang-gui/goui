@@ -120,8 +120,8 @@ Painter 的有效期是当前同步回调，包括 `Widget.Paint`、`DrawingArea
 | `none` | 连续几何 | 连续几何 | 连续几何 | 返回原值 |
 
 `Prefer` 在满足变换条件时确定地执行对齐，不表示可任意忽略的提示，也不突破
-进程级 `none`。局部 `None` 不禁止显式查询。文字、抗锯齿、图像过滤和裁剪取整
-独立于该策略。
+进程级 `none`。局部 `None` 不禁止显式查询。文字整体原点参与该策略；字形
+Hinting、抗锯齿、图像过滤和裁剪取整独立于该策略。
 
 进程策略是几何对齐的总约束，局部模式只控制绘制原语的自动对齐：
 
@@ -158,7 +158,7 @@ Icon/Image 的 `Auto` 只表示不覆盖当前 Painter 状态，不读取父 Wid
 | DrawLine | 对齐水平或垂直线的法向描边边界，保留线长 |
 | DrawImage | `Auto` 仅纯平移且 1:1 映射时对齐起点；`Prefer` 也对齐正向等比缩放下的起点，均保留宽高 |
 | Ellipse / Arc / Path | 保留原始几何 |
-| Text | 使用独立的文字排版和渲染机制 |
+| Text | 对齐整个 TextLayout 原点，保留内部字形位置与排版度量 |
 
 `SnapRect` 在最终设备坐标中使用与自动矩形填充相同的边界算法。四边就近取整，
 半像素向正无穷方向取整。结果是 Widget 局部 DIP，重复查询得到相同结果。
@@ -168,6 +168,20 @@ Icon/Image 的 `Auto` 只表示不覆盖当前 Painter 状态，不读取父 Wid
 宽高保持零。符合自动对齐条件的图片起点复用同一查询算法，包含 float32 可表示性
 和幂等保护；不适合对齐的变换返回原值。不增加 SnapPoint 等细粒度接口。
 普通图元直接使用自动对齐。布局、命中与动画仍使用原始 DIP 几何。
+
+`DrawTextLayout` 的整体定位遵循相同的进程和局部模式：`auto/Auto` 默认对齐，
+局部 `None` 或进程 `custom` 的局部 `Auto` 保留连续定位，`Prefer` 在进程
+`auto/custom` 中请求对齐；进程 `none` 始终保留输入原点。对齐使用
+`SnapRect(Rectangle{Pos: origin}).Pos` 的点算法，只支持平移和正向等比缩放，
+旋转、错切、反射、非均匀或奇异变换保留原值。不感知滚动或动画状态。
+
+每次 `DrawTextLayout` 只计算一次共同原点，字距、换行、行高和各行相对基线不变；
+区域光栅化及文字位图块不得再次独立对齐。文字按有效分辨率光栅化，整体定位
+不套用 DrawImage 的源像素 1:1 判断。Software/OpenGL 使用同一原点放置所有区域；
+Direct2D 解析原点后仍使用原生 `NO_SNAP`，避免各行基线发生第二次吸附。
+该选项不关闭原生字形 Hinting 或抗锯齿；原生字形采样允许平台差异。
+Microsoft 的 [DrawTextOptions](https://learn.microsoft.com/en-us/windows/win32/api/d2d1/ne-d2d1-d2d1_draw_text_options)
+将 `NO_SNAP` 定义为关闭垂直文字吸附，不能将它等同于关闭全部字形栅格化处理。
 
 `PixelScale` 由平台 Painter 返回设备缩放与当前矩阵最大伸长的乘积。平移和
 自动对齐开关不影响它。零比例或非有限值返回零。非均匀变换下，此值用于选择
