@@ -103,7 +103,7 @@ Painter 的有效期是当前同步回调，包括 `Widget.Paint`、`DrawingArea
 
 | 配置 | 进程策略 |
 | --- | --- |
-| 未设置、空值或 `auto` | 开启自动对齐 |
+| 未设置、空值或 `auto` | 按图元规则自动对齐，允许局部开关及显式 `SnapRect` |
 | `none` | 禁用所有几何对齐，包括 `Prefer` 和 `SnapRect` |
 | `custom` | 默认连续几何，允许 `Prefer` 和 `SnapRect` 显式对齐 |
 | 其他值（含 `true` / `false`） | 回退到 `auto` |
@@ -122,6 +122,25 @@ Painter 的有效期是当前同步回调，包括 `Widget.Paint`、`DrawingArea
 `Prefer` 在满足变换条件时确定地执行对齐，不表示可任意忽略的提示，也不突破
 进程级 `none`。局部 `None` 不禁止显式查询。文字、抗锯齿、图像过滤和裁剪取整
 独立于该策略。
+
+进程策略是几何对齐的总约束，局部模式只控制绘制原语的自动对齐：
+
+- `none`：底层自动对齐和上层显式请求均无效。`SnapRect` 直接返回输入的局部 DIP
+  矩形或零尺寸点，不先变换再还原；`Prefer` 也不能覆盖它。
+- `auto`：底层按图元规则自动对齐。上层可用 `None` 关闭、`Prefer` 主动开启，或用
+  `SnapRect` 获取共同几何。`Auto` 恢复进程默认策略。
+- `custom`：底层默认不自动对齐。上层可用 `Prefer` 请求原语对齐，或用 `SnapRect`
+  主动取得对齐几何；局部 `None` 不禁止显式查询。
+
+上层只表达策略和组合关系，所有像素计算仍由 `graphics.Painter` 完成。GUI 样式 helper
+中的 `SnapRect` 也是上层主动请求，因此在 `custom` 中仍可对齐，在 `none` 中保留原值。
+`Prefer` 不会使任意 Path、曲线或不支持的变换开始自动对齐。DrawImage 在 `auto/Auto`
+下只对齐纯平移且 1:1 映射的原点；在 `auto/Prefer` 和 `custom/Prefer` 下按支持的
+正向等比变换对齐原点，均保留尺寸和采样。`PixelScale` 不受进程或局部模式影响。
+
+当前没有 Widget 树的 PixelSnap 继承机制。每个 Widget.Paint、DrawingArea 和
+AfterPaint 回调独立从 `Auto` 开始；父控件 Paint 内的设置不会传播给后代。
+Icon/Image 的 `Auto` 只表示不覆盖当前 Painter 状态，不读取父 Widget 的配置。
 
 默认值由 `platform/common` 统一提供，三后端的普通帧及离屏帧、GUI 绘制回调使用
 同一个策略；首次应用绘制状态必须实际同步后端，不能因状态缓存的零值而跳过。

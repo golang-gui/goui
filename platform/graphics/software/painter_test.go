@@ -1529,16 +1529,18 @@ func TestSetPixelSnapControlsPrimitiveCoverage(t *testing.T) {
 	box := graphics.Rect(4.25, 4.25, 8, 8)
 	line := geometry.Point{X: 4.25, Y: 4.75}
 	for _, tc := range []struct {
-		name string
-		at   image.Point
-		draw func()
+		name     string
+		at       image.Point
+		draw     func()
+		explicit bool
 	}{
-		{"FillRect", image.Pt(8, 4), func() { p.FillRect(box, white) }},
-		{"FillRoundRect", image.Pt(8, 4), func() { p.FillRoundRect(box, 2, white) }},
-		{"DrawRect", image.Pt(8, 4), func() { p.DrawRect(box.Inset(.5), 1, white) }},
-		{"DrawRoundRect", image.Pt(8, 4), func() { p.DrawRoundRect(box.Inset(.5), 1.5, 1, white) }},
-		{"DrawLine", image.Pt(8, 4), func() { p.DrawLine(line, line.Add(geometry.Point{X: 8}), 1, white) }},
-		{"DrawImage", image.Pt(8, 4), func() { p.DrawImage(box, bitmap) }},
+		{"FillRect", image.Pt(8, 4), func() { p.FillRect(box, white) }, false},
+		{"FillRoundRect", image.Pt(8, 4), func() { p.FillRoundRect(box, 2, white) }, false},
+		{"DrawRect", image.Pt(8, 4), func() { p.DrawRect(box.Inset(.5), 1, white) }, false},
+		{"DrawRoundRect", image.Pt(8, 4), func() { p.DrawRoundRect(box.Inset(.5), 1.5, 1, white) }, false},
+		{"DrawLine", image.Pt(8, 4), func() { p.DrawLine(line, line.Add(geometry.Point{X: 8}), 1, white) }, false},
+		{"DrawImage", image.Pt(8, 4), func() { p.DrawImage(box, bitmap) }, false},
+		{"SnapRect+FillRect", image.Pt(8, 4), func() { p.FillRect(p.SnapRect(box), white) }, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, local := range []graphics.PixelSnapMode{graphics.PixelSnapAuto, graphics.PixelSnapPrefer, graphics.PixelSnapNone, graphics.PixelSnapAuto} {
@@ -1557,7 +1559,7 @@ func TestSetPixelSnapControlsPrimitiveCoverage(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				enabled := mode != "none" && (local == graphics.PixelSnapPrefer || local == graphics.PixelSnapAuto && mode == "auto")
+				enabled := mode != "none" && (tc.explicit || local == graphics.PixelSnapPrefer || local == graphics.PixelSnapAuto && mode == "auto")
 				want := uint8(191)
 				if enabled {
 					want = 255

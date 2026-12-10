@@ -7,14 +7,18 @@ import (
 )
 
 // PixelSnapMode selects the process-wide policy for geometric pixel alignment.
+// It does not select antialiasing, text rendering, image filtering or clip rounding.
 type PixelSnapMode uint8
 
 const (
-	// PixelSnapAuto enables each primitive's default alignment strategy.
+	// PixelSnapAuto enables default primitive alignment and allows local overrides
+	// and explicit SnapRect queries.
 	PixelSnapAuto PixelSnapMode = iota
-	// PixelSnapCustom aligns only explicitly requested geometry.
+	// PixelSnapCustom disables default alignment. Local PixelSnapPrefer requests
+	// and explicit SnapRect queries still use the graphics alignment algorithms.
 	PixelSnapCustom
-	// PixelSnapNone suppresses alignment, including explicit requests.
+	// PixelSnapNone suppresses all geometric snapping. Local requests cannot
+	// override it, and SnapRect returns its input unchanged.
 	PixelSnapNone
 )
 
@@ -30,7 +34,8 @@ var pixelSnapMode = func() PixelSnapMode {
 }()
 
 // GetPixelSnapMode returns the policy read once during package initialization.
-// Empty, unset and invalid GOUI_PIXEL_SNAP values select auto.
+// GOUI_PIXEL_SNAP accepts the case-sensitive values auto, custom and none.
+// Empty, unset and invalid values select auto; runtime changes have no effect.
 func GetPixelSnapMode() PixelSnapMode { return pixelSnapMode }
 
 func GetPreferPainter() string {

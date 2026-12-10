@@ -13,10 +13,14 @@ import (
 
 // Enabled resolves a local request against the immutable process policy.
 func Enabled(mode graphics.PixelSnapMode) bool {
-	if common.GetPixelSnapMode() == common.PixelSnapNone {
+	switch common.GetPixelSnapMode() {
+	case common.PixelSnapNone:
 		return false
+	case common.PixelSnapCustom:
+		return mode == graphics.PixelSnapPrefer
+	default:
+		return mode != graphics.PixelSnapNone
 	}
-	return mode == graphics.PixelSnapPrefer || mode != graphics.PixelSnapNone && common.GetPixelSnapMode() == common.PixelSnapAuto
 }
 
 // QueryRect is independent of local mode, except for process-wide none.

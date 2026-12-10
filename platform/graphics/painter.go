@@ -21,11 +21,14 @@ type PresentationInvalidator interface {
 type PixelSnapMode uint8
 
 const (
-	// PixelSnapAuto uses the primitive's default under the process policy.
+	// PixelSnapAuto uses the primitive's default in process auto and preserves
+	// geometry in process custom or none.
 	PixelSnapAuto PixelSnapMode = iota
-	// PixelSnapNone preserves geometry. Explicit SnapRect queries remain available.
+	// PixelSnapNone disables automatic snapping. SnapRect remains available
+	// unless the process policy is none.
 	PixelSnapNone
-	// PixelSnapPrefer aligns supported geometry, including scaled image origins.
+	// PixelSnapPrefer requests supported alignment in process auto and custom,
+	// including scaled image origins. Process none still preserves geometry.
 	PixelSnapPrefer
 )
 
@@ -68,9 +71,11 @@ type Painter interface {
 	// SetPixelSnap selects automatic device-grid alignment for rectangular
 	// primitives, axis-aligned lines and bitmap draws. Auto follows the process
 	// policy, None preserves geometry, and Prefer requests supported alignment.
-	// The process policy is read once from GOUI_PIXEL_SNAP; its none value
-	// suppresses every mode. SnapRect, clip rounding, antialiasing, image
-	// filtering and text rendering are independent.
+	// GOUI_PIXEL_SNAP is read once: auto enables primitive defaults, custom
+	// requires Prefer for automatic primitive alignment, and none suppresses
+	// every local request. SnapRect is independent of this local mode and still
+	// aligns in process auto or custom; process none makes it return its input.
+	// Clip rounding, antialiasing, image filtering and text rendering are independent.
 	SetPixelSnap(mode PixelSnapMode)
 	// SnapRect returns the rectangle in local DIP using the same device-grid
 	// boundaries as automatic FillRect and FillRoundRect alignment. It is
