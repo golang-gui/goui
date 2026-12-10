@@ -97,22 +97,34 @@ Painter 的有效期是当前同步回调，包括 `Widget.Paint`、`DrawingArea
 生命周期管理，可以跨帧持有。`DrawingArea` 绘图函数中的 Painter 和它创建的图片
 只在该次软件绘图回调内使用。
 
-`SetPixelSnap` 使用 `PixelSnapAuto`、`PixelSnapNone` 和 `PixelSnapPrefer` 控制自动像素对齐。每次帧、离屏绘制以及 GUI 绘制回调都从局部 `Auto` 开始，再由进程策略解析。环境变量 `GOUI_PIXEL_SNAP` 在包初始化时读取一次：
+`SetPixelSnap` 使用 `PixelSnapAuto`、`PixelSnapNone` 和 `PixelSnapPrefer` 控制自动
+像素对齐。每次帧、离屏绘制以及 GUI 绘制回调都从局部 `Auto` 开始，再由进程策略
+解析。环境变量 `GOUI_PIXEL_SNAP` 在包初始化时读取一次：
 
-| 配置 | 初始策略 |
+| 配置 | 进程策略 |
 | --- | --- |
 | 未设置、空值或 `auto` | 开启自动对齐 |
-| `none` | 关闭自动对齐 |
-| `custom` | 仅 `Prefer` 请求自动对齐 |
+| `none` | 禁用所有几何对齐，包括 `Prefer` 和 `SnapRect` |
+| `custom` | 默认连续几何，允许 `Prefer` 和 `SnapRect` 显式对齐 |
 | 其他值（含 `true` / `false`） | 回退到 `auto` |
 
-值区分大小写，不在运行中重新读取。此配置只决定初始值，显式
-`Painter.SetPixelSnap` 可在当前范围内选择模式；`gui.Painter.Save/Restore` 保存和恢复当前值，子控件、兄弟控件及 AfterPaint 各自重新从 `Auto` 开始。Icon/Image 的
-`PixelSnap(Auto)` 继承当前 Painter，`None` 在自身绘制期间关闭，`Prefer` 主动请求支持的图元对齐。进程级 `none` 覆盖所有模式并使 `SnapRect` 返回原始几何；局部
-`None` 不禁止显式查询。文字、抗锯齿、图像过滤和裁剪取整独立于该策略。
+值区分大小写，不在运行中重新读取。`Painter.SetPixelSnap` 可在当前范围内选择模式；
+`gui.Painter.Save/Restore` 保存和恢复当前值，子控件、兄弟控件及 AfterPaint 各自重新
+从 `Auto` 开始。Icon/Image 的 `PixelSnap(Auto)` 继承当前 Painter，`None` 在自身绘制
+期间关闭，`Prefer` 主动请求支持的图元对齐。局部模式与进程策略的关系为：
+
+| 进程策略 | 局部 `Auto` | 局部 `None` | 局部 `Prefer` | 显式 `SnapRect` |
+| --- | --- | --- | --- | --- |
+| `auto` | 图元默认策略 | 连续几何 | 对齐支持的图元 | 对齐 |
+| `custom` | 连续几何 | 连续几何 | 对齐支持的图元 | 对齐 |
+| `none` | 连续几何 | 连续几何 | 连续几何 | 返回原值 |
+
+`Prefer` 在满足变换条件时确定地执行对齐，不表示可任意忽略的提示，也不突破
+进程级 `none`。局部 `None` 不禁止显式查询。文字、抗锯齿、图像过滤和裁剪取整
+独立于该策略。
 
 默认值由 `platform/common` 统一提供，三后端的普通帧及离屏帧、GUI 绘制回调使用
-同一个值；首次应用绘制状态必须实际同步后端，不能因布尔缓存的零值而跳过。
+同一个策略；首次应用绘制状态必须实际同步后端，不能因状态缓存的零值而跳过。
 旋转、错切、反射和非均匀缩放
 保留原始几何。设备缩放与用户平移、正向等比缩放共同决定像素网格。
 
@@ -125,7 +137,7 @@ Painter 的有效期是当前同步回调，包括 `Widget.Paint`、`DrawingArea
 | FillRect / FillRoundRect | 对齐外框，保留圆角半径 |
 | DrawRect / DrawRoundRect | 对齐描边外框，保留宽度和圆角曲线 |
 | DrawLine | 对齐水平或垂直线的法向描边边界，保留线长 |
-| DrawImage | 仅纯平移且源像素与目标物理像素 1:1 时对齐起点，保留宽高 |
+| DrawImage | `Auto` 仅纯平移且 1:1 映射时对齐起点；`Prefer` 也对齐正向等比缩放下的起点，均保留宽高 |
 | Ellipse / Arc / Path | 保留原始几何 |
 | Text | 使用独立的文字排版和渲染机制 |
 

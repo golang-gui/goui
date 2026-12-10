@@ -19,9 +19,9 @@
 //     SCALED ORIGIN PASS 检查缩放与小数尺寸图片的连续定位、宽高保持、
 //     线性过滤、预乘透明合成、clip 和显式关闭对齐。
 //     PIXEL MAPPING PASS 检查纯平移 1:1、非 1:1、用户 Scale(2) 及显式关闭。
-//     DEFAULT SNAP PASS 检查普通帧前后离屏绘制的启动默认值、显式反向覆盖、
-//     图片与矩形的覆盖率，以及 SnapRect/PixelScale/Transform/clip 不受配置影响。
-//     ONE-TO-ONE 的锐利源像素检查会显式开启对齐，不要求 none 模式隐式对齐。
+//     DEFAULT SNAP PASS 检查普通帧前后离屏绘制的启动默认值、局部覆盖、
+//     图片与矩形的覆盖率；none 下 SnapRect 返回原始值，PixelScale/Transform/clip 不变。
+//     ONE-TO-ONE 的锐利源像素检查使用 Prefer；none 下直接提供整数物理起点。
 //     -auto 在两个原生帧提交及其间离屏检查后退出，不代替步骤 2 的视觉验收。
 //
 // 平台差异：窗口装饰使用原生样式；不依赖透明窗口或桌面合成器。
