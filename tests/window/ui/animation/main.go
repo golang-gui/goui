@@ -8,7 +8,7 @@
 //
 // 预期：UI 状态通过 Observe 异步局部协调，最终 Icon.Size 与动画终值一致；
 //
-//	动画结束后不持续重建/绘制。窗口尺寸拖动、亮暗主题不造成动画重启。
+//	图标全程关闭 PixelSnap，保留连续尺寸几何；动画结束后不持续重建/绘制。窗口尺寸拖动、亮暗主题不造成动画重启。
 //
 // 副作用：窗口、终端日志；复位：重启。退出：关闭窗口，释放动画连接。
 package main
@@ -73,7 +73,7 @@ func main() {
 				lastBuilds, lastFrames := 0, 0
 				app.TimeoutFunc(900*time.Millisecond, func() {
 					icon, ok := app.FindWidget("main", "animated-icon").(*gui.Icon)
-					if !ok || icon != first || icon.Size() != 80 || size.Get() != 80 || motion.Running() {
+					if !ok || icon != first || icon.Size() != 80 || icon.PixelSnap() || size.Get() != 80 || motion.Running() {
 						panic("UI identity/endpoint")
 					}
 					lastBuilds, lastFrames = builds, frames
@@ -90,7 +90,7 @@ func main() {
 		return ui.Root().Windows(ui.Window("main").Title("GOUI animation UI").Size(620, 340).Chrome(ui.WindowChromeIntegrated).OnDestroy(motion.Stop).Content(
 			ui.VBox(ui.HBox(ui.Button("Animate").OnClick(start), ui.Button("Rebuild").OnClick(app.RequestUpdate)).Spacing(10),
 				ui.Build(func() ui.View {
-					return ui.Icon(source).ID("animated-icon").Size(size.Get())
+					return ui.Icon(source).ID("animated-icon").Size(size.Get()).PixelSnap(false)
 				}).Observe(&size), wui.Switch()).Padding(20).Spacing(20),
 		)).StyleSheet(modern.Sheet(modern.Options{}))
 	})
