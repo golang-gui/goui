@@ -56,6 +56,7 @@
 | 滚动视口与外部滚动条 | [gui/scroll_paint](gui/scroll_paint/main.go) | 三平台桌面；`-auto` 检查普通正文、固定兄弟节点、命中与外部条双向同步，`-auto -text` 检查多段文字与选区 |
 | 滚轮平滑、直接触摸惯性与连续滚动命中 | [gui/touch](gui/touch/main.go) | 桌面／移动；`-motion`运动状态、`-fractional -auto`小数行高与命中，`-ui`声明式，`-dark`暗色；物理触控板另用`platform/input -kind=touchpad` |
 | 预乘颜色、渐变、文字 alpha、透明 Clear | [graphics/alpha](graphics/alpha/main.go) | Linux / Windows / macOS；Software / OpenGL / Direct2D；可选透明模式 |
+| 文字整体原点对齐、连续定位与原生排版保持 | [graphics/text_pixel_snap](graphics/text_pixel_snap/main.go) | 三平台桌面；Software/OpenGL，Windows 另有 Direct2D；三种进程和局部策略、1/1.25/1.5/2x、Transform/clip；`-auto` 像素断言，F6/F9 原生位移与复位 |
 | TextView 共享模型、独立视图、Cluster 选择与滚动 | [gui/textview](gui/textview/main.go) | 三平台；1/10 MiB；含 IME、闪烁、拖选自动滚动步骤，实际平台覆盖见 DesignTextEditing |
 | UI 文本编辑、单行复用、重建与 modern 主题 | [ui/textediting](ui/textediting/main.go) | 三平台；TextInput/TextView、只读、Submit、主题切换、1/10 MiB |
 | 命令式多格式剪贴板 | [gui/clipboard](gui/clipboard/main.go) | 三平台；逐项显示读回的文本、HTML 源码和私有字节；覆盖后显示缺失格式；Write 会覆盖系统剪贴板 |
