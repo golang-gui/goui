@@ -277,15 +277,28 @@ func TestPolicyQueriesAndExplicitImageOrigin(t *testing.T) {
 		}
 		return
 	}
+	// 列依次为局部 Auto、None、Prefer；进程 none 始终优先于显式请求。
+	wantEnabled := map[string][3]bool{
+		"auto":   {true, false, true},
+		"custom": {false, false, true},
+		"none":   {false, false, false},
+	}[mode]
+	for i, state := range []graphics.PixelSnapMode{graphics.PixelSnapAuto, graphics.PixelSnapNone, graphics.PixelSnapPrefer} {
+		if got := Enabled(state); got != wantEnabled[i] {
+			t.Fatalf("进程=%s 局部=%v：自动对齐=%v，预期%v", mode, state, got, wantEnabled[i])
+		}
+	}
 	for _, scale := range []float32{1, 1.25, 1.5, 2} {
 		for _, transform := range []geometry.Transform{geometry.Translate(.37, -.13), geometry.Translate(.37, -.13).Scale(2, 2), geometry.Rotate(15), geometry.Scale(2, 1)} {
 			rect := geometry.Rect(.21875, .53125, 8/scale, 8/scale)
-			query := Rect(rect, transform, scale)
-			if mode == "none" {
-				query = rect
-			}
-			if got := QueryRect(rect, transform, scale); got != query || QueryRect(got, transform, scale) != got {
-				t.Fatalf("%s 查询或幂等错误：%v 预期%v", mode, got, query)
+			for _, input := range []geometry.Rectangle{rect, {Pos: rect.Pos}} {
+				query := Rect(input, transform, scale)
+				if mode == "none" {
+					query = input
+				}
+				if got := QueryRect(input, transform, scale); got != query || QueryRect(got, transform, scale) != got {
+					t.Fatalf("%s 查询或幂等错误：%v 预期%v", mode, got, query)
+				}
 			}
 			for _, state := range []graphics.PixelSnapMode{graphics.PixelSnapAuto, graphics.PixelSnapNone, graphics.PixelSnapPrefer} {
 				for _, source := range []int{8, 16} {

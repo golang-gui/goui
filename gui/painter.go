@@ -53,6 +53,8 @@ type Painter interface {
 	// SetPixelSnap selects automatic device-grid alignment for rectangular
 	// primitives, axis-aligned lines and bitmap draws. Auto inherits the process
 	// policy, None preserves geometry, and Prefer requests supported alignment.
+	// Process custom requires Prefer; process none suppresses every request.
+	// This local setting does not control explicit SnapRect queries.
 	// Each callback starts with Auto; Save and Restore include this setting.
 	SetPixelSnap(mode PixelSnapMode)
 	// SnapRect returns a Widget-local DIP rectangle using the same device-grid
