@@ -123,7 +123,7 @@ func main() {
 				ink := graphics.RGB(255, 0, 255)
 				p.FillRect(geometry.Rect(40/scale, y, 40/scale, 1/scale), ink)
 				p.Save()
-				p.SetPixelSnap(false)
+				p.SetPixelSnap(graphics.PixelSnapNone)
 				p.FillRect(geometry.Rect(90/scale, y, 40/scale, 1/scale), ink)
 				p.Restore()
 				p.FillRect(geometry.Rect(140/scale, y, 40/scale, 1/scale), ink)

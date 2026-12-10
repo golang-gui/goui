@@ -10,11 +10,20 @@ type Painter = gui.Painter
 type Color = gui.Color
 type IconSource = gui.IconSource
 
+// PixelSnapMode expresses a local drawing preference through GUI.
+type PixelSnapMode = gui.PixelSnapMode
+
+const (
+	PixelSnapAuto   = gui.PixelSnapAuto
+	PixelSnapNone   = gui.PixelSnapNone
+	PixelSnapPrefer = gui.PixelSnapPrefer
+)
+
 type IconView struct {
 	ViewBase[IconView]
-	source            IconSource
-	size              optional.Optional[float32]
-	pixelSnapDisabled bool
+	source    IconSource
+	size      optional.Optional[float32]
+	pixelSnap PixelSnapMode
 }
 
 // Icon declares drawing content whose foreground comes from its own style.
@@ -36,10 +45,10 @@ func (v *IconView) Size(size float32) *IconView {
 	return v
 }
 
-// PixelSnap allows automatic alignment by default. Disable it for continuous
-// animations; removing the modifier restores the default.
-func (v *IconView) PixelSnap(enabled bool) *IconView {
-	v.pixelSnapDisabled = !enabled
+// PixelSnap sets the local image policy. Auto or an omitted modifier inherits
+// Painter state. Process-wide none suppresses alignment.
+func (v *IconView) PixelSnap(mode PixelSnapMode) *IconView {
+	v.pixelSnap = mode
 	return v
 }
 
@@ -52,7 +61,7 @@ func (v *IconView) Mount(ctx BuildContext) gui.Widget {
 func (v *IconView) Update(ctx BuildContext, widget gui.Widget) {
 	icon := widget.(*gui.Icon)
 	icon.SetSource(v.source)
-	icon.SetPixelSnap(!v.pixelSnapDisabled)
+	icon.SetPixelSnap(v.pixelSnap)
 	if v.size.HasValue() {
 		icon.SetSize(v.size.Value())
 	} else {

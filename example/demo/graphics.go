@@ -93,7 +93,7 @@ func (d *graphicsDemo) view() ui.View {
 				wui.Switch(resource.Busy()).Checked(d.busy.Get()).OnChange(func(v bool) { d.busy.Set(v) })).Spacing(12).LineSpacing(8),
 			ui.Build(func() ui.View {
 				return ui.VBox(
-					ui.HBox(ui.Icon(d.host.logo).ID("animated-icon").Size(d.motionValue.Get()).PixelSnap(false)).
+					ui.HBox(ui.Icon(d.host.logo).ID("animated-icon").Size(d.motionValue.Get()).PixelSnap(ui.PixelSnapNone)).
 						MainAlign(layout.MainCenter).CrossAlign(layout.CrossCenter).MinHeight(88).MaxHeight(88),
 					wui.ProgressBar((d.motionValue.Get()-32)/48).Indeterminate(d.busy.Get()),
 					wui.ProgressBar((d.motionValue.Get()-32)/48).Shape(wui.ProgressCircular).Indeterminate(d.busy.Get()).MinSize(64, 64).MaxSize(64, 64),

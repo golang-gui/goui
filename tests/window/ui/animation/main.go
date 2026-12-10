@@ -73,7 +73,7 @@ func main() {
 				lastBuilds, lastFrames := 0, 0
 				app.TimeoutFunc(900*time.Millisecond, func() {
 					icon, ok := app.FindWidget("main", "animated-icon").(*gui.Icon)
-					if !ok || icon != first || icon.Size() != 80 || icon.PixelSnap() || size.Get() != 80 || motion.Running() {
+					if !ok || icon != first || icon.Size() != 80 || icon.PixelSnap() != gui.PixelSnapNone || size.Get() != 80 || motion.Running() {
 						panic("UI identity/endpoint")
 					}
 					lastBuilds, lastFrames = builds, frames
@@ -90,7 +90,7 @@ func main() {
 		return ui.Root().Windows(ui.Window("main").Title("GOUI animation UI").Size(620, 340).Chrome(ui.WindowChromeIntegrated).OnDestroy(motion.Stop).Content(
 			ui.VBox(ui.HBox(ui.Button("Animate").OnClick(start), ui.Button("Rebuild").OnClick(app.RequestUpdate)).Spacing(10),
 				ui.Build(func() ui.View {
-					return ui.Icon(source).ID("animated-icon").Size(size.Get()).PixelSnap(false)
+					return ui.Icon(source).ID("animated-icon").Size(size.Get()).PixelSnap(ui.PixelSnapNone)
 				}).Observe(&size), wui.Switch()).Padding(20).Spacing(20),
 		)).StyleSheet(modern.Sheet(modern.Options{}))
 	})

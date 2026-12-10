@@ -3,7 +3,7 @@
 // 环境：Linux X11、Windows 或 macOS 桌面；记录实际后端和缩放。
 // 启动：go run ./tests/window/graphics/image_update [-auto]
 // GOUI_PLAT_PAINTER=software/opengl，Windows 另可 direct2d；GOUI_PLAT_SCALE=1/2。
-// 用 GOUI_PIXEL_SNAP=auto/none 分别启动，检查进程默认策略及显式覆盖。
+// 用 GOUI_PIXEL_SNAP=auto/custom/none 分别启动，检查进程默认策略及显式覆盖。
 // 初始：自动执行 1x/1.5x/2x 离屏断言；窗口左侧蓝色或红色半透明块，右侧绿色块。
 // 操作与预期：
 //  1. 检查 PIXELS PASS：首次绘制前允许连续更新，绘制后更新被拒绝；拒绝不破坏
@@ -98,9 +98,9 @@ func run() error {
 			}
 			p.DrawImage(graphics.Rect(220, 20, 180, 120), b)
 			p.DrawImage(graphics.Rect(20, 160, 360, 32), gradient)
-			p.SetPixelSnap(false)
+			p.SetPixelSnap(graphics.PixelSnapNone)
 			p.DrawImage(graphics.Rect(20.25, 208, 360, 32), gradient)
-			p.SetPixelSnap(true)
+			p.SetPixelSnap(graphics.PixelSnapPrefer)
 			failure = rejected(a, solid(ink))
 		}()
 		if failure != nil {
@@ -326,7 +326,7 @@ func checkSampling(p graphics.Painter) error {
 			result, err := p.RenderImage(40, 12, scale, func() {
 				p.Clear(graphics.Color{})
 				// 原始小数采样独立于默认对齐策略。
-				p.SetPixelSnap(false)
+				p.SetPixelSnap(graphics.PixelSnapNone)
 				p.DrawImage(graphics.Rect(offset, 0, 32, 8), im)
 			})
 			if err != nil {
@@ -364,12 +364,16 @@ func checkOneToOne(p graphics.Painter) error {
 					transform := geometry.Translate(.37, -.13)
 					result, err := p.RenderImage(20, 16, scale, func() {
 						p.Clear(graphics.ColorOf(matte))
-						p.SetPixelSnap(true)
+						p.SetPixelSnap(graphics.PixelSnapPrefer)
 						p.SetTransform(transform)
 						if clipped {
 							p.SetClipRect(graphics.Rect(8.2/scale, 5.2/scale, 1/scale, 2/scale))
 						}
-						p.DrawImage(graphics.Rect((7+phase)/scale-transform.TX, (5+phase)/scale-transform.TY, 2/scale, 2/scale), im)
+						x, y := float32(7+phase), float32(5+phase)
+						if os.Getenv("GOUI_PIXEL_SNAP") == "none" {
+							x, y = float32(math.Floor(float64(x)+.5)), float32(math.Floor(float64(y)+.5))
+						}
+						p.DrawImage(graphics.Rect(x/scale-transform.TX, y/scale-transform.TY, 2/scale, 2/scale), im)
 					})
 					if err != nil {
 						return err
@@ -419,15 +423,13 @@ func checkScaledOrigins(p graphics.Painter) error {
 	for _, scale := range []float32{1, 1.25, 1.5, 2} {
 		for _, phase := range []float32{.21875, .5, -.5} {
 			for _, width := range []float32{7.25, math.Nextafter32(8, 0), 8, 8.01} {
-				for _, snap := range []bool{false, true} {
+				for _, local := range []graphics.PixelSnapMode{graphics.PixelSnapAuto, graphics.PixelSnapNone, graphics.PixelSnapPrefer} {
 					for _, clipped := range []bool{false, true} {
 						for _, matte := range []color.RGBA{{}, {R: 20, G: 40, B: 60, A: 255}} {
 							transform := geometry.Translate(.37, -.13).Scale(1.5, 1.5)
 							result, err := p.RenderImage(20, 16, scale, func() {
 								p.Clear(graphics.ColorOf(matte))
-								if !snap {
-									p.SetPixelSnap(false)
-								}
+								p.SetPixelSnap(local)
 								if clipped {
 									p.SetClipRect(graphics.Rect(9/scale, 6/scale, 3/scale, 2/scale))
 								}
@@ -438,6 +440,9 @@ func checkScaledOrigins(p graphics.Painter) error {
 								return err
 							}
 							left, top := float64(7+phase), float64(5+phase)
+							if local == graphics.PixelSnapPrefer && os.Getenv("GOUI_PIXEL_SNAP") != "none" {
+								left, top = math.Floor(left+.5), math.Floor(top+.5)
+							}
 							for _, point := range []image.Point{{0, 0}, {8, 6}, {10, 7}, {12, 8}} {
 								want := matte
 								if point.X != 0 && (!clipped || point.X >= 9 && point.X < 12 && point.Y >= 6 && point.Y < 8) {
@@ -456,7 +461,7 @@ func checkScaledOrigins(p graphics.Painter) error {
 								got := color.RGBA{uint8(r >> 8), uint8(g >> 8), uint8(b >> 8), uint8(a >> 8)}
 								for i, channel := range [4]uint8{got.R, got.G, got.B, got.A} {
 									if abs(int(channel)-int([4]uint8{want.R, want.G, want.B, want.A}[i])) > 2 {
-										return fmt.Errorf("scaled origin scale=%g phase=%g width=%g snap=%v clip=%v matte=%v at%v=%v want=%v", scale, phase, width, snap, clipped, matte, point, got, want)
+										return fmt.Errorf("scaled origin scale=%g phase=%g width=%g snap=%v clip=%v matte=%v at%v=%v want=%v", scale, phase, width, local, clipped, matte, point, got, want)
 									}
 								}
 							}
@@ -489,18 +494,22 @@ func checkPixelMapping(p graphics.Painter) error {
 	for _, scale := range []float32{1, 1.25, 1.5, 2} {
 		for _, stretch := range []float32{1, 2} {
 			for _, extent := range []float32{7.99, 8, 8.01} {
-				for _, snap := range []bool{true, false} {
+				for _, local := range []graphics.PixelSnapMode{graphics.PixelSnapAuto, graphics.PixelSnapNone, graphics.PixelSnapPrefer} {
 					transform := geometry.Translate(.37, -.13).Scale(stretch, stretch)
 					rect := graphics.Rect((4.21875/scale-transform.TX)/stretch, (3.21875/scale-transform.TY)/stretch, extent/(scale*stretch), extent/(scale*stretch))
 					var queryError error
 					result, err := p.RenderImage(20, 16, scale, func() {
 						p.Clear(graphics.Color{})
-						p.SetPixelSnap(snap)
+						p.SetPixelSnap(local)
 						p.SetTransform(transform)
 						point := p.SnapRect(graphics.Rectangle{Pos: rect.Pos})
 						at := transform.TransformPoint(point.Pos)
-						if point.Size != (geometry.Size{}) || p.SnapRect(point) != point || math.Abs(float64(at.X*scale-4)) > 1e-5 || math.Abs(float64(at.Y*scale-3)) > 1e-5 {
-							queryError = fmt.Errorf("point query scale=%g stretch=%g snap=%v got=%v device=%v", scale, stretch, snap, point, at)
+						wantX, wantY := float32(4), float32(3)
+						if os.Getenv("GOUI_PIXEL_SNAP") == "none" {
+							wantX, wantY = 4.21875, 3.21875
+						}
+						if point.Size != (geometry.Size{}) || p.SnapRect(point) != point || math.Abs(float64(at.X*scale-wantX)) > 1e-5 || math.Abs(float64(at.Y*scale-wantY)) > 1e-5 {
+							queryError = fmt.Errorf("point query scale=%g stretch=%g snap=%v got=%v device=%v", scale, stretch, local, point, at)
 						}
 						p.DrawImage(rect, img)
 					})
@@ -510,7 +519,7 @@ func checkPixelMapping(p graphics.Painter) error {
 					if err != nil {
 						return err
 					}
-					aligned := snap && stretch == 1 && extent == 8
+					aligned := os.Getenv("GOUI_PIXEL_SNAP") != "none" && (local == graphics.PixelSnapPrefer || local == graphics.PixelSnapAuto && os.Getenv("GOUI_PIXEL_SNAP") != "custom" && stretch == 1 && extent == 8)
 					left := float64(4.21875)
 					if aligned {
 						left = 4
@@ -526,12 +535,12 @@ func checkPixelMapping(p graphics.Painter) error {
 						want := int(math.Round(c0*(1-fraction) + c1*fraction))
 						r, g, b, a := result.At(x, 6).RGBA()
 						if math.Abs(float64(r>>8)-float64(want)) > 2 || math.Abs(float64(g>>8)-float64(want)) > 2 || math.Abs(float64(b>>8)-float64(want)) > 2 || a != 65535 {
-							return fmt.Errorf("pixel mapping backend=%s scale=%g transformScale=%g extent=%g snap=%v pixel(%d,6)=%d,%d,%d,%d want gray=%d aligned=%v", p.Name(), scale, stretch, extent, snap, x, r>>8, g>>8, b>>8, a>>8, want, aligned)
+							return fmt.Errorf("pixel mapping backend=%s scale=%g transformScale=%g extent=%g snap=%v pixel(%d,6)=%d,%d,%d,%d want gray=%d aligned=%v", p.Name(), scale, stretch, extent, local, x, r>>8, g>>8, b>>8, a>>8, want, aligned)
 						}
 					}
 					if scale == 1 && extent == 8 {
 						r, _, _, _ := result.At(5, 6).RGBA()
-						fmt.Printf("MAPPING SAMPLE backend=%s transformScale=%g snap=%v gray=%d\n", p.Name(), stretch, snap, r>>8)
+						fmt.Printf("MAPPING SAMPLE backend=%s transformScale=%g snap=%v gray=%d\n", p.Name(), stretch, local, r>>8)
 					}
 				}
 			}
@@ -542,7 +551,8 @@ func checkPixelMapping(p graphics.Painter) error {
 }
 
 func checkPixelSnapDefault(p graphics.Painter) error {
-	defaultEnabled := os.Getenv("GOUI_PIXEL_SNAP") != "none"
+	global := os.Getenv("GOUI_PIXEL_SNAP")
+	defaultEnabled := global != "none" && global != "custom"
 	src := image.NewRGBA(image.Rect(0, 0, 8, 8))
 	for y := 0; y < 8; y++ {
 		for x := 0; x < 8; x++ {
@@ -564,11 +574,18 @@ func checkPixelSnapDefault(p graphics.Painter) error {
 			if override {
 				enabled = !enabled
 			}
+			if global == "none" {
+				enabled = false
+			}
 			var queryError error
 			result, err := p.RenderImage(32, 24, scale, func() {
 				p.Clear(graphics.Color{})
 				if override {
-					p.SetPixelSnap(enabled)
+					if enabled {
+						p.SetPixelSnap(graphics.PixelSnapPrefer)
+					} else {
+						p.SetPixelSnap(graphics.PixelSnapNone)
+					}
 				}
 				transform := geometry.Translate(.37, -.13)
 				p.SetTransform(transform)
@@ -576,7 +593,11 @@ func checkPixelSnapDefault(p graphics.Painter) error {
 				origin := graphics.Point{X: 4.21875/scale - transform.TX, Y: 3.21875/scale - transform.TY}
 				point := p.SnapRect(graphics.Rectangle{Pos: origin})
 				at := transform.TransformPoint(point.Pos)
-				if point.Size != (geometry.Size{}) || p.SnapRect(point) != point || math.Abs(float64(at.X*scale-4)) > 1e-5 || math.Abs(float64(at.Y*scale-3)) > 1e-5 || p.PixelScale() != scale {
+				wantX, wantY := float32(4), float32(3)
+				if global == "none" {
+					wantX, wantY = 4.21875, 3.21875
+				}
+				if point.Size != (geometry.Size{}) || p.SnapRect(point) != point || math.Abs(float64(at.X*scale-wantX)) > 1e-5 || math.Abs(float64(at.Y*scale-wantY)) > 1e-5 || p.PixelScale() != scale {
 					queryError = fmt.Errorf("default snap query scale=%g enabled=%v point=%v scale=%g", scale, enabled, point, p.PixelScale())
 				}
 				p.DrawImage(graphics.Rectangle{Pos: origin, Size: graphics.Size{Width: 8 / scale, Height: 8 / scale}}, bitmap)
