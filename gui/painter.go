@@ -49,6 +49,7 @@ type Painter interface {
 	// alignment as FillRect. It includes Widget placement, the drawing
 	// transform and device scale. The query is idempotent and independent of
 	// SetPixelSnap. Compound shapes can use the result as common geometry.
+	// Rectangle{Pos: point} queries an aligned point while retaining zero size.
 	SnapRect(rect geometry.Rectangle) geometry.Rectangle
 	FillRect(rect geometry.Rectangle, brush graphics.Brush)
 	FillRoundRect(rect geometry.Rectangle, radius float32, brush graphics.Brush)
@@ -65,8 +66,10 @@ type Painter interface {
 	DrawPath(path graphics.Path, strokeWidth float32, brush graphics.Brush)
 	DrawTextLayout(origin geometry.Point, layout typography.TextLayout)
 	// DrawImage maps immutable pixels to rect. With pixel snapping enabled,
-	// a one-to-one bitmap under a translation or positive uniform scale has
-	// its origin aligned by the backend.
+	// its origin is aligned only under a pure translation when the destination
+	// physical extents equal the source pixel dimensions. The backend shares
+	// SnapRect's point alignment. Size, aspect ratio, transform, clip and linear
+	// sampling are preserved. This policy does not depend on animation state.
 	DrawImage(rect geometry.Rectangle, img graphics.Image)
 	// DrawBoxShadow draws in local DIP under the ordinary structural clip.
 	// Reserve room inside the widget bounds for the shadow.

@@ -11,9 +11,13 @@
 //     FRAME PASS。更新发生在 Begin/End 内，不能出现 context 丢失、崩溃或消失。
 //  3. 以各后端和 1x/2x 重启；透明合成、Transform、clip 由离屏像素断言核验。
 //     SAMPLING PASS 独立检查 1x/1.25x/1.5x/2x 整数与小数定位的图片缩放中间值；
-//     下方两条黑白渐变只因 .25 DIP 位移有轻微差异，不能一条变成硬边。
+//     下方两条非 1:1 黑白渐变保留 .25 DIP 位移；
+//     两条均保留线性过滤，不能因整数定位变成硬边。
 //     ONE-TO-ONE PASS 在相同缩放下检查原尺寸图片的 .21875／半像素偏移，
 //     起点应对齐物理像素，源像素、尺寸及透明合成保持，clip 外内容不改变。
+//     SCALED ORIGIN PASS 检查缩放与小数尺寸图片的连续定位、宽高保持、
+//     线性过滤、预乘透明合成、clip 和显式关闭对齐。
+//     PIXEL MAPPING PASS 检查纯平移 1:1、非 1:1、用户 Scale(2) 及显式关闭。
 //     -auto 在两个原生帧提交及其间离屏检查后退出，不代替步骤 2 的视觉验收。
 //
 // 平台差异：窗口装饰使用原生样式；不依赖透明窗口或桌面合成器。
@@ -89,7 +93,9 @@ func run() error {
 			}
 			p.DrawImage(graphics.Rect(220, 20, 180, 120), b)
 			p.DrawImage(graphics.Rect(20, 160, 360, 32), gradient)
+			p.SetPixelSnap(false)
 			p.DrawImage(graphics.Rect(20.25, 208, 360, 32), gradient)
+			p.SetPixelSnap(true)
 			failure = rejected(a, solid(ink))
 		}()
 		if failure != nil {
@@ -278,7 +284,13 @@ func checkPixels(p graphics.Painter) error {
 	if err := checkSampling(p); err != nil {
 		return err
 	}
-	return checkOneToOne(p)
+	if err := checkOneToOne(p); err != nil {
+		return err
+	}
+	if err := checkScaledOrigins(p); err != nil {
+		return err
+	}
+	return checkPixelMapping(p)
 }
 
 func abs(n int) int {
@@ -305,6 +317,8 @@ func checkSampling(p graphics.Painter) error {
 		for _, offset := range []float32{0, .25} {
 			result, err := p.RenderImage(40, 12, scale, func() {
 				p.Clear(graphics.Color{})
+				// 原始小数采样独立于默认对齐策略。
+				p.SetPixelSnap(false)
 				p.DrawImage(graphics.Rect(offset, 0, 32, 8), im)
 			})
 			if err != nil {
@@ -380,5 +394,140 @@ func checkOneToOne(p graphics.Painter) error {
 		}
 	}
 	fmt.Printf("ONE-TO-ONE PASS painter=%s scales=1,1.25,1.5,2\n", p.Name())
+	return nil
+}
+
+func checkScaledOrigins(p graphics.Painter) error {
+	src := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	for i, c := range []color.RGBA{{A: 128}, {R: 128, A: 128}, {G: 96, A: 128}, {R: 128, G: 96, B: 64, A: 128}} {
+		src.SetRGBA(i%2, i/2, c)
+	}
+	im, err := p.NewImage(src)
+	if err != nil {
+		return err
+	}
+	defer im.Destroy()
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		for _, phase := range []float32{.21875, .5, -.5} {
+			for _, width := range []float32{7.25, math.Nextafter32(8, 0), 8, 8.01} {
+				for _, snap := range []bool{false, true} {
+					for _, clipped := range []bool{false, true} {
+						for _, matte := range []color.RGBA{{}, {R: 20, G: 40, B: 60, A: 255}} {
+							transform := geometry.Translate(.37, -.13).Scale(1.5, 1.5)
+							result, err := p.RenderImage(20, 16, scale, func() {
+								p.Clear(graphics.ColorOf(matte))
+								if !snap {
+									p.SetPixelSnap(false)
+								}
+								if clipped {
+									p.SetClipRect(graphics.Rect(9/scale, 6/scale, 3/scale, 2/scale))
+								}
+								p.SetTransform(transform)
+								p.DrawImage(graphics.Rect(((7+phase)/scale-transform.TX)/1.5, ((5+phase)/scale-transform.TY)/1.5, width/(scale*1.5), 5.5/(scale*1.5)), im)
+							})
+							if err != nil {
+								return err
+							}
+							left, top := float64(7+phase), float64(5+phase)
+							for _, point := range []image.Point{{0, 0}, {8, 6}, {10, 7}, {12, 8}} {
+								want := matte
+								if point.X != 0 && (!clipped || point.X >= 9 && point.X < 12 && point.Y >= 6 && point.Y < 8) {
+									// 采样远离四边 AA；独立像素中心映射同时约束原始宽、高。
+									// 预乘 sRGB/RGBA8，容差 2 覆盖 GPU 纹理插值及合成量化。
+									u := min(1., max(0., (float64(point.X)+.5-left)/float64(width)*2-.5))
+									v := min(1., max(0., (float64(point.Y)+.5-top)/5.5*2-.5))
+									want = color.RGBA{
+										R: uint8(math.Round(128*u + float64(matte.R)*127/255)),
+										G: uint8(math.Round(96*v + float64(matte.G)*127/255)),
+										B: uint8(math.Round(64*u*v + float64(matte.B)*127/255)),
+										A: uint8(math.Round(128 + float64(matte.A)*127/255)),
+									}
+								}
+								r, g, b, a := result.At(point.X, point.Y).RGBA()
+								got := color.RGBA{uint8(r >> 8), uint8(g >> 8), uint8(b >> 8), uint8(a >> 8)}
+								for i, channel := range [4]uint8{got.R, got.G, got.B, got.A} {
+									if abs(int(channel)-int([4]uint8{want.R, want.G, want.B, want.A}[i])) > 2 {
+										return fmt.Errorf("scaled origin scale=%g phase=%g width=%g snap=%v clip=%v matte=%v at%v=%v want=%v", scale, phase, width, snap, clipped, matte, point, got, want)
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	fmt.Printf("SCALED ORIGIN PASS painter=%s scales=1,1.25,1.5,2\n", p.Name())
+	return nil
+}
+
+func checkPixelMapping(p graphics.Painter) error {
+	src := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	for y := 0; y < 8; y++ {
+		for x := 0; x < 8; x++ {
+			c := uint8(0)
+			if x%2 == 1 {
+				c = 255
+			}
+			src.SetRGBA(x, y, color.RGBA{c, c, c, 255})
+		}
+	}
+	img, err := p.NewImage(src)
+	if err != nil {
+		return err
+	}
+	defer img.Destroy()
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		for _, stretch := range []float32{1, 2} {
+			for _, extent := range []float32{7.99, 8, 8.01} {
+				for _, snap := range []bool{true, false} {
+					transform := geometry.Translate(.37, -.13).Scale(stretch, stretch)
+					rect := graphics.Rect((4.21875/scale-transform.TX)/stretch, (3.21875/scale-transform.TY)/stretch, extent/(scale*stretch), extent/(scale*stretch))
+					var queryError error
+					result, err := p.RenderImage(20, 16, scale, func() {
+						p.Clear(graphics.Color{})
+						p.SetPixelSnap(snap)
+						p.SetTransform(transform)
+						point := p.SnapRect(graphics.Rectangle{Pos: rect.Pos})
+						at := transform.TransformPoint(point.Pos)
+						if point.Size != (geometry.Size{}) || p.SnapRect(point) != point || math.Abs(float64(at.X*scale-4)) > 1e-5 || math.Abs(float64(at.Y*scale-3)) > 1e-5 {
+							queryError = fmt.Errorf("point query scale=%g stretch=%g snap=%v got=%v device=%v", scale, stretch, snap, point, at)
+						}
+						p.DrawImage(rect, img)
+					})
+					if queryError != nil {
+						return queryError
+					}
+					if err != nil {
+						return err
+					}
+					aligned := snap && stretch == 1 && extent == 8
+					left := float64(4.21875)
+					if aligned {
+						left = 4
+					}
+					for _, x := range []int{5, 6, 9} {
+						u := (float64(x)+.5-left)/float64(extent)*8 - .5
+						start := int(math.Floor(u))
+						fraction := u - float64(start)
+						c0, c1 := float64(0), float64(255)
+						if start%2 == 1 {
+							c0, c1 = 255, 0
+						}
+						want := int(math.Round(c0*(1-fraction) + c1*fraction))
+						r, g, b, a := result.At(x, 6).RGBA()
+						if math.Abs(float64(r>>8)-float64(want)) > 2 || math.Abs(float64(g>>8)-float64(want)) > 2 || math.Abs(float64(b>>8)-float64(want)) > 2 || a != 65535 {
+							return fmt.Errorf("pixel mapping backend=%s scale=%g transformScale=%g extent=%g snap=%v pixel(%d,6)=%d,%d,%d,%d want gray=%d aligned=%v", p.Name(), scale, stretch, extent, snap, x, r>>8, g>>8, b>>8, a>>8, want, aligned)
+						}
+					}
+					if scale == 1 && extent == 8 {
+						r, _, _, _ := result.At(5, 6).RGBA()
+						fmt.Printf("MAPPING SAMPLE backend=%s transformScale=%g snap=%v gray=%d\n", p.Name(), stretch, snap, r>>8)
+					}
+				}
+			}
+		}
+	}
+	fmt.Printf("PIXEL MAPPING PASS backend=%s scales=1,1.25,1.5,2\n", p.Name())
 	return nil
 }

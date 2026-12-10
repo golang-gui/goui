@@ -111,16 +111,16 @@ func Rect(rect geometry.Rectangle, t geometry.Transform, scale float32) geometry
 	return rect
 }
 
-// Image aligns only the origin of an exactly one-to-one bitmap. Compare the
-// extents at drawing precision so fractional scaling retains its filtering.
+// Image aligns only one-to-one bitmaps under a pure translation. Device scale
+// is independent of the user transform. Extents and sampling remain unchanged.
 func Image(rect geometry.Rectangle, width, height int, t geometry.Transform, scale float32) geometry.Rectangle {
-	x, y := grid(t, scale)
-	if x.scale == 0 || width <= 0 || height <= 0 ||
-		rect.Width*(x.stretch*x.scale) != float32(width) ||
-		rect.Height*(y.stretch*y.scale) != float32(height) {
+	if t.A11 != 1 || t.A22 != 1 || t.A12 != 0 || t.A21 != 0 ||
+		width <= 0 || height <= 0 ||
+		rect.Width*scale != float32(width) || rect.Height*scale != float32(height) {
 		return rect
 	}
-	rect.X, rect.Y = x.edge(rect.X), y.edge(rect.Y)
+	// Share the explicit point query's rounding and representability guards.
+	rect.Pos = Rect(geometry.Rectangle{Pos: rect.Pos}, t, scale).Pos
 	return rect
 }
 

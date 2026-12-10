@@ -1324,3 +1324,62 @@ func TestTextPreservesIntegralDeviceTranslation(t *testing.T) {
 		text.Destroy()
 	}
 }
+
+// WARP 离屏，预乘 sRGB/RGBA8，条纹内部像素中心按双线性独立计算。
+// 容差 2 覆盖纹理过滤量化；验证非 1:1 与用户缩放不触发对齐。
+func TestDrawImageMappingEligibility(t *testing.T) {
+	p := newRenderImageTestPainter(t)
+	src := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	for y := 0; y < 8; y++ {
+		for x := 0; x < 8; x++ {
+			c := uint8(0)
+			if x%2 == 1 {
+				c = 255
+			}
+			src.SetRGBA(x, y, color.RGBA{c, c, c, 255})
+		}
+	}
+	img, err := p.NewImage(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer img.Destroy()
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		for _, stretch := range []float32{1, 2} {
+			for _, extent := range []float32{7.99, 8, 8.01} {
+				for _, snap := range []bool{true, false} {
+					transform := geometry.Translate(.37, -.13).Scale(stretch, stretch)
+					rect := graphics.Rect((4.21875/scale-transform.TX)/stretch, (3.21875/scale-transform.TY)/stretch, extent/(scale*stretch), extent/(scale*stretch))
+					result, err := p.RenderImage(20, 16, scale, func() {
+						p.Clear(graphics.Color{})
+						p.SetPixelSnap(snap)
+						p.SetTransform(transform)
+						p.DrawImage(rect, img)
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					aligned := snap && stretch == 1 && extent == 8
+					left := float64(4.21875)
+					if aligned {
+						left = 4
+					}
+					for _, x := range []int{5, 6, 9} {
+						u := (float64(x)+.5-left)/float64(extent)*8 - .5
+						start := int(math.Floor(u))
+						fraction := u - float64(start)
+						c0, c1 := float64(0), float64(255)
+						if start%2 == 1 {
+							c0, c1 = 255, 0
+						}
+						want := int(math.Round(c0*(1-fraction) + c1*fraction))
+						r, g, b, a := result.At(x, 6).RGBA()
+						if math.Abs(float64(r>>8)-float64(want)) > 2 || math.Abs(float64(g>>8)-float64(want)) > 2 || math.Abs(float64(b>>8)-float64(want)) > 2 || a != 65535 {
+							t.Fatalf("image mapping backend=%s scale=%g transformScale=%g extent=%g snap=%v pixel(%d,6)=%d,%d,%d,%d want gray=%d aligned=%v", p.Name(), scale, stretch, extent, snap, x, r>>8, g>>8, b>>8, a>>8, want, aligned)
+						}
+					}
+				}
+			}
+		}
+	}
+}
