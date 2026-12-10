@@ -315,3 +315,61 @@ func TestPolicyQueriesAndExplicitImageOrigin(t *testing.T) {
 		}
 	}
 }
+
+// 文字整体定位覆盖旧 SnapOrigin 的设备坐标与奇异变换断言，并增加
+// 进程/局部策略、半像素跨零点、幂等及不支持变换保持原值的契约。
+func TestTextOriginPolicyAndTransforms(t *testing.T) {
+	const child = "GOUI_TEST_TEXT_ORIGIN_POLICY"
+	mode := os.Getenv(child)
+	if mode == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, setting := range []string{"auto", "custom", "none"} {
+			t.Run(setting, func(t *testing.T) {
+				t.Setenv("GOUI_PIXEL_SNAP", setting)
+				t.Setenv(child, setting)
+				if out, err := exec.Command(exe, "-test.run=^TestTextOriginPolicyAndTransforms$").CombinedOutput(); err != nil {
+					t.Fatalf("%s: %v\n%s", setting, err, out)
+				}
+			})
+		}
+		return
+	}
+	wantEnabled := map[string][3]bool{
+		"auto": {true, false, true}, "custom": {false, false, true}, "none": {false, false, false},
+	}[mode]
+	for _, scale := range []float32{0, 1, 1.25, 1.5, 2, float32(math.Inf(1))} {
+		for _, transform := range []geometry.Transform{
+			geometry.Identity(), geometry.Translate(10.25, 20.375).Scale(1.5, 1.5),
+			geometry.Translate(10.25, 20.375).Rotate(27).Scale(1.5, .75),
+			geometry.Scale(2, 1), geometry.Scale(-1, 1), geometry.Scale(0, 1),
+			{A11: 1, A12: .2, A22: 1}, geometry.Translate(float32(math.Inf(1)), 0),
+		} {
+			for i, local := range []graphics.PixelSnapMode{graphics.PixelSnapAuto, graphics.PixelSnapNone, graphics.PixelSnapPrefer} {
+				for _, origin := range []geometry.Point{{X: 2.3, Y: 4.7}, {X: -.5, Y: .5}, {X: .5, Y: 1.5}} {
+					got := TextOrigin(local, origin, transform, scale)
+					want := origin
+					eligible := scale > 0 && scale <= math.MaxFloat32 && transform.A11 > 0 && transform.A11 == transform.A22 && transform.A12 == 0 && transform.A21 == 0 && transform.TX <= math.MaxFloat32
+					if wantEnabled[i] && eligible {
+						// 预期独立计算最终物理坐标，不以另一个对齐调用充当唯一参考。
+						device := transform.TransformPoint(origin)
+						x, y := math.Floor(float64(device.X*scale)+.5), math.Floor(float64(device.Y*scale)+.5)
+						want.X = float32((x/float64(scale) - float64(transform.TX)) / float64(transform.A11))
+						want.Y = float32((y/float64(scale) - float64(transform.TY)) / float64(transform.A22))
+					}
+					if got != want {
+						t.Fatalf("策略=%s 局部=%d 比例=%g 变换=%v 原点=%v：%v，预期%v", mode, local, scale, transform, origin, got, want)
+					}
+					if again := TextOrigin(local, got, transform, scale); again != got {
+						t.Fatalf("重复文字对齐改变原点：%v -> %v", got, again)
+					}
+					if wantEnabled[i] && got != QueryRect(geometry.Rectangle{Pos: origin}, transform, scale).Pos {
+						t.Fatal("文字原点与显式点查询不一致")
+					}
+				}
+			}
+		}
+	}
+}

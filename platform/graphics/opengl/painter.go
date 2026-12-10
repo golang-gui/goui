@@ -525,8 +525,8 @@ func (p *Painter) DrawTextLayout(origin graphics.Point, layout typography.TextLa
 	if rasterScale <= 0 {
 		return
 	}
-	// Snap the complete layout once. Every region shares this pixel grid.
-	origin = textbitmap.SnapOrigin(origin, p.transform, p.scale)
+	// Resolve placement once. Every raster region retains the layout's grid.
+	origin = pixelsnap.TextOrigin(p.snapMode, origin, p.transform, p.scale)
 	clip := p.viewport
 	if p.clipActive {
 		clip = clip.Intersect(p.clip)

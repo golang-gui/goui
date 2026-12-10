@@ -17,7 +17,7 @@ const CacheCapacity = 4
 
 // Region returns a visible region in the common layout raster pixel plane.
 // Edges are aligned to stable blocks so small scrolls reuse cached images.
-// origin has already been snapped once for the entire layout. clip is the
+// origin is the resolved placement for the entire layout. clip is the
 // effective device-pixel clip, intersected with the current render target.
 func Region(layout typography.TextLayout, origin geometry.Point, transform geometry.Transform, deviceScale, rasterScale float32, clip image.Rectangle) image.Rectangle {
 	if clip.Empty() || rasterScale <= 0 || deviceScale <= 0 || !finitePoint(origin) {
@@ -109,4 +109,12 @@ func Rasterize(layout typography.TextLayout, scale float32, region image.Rectang
 // DrawRect places a raster region without separately snapping its origin.
 func DrawRect(origin geometry.Point, region image.Rectangle, scale float32) geometry.Rectangle {
 	return geometry.Rect(origin.X+float32(region.Min.X)/scale, origin.Y+float32(region.Min.Y)/scale, float32(region.Dx())/scale, float32(region.Dy())/scale)
+}
+
+func finitePoint(point geometry.Point) bool {
+	return finite(float64(point.X)) && finite(float64(point.Y))
+}
+
+func finite(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0)
 }

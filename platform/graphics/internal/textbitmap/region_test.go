@@ -38,7 +38,7 @@ func TestRegionRestrictsLongLayoutsToVisiblePixels(t *testing.T) {
 	l := &regionLayout{width: 1_500_000, height: 24}
 	clip := image.Rect(0, 0, 800, 300)
 	for _, scale := range []float32{1, 1.25, 2} {
-		origin := SnapOrigin(geometry.Point{X: -1_200_000}, geometry.Identity(), scale)
+		origin := geometry.Point{X: -1_200_000}
 		r := Region(l, origin, geometry.Identity(), scale, scale, clip)
 		if r.Empty() || r.Dx() > 800+2*TileSize+4 || r.Dy() > int(24*scale)+4 {
 			t.Fatalf("unbounded region %v", r)
@@ -56,7 +56,7 @@ func TestRegionContainsInverseTransformedClip(t *testing.T) {
 	l := &regionLayout{width: 10000, height: 10000}
 	for _, transform := range []geometry.Transform{geometry.Translate(30, 40).Rotate(27).Scale(1.2, .75), geometry.Translate(900, 20).Scale(-1, 2), {A11: 1, A12: .8, A22: 1}} {
 		scale := float32(1.25)
-		origin := SnapOrigin(geometry.Point{X: -40, Y: -60}, transform, scale)
+		origin := geometry.Point{X: -40, Y: -60}
 		rasterScale := pixelsnap.RasterScale(scale, transform)
 		clip := image.Rect(100, 100, 400, 300)
 		r := Region(l, origin, transform, scale, rasterScale, clip)

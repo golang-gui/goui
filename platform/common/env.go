@@ -7,7 +7,8 @@ import (
 )
 
 // PixelSnapMode selects the process-wide policy for geometric pixel alignment.
-// It does not select antialiasing, text rendering, image filtering or clip rounding.
+// It includes text layout placement, independently of antialiasing, font hinting,
+// image filtering and clip rounding.
 type PixelSnapMode uint8
 
 const (
