@@ -127,19 +127,19 @@ ui.Image(captured).ContentSize(originalSize.Width, originalSize.Height)
 ### 像素对齐策略
 
 ```go
-func (i *Image) PixelSnap() bool
-func (i *Image) SetPixelSnap(enabled bool)
+func (i *Image) PixelSnap() gui.PixelSnapMode
+func (i *Image) SetPixelSnap(mode gui.PixelSnapMode)
 
-ui.Image(bitmap).PixelSnap(false)
+ui.Image(bitmap).PixelSnap(ui.PixelSnapNone)
 ```
 
-默认 true 表示允许 Painter 自动对齐，实际仍须满足纯平移及源像素与目标物理像素
-1:1 的 DrawImage 条件。false 在自身绘制期间临时关闭对齐，返回时恢复；true 不会
-强制开启调用方已关闭的策略。不修改内容尺寸、布局、命中和 Snapshot，也不重新
-上传图片；仅在值变化时请求重绘。声明式 modifier 删除后恢复 true。
+默认 `PixelSnapAuto` 继承 Painter 的进程策略；`PixelSnapNone` 在自身绘制期间临时关闭
+对齐，`PixelSnapPrefer` 主动请求支持的图元对齐，返回时恢复 Painter 状态。不修改内容
+尺寸、布局、命中和 Snapshot，也不重新上传图片；仅在值变化时请求重绘。声明式 modifier
+删除后恢复 `PixelSnapAuto`。
 
 UI 图标、工具栏、原尺寸截图和 ScrollView 内 1:1 图片默认以清晰度优先，接受位移
-量化；非 1:1 缩放和旋转保留连续几何。连续缩放动画应全程关闭 PixelSnap，避免
+量化；非 1:1 缩放和旋转保留连续几何。连续缩放动画应全程使用 `PixelSnapNone`，避免
 经过恰好 1:1 时切换定位；特殊平移动画或与文字精确同步的组合也可主动关闭。
 控件不检测动画、滚动或静止，不实现动画中心锚定。共享锚点可由自定义 Paint 使用
 零尺寸 SnapRect 查询；几何换算始终留在 graphics Painter。

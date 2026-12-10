@@ -79,7 +79,7 @@ Stroker 和 BGRA 缓冲区；SVG Source 与 Painter 不共享这些状态。
 
 负坐标的 26.6 定点分解必须向下取整：`[-0.25,0.25] × [1,2]` 在 `(0,1)`
 只有 0.25 的覆盖面积，不能把画布外面积算进来。回归通过公开 FillRect/FillPath 和
-RenderImage，以像素交集面积独立计算预乘 RGBA；FillRect 使用 SetPixelSnap(false) 保留小数
+RenderImage，以像素交集面积独立计算预乘 RGBA；FillRect 使用 SetPixelSnap(PixelSnapNone) 保留小数
 边界，普通矩形另按像素对齐契约验证。覆盖正反绕向、恒色 ColorFunc、
 画布外/包围画布、1/1.25/1.5/2x。容差为既有 12 位覆盖率至 8 位通道的 ±1 量化误差。
 新测试在旧依赖上失败、迁移后通过，不以两条扫描路径彼此相同作为正确性证据。
@@ -219,7 +219,8 @@ OpenGL 创建图片只指定 ImagePreMultiplied，nanovgo v0.0.13 的 gl_backend
   可表示性保护。采用 `floor(v + 0.5)`，正负半像素均向正无穷取整，重复查询幂等。
 - 宽高、长宽比、Transform 和已建立的 clip 均保持原样。始终使用正常线性采样，
   不通过切换最近邻实现对齐；1:1 且起点对齐时保留源像素。
-- 非 1:1、用户缩放、旋转、错切、镜像及显式 `SetPixelSnap(false)` 均保留原始几何。
+- Auto 模式下非 1:1、用户缩放、旋转、错切、镜像及显式 `SetPixelSnap(PixelSnapNone)` 均保留原始几何；
+  `PixelSnapPrefer` 只在支持的正向等比变换下对齐原点，仍保留尺寸和采样。
 - 不感知动画、滚动或静止状态。1:1 图片的平移接受按物理像素步进；缩放动画经过
   恰好 1:1 时仍可能对齐，需要全程连续的内容应在静止及运动时一致关闭自动对齐。
 
