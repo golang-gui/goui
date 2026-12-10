@@ -111,6 +111,7 @@ func TestCurvesMatchNativeDirect2D(t *testing.T) {
 						for _, matte := range []graphics.Color{{}, {R: 1, G: 1, B: 1, A: 1}, {R: .125, G: .125, B: .125, A: 1}} {
 							for _, kind := range []string{"ellipse", "ellipse-stroke", "rounded", "rounded-stroke", "arc", "arc-stroke", "bezier", "bezier-stroke", "ring", "erase"} {
 								w, h := int(80*scale), int(64*scale)
+								var submittedRound, referenceRound d2d1.RoundRect
 								got, err := p.RenderImage(w, h, scale, func() {
 									p.Clear(matte)
 									p.SetTransform(transform)
@@ -125,8 +126,10 @@ func TestCurvesMatchNativeDirect2D(t *testing.T) {
 										p.DrawEllipse(graphics.Point{X: 20, Y: 20}, 12, 8, 2, ink)
 									case "rounded":
 										p.FillRoundRect(graphics.Rect(8, 12, 24, 16), 6, ink)
+										submittedRound = p.roundRect
 									case "rounded-stroke":
 										p.DrawRoundRect(graphics.Rect(8, 12, 24, 16), 6, 2, ink)
+										submittedRound = p.roundRect
 									case "arc":
 										p.FillPath(arc, ink)
 									case "arc-stroke":
@@ -169,13 +172,21 @@ func TestCurvesMatchNativeDirect2D(t *testing.T) {
 										if kind == "rounded-stroke" {
 											half = 1
 										}
-										round.Rect = d2d1.RectF{
-											Left:   float32(math.Floor(float64((8-half+transform.TX)*scale+.5)))/scale - transform.TX + half,
-											Top:    float32(math.Floor(float64((12-half+transform.TY)*scale+.5)))/scale - transform.TY + half,
-											Right:  float32(math.Floor(float64((32+half+transform.TX)*scale+.5)))/scale - transform.TX - half,
-											Bottom: float32(math.Floor(float64((28+half+transform.TY)*scale+.5)))/scale - transform.TY - half,
+										// 独立按最终物理坐标取整；逆换算保留 float64 中间精度。
+										// 提前用 float32 除法会改变原生参数，制造 AA 差异误报。
+										edge := func(value, offset float32) float32 {
+											pixel := math.Floor(float64((value+offset)*scale) + .5)
+											return float32(pixel/float64(scale) - float64(offset))
 										}
+										left, top := edge(8-half, transform.TX), edge(12-half, transform.TY)
+										right, bottom := edge(32+half, transform.TX), edge(28+half, transform.TY)
+										// 公共 Rectangle 保存 float32 原点/尺寸；先按此表示恢复
+										// 描边中心线，再构造原生边界，不能把四条边分别舍入。
+										x, y := left+half, top+half
+										width, height := (right-left)-2*half, (bottom-top)-2*half
+										round.Rect = d2d1.RectF{Left: x, Top: y, Right: x + width, Bottom: y + height}
 									}
+									referenceRound = round
 									switch kind {
 									case "ellipse":
 										context.FillEllipse(&ellipse, &brush.Brush)
@@ -202,6 +213,9 @@ func TestCurvesMatchNativeDirect2D(t *testing.T) {
 								})
 								if err != nil {
 									t.Fatal(err)
+								}
+								if (kind == "rounded" || kind == "rounded-stroke") && submittedRound != referenceRound {
+									t.Fatalf("%s/%gx/phase%g/transform%v：提交的原生几何=%#v，独立参考=%#v", kind, scale, phase, linear, submittedRound, referenceRound)
 								}
 								if !bytes.Equal(got.(*image.RGBA).Pix, want.(*image.RGBA).Pix) {
 									for y := range h {
