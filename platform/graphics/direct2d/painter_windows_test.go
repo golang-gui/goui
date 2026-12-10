@@ -1359,6 +1359,97 @@ func TestTextPreservesIntegralDeviceTranslation(t *testing.T) {
 	}
 }
 
+// WARP 离屏、预乘 RGBA8。参考直接绘制原生 layout，使用独立计算的整体原点和
+// NO_SNAP；逐像素完全一致，防止只切换原生基线选项或二次对齐。
+func TestTextOriginMatchesNativePlacement(t *testing.T) {
+	const child = "GOUI_TEST_NATIVE_TEXT_SNAP"
+	mode := os.Getenv(child)
+	if mode == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, setting := range []string{"auto", "custom", "none"} {
+			t.Run(setting, func(t *testing.T) {
+				t.Setenv("GOUI_PIXEL_SNAP", setting)
+				t.Setenv(child, setting)
+				if out, err := exec.Command(exe, "-test.run=^TestTextOriginMatchesNativePlacement$").CombinedOutput(); err != nil {
+					t.Fatalf("%s: %v\n%s", setting, err, out)
+				}
+			})
+		}
+		return
+	}
+	p := newRenderImageTestPainter(t)
+	ctx, err := directwrite.NewContext()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ctx.Destroy()
+	text, err := ctx.NewTextLayout("First Agpq 0123\nSecond line gjpq\nThird line 4567", typography.TextFormat{
+		Font: typography.FontInfo{Family: "Segoe UI", Size: 13.25}, TextColor: color.NRGBA{R: 40, G: 80, B: 160, A: 160},
+	}, 200, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer text.Destroy()
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		for _, linear := range []geometry.Transform{geometry.Identity(), geometry.Scale(1.5, 1.5), geometry.Rotate(13), geometry.Scale(1.5, .75)} {
+			transform := geometry.Translate(18.25/scale, 24.625/scale).Multiply(linear)
+			for _, clipped := range []bool{false, true} {
+				for _, local := range []graphics.PixelSnapMode{graphics.PixelSnapAuto, graphics.PixelSnapNone, graphics.PixelSnapPrefer} {
+					origin := geometry.Point{X: .21875, Y: -.125}
+					wantOrigin := origin
+					enabled := mode != "none" && (local == graphics.PixelSnapPrefer || local == graphics.PixelSnapAuto && mode == "auto")
+					if enabled && linear.A11 > 0 && linear.A11 == linear.A22 && linear.A12 == 0 && linear.A21 == 0 {
+						device := transform.TransformPoint(origin)
+						wantOrigin.X = float32((math.Floor(float64(device.X*scale)+.5)/float64(scale) - float64(transform.TX)) / float64(transform.A11))
+						wantOrigin.Y = float32((math.Floor(float64(device.Y*scale)+.5)/float64(scale) - float64(transform.TY)) / float64(transform.A22))
+					}
+					var actual *image.RGBA
+					for _, reference := range []bool{false, true} {
+						img, err := p.RenderImage(360, 200, scale, func() {
+							p.SetTransform(transform)
+							p.SetPixelSnap(local)
+							if clipped {
+								p.SetClipRect(graphics.Rect(25/scale, 27/scale, 140/scale, 40/scale))
+							}
+							if reference {
+								if err := text.(*directwrite.TextLayout).Draw(&p.render.RenderTarget, d2d1.Point2F{X: wantOrigin.X, Y: wantOrigin.Y}, d2d1.D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT|d2d1.D2D1_DRAW_TEXT_OPTIONS_NO_SNAP); err != nil {
+									t.Fatal(err)
+								}
+							} else {
+								p.DrawTextLayout(origin, text)
+							}
+						})
+						if err != nil {
+							t.Fatal(err)
+						}
+						if !reference {
+							actual = img.(*image.RGBA)
+							continue
+						}
+						want := img.(*image.RGBA)
+						ink := false
+						for y := range 200 {
+							for x := range 360 {
+								got, expected := actual.RGBAAt(x, y), want.RGBAAt(x, y)
+								ink = ink || expected.A != 0
+								if got != expected {
+									t.Fatalf("策略=%s 局部=%d 倍率=%g 变换=%v clip=%t 坐标=(%d,%d)：%v，预期%v", mode, local, scale, linear, clipped, x, y, got, expected)
+								}
+							}
+						}
+						if !ink {
+							t.Fatal("原生参考未绘制文字")
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
 // WARP 离屏，预乘 sRGB/RGBA8，条纹内部像素中心按双线性独立计算。
 // 容差 2 覆盖纹理过滤量化；验证非 1:1 与用户缩放不触发对齐。
 func TestDrawImageMappingEligibility(t *testing.T) {

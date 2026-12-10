@@ -31,6 +31,15 @@ func QueryRect(rect geometry.Rectangle, t geometry.Transform, scale float32) geo
 	return Rect(rect, t, scale)
 }
 
+// TextOrigin aligns the complete layout once, using the explicit point query's
+// grid and transform eligibility. Glyph positions and rasterization are unchanged.
+func TextOrigin(mode graphics.PixelSnapMode, origin geometry.Point, t geometry.Transform, scale float32) geometry.Point {
+	if !Enabled(mode) {
+		return origin
+	}
+	return Rect(geometry.Rectangle{Pos: origin}, t, scale).Pos
+}
+
 // ImageForMode resolves the local policy and aligns only the image origin.
 // Auto requires a one-to-one translation; Prefer accepts supported uniform scales.
 func ImageForMode(mode graphics.PixelSnapMode, rect geometry.Rectangle, width, height int, t geometry.Transform, scale float32) geometry.Rectangle {

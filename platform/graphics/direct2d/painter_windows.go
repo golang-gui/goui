@@ -1011,12 +1011,13 @@ func (p *Painter) DrawTextLayout(origin graphics.Point, layout typography.TextLa
 		return
 	}
 	if textLayout, ok := layout.(*directwrite.TextLayout); ok {
+		origin = pixelsnap.TextOrigin(p.snapMode, origin, p.transform, p.scale)
 		point := d2d1.Point2F{X: origin.X, Y: origin.Y}
 		// The Painter's clip controls visibility. Layout constraints affect
 		// shaping; they must not silently hide overflowing unwrapped text.
 		// Keep native glyph hinting and antialiasing. A second layout-baseline
 		// snap can reshape text after an integral device-pixel translation at
-		// fractional DPI; the existing drawing transform is the placement.
+		// fractional DPI. GOUI resolves the complete layout origin once above.
 		textLayout.Draw(&p.render.RenderTarget, point, d2d1.D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT|d2d1.D2D1_DRAW_TEXT_OPTIONS_NO_SNAP)
 	}
 }

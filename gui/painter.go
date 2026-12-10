@@ -51,8 +51,9 @@ type Painter interface {
 	// affects only the current Widget, not its descendants.
 	SetTransform(matrix geometry.Transform)
 	// SetPixelSnap selects automatic device-grid alignment for rectangular
-	// primitives, axis-aligned lines and bitmap draws. Auto inherits the process
-	// policy, None preserves geometry, and Prefer requests supported alignment.
+	// primitives, axis-aligned lines, bitmap draws and text layout origins.
+	// Auto inherits the process policy, None preserves geometry, and Prefer
+	// requests supported alignment.
 	// Process custom requires Prefer; process none suppresses every request.
 	// This local setting does not control explicit SnapRect queries.
 	// Each callback starts with Auto; Save and Restore include this setting.
@@ -77,6 +78,8 @@ type Painter interface {
 	DrawRoundRect(rect geometry.Rectangle, radius, strokeWidth float32, brush graphics.Brush)
 	DrawEllipse(center geometry.Point, xRadius, yRadius, strokeWidth float32, brush graphics.Brush)
 	DrawPath(path graphics.Path, strokeWidth float32, brush graphics.Brush)
+	// DrawTextLayout aligns the complete layout origin according to PixelSnap.
+	// Internal glyph positions, layout metrics and font hinting are unchanged.
 	DrawTextLayout(origin geometry.Point, layout typography.TextLayout)
 	// DrawImage maps immutable pixels to rect. Auto aligns the origin only under
 	// a pure translation when destination physical extents equal source pixels;

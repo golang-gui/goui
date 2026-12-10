@@ -1526,6 +1526,7 @@ func TestSetPixelSnapControlsPrimitiveCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer bitmap.Destroy()
+	text := &testTextLayout{bitmap: typography.TextBitmap{Width: 8, Height: 8, Stride: source.Stride, Pixels: source.Pix}}
 	box := graphics.Rect(4.25, 4.25, 8, 8)
 	line := geometry.Point{X: 4.25, Y: 4.75}
 	for _, tc := range []struct {
@@ -1540,6 +1541,7 @@ func TestSetPixelSnapControlsPrimitiveCoverage(t *testing.T) {
 		{"DrawRoundRect", image.Pt(8, 4), func() { p.DrawRoundRect(box.Inset(.5), 1.5, 1, white) }, false},
 		{"DrawLine", image.Pt(8, 4), func() { p.DrawLine(line, line.Add(geometry.Point{X: 8}), 1, white) }, false},
 		{"DrawImage", image.Pt(8, 4), func() { p.DrawImage(box, bitmap) }, false},
+		{"DrawTextLayout", image.Pt(8, 4), func() { p.DrawTextLayout(box.Pos, text) }, false},
 		{"SnapRect+FillRect", image.Pt(8, 4), func() { p.FillRect(p.SnapRect(box), white) }, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2323,6 +2325,56 @@ func TestDrawTextLayoutPreservesIntegerTranslationAcrossZero(t *testing.T) {
 			for x := 0; x < 8; x++ {
 				if got, want := rgba.RGBAAt(x+1, y), reference.RGBAAt(x, y); got != want {
 					t.Fatalf("整数设备平移未保留源像素：(%d,%d) got=%v want=%v", x+1, y, got, want)
+				}
+			}
+		}
+	}
+}
+
+// 一个半透明红色源像素在分数平移后按双线性权重分布，预乘 RGBA8。
+// 独立计算每个目标像素的权重；容差 1 仅覆盖 8 位采样量化。
+func TestTextSubpixelPlacementPreservesRasterAndClip(t *testing.T) {
+	base, err := NewPainter(&testDrawer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer base.Destroy()
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		for _, stretch := range []float32{1, 1.5} {
+			pixels := make([]byte, 4*4*4)
+			pixels[(1*4+2)*4], pixels[(1*4+2)*4+3] = 128, 128
+			layout := &testTextLayout{
+				logicalScale: scale * stretch,
+				bitmap:       typography.TextBitmap{Width: 4, Height: 4, Stride: 16, Pixels: pixels},
+			}
+			for _, clipped := range []bool{false, true} {
+				for step := range 9 {
+					dx := float32(step) / 8
+					img, err := base.RenderImage(16, 16, scale, func() {
+						base.SetTransform(geometry.Translate((3.25+dx)/scale, (4.5+dx)/scale).Scale(stretch, stretch))
+						base.SetPixelSnap(graphics.PixelSnapNone)
+						if clipped {
+							base.SetClipRect(geometry.Rect(6/scale, 0, 10/scale, 16/scale))
+						}
+						base.DrawTextLayout(geometry.Point{}, layout)
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					for y := range 16 {
+						for x := range 16 {
+							wx := max(0, 1-math.Abs(float64(x)-(5.25+float64(dx))))
+							wy := max(0, 1-math.Abs(float64(y)-(5.5+float64(dx))))
+							v := uint8(math.Round(128 * wx * wy))
+							if clipped && x < 6 {
+								v = 0
+							}
+							assertColorNear(t, img.At(x, y), color.RGBA{R: v, A: v}, 1)
+						}
+					}
+				}
+				if layout.scale != scale*stretch || layout.rasterizes != 1 {
+					t.Fatalf("平移或裁剪改变了栅格分辨率/复用：scale=%g stretch=%g raster=%g 次数=%d", scale, stretch, layout.scale, layout.rasterizes)
 				}
 			}
 		}
