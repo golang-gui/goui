@@ -110,7 +110,7 @@ Painter 的有效期是当前同步回调，包括 `Widget.Paint`、`DrawingArea
 | FillRect / FillRoundRect | 对齐外框，保留圆角半径 |
 | DrawRect / DrawRoundRect | 对齐描边外框，保留宽度和圆角曲线 |
 | DrawLine | 对齐水平或垂直线的法向描边边界，保留线长 |
-| DrawImage | 源像素与物理目标一一对应时只对齐起点 |
+| DrawImage | 仅纯平移且源像素与目标物理像素 1:1 时对齐起点，保留宽高 |
 | Ellipse / Arc / Path | 保留原始几何 |
 | Text | 使用独立的文字排版和渲染机制 |
 
@@ -118,6 +118,9 @@ Painter 的有效期是当前同步回调，包括 `Widget.Paint`、`DrawingArea
 半像素向正无穷方向取整。结果是 Widget 局部 DIP，重复查询得到相同结果。
 该查询独立于自动对齐开关和裁剪。组合图形可据此构造共同外框及内部几何，
 并用 `Save`、`SetPixelSnap(false)` 和 `Restore` 保留内部的相对位置及宽度。
+零尺寸矩形也受支持：`p.SnapRect(geometry.Rectangle{Pos: point}).Pos` 返回对齐点，
+宽高保持零。符合自动对齐条件的图片起点复用同一查询算法，包含 float32 可表示性
+和幂等保护；不适合对齐的变换返回原值。不增加 SnapPoint 等细粒度接口。
 普通图元直接使用自动对齐。布局、命中与动画仍使用原始 DIP 几何。
 
 `PixelScale` 由平台 Painter 返回设备缩放与当前矩阵最大伸长的乘积。平移和
@@ -125,8 +128,8 @@ Painter 的有效期是当前同步回调，包括 `Widget.Paint`、`DrawingArea
 位图、SVG 和离屏缓存的采样分辨率。像素位置、轮廓对齐和矢量几何由对应图元处理。
 
 裁剪包络取整、抗锯齿、图像插值与文字 Hinting 均独立于绘制原语的自动对齐。
-第三方 Painter 实现需提供新接口。原尺寸图片规则见
-[原尺寸图片的设备像素对齐](DesignGraphicsColor.md#原尺寸图片的设备像素对齐2026-11-26)。
+第三方 Painter 实现需提供新接口。图片定位与采样规则见
+[图片起点的设备像素对齐](DesignGraphicsColor.md#图片起点的设备像素对齐)。
 
 图片的帧内释放属于 platform Painter 的资源生命周期：Image.Destroy 立即逻辑失效，
 底层资源延迟到 End 消费或丢弃命令后释放。gui.Painter 不提供 AfterFrame，控件

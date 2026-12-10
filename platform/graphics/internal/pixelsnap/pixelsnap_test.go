@@ -124,7 +124,7 @@ func TestEdgeHalfPixelTiesAndDegenerateGeometry(t *testing.T) {
 	}
 }
 
-func TestImageOneToOneOriginAndSize(t *testing.T) {
+func TestImageOriginAndSize(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		rect, want    geometry.Rectangle
@@ -141,13 +141,15 @@ func TestImageOneToOneOriginAndSize(t *testing.T) {
 		{"upscale", geometry.Rect(.2, .2, 80, 80), geometry.Rect(.2, .2, 80, 80), 32, 32, geometry.Identity(), 1},
 		{"downscale", geometry.Rect(.2, .2, 80, 80), geometry.Rect(.2, .2, 80, 80), 160, 160, geometry.Identity(), 1},
 		{"fractional-size", geometry.Rect(.2, .2, 79.5, 80), geometry.Rect(.2, .2, 79.5, 80), 80, 80, geometry.Identity(), 1},
+		{"fractional-square", geometry.Rect(.2, .6, 16.4, 16.4), geometry.Rect(.2, .6, 16.4, 16.4), 17, 17, geometry.Identity(), 1},
 		{"near-size", geometry.Rect(.2, .2, math.Nextafter32(80, 0), 80), geometry.Rect(.2, .2, math.Nextafter32(80, 0), 80), 80, 80, geometry.Identity(), 1},
 		{"other-height", geometry.Rect(.2, .2, 80, 79), geometry.Rect(.2, .2, 80, 79), 80, 80, geometry.Identity(), 1},
-		{"uniform-one-to-one", geometry.Rect(.19, .3, 40, 20), geometry.Rect(0, .4, 40, 20), 100, 50, geometry.Scale(2, 2), 1.25},
+		{"uniform-one-to-one", geometry.Rect(.19, .3, 40, 20), geometry.Rect(.19, .3, 40, 20), 100, 50, geometry.Scale(2, 2), 1.25},
 		{"user-scale", geometry.Rect(.2, .2, 80, 80), geometry.Rect(.2, .2, 80, 80), 80, 80, geometry.Scale(2, 2), 1},
 		{"rotation", geometry.Rect(.2, .2, 80, 80), geometry.Rect(.2, .2, 80, 80), 80, 80, geometry.Rotate(20), 1},
 		{"shear", geometry.Rect(.2, .2, 80, 80), geometry.Rect(.2, .2, 80, 80), 80, 80, geometry.Transform{A11: 1, A12: .25, A22: 1}, 1},
 		{"reflection", geometry.Rect(.2, .2, 80, 80), geometry.Rect(.2, .2, 80, 80), 80, 80, geometry.Scale(-1, 1), 1},
+		{"nonuniform", geometry.Rect(.2, .2, 80, 80), geometry.Rect(.2, .2, 80, 80), 80, 80, geometry.Scale(2, 1), 1},
 		{"zero-scale", geometry.Rect(.2, .2, 80, 80), geometry.Rect(.2, .2, 80, 80), 80, 80, geometry.Identity(), 0},
 		{"zero-image", geometry.Rect(.2, .2, 80, 80), geometry.Rect(.2, .2, 80, 80), 0, 80, geometry.Identity(), 1},
 		{"invalid-scale", geometry.Rect(.2, .2, 80, 80), geometry.Rect(.2, .2, 80, 80), 80, 80, geometry.Identity(), float32(math.Inf(1))},
@@ -162,6 +164,54 @@ func TestImageOneToOneOriginAndSize(t *testing.T) {
 				t.Fatalf("图片矩形=%v，预期%v", got, tc.want)
 			}
 		})
+	}
+}
+
+// 点查询保留零尺寸，采用矩形边界相同的半像素规则，并在重复调用时稳定。
+func TestRectPointQuery(t *testing.T) {
+	for _, tc := range []struct {
+		point, want geometry.Point
+		transform   geometry.Transform
+		scale       float32
+	}{
+		{geometry.Point{X: .5, Y: -.5}, geometry.Point{X: 1}, geometry.Identity(), 1},
+		{geometry.Point{X: -1.5, Y: 1.5}, geometry.Point{X: -1, Y: 2}, geometry.Identity(), 1},
+		{geometry.Point{X: .2, Y: .6}, geometry.Point{Y: .8}, geometry.Identity(), 1.25},
+		{geometry.Point{}, geometry.Point{X: -.25, Y: -.21875}, geometry.Translate(611.25, 528.21875), 1},
+		{geometry.Point{X: .19, Y: .24}, geometry.Point{X: .2, Y: .2}, geometry.Translate(.4, -.4).Scale(2, 2), 1.25},
+		{geometry.Point{X: .2, Y: .6}, geometry.Point{X: .2, Y: .6}, geometry.Rotate(20), 2},
+		{geometry.Point{X: .2, Y: .6}, geometry.Point{X: .2, Y: .6}, geometry.Scale(2, 1), 2},
+	} {
+		got := Rect(geometry.Rectangle{Pos: tc.point}, tc.transform, tc.scale)
+		if got.Size != (geometry.Size{}) || math.Abs(float64(got.X-tc.want.X)) > 1e-6 || math.Abs(float64(got.Y-tc.want.Y)) > 1e-6 {
+			t.Fatalf("点 %v transform=%v scale=%g：得到 %v，预期 %v", tc.point, tc.transform, tc.scale, got, tc.want)
+		}
+		if again := Rect(got, tc.transform, tc.scale); again != got {
+			t.Fatalf("点查询不幂等：%v -> %v", got, again)
+		}
+	}
+}
+
+func TestImageMappingEligibilityAndPointQuery(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		transform := geometry.Translate(101.25, 73.21875)
+		// 相邻浮点尺寸没有宽松容差；只有 float32 绘制计算结果为 1:1 才允许对齐。
+		for _, pixels := range []float32{math.Nextafter32(80, 0), 80, math.Nextafter32(80, 81)} {
+			for _, point := range []geometry.Point{{X: .2, Y: .6}, {X: -.5, Y: -1.5}, {X: 1e7, Y: -1e7}} {
+				rect := geometry.Rectangle{Pos: point, Size: geometry.Size{Width: pixels / scale, Height: pixels / scale}}
+				want := rect
+				if rect.Width*scale == 80 {
+					want.Pos = Rect(geometry.Rectangle{Pos: point}, transform, scale).Pos
+				}
+				got := Image(rect, 80, 80, transform, scale)
+				if got != want {
+					t.Fatalf("scale=%g pixels=%g：图片=%v，预期=%v", scale, pixels, got, want)
+				}
+				if again := Image(got, 80, 80, transform, scale); again != got {
+					t.Fatalf("图片重复对齐发生偏移：%v -> %v", got, again)
+				}
+			}
+		}
 	}
 }
 

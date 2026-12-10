@@ -61,6 +61,8 @@ type Painter interface {
 	// boundaries as automatic FillRect and FillRoundRect alignment. It is
 	// idempotent and independent of SetPixelSnap. Translation and positive
 	// uniform scale are supported, including the frame's device scale.
+	// Rectangle{Pos: point} aligns a point and retains zero width and height.
+	// Unsupported transforms return the original rectangle.
 	SnapRect(rect Rectangle) Rectangle
 	// PixelScale returns physical pixels per DIP for raster content. It
 	// includes the maximum stretch of the current transform and device scale.
@@ -85,8 +87,10 @@ type Painter interface {
 	DrawPath(path Path, strokeWidth float32, brush Brush)
 	DrawTextLayout(origin Point, layout typography.TextLayout)
 	// DrawImage draws img into rect using premultiplied linear sampling. With
-	// pixel snapping enabled and a translation or positive uniform scale, the
-	// origin is aligned if the physical extents equal the source dimensions.
-	// The destination size and clip are preserved.
+	// pixel snapping enabled, only a pure translation with destination physical
+	// extents equal to the source pixel dimensions aligns the origin. Alignment
+	// is the same as SnapRect(Rectangle{Pos: rect.Pos}).Pos. Device scale does
+	// not count as a user transform. Size, aspect ratio, transform, clip and
+	// linear sampling are preserved; animation state does not affect alignment.
 	DrawImage(rect Rectangle, img Image)
 }

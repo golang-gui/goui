@@ -574,17 +574,22 @@ func TestDrawImageAlignedScaleUsesBilinear(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer im.Destroy()
-	for _, tc := range []struct {
-		x    float32
-		gray uint8
-	}{{0, 135}, {.25, 131}} {
-		result, err := p.RenderImage(40, 10, 1, func() { p.Clear(graphics.Color{}); p.DrawImage(graphics.Rect(tc.x, 0, 32, 8), im) })
-		if err != nil {
-			t.Fatal(err)
+	for _, snap := range []bool{false, true} {
+		for _, x := range []float32{0, .25, .75} {
+			result, err := p.RenderImage(40, 10, 1, func() {
+				p.Clear(graphics.Color{})
+				p.SetPixelSnap(snap)
+				p.DrawImage(graphics.Rect(x, 0, 32, 8), im)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			origin := float64(x)
+			// 独立按设备像素中心映射源像素中心。非 1:1 图片在两种策略下均连续采样；
+			// 关闭时保留原有 .25 DIP 小数采样覆盖，容差 1 仅覆盖 8 位预乘 sRGB 舍入。
+			gray := uint8(math.Round(((16.5-origin)/16 - .5) * 255))
+			assertColorNear(t, result.At(16, 4), color.RGBA{gray, gray, gray, 255}, 1)
 		}
-		// 设备像素中心 16.5 对应源 x=.53125 或 .515625；8位预乘 sRGB
-		// 通道线性插值，容差 1 只覆盖舍入，不覆盖采样模式差异。
-		assertColorNear(t, result.At(16, 4), color.RGBA{tc.gray, tc.gray, tc.gray, 255}, 1)
 	}
 }
 
@@ -622,6 +627,8 @@ func TestDrawImageSamplingGeometryAndPremultipliedAlpha(t *testing.T) {
 				}
 				result, err := p.RenderImage(40, 32, scale, func() {
 					p.Clear(graphics.Color{})
+					// 本例核对原始仿射采样；默认起点对齐由独立用例覆盖。
+					p.SetPixelSnap(false)
 					p.SetClipRect(graphics.Rect(6, 6, 14, 14))
 					p.SetTransform(transform)
 					p.DrawImage(graphics.Rect(4, 4, 16, 16), im)
