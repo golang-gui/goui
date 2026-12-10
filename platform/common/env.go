@@ -6,6 +6,14 @@ import (
 	"strconv"
 )
 
+var defaultPixelSnap = os.Getenv("GOUI_PIXEL_SNAP") != "none"
+
+// DefaultPixelSnap returns the process's initial automatic pixel alignment
+// policy. GOUI_PIXEL_SNAP=none disables it; auto, empty and invalid values
+// enable it. The environment is read once during package initialization.
+// Explicit Painter state can override this default.
+func DefaultPixelSnap() bool { return defaultPixelSnap }
+
 func GetPreferPainter() string {
 	return os.Getenv("GOUI_PLAT_PAINTER")
 }

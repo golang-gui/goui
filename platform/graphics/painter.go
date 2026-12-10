@@ -54,8 +54,9 @@ type Painter interface {
 	SetTransform(transform geometry.Transform)
 	// SetPixelSnap controls automatic device-grid alignment for rectangular
 	// primitives, axis-aligned lines and one-to-one bitmap draws. It is
-	// enabled by default for each frame and offscreen draw. SnapRect, clip
-	// rounding, antialiasing, image filtering and text rendering are independent.
+	// enabled at each frame and offscreen draw unless GOUI_PIXEL_SNAP=none was
+	// set at process startup. Explicit calls override that default. SnapRect,
+	// clip rounding, antialiasing, image filtering and text rendering are independent.
 	SetPixelSnap(enabled bool)
 	// SnapRect returns the rectangle in local DIP using the same device-grid
 	// boundaries as automatic FillRect and FillRoundRect alignment. It is

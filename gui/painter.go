@@ -5,6 +5,7 @@ import (
 	"image"
 
 	"github.com/golang-gui/goui/core/geometry"
+	"github.com/golang-gui/goui/platform/common"
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/typography"
 )
@@ -43,7 +44,9 @@ type Painter interface {
 	SetTransform(matrix geometry.Transform)
 	// SetPixelSnap controls automatic device-grid alignment for rectangular
 	// primitives, axis-aligned lines and one-to-one bitmaps. Each paint
-	// callback starts with it enabled. Save and Restore include this setting.
+	// callback starts with it enabled unless GOUI_PIXEL_SNAP=none was set at
+	// process startup. Explicit calls override that default. Save and Restore
+	// include this setting.
 	SetPixelSnap(enabled bool)
 	// SnapRect returns a Widget-local DIP rectangle using the same device-grid
 	// alignment as FillRect. It includes Widget placement, the drawing
@@ -86,6 +89,7 @@ type painter struct {
 	callback paintCallback
 
 	appliedSnapDisabled bool
+	snapApplied         bool
 	appliedClip         geometry.Rectangle
 	appliedXform        geometry.Transform
 	clipApplied         bool
@@ -109,7 +113,7 @@ func newPainter(base graphics.Painter, bounds geometry.Rectangle) *painter {
 	return &painter{
 		base:     base,
 		bounds:   bounds,
-		state:    painterState{clip: bounds, userXform: geometry.Identity()},
+		state:    painterState{clip: bounds, userXform: geometry.Identity(), pixelSnapDisabled: !common.DefaultPixelSnap()},
 		callback: paintCallback{clip: bounds},
 	}
 }
@@ -120,7 +124,7 @@ func (p *painter) drawIn(name string, origin geometry.Point, clip geometry.Recta
 	parent, caller := p.state, p.callback
 	depth := len(p.saves)
 	p.callback = paintCallback{name: name, saveDepth: depth, clip: clip}
-	p.state = painterState{origin: origin, clip: clip, userXform: geometry.Identity()}
+	p.state = painterState{origin: origin, clip: clip, userXform: geometry.Identity(), pixelSnapDisabled: !common.DefaultPixelSnap()}
 	defer func() {
 		failure := recover()
 		unbalanced := len(p.saves) - depth
@@ -184,11 +188,12 @@ func (p *painter) SetPixelSnap(enabled bool) {
 
 func (p *painter) applyPixelSnap() {
 	disabled := p.state.pixelSnapDisabled
-	if p.appliedSnapDisabled == disabled {
+	if p.snapApplied && p.appliedSnapDisabled == disabled {
 		return
 	}
 	p.base.SetPixelSnap(!disabled)
 	p.appliedSnapDisabled = disabled
+	p.snapApplied = true
 }
 
 func (p *painter) SetClipRect(rect geometry.Rectangle) {

@@ -1,6 +1,10 @@
 package common
 
-import "testing"
+import (
+	"os"
+	"os/exec"
+	"testing"
+)
 
 func TestGetPreferScale(t *testing.T) {
 	for _, s := range []string{"", "invalid", "0", "-1", "NaN", "Inf", "+Inf", "1e1000"} {
@@ -14,5 +18,42 @@ func TestGetPreferScale(t *testing.T) {
 	t.Setenv("GOUI_PLAT_SCALE", "1.5")
 	if got := GetPreferScale(); got != 1.5 {
 		t.Fatal(got)
+	}
+}
+
+func TestDefaultPixelSnap(t *testing.T) {
+	const child = "GOUI_TEST_PIXEL_SNAP_DEFAULT"
+	if expected := os.Getenv(child); expected != "" {
+		want := expected == "auto"
+		if DefaultPixelSnap() != want {
+			t.Fatalf("启动默认值=%v，预期 %v", DefaultPixelSnap(), want)
+		}
+		changed := "none"
+		if !want {
+			changed = "auto"
+		}
+		t.Setenv("GOUI_PIXEL_SNAP", changed)
+		if DefaultPixelSnap() != want {
+			t.Fatal("运行中修改环境变量改变了启动策略")
+		}
+		return
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"", "auto", "none", "invalid", "false", "NONE", " none "} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("GOUI_PIXEL_SNAP", mode)
+			expected := "auto"
+			if mode == "none" {
+				expected = "none"
+			}
+			t.Setenv(child, expected)
+			command := exec.Command(executable, "-test.run=^TestDefaultPixelSnap$")
+			if output, err := command.CombinedOutput(); err != nil {
+				t.Fatalf("配置 %q 子进程失败：%v\n%s", mode, err, output)
+			}
+		})
 	}
 }

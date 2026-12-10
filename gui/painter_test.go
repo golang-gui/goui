@@ -5,6 +5,8 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -475,9 +477,36 @@ func TestPainterBoxShadowUsesLocalStateAndSuppressesEmptyClip(t *testing.T) {
 
 func (p *recordingPainterBackend) ClearPath(path graphics.Path) {}
 
-// 像素对齐随保存栈恢复，每个绘制回调重新从启用状态开始。
+// 像素对齐随保存栈恢复，每个绘制回调重新从进程默认值开始，首次设置也不得被缓存跳过。
 func TestPainterPixelSnapState(t *testing.T) {
-	backend := &recordingPainterBackend{scale: 1.25}
+	const child = "GOUI_TEST_PIXEL_SNAP_DEFAULT"
+	mode := os.Getenv(child)
+	if mode == "" {
+		executable, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, setting := range []string{"auto", "none"} {
+			t.Run(setting, func(t *testing.T) {
+				t.Setenv("GOUI_PIXEL_SNAP", setting)
+				t.Setenv(child, setting)
+				command := exec.Command(executable, "-test.run=^TestPainterPixelSnapState$")
+				if output, err := command.CombinedOutput(); err != nil {
+					t.Fatalf("启动策略 %s：%v\n%s", setting, err, output)
+				}
+			})
+		}
+		return
+	}
+	defaultEnabled := mode == "auto"
+	// 默认值在启动时固定；后续绘制不得重新读取环境变量。
+	changed := "auto"
+	if defaultEnabled {
+		changed = "none"
+	}
+	t.Setenv("GOUI_PIXEL_SNAP", changed)
+
+	backend := &recordingPainterBackend{scale: 1.25, pixelSnapDisabled: defaultEnabled}
 	bounds := geometry.Rect(0, 0, 40, 40)
 	p := newPainter(backend, bounds)
 	check := func(enabled bool) {
@@ -487,30 +516,30 @@ func TestPainterPixelSnapState(t *testing.T) {
 		}
 	}
 	parent := newPainterTestWidget(func(draw Painter) {
-		check(true)
+		check(defaultEnabled)
 		draw.Save()
-		draw.SetPixelSnap(false)
+		draw.SetPixelSnap(!defaultEnabled)
 		draw.Save()
-		draw.SetPixelSnap(true)
-		check(true)
+		draw.SetPixelSnap(defaultEnabled)
+		check(defaultEnabled)
 		draw.Restore()
-		check(false)
+		check(!defaultEnabled)
 		draw.Restore()
-		check(true)
-		draw.SetPixelSnap(false)
+		check(defaultEnabled)
+		draw.SetPixelSnap(!defaultEnabled)
 	})
 	parent.Arrange(bounds)
 	for range 2 {
 		child := newPainterTestWidget(func(draw Painter) {
-			check(true)
-			draw.SetPixelSnap(false)
+			check(defaultEnabled)
+			draw.SetPixelSnap(!defaultEnabled)
 		})
 		child.Arrange(geometry.Rect(2, 2, 30, 30))
 		parent.AddChild(child)
 	}
 	paintWidget(parent, p)
-	p.paintInBounds("AfterPaint", func(draw Painter) { check(true) }, bounds)
-	check(true)
+	p.paintInBounds("AfterPaint", func(draw Painter) { check(defaultEnabled) }, bounds)
+	check(defaultEnabled)
 }
 
 func TestPainterSnapRectTracksWidgetScope(t *testing.T) {
