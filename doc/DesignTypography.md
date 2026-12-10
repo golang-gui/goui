@@ -349,7 +349,10 @@ Flutter 的 [PlaceholderDimensions](https://api.flutter.dev/flutter/painting/Pla
 
 Painter 的位置、clip、Transform 与 HiDPI 不进入 Typography。OpenGL／Software
 在绘制边界根据设备倍率及变换的最大拉伸计算有效栅格倍率，再将物理像素尺寸换回
-布局逻辑尺寸绘制；先对齐完整布局原点，再选择区域，不为每块重新取整。
+布局逻辑尺寸绘制；先根据 Painter PixelSnap 策略解析完整布局原点，再选择区域，
+不为每块重新取整。整体原点参与几何像素对齐，字形 Hinting、抗锯齿和已有排版
+保持独立。Direct2D 使用同一整体原点策略，并以原生 `NO_SNAP` 避免二次基线吸附。
+模式及变换范围见 [Widget Painter](DesignWidgetPainter.md)。
 
 OpenGL／Software 的文字 Image 缓存由各 Painter 独立管理，按布局身份与有效倍率
 及区域复用，并订阅布局通知。Direct2D 直接绘制原生 DirectWrite layout；其 Rasterize

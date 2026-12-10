@@ -608,8 +608,10 @@ GtkScrollable 的协作、Avalonia 11.3.0 的负偏移安排，以及 Flutter 3.
 | TableView | 表头使用正文视口的实际 X 和宽度。列与正文共用水平位移 |
 | TextView / TextInput | 自绘正文使用同一个连续 DIP 起点。分页、选区、预编辑、占位和绘制光标遵循同一位置。单行垂直居中取布局值，IME 光标取逻辑位置 |
 
-Software/OpenGL 的文字位图按最终设备位置 `floor(x+0.5)` 定位。Direct2D
-以 `NO_SNAP` 提交布局，保留原生文字呈现参数。原尺寸图片保持源像素，
+文字整体原点服从 Painter PixelSnap：默认 `auto/Auto` 在支持的变换下按最终设备位置
+`floor(x+0.5)` 定位，局部 `None`、`custom/Auto` 和进程 `none` 保留连续定位。
+Software/OpenGL 的所有文字区域共享该原点；Direct2D 解析同一原点后以 `NO_SNAP`
+提交布局，保留原生文字呈现参数并避免二次基线吸附。原尺寸图片保持源像素，
 缩放后的图片使用过滤采样。[绘制上下文与裁剪](DesignWidgetPainter.md#5-坐标transform-与-clip)
 
 从 0.8.3 迁移的自定义控件继续使用局部 DIP 和普通 `Arrange`，可移除
@@ -632,8 +634,9 @@ Software/OpenGL 的文字位图按最终设备位置 `floor(x+0.5)` 定位。Dir
   分别处理 ScrollMomentum 与本地 flick；这些是对应路径的源码行为，不是全平台承诺。
 - Microsoft [文字选项](https://learn.microsoft.com/en-us/windows/win32/api/d2d1/ne-d2d1-d2d1_draw_text_options)
   建议动画文字使用 NO_SNAP；[渲染模式](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ne-dwrite-dwrite_rendering_mode)
-  区分单向与双向抗锯齿。仅NO_SNAP而无共同内容网格时仍有整像素间距变化，不能将它
-  单独作为完整修复；最终只采用该选项配合共同内容位移，保留原生默认渲染模式。Qt Quick **6.8** [Text](https://doc.qt.io/qt-6.8/qml-qtquick-text.html#renderType-prop)
+  区分单向与双向抗锯齿。GOUI 按 PixelSnap 策略统一解析每次文字绘制的整体原点，
+  并保留 `NO_SNAP` 避免二次基线吸附，保留原生默认渲染模式。各图元独立对齐仍可能
+  在滚动时产生相对位移差异，不表示已实现滚动内容整体对齐。Qt Quick **6.8** [Text](https://doc.qt.io/qt-6.8/qml-qtquick-text.html#renderType-prop)
   也说明原生文字与变换的取舍；GOUI保持即时绘制和原生文字路径，不引入距离场引擎。
 
 - Qt Quick **6.8** [Flickable.pixelAligned](https://doc.qt.io/qt-6.8/qml-qtquick-flickable.html#pixelAligned-prop)
