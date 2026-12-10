@@ -296,24 +296,24 @@ func TestRootReconcilesImagePixelSnap(t *testing.T) {
 	root := newRoot()
 	src := image.NewRGBA(image.Rect(0, 0, 8, 8))
 	w := root.update(Image(src)).(*gui.Image)
-	if !w.PixelSnap() {
-		t.Fatal("默认应允许对齐")
+	if w.PixelSnap() != gui.PixelSnapAuto {
+		t.Fatal("默认应继承")
 	}
-	if root.update(Image(src).PixelSnap(false)) != w || w.PixelSnap() {
+	if root.update(Image(src).PixelSnap(gui.PixelSnapNone)) != w || w.PixelSnap() != gui.PixelSnapNone {
 		t.Fatal("没有原位协调 PixelSnap")
 	}
-	w.SetPixelSnap(true)
-	root.update(Image(src).PixelSnap(false))
-	if w.PixelSnap() {
+	w.SetPixelSnap(gui.PixelSnapPrefer)
+	root.update(Image(src).PixelSnap(gui.PixelSnapNone))
+	if w.PixelSnap() != gui.PixelSnapNone {
 		t.Fatal("相同源图片阻止策略更新")
 	}
-	root.update(Image(src).PixelSnap(true))
-	if !w.PixelSnap() {
+	root.update(Image(src).PixelSnap(gui.PixelSnapPrefer))
+	if w.PixelSnap() != gui.PixelSnapPrefer {
 		t.Fatal("显式开启失败")
 	}
-	w.SetPixelSnap(false)
+	w.SetPixelSnap(gui.PixelSnapNone)
 	root.update(Image(src))
-	if !w.PixelSnap() {
+	if w.PixelSnap() != gui.PixelSnapAuto {
 		t.Fatal("移除 modifier 未恢复默认值")
 	}
 }

@@ -315,13 +315,13 @@ func (f testIconImage) Image(w, h int, c Color) image.Image { return f(w, h, c) 
 
 type iconCacheBackend struct {
 	recordingPainterBackend
-	active                       bool
-	images                       []*iconCachedImage
-	draws                        int
-	rect                         geometry.Rectangle
-	err                          error
-	placeholders                 int
-	placeholderPixelSnapDisabled bool
+	active                   bool
+	images                   []*iconCachedImage
+	draws                    int
+	rect                     geometry.Rectangle
+	err                      error
+	placeholders             int
+	placeholderPixelSnapMode PixelSnapMode
 }
 
 type iconCachedImage struct {
@@ -365,24 +365,24 @@ func (p *iconCacheBackend) DrawImage(rect geometry.Rectangle, img graphics.Image
 }
 func (p *iconCacheBackend) DrawRect(rect geometry.Rectangle, stroke float32, brush graphics.Brush) {
 	p.placeholders++
-	p.placeholderPixelSnapDisabled = p.pixelSnapDisabled
+	p.placeholderPixelSnapMode = p.pixelSnapMode
 }
 
 func TestIconPlaceholderPixelSnap(t *testing.T) {
 	i := NewIcon(testIconImage(func(int, int, Color) image.Image { return nil }))
 	i.Arrange(geometry.Rect(0, 0, 16, 16))
 	p := new(iconCacheBackend)
-	for _, enabled := range []bool{true, false, true} {
-		i.SetPixelSnap(enabled)
+	for _, mode := range []PixelSnapMode{PixelSnapAuto, PixelSnapNone, PixelSnapPrefer} {
+		i.SetPixelSnap(mode)
 		iconFrame(p, 1, func(gp *painter) {
 			i.Paint(gp)
-			if p.placeholderPixelSnapDisabled == enabled || p.pixelSnapDisabled {
-				t.Fatal("占位符没有应用自身策略，或泄漏了绘制状态")
+			if p.placeholderPixelSnapMode != mode || p.pixelSnapMode != PixelSnapAuto {
+				t.Fatal("占位符策略错误或绘制状态泄漏")
 			}
 		})
 	}
 	if p.placeholders != 3 || len(p.images) != 0 {
-		t.Fatal("缺失资源应复用占位绘制，不上传图片")
+		t.Fatal("缺失资源应绘制占位符，不上传图片")
 	}
 }
 

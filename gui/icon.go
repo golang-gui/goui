@@ -35,10 +35,10 @@ type Color = graphics.Color
 // It owns its image caches and does not inherit its parent's style.
 type Icon struct {
 	WidgetBase
-	source            IconSource
-	size              float32
-	cache             iconImageCache
-	pixelSnapDisabled bool
+	source    IconSource
+	size      float32
+	cache     iconImageCache
+	pixelSnap PixelSnapMode
 }
 
 // NewIcon creates an icon with a preferred size of 16 DIP. A nil source has
@@ -74,18 +74,17 @@ func (i *Icon) SetSource(source IconSource) {
 // Size returns the preferred square edge in DIP, not the allocated size.
 func (i *Icon) Size() float32 { return i.size }
 
-// PixelSnap reports whether the icon allows automatic pixel alignment. The
-// default is true; the current Painter policy and image geometry also apply.
-func (i *Icon) PixelSnap() bool { return !i.pixelSnapDisabled }
+// PixelSnap returns the local policy. Its zero value, Auto, inherits Painter state.
+func (i *Icon) PixelSnap() PixelSnapMode { return i.pixelSnap }
 
-// SetPixelSnap controls automatic alignment for this icon, including its
-// placeholder. Disable it for continuous size or position animations, including
-// their idle frames. It does not affect layout or raster resolution.
-func (i *Icon) SetPixelSnap(enabled bool) {
-	if i.PixelSnap() == enabled {
+// SetPixelSnap sets the image origin policy. Prefer aligns even non-one-to-one
+// mappings, None preserves geometry, and Auto inherits Painter state. Process
+// none suppresses alignment. Only painting is invalidated; caches are retained.
+func (i *Icon) SetPixelSnap(mode PixelSnapMode) {
+	if i.pixelSnap == mode {
 		return
 	}
-	i.pixelSnapDisabled = !enabled
+	i.pixelSnap = mode
 	i.RequestPaint()
 }
 
@@ -131,10 +130,10 @@ func (i *Icon) Paint(p Painter) {
 		foreground = graphics.ColorOf(c)
 	}
 	rect := geometry.Rect((bounds.Width-edge)/2, (bounds.Height-edge)/2, edge, edge)
-	if i.pixelSnapDisabled {
+	if i.pixelSnap != PixelSnapAuto {
 		p.Save()
 		defer p.Restore()
-		p.SetPixelSnap(false)
+		p.SetPixelSnap(i.pixelSnap)
 	}
 	i.paintImage(p, rect, foreground)
 }

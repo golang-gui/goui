@@ -12,10 +12,10 @@ import (
 // pixel contributes one DIP to the content's width and height.
 type Image struct {
 	WidgetBase
-	img               image.Image
-	contentSize       geometry.Size
-	paintImage        graphics.Image
-	pixelSnapDisabled bool
+	img         image.Image
+	contentSize geometry.Size
+	paintImage  graphics.Image
+	pixelSnap   PixelSnapMode
 }
 
 func NewImage(img image.Image) *Image {
@@ -42,18 +42,17 @@ func (i *Image) SetImage(img image.Image) {
 // A zero size means that the source pixel dimensions are used as DIP.
 func (i *Image) ContentSize() geometry.Size { return i.contentSize }
 
-// PixelSnap reports whether the image allows automatic pixel alignment. The
-// default is true; the current Painter policy and image geometry also apply.
-func (i *Image) PixelSnap() bool { return !i.pixelSnapDisabled }
+// PixelSnap returns the local policy. Its zero value, Auto, inherits Painter state.
+func (i *Image) PixelSnap() PixelSnapMode { return i.pixelSnap }
 
-// SetPixelSnap controls automatic alignment for this image. Disable it for
-// continuous animations or coordinated drawing with other content. It affects
-// only painting, preserving the content size and cached image resource.
-func (i *Image) SetPixelSnap(enabled bool) {
-	if i.PixelSnap() == enabled {
+// SetPixelSnap sets the image origin policy. Prefer aligns even non-one-to-one
+// mappings, None preserves geometry, and Auto inherits Painter state. Process
+// none suppresses alignment. Only painting is invalidated; caches are retained.
+func (i *Image) SetPixelSnap(mode PixelSnapMode) {
+	if i.pixelSnap == mode {
 		return
 	}
-	i.pixelSnapDisabled = !enabled
+	i.pixelSnap = mode
 	i.RequestPaint()
 }
 
@@ -96,10 +95,10 @@ func (i *Image) Paint(p Painter) {
 			i.paintImage, _ = p.NewImage(i.img)
 		}
 		if i.paintImage != nil {
-			if i.pixelSnapDisabled {
+			if i.pixelSnap != PixelSnapAuto {
 				p.Save()
 				defer p.Restore()
-				p.SetPixelSnap(false)
+				p.SetPixelSnap(i.pixelSnap)
 			}
 			p.DrawImage(geometry.Rectangle{Size: i.naturalSize()}, i.paintImage)
 		}

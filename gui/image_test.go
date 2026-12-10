@@ -5,6 +5,8 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"os"
+	"os/exec"
 	"testing"
 
 	"github.com/golang-gui/goui/core/geometry"
@@ -340,26 +342,24 @@ func (i *testNativeImage) Update(src image.Image) error {
 }
 func (i *testNativeImage) Destroy() { i.destroyed = true }
 
-// 两种控件都只限制当前 Painter 的对齐，且不失效布局、语义或原生缓存。
+// 两种控件的显式设置覆盖当前 Painter，Auto 恢复继承；不失效布局、语义或原生缓存。
 func TestImageWidgetsPixelSnap(t *testing.T) {
 	bitmap := image.NewRGBA(image.Rect(0, 0, 16, 16))
-	sourceCalls := 0
-	source := testIconImage(func(int, int, Color) image.Image { sourceCalls++; return bitmap })
+	calls := 0
+	source := testIconImage(func(int, int, Color) image.Image { calls++; return bitmap })
 	type snapWidget interface {
 		Widget
-		PixelSnap() bool
-		SetPixelSnap(bool)
+		PixelSnap() PixelSnapMode
+		SetPixelSnap(PixelSnapMode)
 	}
 	for _, tc := range []struct {
 		name   string
 		widget snapWidget
-	}{
-		{"Image", NewImage(bitmap)}, {"Icon", NewIcon(source)},
-	} {
+	}{{"Image", NewImage(bitmap)}, {"Icon", NewIcon(source)}} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := tc.widget
-			if !w.PixelSnap() {
-				t.Fatal("默认应允许对齐")
+			if w.PixelSnap() != PixelSnapAuto {
+				t.Fatal("默认应继承")
 			}
 			win := testWindowWithSurface(&window{})
 			win.SetWidget(w)
@@ -369,58 +369,79 @@ func TestImageWidgetsPixelSnap(t *testing.T) {
 			backend := &recordingPainterBackend{scale: 1}
 			gp := newPainter(backend, geometry.Rect(0, 0, 100, 100))
 			var native graphics.Image
-			for _, widgetSnap := range []bool{true, false, true} {
-				for _, painterSnap := range []bool{true, false} {
-					old := w.PixelSnap()
+			for _, mode := range []PixelSnapMode{PixelSnapAuto, PixelSnapPrefer, PixelSnapNone, PixelSnapAuto} {
+				for _, parent := range []PixelSnapMode{PixelSnapAuto, PixelSnapNone, PixelSnapPrefer} {
+					changed := w.PixelSnap() != mode
 					win.layoutDirty, win.paintDirty = false, false
-					w.SetPixelSnap(widgetSnap)
-					if win.layoutDirty || win.paintDirty != (old != widgetSnap) || w.PixelSnap() != widgetSnap {
-						t.Fatal("对齐属性没有按需仅请求重绘")
+					w.SetPixelSnap(mode)
+					if win.layoutDirty || win.paintDirty != changed || w.PixelSnap() != mode {
+						t.Fatal("策略没有按需仅请求重绘")
 					}
 					win.paintDirty = false
-					w.SetPixelSnap(widgetSnap)
+					w.SetPixelSnap(mode)
 					if win.paintDirty {
-						t.Fatal("相同值重复失效")
+						t.Fatal("相同模式重复失效")
 					}
-					gp.drawIn("image policy test", geometry.Point{}, geometry.Rect(0, 0, 100, 100), func(Painter) {
-						gp.SetPixelSnap(painterSnap)
+					gp.drawIn("image mode", geometry.Point{}, geometry.Rect(0, 0, 100, 100), func(Painter) {
+						gp.SetPixelSnap(parent)
 						w.Paint(gp)
 						if len(backend.images) == 0 {
-							t.Fatal("没有绘制图片")
+							t.Fatal("未绘制图片")
 						}
 						got := backend.images[len(backend.images)-1]
-						if got.pixelSnapDisabled != (!widgetSnap || !painterSnap) || got.rect != geometry.Rect(0, 0, 16, 16) {
-							t.Fatalf("绘制策略或几何错误：%+v", got)
+						want := mode
+						if mode == PixelSnapAuto {
+							want = parent
 						}
-						if backend.pixelSnapDisabled != !painterSnap {
-							t.Fatal("绘制后没有恢复调用方状态")
+						if got.pixelSnapMode != want || got.rect != geometry.Rect(0, 0, 16, 16) {
+							t.Fatalf("绘制状态错误：%+v 预期%v", got, want)
+						}
+						if backend.pixelSnapMode != parent {
+							t.Fatal("没有恢复调用方模式")
+						}
+						if native == nil {
+							native = got.image
+						} else if got.image != native {
+							t.Fatal("切换模式重新上传图片")
 						}
 					})
-					got := backend.images[len(backend.images)-1]
-					if native == nil {
-						native = got.image
-					} else if native != got.image {
-						t.Fatal("切换策略重新上传了图片")
-					}
 					current := w.Snapshot()
 					if w.Measure(layout.Unbounded()) != measured || current.Role != info.Role || current.Bounds != info.Bounds || len(current.Actions) != 0 {
-						t.Fatal("绘制策略改变布局或语义")
+						t.Fatal("策略改变布局或语义")
 					}
 				}
 			}
 		})
 	}
-	if sourceCalls != 1 {
-		t.Fatalf("切换策略重新生成了位图：%d", sourceCalls)
+	if calls != 1 {
+		t.Fatalf("策略切换重新生成位图：%d", calls)
 	}
-	if !(new(Icon)).PixelSnap() || !(new(Image)).PixelSnap() {
-		t.Fatal("零值应允许对齐")
+	if (new(Icon)).PixelSnap() != PixelSnapAuto || (new(Image)).PixelSnap() != PixelSnapAuto {
+		t.Fatal("零值应为 Auto")
 	}
 }
 
-// 在 1:1 条纹内部采样，默认对齐为白色，关闭后按 .21875 像素线性插值得到 199。
-// 预乘 sRGB/RGBA8，容差 1 只覆盖 8 位转换舍入；不采样边缘 AA。
+// 预乘 sRGB/RGBA8，条纹内部按独立像素中心映射计算，容差 1 覆盖 8 位舍入。
+// 同时检查非 1:1 映射、显式 Prefer、None、Auto 和进程级 none。
 func TestImageWidgetsPixelSnapPixels(t *testing.T) {
+	const child = "GOUI_TEST_WIDGET_SNAP_MODE"
+	mode := os.Getenv(child)
+	if mode == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, setting := range []string{"auto", "custom", "none"} {
+			t.Run(setting, func(t *testing.T) {
+				t.Setenv("GOUI_PIXEL_SNAP", setting)
+				t.Setenv(child, setting)
+				if out, err := exec.Command(exe, "-test.run=^TestImageWidgetsPixelSnapPixels$").CombinedOutput(); err != nil {
+					t.Fatalf("%s: %v\n%s", setting, err, out)
+				}
+			})
+		}
+		return
+	}
 	src := image.NewRGBA(image.Rect(0, 0, 8, 8))
 	for y := 0; y < 8; y++ {
 		for x := 0; x < 8; x++ {
@@ -432,48 +453,66 @@ func TestImageWidgetsPixelSnapPixels(t *testing.T) {
 		}
 	}
 	for _, scale := range []float32{1, 1.25, 1.5, 2} {
-		for _, icon := range []bool{false, true} {
-			var w interface {
-				Widget
-				SetPixelSnap(bool)
-			}
-			if icon {
-				w = NewIcon(testIconImage(func(int, int, Color) image.Image { return src }))
-			} else {
-				i := NewImage(src)
-				i.SetContentSize(geometry.Size{Width: 8 / scale, Height: 8 / scale})
-				w = i
-			}
-			w.Arrange(geometry.Rect(4.21875/scale, 3.21875/scale, 8/scale, 8/scale))
-			backend, err := software.NewPainter(&transparentFrame{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, snap := range []bool{true, false, true} {
-				w.SetPixelSnap(snap)
-				result, err := backend.RenderImage(20, 16, scale, func() {
-					backend.Clear(Color{})
-					paintWidget(w, newPainter(backend, geometry.Rect(0, 0, 20/scale, 16/scale)))
-				})
+		for _, extent := range []float32{8, 7.5} {
+			for _, icon := range []bool{false, true} {
+				var w interface {
+					Widget
+					SetPixelSnap(PixelSnapMode)
+				}
+				if icon {
+					w = NewIcon(testIconImage(func(int, int, Color) image.Image { return src }))
+				} else {
+					i := NewImage(src)
+					i.SetContentSize(geometry.Size{Width: extent / scale, Height: extent / scale})
+					w = i
+				}
+				w.Arrange(geometry.Rect(4.21875/scale, 3.21875/scale, extent/scale, extent/scale))
+				backend, err := software.NewPainter(&transparentFrame{})
 				if err != nil {
 					t.Fatal(err)
 				}
-				got := color.RGBAModel.Convert(result.At(5, 6)).(color.RGBA)
-				want := 199
-				if snap {
-					want = 255
+				for _, state := range []int{-1, 1, 0, -1} {
+					if state < 0 {
+						w.SetPixelSnap(PixelSnapAuto)
+					} else {
+						w.SetPixelSnap(PixelSnapNone)
+						if state == 1 {
+							w.SetPixelSnap(PixelSnapPrefer)
+						}
+					}
+					result, err := backend.RenderImage(20, 16, scale, func() {
+						backend.Clear(Color{})
+						paintWidget(w, newPainter(backend, geometry.Rect(0, 0, 20/scale, 16/scale)))
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					aligned := mode != "none" && (state == 1 || state < 0 && mode == "auto" && extent == 8)
+					left := float64(4.21875)
+					if aligned {
+						left = 4
+					}
+					u := (5.5-left)/float64(extent)*8 - .5
+					start := math.Floor(u)
+					fraction := u - start
+					a, b := float64(0), float64(255)
+					if int(start)%2 == 1 {
+						a, b = b, a
+					}
+					want := int(math.Round(a*(1-fraction) + b*fraction))
+					got := color.RGBAModel.Convert(result.At(5, 6)).(color.RGBA)
+					if math.Abs(float64(int(got.R)-want)) > 1 || got.G != got.R || got.B != got.R || got.A != 255 {
+						t.Fatalf("mode=%s icon=%v scale=%g extent=%g state=%d：%v 预期灰度%d", mode, icon, scale, extent, state, got, want)
+					}
 				}
-				if math.Abs(float64(int(got.R)-want)) > 1 || got.G != got.R || got.B != got.R || got.A != 255 {
-					t.Fatalf("icon=%v scale=%g snap=%v：采样=%v，预期灰度=%d", icon, scale, snap, got, want)
+				switch i := w.(type) {
+				case *Icon:
+					i.clearImageCache()
+				case *Image:
+					i.releaseImage()
 				}
+				backend.Destroy()
 			}
-			switch i := w.(type) {
-			case *Icon:
-				i.clearImageCache()
-			case *Image:
-				i.releaseImage()
-			}
-			backend.Destroy()
 		}
 	}
 }
