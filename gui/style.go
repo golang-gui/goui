@@ -123,15 +123,12 @@ func paintStyledBackground(p Painter, rect geometry.Rectangle, s style.Style, ra
 }
 
 func paintInsetBackground(p Painter, rect geometry.Rectangle, radius geometry.CornerRadius, insets geometry.Insets, brush graphics.Brush) {
-	if insets == geometry.UniformInsets(insets.Left) {
-		if insets.Left > 0 {
-			radius = radius.Normalize(rect.Size).Inset(insets.Left)
-			rect = rect.Inset(insets.Left)
-		}
+	if insets == (geometry.Insets{}) {
 		paintRoundedBackground(p, rect, radius, brush)
-	} else {
-		p.FillPath(utils.RoundRectInsetPath(rect, radius, insets), brush)
+		return
 	}
+	// Preserve the inset relative to the shared outer frame.
+	p.FillPath(utils.RoundRectInsetPath(rect, radius, insets), brush)
 }
 
 func paintRoundedBackground(p Painter, rect geometry.Rectangle, radius geometry.CornerRadius, brush graphics.Brush) {

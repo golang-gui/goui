@@ -13,6 +13,8 @@
 // 浅灰边框外侧应只呈边框与透明区域的AA过渡，不能出现蓝色毛边；
 // 自动模式以真实宿主的 RenderWidget 验证切换前后的四角、透明外部与中心颜色，
 // 并以独立边框遮罩检查1x／2x外缘颜色，排除蓝色背景泄漏，
+// 另检查1/1.25/1.5/2x的小数内缩：仅屏蔽最后的边框绘制以观察背景，
+// 验证局部Auto/None/Prefer、透明合成及四边覆盖率，进程none保留原始外框。
 // 经 Window.DispatchEvent 检查分组悬停、按下、取消、点击及Tab焦点的状态／像素，
 // 在原生Popover显示时再次切换样式，并断言显示／隐藏及销毁，输出 PASS 后退出。
 // 平台差异：原生窗口装饰仍归系统／GUI，不受自定义控件圆角影响；字体和AA允许差异。
@@ -35,6 +37,7 @@ import (
 	"github.com/golang-gui/goui/gui/diagnostics"
 	"github.com/golang-gui/goui/layout"
 	"github.com/golang-gui/goui/platform/events"
+	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/style"
 	"github.com/golang-gui/goui/theme/modern"
 )
@@ -53,9 +56,14 @@ func check(value bool, message string) {
 type surface struct {
 	gui.WidgetBase
 	paintPart string
+	draw      func(gui.Painter)
 }
 
 func (s *surface) Paint(p gui.Painter) {
+	if s.draw != nil {
+		s.draw(p)
+		return
+	}
 	resolved := gui.WidgetStyle(s, "corner-surface", "")
 	rect := geometry.Rectangle{Size: s.Rect().Size}
 	switch s.paintPart {
@@ -67,6 +75,61 @@ func (s *surface) Paint(p gui.Painter) {
 		gui.PaintStyledBox(p, rect, resolved)
 	}
 }
+
+// 背景仍经过真实 PaintStyledBox；只屏蔽不透明边框，防止它隐藏内缩误差。
+// 本探针只用于完整边框和统一圆角，边框使用 DrawRect／DrawRoundRect。
+type insetBackgroundPainter struct{ gui.Painter }
+
+func (insetBackgroundPainter) DrawRect(geometry.Rectangle, float32, graphics.Brush) {}
+func (insetBackgroundPainter) DrawRoundRect(geometry.Rectangle, float32, float32, graphics.Brush) {
+}
+
+func checkInsetBackground(probe *surface) {
+	defer func() { probe.draw = nil }()
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		for _, mode := range []gui.PixelSnapMode{gui.PixelSnapAuto, gui.PixelSnapNone, gui.PixelSnapPrefer} {
+			for _, width := range []float32{1, 1.5, 2} {
+				for _, phase := range []float32{0, .25} {
+					for _, matte := range []graphics.Color{{}, {R: .0625, G: .125, B: .25, A: .5}} {
+						probe.draw = func(p gui.Painter) {
+							p.SetPixelSnap(mode)
+							p.FillRect(geometry.Rect(0, 0, 40/scale, 32/scale), matte)
+							gui.PaintStyledBox(insetBackgroundPainter{p}, geometry.Rect((4+phase)/scale, (4+phase)/scale, 24/scale, 20/scale),
+								style.Default().Radius(4/scale).BorderWidth(width/scale).BorderColor(color.White).BackgroundColor(color.RGBA{64, 32, 16, 128}).Style)
+						}
+						img, err := gui.RenderWidget(probe, scale)
+						must(err)
+						origin := float64(4 + phase)
+						if os.Getenv("GOUI_PIXEL_SNAP") != "none" {
+							origin = math.Floor(origin + .5)
+						}
+						left, top := origin+float64(width)/2, origin+float64(width)/2
+						right, bottom := origin+24-float64(width)/2, origin+20-float64(width)/2
+						cx, cy := int(origin+12), int(origin+10)
+						for _, at := range [][2]int{
+							{int(math.Floor(left)), cy}, {int(math.Floor(right)), cy},
+							{cx, int(math.Floor(top))}, {cx, int(math.Floor(bottom))}, {cx, cy}, {0, 0},
+						} {
+							// 独立像素面积与预乘 sRGB Over；直边避开圆角，容差2覆盖GPU及RGBA8量化。
+							x, y := float64(at[0]), float64(at[1])
+							coverage := max(0, min(x+1, right)-max(x, left)) * max(0, min(y+1, bottom)-max(y, top))
+							got := color.RGBAModel.Convert(img.At(at[0], at[1])).(color.RGBA)
+							for i, channel := range []uint8{got.R, got.G, got.B, got.A} {
+								foreground := []float64{64.0 / 255, 32.0 / 255, 16.0 / 255, 128.0 / 255}[i]
+								background := []float32{matte.R, matte.G, matte.B, matte.A}[i]
+								want := math.Round(255 * (foreground*coverage + float64(background)*(1-128.0/255*coverage)))
+								check(math.Abs(float64(channel)-want) <= 2,
+									fmt.Sprintf("内缩背景 scale=%g mode=%v width=%g phase=%g matte=%v pixel=%v：%v channel%d预期%g", scale, mode, width, phase, matte, at, got, i, want))
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	fmt.Println("INSET BACKGROUND PASS scales=1,1.25,1.5,2 modes=Auto,None,Prefer")
+}
+
 func main() {
 	auto := flag.Bool("auto", false, "自动断言后退出")
 	flag.Parse()
@@ -296,6 +359,7 @@ func main() {
 				if requested := os.Getenv("GOUI_PLAT_PAINTER"); requested != "" {
 					check(strings.EqualFold(s.Roots[0].Backend, requested), "未使用指定后端")
 				}
+				checkInsetBackground(probe)
 				sample()
 				exerciseGroup()
 			case 1:

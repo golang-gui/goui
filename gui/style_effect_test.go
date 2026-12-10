@@ -6,6 +6,8 @@ import (
 	"image/color"
 	"image/draw"
 	"math"
+	"os"
+	"os/exec"
 	"testing"
 
 	"github.com/golang-gui/goui/core/colors"
@@ -37,7 +39,7 @@ func TestStyledOpaqueMatchingFillCommands(t *testing.T) {
 		{"不同16位颜色", base.BorderColor(color.RGBA64{48*257 + 1, 120 * 257, 196 * 257, 65535}), 1, 0, 1},
 		{"异色边框", base.BorderColor(color.Black), 1, 0, 1},
 		{"同色半透明", base.BackgroundColor(color.NRGBA{48, 120, 196, 128}).BorderColor(color.NRGBA{48, 120, 196, 128}), 1, 1, 0},
-		{"半透明背景", base.BackgroundColor(color.NRGBA{48, 120, 196, 128}), 1, 1, 0},
+		{"半透明背景", base.BackgroundColor(color.NRGBA{48, 120, 196, 128}), 0, 1, 1},
 		{"独立选边", base.BorderSides(style.BorderTop), 0, 0, 2},
 		{"空边集合", base.BorderSides(0), 1, 0, 0},
 		{"零边宽", base.BorderWidth(0), 1, 0, 0},
@@ -49,6 +51,121 @@ func TestStyledOpaqueMatchingFillCommands(t *testing.T) {
 				t.Fatal("样式绘制指令错误", p.fills, p.borders, p.paths)
 			}
 		})
+	}
+}
+
+// 在新进程中检查三种启动策略，避免运行中修改环境变量伪造 Painter 默认值。
+// 只采样远离圆角的四边中段，预期来自独立矩形面积与预乘 Over 公式。
+// 坐标取物理像素的 1/4、1/2，均可由 26.6 定点精确表达；容差 1 仅覆盖 RGBA8 量化。
+func TestStyledPixelSnapContours(t *testing.T) {
+	const child = "GOUI_TEST_STYLE_SNAP_MODE"
+	global := os.Getenv(child)
+	if global == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, setting := range []string{"auto", "custom", "none"} {
+			t.Run(setting, func(t *testing.T) {
+				t.Setenv("GOUI_PIXEL_SNAP", setting)
+				t.Setenv(child, setting)
+				if out, err := exec.Command(exe, "-test.run=^TestStyledPixelSnapContours$").CombinedOutput(); err != nil {
+					t.Fatalf("启动策略 %s：%v\n%s", setting, err, out)
+				}
+			})
+		}
+		return
+	}
+	backend, err := software.NewPainter(&widgetRenderSurface{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Destroy()
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		for _, stretch := range []float32{1, 2} {
+			for _, phase := range []float32{0, .25} {
+				transform := geometry.Translate(.37, -.13).Scale(stretch, stretch)
+				effective := scale * stretch
+				rect := geometry.Rect(((4+phase)/scale-transform.TX)/stretch, ((4+phase)/scale-transform.TY)/stretch, 24/effective, 20/effective)
+				edge := func(value, translation float32) float64 {
+					v := float64((value*stretch + translation) * scale)
+					if global != "none" {
+						v = math.Floor(v + .5)
+					}
+					return v
+				}
+				left, top := edge(rect.X, transform.TX), edge(rect.Y, transform.TY)
+				right, bottom := edge(rect.X+rect.Width, transform.TX), edge(rect.Y+rect.Height, transform.TY)
+				for _, radius := range []geometry.CornerRadius{{}, geometry.UniformCornerRadius(4 / effective)} {
+					for _, mode := range []PixelSnapMode{PixelSnapAuto, PixelSnapNone, PixelSnapPrefer} {
+						for _, entry := range []string{"background", "border", "inset"} {
+							for _, width := range []float32{1, 1.5, 2} {
+								for _, matte := range []graphics.Color{{}, {R: .0625, G: .125, B: .25, A: .5}} {
+									ink := graphics.RGB(255, 255, 255)
+									if entry == "inset" {
+										ink = graphics.Color{R: .25, G: .125, B: .0625, A: .5}
+									}
+									img, err := backend.RenderImage(40, 32, scale, func() {
+										backend.Clear(matte)
+										p := newPainter(backend, geometry.Rect(0, 0, 40/scale, 32/scale))
+										p.SetTransform(transform)
+										p.SetPixelSnap(mode)
+										s := style.Default().CornerRadius(radius).BackgroundColor(color.White).BorderColor(color.White).BorderWidth(width / effective).Style
+										switch entry {
+										case "background":
+											PaintStyledBackground(p, rect, s)
+										case "border":
+											PaintStyledBorder(p, rect, s)
+										case "inset":
+											// 检查边框覆盖前的背景轮廓，防止不透明边框隐藏内缩误差。
+											paintInsetBackground(p, p.SnapRect(rect), radius, geometry.UniformInsets(width/(2*effective)), ink)
+										}
+									})
+									if err != nil {
+										t.Fatal(err)
+									}
+									inset := float64(width)
+									if entry == "inset" {
+										inset /= 2
+									}
+									il, it, ir, ib := left+inset, top+inset, right-inset, bottom-inset
+									coverage := func(x, y int, l, t, r, b float64) float64 {
+										return max(0, min(float64(x+1), r)-max(float64(x), l)) * max(0, min(float64(y+1), b)-max(float64(y), t))
+									}
+									cx, cy := int((left+right)/2), int((top+bottom)/2)
+									for _, at := range []image.Point{
+										{X: int(math.Floor(il)), Y: cy}, {X: int(math.Floor(ir)), Y: cy},
+										{X: cx, Y: int(math.Floor(it))}, {X: cx, Y: int(math.Floor(ib))},
+										{X: int(math.Floor(left)), Y: cy}, {X: int(math.Floor(right)), Y: cy},
+										{X: cx, Y: int(math.Floor(top))}, {X: cx, Y: int(math.Floor(bottom))},
+										{X: cx, Y: cy}, {X: 0, Y: 0},
+									} {
+										outer := coverage(at.X, at.Y, left, top, right, bottom)
+										inner := coverage(at.X, at.Y, il, it, ir, ib)
+										covered := outer
+										if entry == "border" {
+											covered -= inner
+										} else if entry == "inset" {
+											covered = inner
+										}
+										want := color.RGBA{}
+										for i, component := range []*uint8{&want.R, &want.G, &want.B, &want.A} {
+											foreground := []float32{ink.R, ink.G, ink.B, ink.A}[i]
+											background := []float32{matte.R, matte.G, matte.B, matte.A}[i]
+											*component = uint8(math.Round(255 * (float64(foreground)*covered + float64(background)*(1-float64(ink.A)*covered))))
+										}
+										got := color.RGBAModel.Convert(img.At(at.X, at.Y)).(color.RGBA)
+										if !closePixel(got, want, 1) {
+											t.Fatalf("%s/%s mode=%v scale=%g stretch=%g phase=%g radius=%v width=%g matte=%v pixel=%v：%v，预期%v", global, entry, mode, scale, stretch, phase, radius, width, matte, at, got, want)
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
 	}
 }
 
