@@ -383,6 +383,7 @@ type recordingPainterBackend struct {
 	transform         geometry.Transform
 	fills             []recordedFill
 	shadows           []recordedShadow
+	images            []recordedImage
 }
 
 func (p *recordingPainterBackend) Name() string                                     { return "recording" }
@@ -431,7 +432,16 @@ func (p *recordingPainterBackend) DrawPath(path graphics.Path, strokeWidth float
 }
 func (p *recordingPainterBackend) DrawTextLayout(origin graphics.Point, layout typography.TextLayout) {
 }
-func (p *recordingPainterBackend) DrawImage(rect graphics.Rectangle, img graphics.Image) {}
+func (p *recordingPainterBackend) DrawImage(rect graphics.Rectangle, img graphics.Image) {
+	p.images = append(p.images, recordedImage{rect, img, p.pixelSnapDisabled})
+}
+
+type recordedImage struct {
+	rect              geometry.Rectangle
+	image             graphics.Image
+	pixelSnapDisabled bool
+}
+
 func (p *recordingPainterBackend) SetTransform(matrix geometry.Transform) {
 	p.transform = matrix
 }

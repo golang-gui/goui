@@ -339,3 +339,141 @@ func (i *testNativeImage) Update(src image.Image) error {
 	return nil
 }
 func (i *testNativeImage) Destroy() { i.destroyed = true }
+
+// 两种控件都只限制当前 Painter 的对齐，且不失效布局、语义或原生缓存。
+func TestImageWidgetsPixelSnap(t *testing.T) {
+	bitmap := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	sourceCalls := 0
+	source := testIconImage(func(int, int, Color) image.Image { sourceCalls++; return bitmap })
+	type snapWidget interface {
+		Widget
+		PixelSnap() bool
+		SetPixelSnap(bool)
+	}
+	for _, tc := range []struct {
+		name   string
+		widget snapWidget
+	}{
+		{"Image", NewImage(bitmap)}, {"Icon", NewIcon(source)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := tc.widget
+			if !w.PixelSnap() {
+				t.Fatal("默认应允许对齐")
+			}
+			win := testWindowWithSurface(&window{})
+			win.SetWidget(w)
+			defer win.SetWidget(nil)
+			w.Arrange(geometry.Rect(10, 20, 16, 16))
+			measured, info := w.Measure(layout.Unbounded()), w.Snapshot()
+			backend := &recordingPainterBackend{scale: 1}
+			gp := newPainter(backend, geometry.Rect(0, 0, 100, 100))
+			var native graphics.Image
+			for _, widgetSnap := range []bool{true, false, true} {
+				for _, painterSnap := range []bool{true, false} {
+					old := w.PixelSnap()
+					win.layoutDirty, win.paintDirty = false, false
+					w.SetPixelSnap(widgetSnap)
+					if win.layoutDirty || win.paintDirty != (old != widgetSnap) || w.PixelSnap() != widgetSnap {
+						t.Fatal("对齐属性没有按需仅请求重绘")
+					}
+					win.paintDirty = false
+					w.SetPixelSnap(widgetSnap)
+					if win.paintDirty {
+						t.Fatal("相同值重复失效")
+					}
+					gp.drawIn("image policy test", geometry.Point{}, geometry.Rect(0, 0, 100, 100), func(Painter) {
+						gp.SetPixelSnap(painterSnap)
+						w.Paint(gp)
+						if len(backend.images) == 0 {
+							t.Fatal("没有绘制图片")
+						}
+						got := backend.images[len(backend.images)-1]
+						if got.pixelSnapDisabled != (!widgetSnap || !painterSnap) || got.rect != geometry.Rect(0, 0, 16, 16) {
+							t.Fatalf("绘制策略或几何错误：%+v", got)
+						}
+						if backend.pixelSnapDisabled != !painterSnap {
+							t.Fatal("绘制后没有恢复调用方状态")
+						}
+					})
+					got := backend.images[len(backend.images)-1]
+					if native == nil {
+						native = got.image
+					} else if native != got.image {
+						t.Fatal("切换策略重新上传了图片")
+					}
+					current := w.Snapshot()
+					if w.Measure(layout.Unbounded()) != measured || current.Role != info.Role || current.Bounds != info.Bounds || len(current.Actions) != 0 {
+						t.Fatal("绘制策略改变布局或语义")
+					}
+				}
+			}
+		})
+	}
+	if sourceCalls != 1 {
+		t.Fatalf("切换策略重新生成了位图：%d", sourceCalls)
+	}
+	if !(new(Icon)).PixelSnap() || !(new(Image)).PixelSnap() {
+		t.Fatal("零值应允许对齐")
+	}
+}
+
+// 在 1:1 条纹内部采样，默认对齐为白色，关闭后按 .21875 像素线性插值得到 199。
+// 预乘 sRGB/RGBA8，容差 1 只覆盖 8 位转换舍入；不采样边缘 AA。
+func TestImageWidgetsPixelSnapPixels(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	for y := 0; y < 8; y++ {
+		for x := 0; x < 8; x++ {
+			c := uint8(0)
+			if x%2 == 1 {
+				c = 255
+			}
+			src.SetRGBA(x, y, color.RGBA{c, c, c, 255})
+		}
+	}
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		for _, icon := range []bool{false, true} {
+			var w interface {
+				Widget
+				SetPixelSnap(bool)
+			}
+			if icon {
+				w = NewIcon(testIconImage(func(int, int, Color) image.Image { return src }))
+			} else {
+				i := NewImage(src)
+				i.SetContentSize(geometry.Size{Width: 8 / scale, Height: 8 / scale})
+				w = i
+			}
+			w.Arrange(geometry.Rect(4.21875/scale, 3.21875/scale, 8/scale, 8/scale))
+			backend, err := software.NewPainter(&transparentFrame{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, snap := range []bool{true, false, true} {
+				w.SetPixelSnap(snap)
+				result, err := backend.RenderImage(20, 16, scale, func() {
+					backend.Clear(Color{})
+					paintWidget(w, newPainter(backend, geometry.Rect(0, 0, 20/scale, 16/scale)))
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := color.RGBAModel.Convert(result.At(5, 6)).(color.RGBA)
+				want := 199
+				if snap {
+					want = 255
+				}
+				if math.Abs(float64(int(got.R)-want)) > 1 || got.G != got.R || got.B != got.R || got.A != 255 {
+					t.Fatalf("icon=%v scale=%g snap=%v：采样=%v，预期灰度=%d", icon, scale, snap, got, want)
+				}
+			}
+			switch i := w.(type) {
+			case *Icon:
+				i.clearImageCache()
+			case *Image:
+				i.releaseImage()
+			}
+			backend.Destroy()
+		}
+	}
+}

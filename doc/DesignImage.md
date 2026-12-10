@@ -84,9 +84,9 @@ NanoVG 延迟提交绘制，因此不能在已记录 DrawImage 后覆盖相同�
 
 ### Software
 
-资源持有一次转换后的预乘 BGRA 快照，`Update` 复用其像素缓冲。无旋转/错切且目标边界落在物理像素上时，
-使用直接最近邻缩放和 source-over 合成，避免为每个像素调用 `image.Image.At` 和
-rasterizer；任意 Transform 继续走通用四边形逆映射路径，保证功能完整。
+资源持有一次转换后的预乘 BGRA 快照，`Update` 复用其像素缓冲。图片使用预乘
+双线性采样和 source-over 合成；整数定位不隐含最近邻缩放。任意 Transform
+通过四边形逆映射采样，绘制原点的对齐资格由共享 pixelsnap.Image 决定。
 虽然像素绘制同步完成，仍遵守统一的帧内延迟释放契约；End 的呈现错误或 panic
 也会清理 pending 图片和活动帧状态。
 
@@ -123,6 +123,26 @@ ui.Image(captured).ContentSize(originalSize.Width, originalSize.Height)
 逻辑显示尺寸的区分。Qt 用图片的 device pixel ratio 表达两者关系；GOUI 保持标准
 `image.Image`，由控件显式表达逻辑尺寸，避免增加带 DPI 的图片类型或从当前屏幕
 反推图片密度。此处是上层测量与绘制参数调整，不改变三种后端的 DrawImage 契约。
+
+### 像素对齐策略
+
+```go
+func (i *Image) PixelSnap() bool
+func (i *Image) SetPixelSnap(enabled bool)
+
+ui.Image(bitmap).PixelSnap(false)
+```
+
+默认 true 表示允许 Painter 自动对齐，实际仍须满足纯平移及源像素与目标物理像素
+1:1 的 DrawImage 条件。false 在自身绘制期间临时关闭对齐，返回时恢复；true 不会
+强制开启调用方已关闭的策略。不修改内容尺寸、布局、命中和 Snapshot，也不重新
+上传图片；仅在值变化时请求重绘。声明式 modifier 删除后恢复 true。
+
+UI 图标、工具栏、原尺寸截图和 ScrollView 内 1:1 图片默认以清晰度优先，接受位移
+量化；非 1:1 缩放和旋转保留连续几何。连续缩放动画应全程关闭 PixelSnap，避免
+经过恰好 1:1 时切换定位；特殊平移动画或与文字精确同步的组合也可主动关闭。
+控件不检测动画、滚动或静止，不实现动画中心锚定。共享锚点可由自定义 Paint 使用
+零尺寸 SnapRect 查询；几何换算始终留在 graphics Painter。
 
 ### 生命周期
 

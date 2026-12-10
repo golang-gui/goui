@@ -12,9 +12,10 @@ import (
 // pixel contributes one DIP to the content's width and height.
 type Image struct {
 	WidgetBase
-	img         image.Image
-	contentSize geometry.Size
-	paintImage  graphics.Image
+	img               image.Image
+	contentSize       geometry.Size
+	paintImage        graphics.Image
+	pixelSnapDisabled bool
 }
 
 func NewImage(img image.Image) *Image {
@@ -40,6 +41,21 @@ func (i *Image) SetImage(img image.Image) {
 // ContentSize returns the explicitly configured content size in DIP.
 // A zero size means that the source pixel dimensions are used as DIP.
 func (i *Image) ContentSize() geometry.Size { return i.contentSize }
+
+// PixelSnap reports whether the image allows automatic pixel alignment. The
+// default is true; the current Painter policy and image geometry also apply.
+func (i *Image) PixelSnap() bool { return !i.pixelSnapDisabled }
+
+// SetPixelSnap controls automatic alignment for this image. Disable it for
+// continuous animations or coordinated drawing with other content. It affects
+// only painting, preserving the content size and cached image resource.
+func (i *Image) SetPixelSnap(enabled bool) {
+	if i.PixelSnap() == enabled {
+		return
+	}
+	i.pixelSnapDisabled = !enabled
+	i.RequestPaint()
+}
 
 // SetContentSize sets the content's logical width and height independently of
 // its pixel resolution. Both dimensions must be finite and positive; otherwise
@@ -80,6 +96,11 @@ func (i *Image) Paint(p Painter) {
 			i.paintImage, _ = p.NewImage(i.img)
 		}
 		if i.paintImage != nil {
+			if i.pixelSnapDisabled {
+				p.Save()
+				defer p.Restore()
+				p.SetPixelSnap(false)
+			}
 			p.DrawImage(geometry.Rectangle{Size: i.naturalSize()}, i.paintImage)
 		}
 	}

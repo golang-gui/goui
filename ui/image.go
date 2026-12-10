@@ -10,8 +10,9 @@ import (
 
 type ImageView struct {
 	ViewBase[ImageView]
-	img         image.Image
-	contentSize geometry.Size
+	img               image.Image
+	contentSize       geometry.Size
+	pixelSnapDisabled bool
 }
 
 func Image(img image.Image) *ImageView {
@@ -33,6 +34,13 @@ func (v *ImageView) ContentSize(width, height float32) *ImageView {
 	return v
 }
 
+// PixelSnap allows automatic alignment by default. Disable it for continuous
+// animations; removing the modifier restores the default.
+func (v *ImageView) PixelSnap(enabled bool) *ImageView {
+	v.pixelSnapDisabled = !enabled
+	return v
+}
+
 func (v *ImageView) Mount(BuildContext) gui.Widget {
 	return gui.NewImage(v.img)
 }
@@ -43,6 +51,7 @@ func (v *ImageView) Update(_ BuildContext, widget gui.Widget) {
 		imageWidget.SetImage(v.img)
 	}
 	imageWidget.SetContentSize(v.contentSize)
+	imageWidget.SetPixelSnap(!v.pixelSnapDisabled)
 }
 
 func (v *ImageView) Unmount(BuildContext, gui.Widget) {}

@@ -292,6 +292,32 @@ func TestRootUpdatesImageAndCommonFields(t *testing.T) {
 	}
 }
 
+func TestRootReconcilesImagePixelSnap(t *testing.T) {
+	root := newRoot()
+	src := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	w := root.update(Image(src)).(*gui.Image)
+	if !w.PixelSnap() {
+		t.Fatal("默认应允许对齐")
+	}
+	if root.update(Image(src).PixelSnap(false)) != w || w.PixelSnap() {
+		t.Fatal("没有原位协调 PixelSnap")
+	}
+	w.SetPixelSnap(true)
+	root.update(Image(src).PixelSnap(false))
+	if w.PixelSnap() {
+		t.Fatal("相同源图片阻止策略更新")
+	}
+	root.update(Image(src).PixelSnap(true))
+	if !w.PixelSnap() {
+		t.Fatal("显式开启失败")
+	}
+	w.SetPixelSnap(false)
+	root.update(Image(src))
+	if !w.PixelSnap() {
+		t.Fatal("移除 modifier 未恢复默认值")
+	}
+}
+
 func TestRootReconcilesImageContentSize(t *testing.T) {
 	root := newRoot()
 	img := image.NewRGBA(image.Rect(0, 0, 600, 285))
