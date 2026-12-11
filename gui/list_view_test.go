@@ -16,6 +16,186 @@ import (
 
 var listContentSizeBenchmark geometry.Size
 
+func TestListViewMeasureSeparatesNaturalWidthFromViewport(t *testing.T) {
+	lv := NewListView()
+	model := NewSliceListModel([]int{0, 1, 2})
+	d := newMockListDelegate(nil)
+	d.widths = map[int]float32{0: 120, 1: 200, 2: 80}
+	lv.SetModel(model)
+	lv.SetDelegate(d)
+	t.Cleanup(func() { lv.SetModel(nil) })
+	for _, width := range []float32{800, 300, 100, 800} {
+		lv.LayoutVisible(geometry.Size{Width: width, Height: 30}, geometry.Point{})
+		before, bounds, setups, binds := lv.ContentSize(), lv.items[0].Rect(), d.setups, len(d.binds)
+		for _, tc := range []struct {
+			c    layout.Constraint
+			want geometry.Size
+		}{
+			{layout.Unbounded(), geometry.Size{Width: 200, Height: 30}},
+			{layout.Loose(geometry.Size{Width: 100, Height: 20}), geometry.Size{Width: 100, Height: 20}},
+			{layout.Tight(geometry.Size{Width: 600, Height: 50}), geometry.Size{Width: 600, Height: 50}},
+		} {
+			if got := lv.Measure(tc.c).Size; got != tc.want {
+				t.Fatalf("视口=%g，测量=%v，期望=%v", width, got, tc.want)
+			}
+		}
+		if lv.ContentSize() != before || lv.items[0].Rect() != bounds || d.setups != setups || len(d.binds) != binds {
+			t.Fatal("测量查询改写已分配几何或重新实现行")
+		}
+		if before.Width != max(width, 200) {
+			t.Fatal("滚动范围没有保留视口下限", before)
+		}
+	}
+	lv.SetMinSize(geometry.Size{Width: 250, Height: 40})
+	if got := lv.Measure(layout.Unbounded()).Size; got != (geometry.Size{Width: 250, Height: 40}) {
+		t.Fatal("自身最小尺寸失效", got)
+	}
+	lv.SetMaxSize(geometry.Size{Width: 180, Height: 20})
+	if got := lv.Measure(layout.Unbounded()).Size; got != (geometry.Size{Width: 180, Height: 20}) {
+		t.Fatal("自身最大尺寸失效", got)
+	}
+	lv.SetMinSize(geometry.Size{})
+	lv.SetMaxSize(geometry.Size{})
+	model.Remove(1)
+	if got := lv.Measure(layout.Unbounded()).Size; got != (geometry.Size{Width: 120, Height: 20}) {
+		t.Fatal("删除最宽项没有更新自然期望尺寸", got)
+	}
+	if lv.ContentSize().Width != 800 {
+		t.Fatal("删除最宽项丢失已分配视口下限")
+	}
+	model.SetItems(nil)
+	if lv.Measure(layout.Unbounded()).Size != (geometry.Size{}) || lv.ContentSize() != (geometry.Size{}) {
+		t.Fatal("清空模型未清理自然尺寸和范围")
+	}
+}
+
+func TestListViewNaturalWidthInvalidatesWithinViewport(t *testing.T) {
+	setTestApplication(t, nil)
+	lv := NewListView()
+	model := NewSliceListModel(make([]int, 100))
+	d := newMockListDelegate(nil)
+	d.widths = make(map[int]float32)
+	for i := range 100 {
+		d.widths[i] = 100
+	}
+	d.widths[5], d.widths[10] = 200, 500
+	lv.SetModel(model)
+	lv.SetDelegate(d)
+	scroll := NewScrollView()
+	scroll.SetChild(lv)
+	win := testWindowWithSurface(&window{surfaceBase: surfaceBase{rootBase: rootBase{width: 300, height: 20}}})
+	win.SetWidget(scroll)
+	t.Cleanup(win.Destroy)
+	settle := func() {
+		t.Helper()
+		for range 8 {
+			win.updateStateStyles()
+			win.layoutFrame(scroll)
+			if !win.layoutDirty && len(win.stateStyles) == 0 {
+				return
+			}
+		}
+		t.Fatal("列表布局未收敛")
+	}
+	settle()
+	before := lv.ContentSize()
+	scroll.SetScrollY(50)
+	if lv.ContentSize() != before || !win.layoutDirty || lv.Measure(layout.Unbounded()).Width != 200 {
+		t.Fatal("范围不变时自然宽度增长未正确失效", before, lv.ContentSize(), win.layoutDirty)
+	}
+	settle()
+	scroll.SetScrollY(60)
+	if win.layoutDirty {
+		t.Fatal("自然尺寸与范围都不变的行更替失效了根布局")
+	}
+	scroll.SetScrollY(100)
+	if !win.layoutDirty {
+		t.Fatal("宽项进入后没有保留滚动范围变化通知")
+	}
+	settle()
+	if scroll.Snapshot().MaxScrollX <= 0 {
+		t.Fatal("横向范围没有更新")
+	}
+	model.Remove(10)
+	d.widths[10] = 100
+	settle()
+	if scroll.Snapshot().MaxScrollX != 0 || lv.Measure(layout.Unbounded()).Width != 200 {
+		t.Fatal("删除最宽项破坏范围或离屏自然宽度缓存")
+	}
+}
+
+func TestListViewNaturalWidthTracksCachedMeasurements(t *testing.T) {
+	lv := NewListView()
+	model := NewSliceListModel(make([]int, 8))
+	d := newMockListDelegate(nil)
+	d.widths = map[int]float32{0: 500, 1: 500, 2: 400, 3: 300, 4: 120, 5: 120, 6: 120, 7: 120}
+	lv.SetModel(model)
+	lv.SetDelegate(d)
+	t.Cleanup(func() { lv.SetModel(nil) })
+	check := func(want float32) {
+		t.Helper()
+		// 独立扫描作为缓存摘要的参考，不依赖生产代码的更新路径。
+		var widest float32
+		for _, width := range lv.widths {
+			widest = max(widest, width)
+		}
+		if lv.naturalWidthDirty || lv.naturalWidth != widest || widest != want {
+			t.Fatalf("自然宽度摘要=%g，缓存最大值=%g，预期=%g，待重建=%t", lv.naturalWidth, widest, want, lv.naturalWidthDirty)
+		}
+		if got := lv.Measure(layout.Unbounded()).Width; got != want {
+			t.Fatalf("自然宽度测量=%g，预期=%g", got, want)
+		}
+		if got := lv.ContentSize().Width; got != max(want, lv.viewport.Width) {
+			t.Fatal("滚动范围未应用视口下限", got)
+		}
+	}
+	lv.LayoutVisible(geometry.Size{Width: 800, Height: 80}, geometry.Point{})
+	check(500)
+	viewport := geometry.Size{Width: 800, Height: 20}
+	lv.LayoutVisible(viewport, geometry.Point{})
+	setups := d.setups
+	d.widths[0], d.widths[1] = 450, 450
+	lv.Refresh()
+	lv.LayoutVisible(viewport, geometry.Point{})
+	check(450) // 同一批中多个并列最大值收缩，视口仍主导滚动宽度。
+	d.widths[0] = 300
+	lv.Refresh()
+	lv.LayoutVisible(viewport, geometry.Point{})
+	check(450) // 另一并列最大值没有收缩。
+	lv.items[1].SetVisible(false)
+	lv.LayoutVisible(viewport, geometry.Point{})
+	check(400) // 隐藏最大项按零宽计入，保留其他缓存行。
+	if lv.ContentSize().Height != 70 {
+		t.Fatal("隐藏项的高度更新被宽度摘要干扰", lv.ContentSize())
+	}
+	d.widths[2] = 250
+	lv.Refresh()
+	lv.LayoutVisible(viewport, geometry.Point{})
+	check(300)
+	if d.setups != setups || len(lv.items) != 3 || len(lv.widths) != 8 {
+		t.Fatal("重建宽度摘要重新实现了离屏行", d.setups, len(lv.items), len(lv.widths))
+	}
+	lv.items[1].SetVisible(true)
+	d.widths[1] = 600
+	lv.Refresh()
+	lv.LayoutVisible(viewport, geometry.Point{})
+	check(600)
+	model.Remove(1)
+	check(300)
+	model.Insert(0, 42)
+	check(300) // 插入只重映射已知宽度，不测量新行。
+	model.SetItems([]int{0, 1})
+	if lv.naturalWidth != 0 || len(lv.widths) != 0 || lv.Measure(layout.Unbounded()).Width != 0 {
+		t.Fatal("粗粒度重载未清理自然宽度摘要")
+	}
+	lv.LayoutVisible(viewport, geometry.Point{})
+	check(600)
+	lv.SetDelegate(newMockListDelegate(nil))
+	if lv.naturalWidth != 0 || lv.naturalWidthDirty {
+		t.Fatal("替换Delegate未清理自然宽度摘要")
+	}
+}
+
 func BenchmarkListViewContentSize(b *testing.B) {
 	for _, count := range []int{1000, 10000, 1000000} {
 		b.Run(fmt.Sprintf("items=%d", count), func(b *testing.B) {
@@ -30,6 +210,60 @@ func BenchmarkListViewContentSize(b *testing.B) {
 				listContentSizeBenchmark = lv.ContentSize()
 			}
 		})
+	}
+}
+
+func BenchmarkListViewWidthHistory(b *testing.B) {
+	for _, count := range []int{1000, 100000} {
+		for _, operation := range []string{"Measure", "ContentSize", "ViewportResize", "Unchanged", "Growth", "MaxShrinkCycle"} {
+			b.Run(fmt.Sprintf("cached=%d/%s", count, operation), func(b *testing.B) {
+				model := NewSliceListModel(make([]int, count))
+				lv := NewListView()
+				d := newMockListDelegate(nil)
+				d.widths = make(map[int]float32)
+				for i := range 32 {
+					d.widths[i] = 128
+				}
+				lv.SetModel(model)
+				lv.SetDelegate(d)
+				viewport := geometry.Size{Width: 100, Height: 320}
+				lv.LayoutVisible(viewport, geometry.Point{})
+				// 模拟已滚动过大量行留下的宽度缓存；不创建离屏Widget。
+				for i := range count {
+					lv.widths[i] = 128
+				}
+				// 走模型增量路径建立摘要，兼容修复前实现的对照运行。
+				model.Append(0)
+				lv.LayoutVisible(viewport, geometry.Point{})
+				b.Cleanup(func() { lv.SetModel(nil) })
+				b.ReportAllocs()
+				b.ResetTimer()
+				for i := 0; i < b.N; i++ {
+					switch operation {
+					case "Measure":
+						listContentSizeBenchmark = lv.Measure(layout.Unbounded()).Size
+					case "ContentSize":
+						listContentSizeBenchmark = lv.ContentSize()
+					case "ViewportResize":
+						viewport.Width = 100 + float32(i%2)
+						lv.LayoutVisible(viewport, geometry.Point{})
+					default:
+						width := float32(128)
+						if operation == "Growth" {
+							width += float32(i)
+						} else if operation == "MaxShrinkCycle" {
+							width = 256 + 256*float32(i%2)
+						}
+						for index := range 32 {
+							d.widths[index] = width
+						}
+						lv.Refresh()
+						lv.LayoutVisible(viewport, geometry.Point{})
+					}
+					d.binds, d.unbinds = d.binds[:0], d.unbinds[:0]
+				}
+			})
+		}
 	}
 }
 
@@ -269,7 +503,8 @@ func TestListViewRecyclingInvalidatesOnlyChangedExtents(t *testing.T) {
 			lv := NewListView()
 			lv.SetModel(NewSliceListModel(make([]int, 100)))
 			d := &changingListDelegate{mockListDelegate: newMockListDelegate(nil)}
-			d.widths = map[int]float32{5: 100}
+			// “unchanged”同时保持自然期望宽度和滚动范围不变。
+			d.widths = map[int]float32{0: 100, 1: 100, 5: 100}
 			if mode == "width" {
 				d.widths[5] = 500
 			}
