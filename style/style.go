@@ -398,36 +398,73 @@ func Sheet(rules ...Rule) StyleSheet {
 		}
 		return 0
 	})
-	return sheet{rules: ordered}
+	names := make(map[string]*namedRules)
+	for i := range ordered {
+		rule := &ordered[i]
+		name := names[rule.Sel.Name]
+		if name == nil {
+			name = &namedRules{parts: make(map[string]*partRules)}
+			names[rule.Sel.Name] = name
+		}
+		if rule.Sel.Part == PartDefault && rule.Sel.State == Normal {
+			name.base = name.base.merge(rule.Style)
+			continue
+		}
+		part := name.parts[rule.Sel.Part]
+		if part == nil {
+			part = new(partRules)
+			name.parts[rule.Sel.Part] = part
+		}
+		if rule.Sel.State == Normal {
+			part.base = part.base.merge(rule.Style)
+		} else {
+			part.states = append(part.states, stateRule{state: rule.Sel.State, style: rule.Style})
+		}
+	}
+	for _, name := range names {
+		for _, part := range name.parts {
+			part.base = name.base.merge(part.base)
+		}
+	}
+	return sheet{names: names}
 }
 
 type sheet struct {
-	rules []Rule
+	names map[string]*namedRules
 }
 
+type namedRules struct {
+	base  Style
+	parts map[string]*partRules
+}
+
+type partRules struct {
+	base   Style
+	states []stateRule
+}
+
+type stateRule struct {
+	state State
+	style Style
+}
+
+// Sheet compiles normal defaults and Part overrides once. Only the selected
+// Part's state rules are visited here, in their original stable priority order.
 func (s sheet) Resolve(sel Sel) Style {
-	return resolveRules(sel, s.rules, Style{})
-}
-
-// Rules are sorted once by Sheet. Normal defaults and the requested Part
-// precede subset-matching state rules; states from other Parts never leak.
-func resolveRules(sel Sel, rules []Rule, base Style) Style {
+	name := s.names[sel.Name]
+	if name == nil {
+		return Style{}
+	}
+	part := name.parts[sel.Part]
+	if part == nil {
+		return name.base
+	}
+	base := part.base
 	state := sel.State.Normalized()
-	for _, rule := range rules {
-		if rule.Sel.Name == sel.Name && rule.Sel.Part == PartDefault && rule.Sel.State == Normal {
-			base = base.merge(rule.Style)
-		}
-	}
-	if sel.Part != PartDefault {
-		for _, rule := range rules {
-			if rule.Sel.Name == sel.Name && rule.Sel.Part == sel.Part && rule.Sel.State == Normal {
-				base = base.merge(rule.Style)
-			}
-		}
-	}
-	for _, rule := range rules {
-		if rule.Sel.Name == sel.Name && rule.Sel.Part == sel.Part && rule.Sel.State != Normal && state.Has(rule.Sel.State) {
-			base = base.merge(rule.Style)
+	for i := range part.states {
+		rule := &part.states[i]
+		if state.Has(rule.state) {
+			base = base.merge(rule.style)
 		}
 	}
 	return base
