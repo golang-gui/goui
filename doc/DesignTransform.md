@@ -141,13 +141,49 @@ Software 后端的位图（`DrawImage`/`DrawTextLayout`）走 `drawBitmap`：把
 
 ### 6. 嵌套语义（gui.Painter 集成）
 
-GUI 按 Widget 的实际分配遍历，组合绘制原点与当前局部矩阵，
-有效变换为 `Translate(绘制原点).Multiply(userXform)`。局部图元原样传给
+GUI 按 Widget 的实际分配遍历，组合绘制原点、祖先 Zoom 倍率与当前局部矩阵，
+有效变换为 `Translate(绘制原点).Scale(子树倍率, 子树倍率).Multiply(userXform)`。局部图元原样传给
 `graphics.Painter`。用户设置的小数平移、缩放、错切和旋转保留其数学含义。
 
 `Save/Restore` 保存本次回调内的绘图状态，子控件和兄弟控件从各自分配开始。
 滚动布局提交父局部矩形，GUI 绘制、命中和语义查询按相同规则累计这些分配。
 [Widget Painter 的坐标与裁剪](DesignWidgetPainter.md#5-坐标transform-与-clip)
+
+### 6.1 Widget 子树布局缩放
+
+`gui.Zoom` 是单子控件容器，`NewZoom()` 默认倍率为 1，`SetScale(float32)`
+接受正向等比倍率，非正或非有限值恢复为 1。`ui.Zoom(child).Scale(value)`
+仅协调同一 GUI 控件；省略 Scale 恢复 1，倍率变化保留子树身份、编辑状态和连接。
+普通控件不需要维护倍率，也不修改字体、间距或图标大小属性。
+
+- Measure 将父约束除以倍率，保留无界轴；子测量尺寸和基线乘以倍率报告。
+- Arrange 保留容器的父局部矩形，将除以倍率的零原点分配交给子控件。
+- 容器自身的尺寸提示、样式和 MainWeight 使用父空间 DIP；对子树的倍率只在
+  进入子控件时生效。嵌套倍率相乘，不改变 DIP 定义或平台 DPI。
+- 树遍历统一累计平移与正向等比缩放，绘制、结构 clip、Pick、局部事件位置、
+  IsDrawable 和 Snapshot 使用同一映射；Snapshot Bounds 仍是窗口局部 DIP。
+- EventContext.Event 保持平台原始窗口事件；WheelInfo 的 Pixel 距离转换到
+  接收控件局部 DIP，Step 数量不变。点击／拖动识别阈值仍使用宿主 DIP。
+- 输入法光标和 Popup／Tooltip 锚点转换为窗口 DIP。Popup 是独立 Root，
+  内容倍率不跨 Root 隐式继承；应用需要时在弹出内容显式组合 Zoom。
+- RenderWidget 排除目标控件祖先的缩放，保留目标内部的 Zoom，与其独立分配
+  尺寸契约一致。PixelScale 包含子树倍率，文字、SVG 和位图缓存据此选择栅格分辨率。
+
+`Zoom(ScrollView(content))` 同时缩放滚动条和内容；
+`ScrollView(Zoom(content))` 保持滚动条大小，仅转换内容。后者的 Zoom 只在直接
+子控件支持虚拟滚动时转发该行为，并逐层转换范围、视口、偏移及 Reveal；普通
+子树继续走 ScrollView 的 Direction 测量规则。视口尺寸只随分配和倍率变化，
+不能因滚动偏移的舍入变化而触发重新换行。端点换算朝保持末端可达的可表示 DIP
+方向进行，属于浮点表示处理，不是物理像素对齐。
+
+应用负责倍率选择、快捷键、持久化和交互锚点。容器不安装 Ctrl+滚轮等全局行为，
+不提供任意旋转／错切，也不以缩放整窗位图替代按有效分辨率绘制。
+
+参考的公开契约是 [Avalonia LayoutTransformControl](https://docs.avaloniaui.net/controls/layout/layouttransformcontrol)
+与 [Flutter Transform](https://api.flutter.dev/flutter/widgets/Transform-class.html) 文档
+（2026-12 查阅）：前者区分参与布局的变换，后者说明绘制变换不改变布局占用。
+GOUI 采用参与布局的独立容器和显式边界，只支持当前需求的正向等比缩放；这些
+文档不作为 GOUI 原生输入、资源或平台行为已经通过运行验证的证据。
 
 ### 7. clip 与 transform 的交互（重要）
 

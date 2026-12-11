@@ -10,7 +10,8 @@ EventDispatcher 的命中和传播、当前手势裁决、捕获或原生拖放�
 控制器发出的信号使用普通 Go 值表达本次输入信息。ClickInfo、MotionInfo、DragInfo、
 WheelInfo 的 Position 均为当前控件局部 DIP；原始 events.PointerEvent／WheelEvent
 中的 Position 保持宿主局部 DIP，不原地修改，避免父子控制器重复转换。
-按钮掩码、modifier、滚轮 delta／mode 保留原始含义，只有位置转换到控件坐标。
+按钮掩码、modifier 和滚轮 mode 保留原始含义。WheelInfo 的 Pixel delta 随祖先
+Zoom 换算为接收控件局部 DIP，Step delta 保留无量纲步数；原始 WheelEvent 不变。
 
 EventContext.Event／Position 继续用于自定义 EventController 的原始输入处理；
 使用控制器信号时直接读取 Info，无须对 ctx.Event 做类型断言。ctx.StopPropagation
@@ -79,7 +80,7 @@ Button 等 Widget 的无参数业务点击信号保持现状；其内部改为�
 | Motion.ConnectMotion | func(EventContext, MotionInfo)；含 PointerType/ID、Buttons，位置局部化 |
 | Drag.ConnectBegin／Update／End | func(EventContext, DragInfo)；含 PointerType/ID、Position、Button、Buttons、Modifiers |
 | Drag.ConnectCanceled | func(GestureCancelReason)，取代无参数 ConnectCancel；只有已开始的拖动报告取消 |
-| Wheel.ConnectScroll | func(EventContext, WheelInfo)；位置局部化，delta／mode 不变 |
+| Wheel.ConnectScroll | func(EventContext, WheelInfo)；位置与Pixel delta局部化，Step步数／mode不变 |
 | Key.ConnectKeyDown／KeyUp | 保留 func(EventContext, events.KeyEvent)；native PreventDefault 的同步响应契约不变 |
 | ContextMenu.ConnectRequest | func(EventContext, ContextMenuInfo) |
 | ui.OnContextMenu | 薄转发同一 EventContext 与 ContextMenuInfo，保留声明式连接替换及卸载清理 |
