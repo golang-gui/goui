@@ -16,6 +16,7 @@
 //
 // 自动断言额外覆盖：初始无离屏 Paint／栅格生成、稳定离屏请求不转发、布局失效保留、
 // 一 DIP 部分可见、RenderWidget 不发 Frame／AfterPaint、状态与 Snapshot.Visible 保持。
+// 先等待宿主空闲再记录静止基线，滚动后等待实际绘制条件；全程 30 秒超时。
 // FPS 是 CPU 完成间隔，不是 GPU／显示刷新率。副作用为一个窗口及终端输出，不写文件、
 // 不启动 DevServer；重启复位。自动模式输出 PASS 后退出，提前关闭视为未完成验收。
 package main
@@ -185,12 +186,17 @@ func main() {
 	step := 0
 	var settled diagnostics.Snapshot
 	var generations, probePaints int
+	deadline := time.Now().Add(30 * time.Second)
 	timer := app.NewTimer()
 	timer.ConnectTimeout(func() {
+		check(time.Now().Before(deadline), fmt.Sprintf("等待步骤 %d 超时：frames=%d generations=%d", step, frames(capture.Snapshot()), c.generations))
 		switch step {
 		case 0:
 			s := capture.Snapshot()
 			check(len(s.Roots) == 1 && s.Roots[0].Completed > 0, "缺少初始完成帧")
+			if !s.Roots[0].Idle {
+				return
+			}
 			if requested := os.Getenv("GOUI_PLAT_PAINTER"); requested != "" {
 				check(strings.EqualFold(s.Roots[0].Backend, requested), "未使用指定绘制后端")
 			}
@@ -204,11 +210,17 @@ func main() {
 		case 3:
 			scroll.SetScrollY(400)
 		case 4:
+			if frames(capture.Snapshot()) <= frames(settled)+3 || c.generations == 0 {
+				return
+			}
 			check(gui.IsDrawable(c.linear) && gui.IsDrawable(c.circular) && gui.IsDrawable(c.area), "滚动后指示器仍不可绘制")
 			check(frames(capture.Snapshot()) > frames(settled)+3 && c.generations > 0, "滚回后被动连接没有恢复活动")
 		case 5:
 			scroll.SetScrollY(0)
 		case 6:
+			if !capture.Snapshot().Roots[0].Idle {
+				return
+			}
 			settled = capture.Snapshot()
 			generations, probePaints = c.generations, c.probe.paints
 			check(!gui.IsDrawable(c.linear) && !gui.IsDrawable(c.area), "滚动后指示器没有裁出")
@@ -225,17 +237,29 @@ func main() {
 			check(frames(capture.Snapshot()) == frames(settled), "RenderWidget 调度了屏幕帧")
 			c.probe.RequestLayout()
 		case 12:
+			if frames(capture.Snapshot()) == frames(settled) {
+				return
+			}
 			check(frames(capture.Snapshot()) > frames(settled), "丢弃了屏幕外布局失效")
 			scroll.SetScrollY(689) // 色块仅剩一 DIP，必须继续认为可绘制。
 		case 13:
+			if c.probe.paints <= probePaints+1 {
+				return
+			}
 			check(gui.IsDrawable(c.probe) && c.probe.paints > probePaints+1, "部分可见内容被剔除")
 			scroll.SetScrollY(400)
 			settled = capture.Snapshot()
 		case 14:
+			if frames(capture.Snapshot()) <= frames(settled)+3 {
+				return
+			}
 			check(frames(capture.Snapshot()) > frames(settled)+3 && c.linear.Indeterminate() && c.circular.Indeterminate(), "滚回没有保留并恢复忙等待")
 			check(c.probe.Snapshot().Visible, "滚动改变了语义 Visible")
 			c.busy(false)
 		case 15:
+			if !capture.Snapshot().Roots[0].Idle {
+				return
+			}
 			settled = capture.Snapshot()
 		case 16, 17:
 			check(frames(capture.Snapshot()) == frames(settled), "停止后仍有持续活动")
