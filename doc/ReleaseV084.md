@@ -1,7 +1,9 @@
 # GOUI v0.8.4 发布说明
 
-状态：**发布准备中，候选提交尚未冻结**。比较基线为 v0.8.3；计划同步发布
-Demo **0.8.4 / build 1**。正式下载仍以仓库首页列出的已发布版本为准。
+状态：**已发布（2026-12-11）**。比较基线为 v0.8.3；同步发布
+Demo **0.8.4 / build 1**，下载见 [GOUI v0.8.4](https://github.com/golang-gui/goui/releases/tag/v0.8.4)。
+发布源码固定为提交
+[72d4a3766b8f02a2b411bb31c5db83a8a92196a8](https://github.com/golang-gui/goui/commit/72d4a3766b8f02a2b411bb31c5db83a8a92196a8)。
 
 当前仍处于 v0.x，升级前请检查下面的 API 与行为迁移，特别是 DrawingArea、
 自定义 Painter 实现和像素对齐策略。
@@ -110,9 +112,11 @@ ContentBox 默认处理四边，可通过 InsetEdges 选择物理边。普通容
 
 ## Demo 与分发范围
 
-计划从同一冻结候选提交重建 Demo 0.8.4 / build 1，正式目标继续为
-Windows amd64、Linux amd64/X11 和 macOS arm64。基础页显示版本、打包配置及
-发布附件版本应一致。正式附件、签名与下载入口在本轮发布完成后补充。
+Demo 0.8.4 / build 1 从上述同一冻结提交构建，正式目标继续为
+Windows amd64、Linux amd64/X11 和 macOS arm64。基础页、打包配置及发布附件的
+版本一致；macOS ZIP 中的 app 已完成 Developer ID 签名、Apple 公证和票据装订。
+Windows EXE 未做 Authenticode 签名。三平台附件、构建来源及 SHA256 见
+[Release](https://github.com/golang-gui/goui/releases/tag/v0.8.4) 的 BUILD-INFO.md 和 SHA256SUMS。
 源码操作说明见 [Demo](../example/demo/README.md#v084-展示与发布准备)。
 
 Android/iOS 继续属于实验性支持。安全区域和触摸修正不代表完整移动产品支持，
@@ -148,10 +152,13 @@ Painter is created; none suppresses all geometry snapping, including SnapRect.
 Icon/Image expose local policies, and animations requiring continuous geometry
 should explicitly select PixelSnapNone.
 
-Demo 0.8.4 / build 1 is planned for Windows amd64, Linux amd64/X11 and macOS arm64.
-This release is being prepared; use the existing published downloads until the
-new artifacts are available. Mobile support remains experimental and does not
-include mobile Popover, Back input or a complete native IME implementation.
+Demo 0.8.4 / build 1 is available for Windows amd64, Linux amd64/X11 and macOS arm64
+from the [Release](https://github.com/golang-gui/goui/releases/tag/v0.8.4). All three
+artifacts use the frozen source commit listed above. The macOS app is Developer ID
+signed, Apple-notarized and stapled; Windows has no Authenticode signature. See the
+attached BUILD-INFO.md and SHA256SUMS for provenance and checksums. Mobile support
+remains experimental and does not include mobile Popover, Back input or a complete
+native IME implementation.
 
 For v0.9.0, logical DIP and shared geometry are planned to migrate directly from
 float32 to float64 to improve precision for large documents, lists and coordinates.
