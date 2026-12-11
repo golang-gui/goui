@@ -93,7 +93,7 @@ func dragControllers(root Widget) (hasController bool, formats []dragdrop.Format
 	return
 }
 
-func updateDragHost(s *dragHostState, app *application, surface platform.Surface, root Widget) {
+func updateDragHost(s *dragHostState, app *application, surface platform.Surface, root Widget, extra ...Widget) {
 	if app == nil || app.platform == nil || surface == nil {
 		return
 	}
@@ -103,6 +103,16 @@ func updateDragHost(s *dragHostState, app *application, surface platform.Surface
 	s.updating = true
 	defer func() { s.updating = false }()
 	needed, formats, targets := dragControllers(root)
+	for _, child := range extra {
+		childNeeded, childFormats, childTargets := dragControllers(child)
+		needed = needed || childNeeded
+		targets = append(targets, childTargets...)
+		for _, format := range childFormats {
+			if !slices.Contains(formats, format) {
+				formats = append(formats, format)
+			}
+		}
+	}
 	if !needed && s.native == nil {
 		return
 	}
@@ -131,11 +141,23 @@ func (w *surfaceBase) dragControllersChanged() {
 		if w.drag.native == nil && w.drag.err != nil {
 			w.drag.attempted = false
 		}
-		updateDragHost(&w.drag, w.app, w.surface, w.Widget())
+		var extra []Widget
+		for _, p := range w.popovers {
+			if p.presentation != nil && p.presentation.drawingHost() == &w.rootBase {
+				extra = append(extra, p.Widget())
+			}
+		}
+		updateDragHost(&w.drag, w.app, w.surface, w.Widget(), extra...)
 	}
 }
 
 func (p *popover) dragControllersChanged() {
+	if p.presentation != nil && p.presentation.drawingHost() != &p.rootBase {
+		if owner := surfaceCore(p.owner); owner != nil {
+			owner.dragControllersChanged()
+		}
+		return
+	}
 	if p.destroyed {
 		return
 	}
@@ -149,6 +171,12 @@ func (p *popover) dragControllersChanged() {
 func dragCapability(root Root) (platform.DragDrop, error) {
 	if h, ok := root.(interface{ rootState() *rootBase }); ok {
 		base := h.rootState()
+		if p, ok := root.(*popover); ok && p.presentation != nil && p.presentation.drawingHost() != base {
+			if owner := surfaceCore(p.owner); owner != nil {
+				owner.dragControllersChanged()
+				return dragCapability(owner.owner())
+			}
+		}
 		// Manual handoff need not register a second pointer controller just to
 		// create the native capability. This is still owned by the same root.
 		if base.drag.native == nil && base.app != nil && base.app.platform != nil && base.surface != nil {

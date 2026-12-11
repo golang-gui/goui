@@ -365,7 +365,7 @@ func (c *windowChrome) queryRegion(p geometry.Point) ChromeRegion {
 		return ChromeRegionDefault
 	}
 	w := c.window
-	if modalRootBlocked(w) || w.modalTarget != nil || w.dispatcher.captureTarget != nil {
+	if modalRootBlocked(w) || w.modalTarget != nil || w.dispatcher.captureTarget != nil || w.overlayAt(p) != nil {
 		return ChromeRegionClient
 	}
 	c.querying = true

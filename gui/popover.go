@@ -29,19 +29,19 @@ const (
 	popoverPlacementLeft
 )
 
-// Popover is a borderless, no-focus floating surface anchored to a Widget, used
+// Popover is an independent, no-native-focus floating Root anchored to a Widget, used
 // for menus, detached toolbars and tooltips. Modal controls owner input
 // exclusivity; AutoDismiss enables standard dismissal requests independently.
 // The control handles those requests and drives Show/Hide/Destroy.
 //
-// A Popover belongs to its anchor's Surface: the native surface is created on
-// Show, retained across anchor unmounts, and released when its current owner
-// Surface is destroyed or a later Show resolves another Surface. NewSharedPopover provides a separate window-shared popup API.
+// A Popover belongs to its anchor's Surface. Show resolves its presentation;
+// Hide retains reusable resources. Owner destruction or migration releases
+// the old binding. NewSharedPopover provides presentation-host caching.
 type Popover interface {
 	Root
 
 	Visible() bool
-	// Transparent reports the immutable native configuration.
+	// Transparent reports the shell transparency configuration.
 	Transparent() bool
 	// StyleName is explicit; an empty name resolves the "popover" style.
 	StyleName() string
@@ -111,9 +111,23 @@ type Popover interface {
 	ConnectClosed(func()) signal.Handle
 }
 
-// PopoverOptions configures the native surface independently of its owner.
+// PopoverPresentation selects the backing used by a floating Root.
+type PopoverPresentation uint8
+
+const (
+	// PopoverPresentationAuto uses native popup support, or an owner overlay when unsupported.
+	PopoverPresentationAuto PopoverPresentation = iota
+	// PopoverPresentationNative requires an independent native popup surface.
+	PopoverPresentationNative
+	// PopoverPresentationOverlay draws in the owner's surface and stays within its client bounds.
+	PopoverPresentationOverlay
+)
+
+// PopoverOptions configures an immutable presentation independently of its owner.
 type PopoverOptions struct {
-	// Transparent requires an alpha surface. Show returns creation failures.
+	// Presentation is fixed for this Popover. The zero value selects Auto.
+	Presentation PopoverPresentation
+	// Transparent enables rounded shells and shadows. Native requires alpha support.
 	Transparent bool
 }
 
@@ -123,6 +137,7 @@ func NewPopover(anchor Widget, options *PopoverOptions) Popover {
 	p := &popover{anchor: anchor, rootBase: rootBase{frameSuspended: true}}
 	if options != nil {
 		p.transparent = options.Transparent
+		p.requestedPresentation = options.Presentation
 	}
 	return p
 }
@@ -204,6 +219,9 @@ type popover struct {
 	anchorArea                *geometry.Rectangle // optional anchor-local area for internal presentations
 	owner                     Surface             // resolved from the anchor; native creation uses its platform Window
 	presentation              popoverPresentation
+	requestedPresentation     PopoverPresentation
+	presentationMode          PopoverPresentation
+	preferOpaqueNative        bool
 	styleName                 string
 	insets                    popoverInsets
 	requestedSize             geometry.Size
@@ -390,7 +408,19 @@ func (p *popover) becomeModalTarget() {
 func (p *popover) resignModalTarget() {
 	if owner := surfaceCore(p.owner); owner != nil {
 		if owner.modalTarget == p {
-			owner.SetModalTarget(nil)
+			var restore ModalTarget
+			for anchor := p.anchor; anchor != nil; {
+				parent, ok := anchor.Root().(*popover)
+				if !ok || parent == p {
+					break
+				}
+				if parent.Visible() && parent.modal && parent.owner == p.owner {
+					restore = parent
+					break
+				}
+				anchor = parent.anchor
+			}
+			owner.SetModalTarget(restore)
 		}
 	} else if p.owner != nil {
 		p.owner.SetModalTarget(nil)
@@ -442,8 +472,15 @@ func (p *popover) DispatchEvent(event events.Event) error {
 		if p.modal && p.owner != nil && !p.ownsModalInput() {
 			return fmt.Errorf("popover: does not own modal keyboard input")
 		}
-		if owner := surfaceCore(p.owner); owner != nil && (owner.destroyed || owner.frameSuspended || owner.modalTarget != nil && owner.modalTarget != p) {
+		if owner := surfaceCore(p.owner); owner != nil && (owner.destroyed || owner.frameSuspended || owner.modalTarget != nil && owner.modalTarget != p && !owner.allowsForwardedPopoverKey(p)) {
 			return fmt.Errorf("popover: owner keyboard input is unavailable")
+		}
+	}
+	if _, key := event.(events.KeyEvent); key {
+		if owner := surfaceCore(p.owner); owner != nil {
+			previous := owner.keyOrigin
+			owner.keyOrigin = p
+			defer func() { owner.keyOrigin = previous }()
 		}
 	}
 	if e, ok := event.(events.DragOfferEvent); ok {
@@ -490,6 +527,9 @@ func (p *popover) Show() error {
 	if p.destroyed {
 		return fmt.Errorf("popover: destroyed")
 	}
+	if p.requestedPresentation > PopoverPresentationOverlay {
+		return fmt.Errorf("popover: invalid presentation %d", p.requestedPresentation)
+	}
 	if p.visible {
 		return nil
 	}
@@ -514,6 +554,9 @@ func (p *popover) Show() error {
 	win, ok := anchorSurface(p.anchor)
 	if !ok {
 		return fmt.Errorf("popover: anchor is not mounted in a Surface")
+	}
+	if parent, ok := p.anchor.Root().(*popover); ok && p.requestedPresentation != PopoverPresentationAuto && p.requestedPresentation != parent.presentationMode {
+		return fmt.Errorf("popover: nested presentation differs from its parent: %w", platform.ErrUnsupported)
 	}
 	showOwner = surfaceCore(win)
 	if owner := showOwner; owner != nil && owner.destroyed {
@@ -697,7 +740,10 @@ func (p *popover) resetInput() {
 // Distinguishes creation/capability failures from failures of native Show.
 // Framework-owned menus and tooltips may retry unsupported alpha creation
 // with an opaque configuration; native Show failures are not retried.
-type popoverCreationError struct{ error }
+type popoverCreationError struct {
+	error
+	popup bool
+}
 
 func (e *popoverCreationError) Unwrap() error { return e.error }
 
@@ -713,6 +759,7 @@ func (p *popover) createPresentation(win Surface) error {
 		p.app = app
 	}
 	p.owner = win
+	p.presentationMode = requestedPresentation(p)
 	if owner := surfaceCore(win); owner != nil {
 		owner.ownPopover(p)
 	}
@@ -731,13 +778,13 @@ func (p *popover) createPresentation(win Surface) error {
 		return fmt.Errorf("popover: destroyed during measurement")
 	}
 
-	presentation, err := newNativePopoverPresentation(p, win)
+	presentation, source, backend, err := newPopoverPresentation(p, win)
 	if err != nil {
 		p.releasePresentation()
 		return err
 	}
 	p.presentation = presentation
-	p.surface, p.painter = presentation.popup, presentation.painter
+	p.surface, p.painter = source, backend
 	p.dragControllersChanged()
 
 	// Keep the anchor close policy separate from Surface resource ownership.
@@ -972,14 +1019,10 @@ func (p *popover) queryPlacement() (popoverPlacementSnapshot, error) {
 	if !finitePopup(point.X) || !finitePopup(point.Y) {
 		return snapshot, fmt.Errorf("popover: non-finite anchor position")
 	}
-	var err error = platform.ErrUnsupported
-	if p.owner != nil {
-		if desktop, ok := p.owner.PlatformWindow().(platform.WindowManagement); ok {
-			snapshot.workArea, err = desktop.WorkAreaAt(point)
-		}
-	}
+	var err error
+	snapshot.workArea, err = presentationArea(p, point)
 	if errors.Is(err, platform.ErrUnsupported) {
-		if !p.workAreaUnsupportedLogged {
+		if !p.workAreaUnsupportedLogged && (p.presentation != nil || p.requestedPresentation == PopoverPresentationNative) {
 			log.Printf("goui: popup work area unsupported; using unconstrained placement")
 			p.workAreaUnsupportedLogged = true
 		}
@@ -1054,30 +1097,32 @@ func (p *popover) paint() {
 		return
 	}
 	defer p.endFrame()
+	if !p.prepareContent() {
+		return
+	}
+	frame := p.frameGeometry()
+	p.drawSurfaceFrame(p.widget, frame.background, frame.border, frame.body, frame.safe, frame.shadow, nil)
+}
+
+func (p *popover) prepareContent() bool {
 	p.widget = liveRoot(p.widget)
 	laidOut := p.layoutDirty
 	if laidOut && !p.layoutContent() {
-		return
+		return false
 	}
 	if laidOut {
 		p.refreshDragMotion(p)
 	}
 	if p.destroyed {
-		return
+		return false
 	}
 	if tips := tooltipsFor(p); tips != nil && tips.host == p {
 		tips.refresh(laidOut)
 		if p.destroyed {
-			return
+			return false
 		}
 	}
-	background, border, shadow := p.surfaceStyle()
-	radius, _ := border.CornerRadius()
-	width, _ := border.BorderWidth()
-	body := p.bodyRect()
-	inset := popoverSafeInset(radius.Max(), width)
-	safe := geometry.Rect(body.X+inset, body.Y+inset, max(0, body.Width-2*inset), max(0, body.Height-2*inset))
-	p.drawSurfaceFrame(p.widget, background, border, body, safe, shadow, nil)
+	return true
 }
 
 // layoutContent preserves the last completed native frame on a failed query.

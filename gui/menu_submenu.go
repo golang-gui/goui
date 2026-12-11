@@ -302,7 +302,7 @@ func (pm *PopoverMenu) filterEvent(e events.Event) bool {
 			return true
 		}
 		owner := surfaceCore(host.owner)
-		if owner == nil || owner.destroyed || owner.frameSuspended || owner.modalTarget != nil && owner.modalTarget != host || host.modal && !host.ownsModalInput() {
+		if owner == nil || owner.destroyed || owner.frameSuspended || !popoverModalContext(host, owner.modalTarget) || host.modal && !host.ownsModalInput() {
 			return true
 		}
 		target := root
@@ -316,7 +316,7 @@ func (pm *PopoverMenu) filterEvent(e events.Event) bool {
 		return true
 	}
 	pointer, ok := e.(events.PointerEvent)
-	if !ok {
+	if !ok || pointer.PointerType != events.PointerTypeMouse {
 		return false
 	}
 	switch pointer.EventType {

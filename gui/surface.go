@@ -120,7 +120,9 @@ type surfaceBase struct {
 	inputBlocked   bool        // private host input boundary during an owned native dialog
 	modalTarget    ModalTarget // the modal element intercepting this host's input; nil when none
 	popoversShown  uint64      // changes whenever an owned surface is shown
-	popovers       []*popover  // currently shown surfaces; lifecycle stays with each popover
+	keyOrigin      *popover    // synchronous source of explicit modeless key forwarding
+	overlayInput   overlayInputState
+	popovers       []*popover // currently shown surfaces; lifecycle stays with each popover
 	destroy        signal.Signal0
 	focusChanged   signal.Signal1[bool]
 
@@ -276,7 +278,12 @@ func (w *surfaceBase) observeVisibility(visible bool) {
 		w.resumeFrames(w.platformWindow)
 	} else {
 		w.suspendFrames()
+		for _, p := range slices.Clone(w.overlays) {
+			p.Hide()
+		}
 		w.cancelInput(GestureInterrupted)
+		w.overlayInput = overlayInputState{}
+
 	}
 }
 
@@ -465,12 +472,14 @@ func (w *surfaceBase) addPopover(p *popover) {
 	w.popoversShown++
 	if !w.destroyed && !slices.Contains(w.popovers, p) {
 		w.popovers = append(w.popovers, p)
+		w.dragControllersChanged()
 	}
 }
 
 func (w *surfaceBase) removePopover(p *popover) {
 	if i := slices.Index(w.popovers, p); i >= 0 {
 		w.popovers = slices.Delete(w.popovers, i, i+1)
+		w.dragControllersChanged()
 	}
 }
 
@@ -480,7 +489,7 @@ func (w *surfaceBase) CommitText(text string) error {
 
 func (w *surfaceBase) DispatchEvent(event events.Event) error {
 	if frame, ok := event.(events.PointerFrameEvent); ok {
-		return w.dispatcher.dispatchFrame(frame, w.DispatchEvent)
+		return w.dispatchOverlayFrame(frame)
 	}
 	if _, ok := event.(events.DestroyEvent); ok {
 		w.Destroy()
@@ -535,6 +544,9 @@ func (w *surfaceBase) DispatchEvent(event events.Event) error {
 	if w.destroyed {
 		return nil
 	}
+	if handled := w.routeOverlayDrag(event); handled {
+		return nil
+	}
 	if e, ok := event.(events.DragOfferEvent); ok {
 		if w.modalTarget != nil {
 			if e.EventType == events.DragDrop {
@@ -585,6 +597,9 @@ func (w *surfaceBase) DispatchEvent(event events.Event) error {
 	// Only surfaces present at the start of this event may react to it. A close
 	// callback can destroy the owner or install a different input target.
 	modal := w.modalTarget
+	if handled, err := w.routeOverlayInput(event); handled {
+		return err
+	}
 	if w.dismissPopovers(event) || w.destroyed {
 		return nil
 	}
@@ -716,6 +731,9 @@ func (w *surfaceBase) SetModalTarget(target ModalTarget) {
 		return
 	}
 	w.modalTarget = target
+	if target != nil {
+		w.blockOverlayStreams()
+	}
 	notifyRootContext(w.owner())
 	if target != nil {
 		w.cancelInput(GestureInterrupted)
@@ -834,7 +852,7 @@ func (w *surfaceBase) routeToModalTarget(event events.Event) bool {
 			w.cancelInput(GestureInterrupted)
 		}
 		return true // swallow the window's own pointer while a modal target is open
-	case events.NativeGestureEvent:
+	case events.NativeGestureEvent, events.WheelEvent:
 		return true
 	case events.FocusEvent:
 		if !e.Focused {
@@ -958,10 +976,21 @@ func (w *surfaceBase) applyCursor() {
 		return
 	}
 	var resolved Cursor = CursorDefault
-	path := w.dispatcher.hoverPath
-	if capture := w.dispatcher.captureTarget; capture != nil && !capture.base().destroyed && IsEnabled(capture) && visibleInTree(capture) {
-		path = widgetPath(w.dispatcher.treeRoot(w.Widget(), capture), capture)
+	dispatcher, root := &w.dispatcher, w.Widget()
+	if target := w.overlayInput.hover; target != nil && target.Visible() {
+		dispatcher, root = &target.host.dispatcher, target.Widget()
 	}
+	for _, stream := range w.overlayInput.contacts {
+		if stream.target != nil && stream.target.Visible() && stream.target.host.dispatcher.captureTarget != nil {
+			dispatcher, root = &stream.target.host.dispatcher, stream.target.Widget()
+			break
+		}
+	}
+	path := dispatcher.hoverPath
+	if capture := dispatcher.captureTarget; capture != nil && !capture.base().destroyed && IsEnabled(capture) && visibleInTree(capture) {
+		path = widgetPath(dispatcher.treeRoot(root, capture), capture)
+	}
+
 	for i := len(path) - 1; i >= 0; i-- {
 		if !IsEnabled(path[i]) {
 			continue

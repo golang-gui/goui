@@ -827,6 +827,17 @@ func sSerial(s *gestureSequence) uint64 {
 	return s.serial
 }
 func (d *EventDispatcher) dispatchFrame(frame events.PointerFrameEvent, deliver func(events.Event) error) error {
+	return d.withPointerFrame(func() error {
+		for _, e := range frame.Points {
+			if err := deliver(e); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (d *EventDispatcher) withPointerFrame(deliver func() error) error {
 	parent := d.frame
 	f := &pointerFrame{}
 	d.frame = f
@@ -867,10 +878,5 @@ func (d *EventDispatcher) dispatchFrame(frame events.PointerFrameEvent, deliver 
 			}
 		}
 	}()
-	for _, e := range frame.Points {
-		if err := deliver(e); err != nil {
-			return err
-		}
-	}
-	return nil
+	return deliver()
 }

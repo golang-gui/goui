@@ -1140,3 +1140,28 @@ func TestTouchDragCannotHandOffToMouseNativeSession(t *testing.T) {
 		t.Fatal("触摸原生交接验证后会话残留")
 	}
 }
+
+func TestOverlayPopoverBorrowsNativeDragRegistration(t *testing.T) {
+	w, p, _, _ := overlayFixture(t, 1)
+	destroyed := 0
+	native := &gestureDragNative{onDestroy: func() { destroyed++ }}
+	factory := &gestureDragPlatform{native: native}
+	w.app.platform = factory
+	w.Widget().AddEventController(NewDragSource())
+	p.Widget().AddEventController(NewDragSource())
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	capability, err := dragCapability(p)
+	if err != nil || capability != native || factory.attempts != 1 || p.drag.native != nil {
+		t.Fatal("Overlay 重复创建原生拖放注册", factory.attempts, err)
+	}
+	p.Destroy()
+	if destroyed != 0 {
+		t.Fatal("Overlay 释放了 owner 的原生注册")
+	}
+	w.Destroy()
+	if destroyed != 1 {
+		t.Fatal("owner 未释放唯一注册", destroyed)
+	}
+}
