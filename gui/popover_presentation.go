@@ -23,6 +23,7 @@ type popoverPresentation interface {
 	Hide() error
 	RequestPaint() error
 	drawingHost() *rootBase
+	applyCursor()
 	Destroy()
 }
 
@@ -134,6 +135,7 @@ func overlayArea(p *popover) (geometry.Rectangle, error) {
 }
 
 func (o *overlayPopoverPresentation) drawingHost() *rootBase { return &o.owner.rootBase }
+func (o *overlayPopoverPresentation) applyCursor()           { o.owner.applyCursor() }
 func (o *overlayPopoverPresentation) SetPosition(float32, float32) {
 	// The logical Root retains its placement; the shared target never moves.
 }
@@ -236,10 +238,12 @@ func (p *popover) drawOverlay(owner *painter) {
 }
 
 type nativePopoverPresentation struct {
-	host     *popover
-	popup    platform.Popup
-	painter  graphics.Painter
-	clearing bool
+	host       *popover
+	popup      platform.Popup
+	painter    graphics.Painter
+	cursor     platform.Cursor
+	lastCursor platform.CursorShape
+	clearing   bool
 }
 
 func (n *nativePopoverPresentation) SetPosition(x, y float32) { n.popup.SetPosition(x, y) }
@@ -247,13 +251,34 @@ func (n *nativePopoverPresentation) SetSize(w, h float32)     { n.popup.SetSize(
 func (n *nativePopoverPresentation) ClientSize() (geometry.Size, geometry.Size, error) {
 	return n.popup.ClientSize()
 }
-func (n *nativePopoverPresentation) Hide() error         { return n.popup.Hide() }
+func (n *nativePopoverPresentation) Hide() error {
+	if n.cursor != nil {
+		// Balance hidden cursors before releasing a visible native surface.
+		n.cursor.SetShape(platform.CursorDefault)
+		n.lastCursor = platform.CursorDefault
+	}
+	return n.popup.Hide()
+}
 func (n *nativePopoverPresentation) RequestPaint() error { return n.popup.RequestPaint() }
 func (n *nativePopoverPresentation) Destroy() {
+	if n.cursor != nil {
+		n.cursor.Destroy()
+	}
 	if n.painter != nil {
 		n.painter.Destroy()
 	}
 	n.popup.Destroy()
+}
+
+func (n *nativePopoverPresentation) applyCursor() {
+	if n.cursor == nil {
+		return
+	}
+	shape := platform.CursorShape(resolveCursor(n.host.Widget(), &n.host.dispatcher))
+	if shape != n.lastCursor {
+		n.lastCursor = shape
+		n.cursor.SetShape(shape)
+	}
 }
 
 func (n *nativePopoverPresentation) Show(activate func() error) error {
@@ -363,7 +388,17 @@ func newNativePopoverPresentation(p *popover, win Surface) (*nativePopoverPresen
 		pp.Destroy()
 		return nil, fmt.Errorf("popover: released during painter creation")
 	}
-	n.popup, n.painter = pp, painter
+	cursor, _ := App.Platform().NewCursor(pp)
+	currentOwner, mounted = anchorSurface(p.anchor)
+	if p.lifecycle != epoch || p.destroyed || !mounted || currentOwner != win || surfaceCore(win) != nil && surfaceCore(win).destroyed {
+		if cursor != nil {
+			cursor.Destroy()
+		}
+		painter.Destroy()
+		pp.Destroy()
+		return nil, fmt.Errorf("popover: released during cursor creation")
+	}
+	n.popup, n.painter, n.cursor = pp, painter, cursor
 	return n, nil
 }
 

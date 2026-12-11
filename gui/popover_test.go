@@ -1571,11 +1571,19 @@ func (p *placementNative) Destroy()       { p.destroyed = true }
 
 type placementPlatform struct {
 	platform.Platform
+	cursorFactory  func(platform.Surface) (platform.Cursor, error)
 	natives        []*placementNative
 	created        []geometry.Size
 	syncSize       bool
 	transparentErr error
 	options        []platform.PopupOptions
+}
+
+func (p *placementPlatform) NewCursor(surface platform.Surface) (platform.Cursor, error) {
+	if p.cursorFactory != nil {
+		return p.cursorFactory(surface)
+	}
+	return nil, platform.ErrUnsupported
 }
 
 func (p *placementPlatform) NewPopup(_ platform.Window, size geometry.Size, handler platform.EventHandler, options platform.PopupOptions) (platform.Popup, error) {
@@ -3195,5 +3203,134 @@ func TestPopoverOverlayComposesZoomWithTargetOriginAndClip(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type popoverCursorRecorder struct {
+	shape     platform.CursorShape
+	destroyed int
+	sets      int
+}
+
+func (c *popoverCursorRecorder) SetShape(shape platform.CursorShape) { c.shape = shape; c.sets++ }
+func (c *popoverCursorRecorder) Destroy()                            { c.destroyed++ }
+
+func TestNativePopoverOwnsCursorAndKeepsCaptureShape(t *testing.T) {
+	p, _, plat, app := placementFixture(t, geometry.Rect(0, 0, 1000, 1000))
+	ownerCursor := &popoverCursorRecorder{shape: platform.CursorCrosshair}
+	app.windows[0].cursor = ownerCursor
+	cursor, created := &popoverCursorRecorder{}, 0
+	plat.cursorFactory = func(surface platform.Surface) (platform.Cursor, error) {
+		created++
+		if surface != plat.natives[len(plat.natives)-1] {
+			t.Fatal("Cursor 未绑定当前 Popup")
+		}
+		return cursor, nil
+	}
+	root := &popoverMeasureWidget{size: geometry.Size{Width: 180, Height: 70}}
+	left, right := NewButton(), NewButton()
+	left.SetCursor(CursorText)
+	right.SetCursor(CursorCrosshair)
+	left.AddEventController(NewDragEventController())
+	root.WidgetBase.AddChild(root, left)
+	root.WidgetBase.AddChild(root, right)
+	p.SetWidget(root)
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	left.Arrange(geometry.Rect(0, 0, 50, 50))
+	right.Arrange(geometry.Rect(80, 0, 80, 50))
+	send := func(kind events.EventType, x float32, down bool) {
+		t.Helper()
+		buttons := events.PointerButtons(0)
+		if down {
+			buttons = events.PointerButtonLeftDown
+		}
+		point := absOrigin(root)
+		point.X, point.Y = point.X+x, point.Y+20
+		if err := p.DispatchEvent(events.PointerEvent{EventType: kind, Position: point, Button: events.PointerButtonLeft, Buttons: buttons}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(events.PointerMove, 20, false)
+	if cursor.shape != platform.CursorText || ownerCursor.sets != 0 {
+		t.Fatal("悬停未更新独立 Popup Cursor", cursor.shape, ownerCursor.sets)
+	}
+	send(events.PointerDown, 20, true)
+	send(events.PointerMove, 120, true)
+	if cursor.shape != platform.CursorText || p.dispatcher.captureTarget != left {
+		t.Fatal("拖选越界丢失捕获光标", cursor.shape, p.dispatcher.captureTarget)
+	}
+	send(events.PointerUp, 120, false)
+	if cursor.shape != platform.CursorCrosshair {
+		t.Fatal("捕获结束未恢复悬停光标", cursor.shape)
+	}
+	right.SetCursor(CursorNone)
+	if err := p.DispatchEvent(events.KeyEvent{EventType: events.KeyDown, Key: events.KeyA}); err != nil {
+		t.Fatal(err)
+	}
+	if cursor.shape != platform.CursorNone {
+		t.Fatal("按键后未重读控件光标", cursor.shape)
+	}
+	send(events.PointerLeave, 220, false)
+	if cursor.shape != platform.CursorDefault {
+		t.Fatal("离开 Popup 后未恢复默认光标", cursor.shape)
+	}
+	right.SetCursor(CursorNone)
+	send(events.PointerMove, 120, false)
+	p.Hide()
+	if cursor.shape != platform.CursorDefault || cursor.destroyed != 0 {
+		t.Fatal("Hide 未复位隐藏光标或释放了可复用资源", cursor.shape, cursor.destroyed)
+	}
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	if created != 1 {
+		t.Fatal("重开重复创建 Cursor", created)
+	}
+	p.Destroy()
+	if cursor.destroyed != 1 || ownerCursor.destroyed != 0 {
+		t.Fatal("Cursor 生命周期归属错误", cursor.destroyed, ownerCursor.destroyed)
+	}
+}
+
+func TestNativePopoverCursorCreationCanEndPresentation(t *testing.T) {
+	p, _, plat, _ := placementFixture(t, geometry.Rect(0, 0, 1000, 1000))
+	cursor := &popoverCursorRecorder{}
+	plat.cursorFactory = func(platform.Surface) (platform.Cursor, error) {
+		p.Destroy()
+		return cursor, nil
+	}
+	if err := p.Show(); err == nil || p.Visible() || cursor.destroyed != 1 || !plat.natives[0].destroyed {
+		t.Fatal("Cursor 工厂重入终止后仍发布资源", err, cursor.destroyed)
+	}
+}
+
+func TestOverlayPopoverUsesOwnerCursor(t *testing.T) {
+	w, p, _, plat := overlayFixture(t, 1)
+	cursor, created := &popoverCursorRecorder{}, 0
+	w.cursor = cursor
+	plat.cursorFactory = func(platform.Surface) (platform.Cursor, error) {
+		created++
+		return &popoverCursorRecorder{}, nil
+	}
+	content := NewButton()
+	content.SetCursor(CursorText)
+	p.SetWidget(content)
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	w.paint()
+	point := p.toOwner(absOrigin(content))
+	point.X, point.Y = point.X+content.Rect().Width/2, point.Y+content.Rect().Height/2
+	if err := w.DispatchEvent(events.PointerEvent{EventType: events.PointerMove, Position: point}); err != nil {
+		t.Fatal(err)
+	}
+	if created != 0 || cursor.shape != platform.CursorText {
+		t.Fatal("Overlay 未借用 owner Cursor", created, cursor.shape)
+	}
+	p.Destroy()
+	if cursor.destroyed != 0 {
+		t.Fatal("Overlay 释放了 owner Cursor")
 	}
 }

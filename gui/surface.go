@@ -975,7 +975,6 @@ func (w *surfaceBase) applyCursor() {
 	if w.destroyed || w.cursor == nil {
 		return
 	}
-	var resolved Cursor = CursorDefault
 	dispatcher, root := &w.dispatcher, w.Widget()
 	if target := w.overlayInput.hover; target != nil && target.Visible() {
 		dispatcher, root = &target.host.dispatcher, target.Widget()
@@ -986,26 +985,7 @@ func (w *surfaceBase) applyCursor() {
 			break
 		}
 	}
-	path := dispatcher.hoverPath
-	if capture := dispatcher.captureTarget; capture != nil && !capture.base().destroyed && IsEnabled(capture) && visibleInTree(capture) {
-		path = widgetPath(dispatcher.treeRoot(root, capture), capture)
-	}
-
-	for i := len(path) - 1; i >= 0; i-- {
-		if !IsEnabled(path[i]) {
-			continue
-		}
-		if c := path[i].Cursor(); c != nil && c != CursorDefault {
-			resolved = c
-			break
-		}
-	}
-	// MVP: only CursorShape is supported; future custom cursors will need their
-	// own resolution (image → fallback shape if platform rejects).
-	shape, ok := resolved.(CursorShape)
-	if !ok {
-		shape = CursorDefault
-	}
+	shape := resolveCursor(root, dispatcher)
 	if host := w.managed(); host != nil {
 		if frame := host.frameCursor(); frame != CursorDefault {
 			shape = frame
