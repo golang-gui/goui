@@ -17,7 +17,6 @@ const (
 	TextCacheMiss
 	TextCacheInvalidate
 	IconGenerate
-	DrawingGenerate
 	Count
 )
 

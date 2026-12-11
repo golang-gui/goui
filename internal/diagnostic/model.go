@@ -28,14 +28,13 @@ type Resources struct {
 	TextCacheMisses        uint64 `json:"textCacheMisses"`
 	TextCacheInvalidations uint64 `json:"textCacheInvalidations"`
 	IconGenerations        uint64 `json:"iconGenerations"`
-	DrawingGenerations     uint64 `json:"drawingGenerations"`
 }
 
 func resourcesFromValues(v Values) Resources {
 	return Resources{v[LayoutCreate], v[LayoutResize], v[LayoutDestroy],
 		v[TextRasterize], v[ImageCreate], v[ImageUpdate], v[ImageDestroy],
 		v[ImageBytes], v[TextCacheHit], v[TextCacheMiss], v[TextCacheInvalidate],
-		v[IconGenerate], v[DrawingGenerate]}
+		v[IconGenerate]}
 }
 
 // Frame describes CPU work. EndReturned means Painter.End returned;
