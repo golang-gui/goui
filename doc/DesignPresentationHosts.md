@@ -82,9 +82,10 @@ Android PopupWindow 和 UIKit 的呈现机制证明移动端存在浮动内容�
 但不是现有 GOUI Popup 契约的自动等价实现。其坐标、焦点、输入路由、外部关闭、
 旋转及宿主脱离等行为需要分别适配、验证；本轮 Android/iOS 仍明确返回不支持。
 
-不因为移动端就强制把 Popover、DropDown 或上下文菜单替换为 Overlay。
-Overlay 仍是普通窗口内布局容器；Popover 保留独立原生承载的定位。原生 Popup
-可以有多个，不意味着必须创建多个主 Activity 或 Scene。
+GUI Popover 可以采用 Native 或 Overlay 承载，选择集中在私有呈现入口。当前移动端
+原生 Popup 仍返回不支持，Auto 使用窗口内呈现；平台层不模拟原生能力。普通 Overlay
+仍是 Widget 布局容器，不承担 Popover 的 Root、输入或生命周期管理。详见
+[Popover](DesignPopup.md)。
 
 WorkAreaAt 暂随原有接口迁移，避免扩大改动。未来系统宿主的 Popup 定位如果需要
 额外的只读几何，应在具体平台接入时设计，不能据此要求 owner 实现管理接口，
@@ -408,7 +409,7 @@ Widget.Surface 获取所在的呈现宿主（含 Popover 的 owner）；Root 继
 内部宿主能力；HeaderBar、BorderBox 和标签拖出明确依赖 Window。
 
 Popover owner 扩大为 Surface，实际创建仍用基础 platform.Window，工作区查询
-继续按可选管理能力处理。移动 Popup 未实现就返回原错误，不转成 Overlay。
+继续按可选管理能力处理。platform.NewPopup 未实现继续返回原错误；GUI Auto 可以在明确不支持时采用 Overlay。
 FileDialog 的 GUI owner 同样接受 Surface，原生支持与输入隔离维持既有规则。
 
 统一 SurfaceInfo（暂保留 WindowInfo 别名）供所有宿主 Snapshot 使用；Title 和

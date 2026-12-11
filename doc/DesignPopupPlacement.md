@@ -3,7 +3,8 @@
 > 状态：**代码及自动测试已实现；三平台真机外观验收待完成**。
 >
 > 本设计针对当前由原生 Popup 承载的 GUI Popover／PopoverMenu，补齐工作区查询、
-> 内容尺寸约束及位置退避；普通 Overlay 已实现，但 Menu／DropDown 不迁移承载。
+> 内容尺寸约束及位置退避。Overlay 呈现复用同一求解器，但其可用区域是 owner
+> 客户区或有效 SafeArea，不查询桌面工作区；承载差异见 [Popover](DesignPopup.md)。
 >
 > 相关：[Popup](DesignPopup.md)、[PopoverMenu 外观](DesignPopoverMenuAppearance.md)、
 > [菜单](DesignMenu.md)、[HiDPI](HiDPI.md)、[实用化路线](Roadmap.md)。
@@ -22,7 +23,7 @@
 公共坐标仍以窗口客户区为原点、使用 DIP，不引入全局屏幕坐标、显示器管理系统、
 绝对桌面坐标设置接口或额外 Painter 能力。窗口相对定位已由 [窗口管理](DesignWindowManagement.md) 接入。首版 Linux 范围为现有 X11 后端。
 
-不同时实现 Overlay、子菜单、箭头气泡、避开任意障碍物、鼠标穿透、额外键盘导航、
+不同时扩展箭头气泡、避开任意障碍物、鼠标穿透、额外键盘导航、
 通用安全区域系统或显示环境变化通知。
 
 ## 2. 当前实现与待补能力
