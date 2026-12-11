@@ -2,6 +2,7 @@ package gui
 
 import (
 	"image/color"
+	"math"
 
 	"github.com/golang-gui/goui/core/colors"
 	"github.com/golang-gui/goui/core/geometry"
@@ -173,6 +174,9 @@ func (l *Label) SetTextAlign(align TextAlign) {
 	l.RequestLayout()
 }
 
+// Measure rounds the desired text width and height up to whole DIP before
+// applying widget preferences and parent constraints. Native metrics, including
+// baselines, retain their precision.
 func (l *Label) Measure(c layout.Constraint) layout.Measurement {
 	if !l.Visible() {
 		return layout.Measurement{}
@@ -214,7 +218,10 @@ func (l *Label) Measure(c layout.Constraint) layout.Measurement {
 	if height <= 0 {
 		height = textLineHeight(l.textStyle.format.Font.Size)
 	}
-	measured := layout.Measured(geometry.Size{Width: width, Height: height})
+	measured := layout.Measured(geometry.Size{
+		Width:  float32(math.Ceil(float64(width))),
+		Height: float32(math.Ceil(float64(height))),
+	})
 	if l.PlainText() != "" {
 		lines, _ := textLayout.MeasureMetrics()
 		if len(lines) > 0 {
