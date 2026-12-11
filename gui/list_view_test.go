@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"fmt"
 	"math"
 	"slices"
 	"sync"
@@ -12,6 +13,158 @@ import (
 	"github.com/golang-gui/goui/platform"
 	"github.com/golang-gui/goui/platform/events"
 )
+
+var listContentSizeBenchmark geometry.Size
+
+func BenchmarkListViewContentSize(b *testing.B) {
+	for _, count := range []int{1000, 10000, 1000000} {
+		b.Run(fmt.Sprintf("items=%d", count), func(b *testing.B) {
+			lv := NewListView()
+			lv.SetModel(NewSliceListModel(make([]int, count)))
+			lv.SetDelegate(newMockListDelegate(nil))
+			lv.LayoutVisible(geometry.Size{Width: 100, Height: 30}, geometry.Point{})
+			b.Cleanup(func() { lv.SetModel(nil) })
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				listContentSizeBenchmark = lv.ContentSize()
+			}
+		})
+	}
+}
+
+func TestListViewMeasuredHeightAccounting(t *testing.T) {
+	model := NewSliceListModel(make([]int, 100))
+	lv := NewListView()
+	d := newMockListDelegate(map[int]float32{0: 10.25, 1: 20.5})
+	lv.SetModel(model)
+	lv.SetDelegate(d)
+	t.Cleanup(func() { lv.SetModel(nil) })
+	viewport := geometry.Size{Width: 100, Height: 30}
+	lv.LayoutVisible(viewport, geometry.Point{})
+	if got := lv.ContentSize().Height; got != 1537.5 {
+		t.Fatal("首屏高度应包含98个估计行及两个实测行", got)
+	}
+	check := func() {
+		t.Helper()
+		var sum float64
+		for _, height := range lv.heights {
+			sum += float64(height)
+		}
+		if lv.heightSum != sum {
+			t.Fatalf("增量总和=%g，独立遍历=%g", lv.heightSum, sum)
+		}
+		var total float64
+		for i := range model.ItemsCount() {
+			total += float64(lv.heightAt(i))
+		}
+		if got := lv.ContentSize().Height; float64(got) < total || float64(math.Nextafter32(got, float32(math.Inf(-1)))) >= total {
+			t.Fatalf("范围=%g未以最小可表示值覆盖逐行独立计算%g", got, total)
+		}
+	}
+	check()
+	row := lv.items[0].(*mockListWidget)
+	row.height = 30.75
+	row.RequestLayout()
+	lv.LayoutVisible(viewport, geometry.Point{})
+	if got := lv.ContentSize().Height; got != 2562.5 {
+		t.Fatal("替换实测行高后未更新总和与平均值", got)
+	}
+	check()
+	model.Insert(0, 1)
+	if got := lv.ContentSize().Height; got != 2588.125 {
+		t.Fatal("插入未测量行后范围错误", got)
+	}
+	check()
+	model.Remove(1)
+	if got := lv.ContentSize().Height; got != 2557.375 {
+		t.Fatal("删除实测行后仍保留其高度", got)
+	}
+	check()
+	for _, width := range []float32{80, 120, 80} {
+		lv.LayoutVisible(geometry.Size{Width: width, Height: 30}, geometry.Point{})
+		check()
+	}
+	for i := range 100 {
+		lv.LayoutVisible(viewport, geometry.Point{Y: float32(i * 5)})
+		check()
+	}
+	model.SetItems(nil)
+	if lv.heightSum != 0 || len(lv.heights) != 0 || lv.ContentSize() != (geometry.Size{}) {
+		t.Fatal("重置模型没有清理统计")
+	}
+}
+
+func TestListViewFractionalPrefixContainsLastRow(t *testing.T) {
+	const count = 10000
+	height := float32(.1)
+	heights := make(map[int]float32, count)
+	for i := range count {
+		heights[i] = height
+	}
+	lv := NewListView()
+	lv.SetModel(NewSliceListModel(make([]int, count)))
+	lv.SetDelegate(newMockListDelegate(heights))
+	t.Cleanup(func() { lv.SetModel(nil) })
+	scroll := NewScrollView()
+	scroll.SetDirection(ScrollVertical)
+	scroll.SetChild(lv)
+	viewport := geometry.Rect(0, 0, 100, 10)
+	scroll.Arrange(viewport)
+	total := float64(height) * count
+	extent := lv.ContentSize().Height
+	if float64(extent) < total || float64(math.Nextafter32(extent, float32(math.Inf(-1)))) >= total {
+		t.Fatal("内容范围未以最小可表示值覆盖独立总高度", extent, total)
+	}
+	scroll.SetScrollY(scroll.Snapshot().MaxScrollY)
+	last := lv.items[count-1]
+	if last == nil || last.Rect().Y < 0 || last.Rect().Y+last.Rect().Height > viewport.Height {
+		t.Fatal("小数行高累计后末行不完整", lv.VisibleIndexes())
+	}
+	lv.Reveal(count - 1)
+	for range 10 {
+		scroll.Arrange(viewport)
+		if !lv.revealPending {
+			break
+		}
+	}
+	if lv.revealPending {
+		t.Fatal("已完整可见的末行Reveal没有完成")
+	}
+}
+
+func TestListViewRevealExactViewportAfterFractionalPrefix(t *testing.T) {
+	lv := NewListView()
+	lv.SetModel(NewSliceListModel(make([]int, 4)))
+	lv.SetDelegate(newMockListDelegate(map[int]float32{0: .1, 1: .2, 2: 100, 3: 100}))
+	t.Cleanup(func() { lv.SetModel(nil) })
+	scroll := NewScrollView()
+	scroll.SetChild(lv)
+	viewport := geometry.Rect(0, 0, 200, 100)
+	scroll.Arrange(viewport)
+	completed := 0
+	lv.ConnectRevealed(func(index int) {
+		if index != 2 {
+			t.Fatal("错误的Reveal目标", index)
+		}
+		completed++
+	})
+	lv.Reveal(2)
+	for range 20 {
+		scroll.Arrange(viewport)
+		if !lv.revealPending {
+			break
+		}
+	}
+	if completed != 1 || lv.revealPending {
+		t.Fatal("等高行的小数前缀不能精确表示时Reveal未完成", completed, scroll.ScrollY())
+	}
+	row := lv.items[2]
+	spacing := math.Nextafter32(scroll.ScrollY(), float32(math.Inf(1))) - scroll.ScrollY()
+	if row == nil || row.Rect().Y < 0 || row.Rect().Y > spacing {
+		t.Fatal("等高行未到达可表示的前缘", row)
+	}
+}
 
 // 变高行的大跨度Reveal完成后，悬停／焦点只能更新状态，不能重估整份文档。
 // 使用真实DispatchEvent与样式／布局／绘制遍历，不创建原生窗口。

@@ -45,10 +45,11 @@ type ListView struct {
 	model    ListModel
 	delegate ListItemDelegate
 
-	items   map[int]Widget  // index -> attached widget (visible only)
-	pool    []Widget        // detached shells, ready to be re-bound (reuse pool)
-	heights map[int]float32 // index -> last measured height; offscreen values are estimates
-	widths  map[int]float32 // index -> last measured natural width; offscreen values are estimates
+	items     map[int]Widget  // index -> attached widget (visible only)
+	pool      []Widget        // detached shells, ready to be re-bound (reuse pool)
+	heights   map[int]float32 // index -> last measured height; offscreen values are estimates
+	widths    map[int]float32 // index -> last measured natural width; offscreen values are estimates
+	heightSum float64         // sum of heights; count is len(heights)
 
 	estimate   float32 // estimated height of unmeasured items
 	seedHeight float32 // first measured height after Bind (estimate seed)
@@ -65,7 +66,7 @@ type ListView struct {
 	viewport geometry.Size // last LayoutVisible viewport
 
 	first           int     // first visible index (incremental locate cache)
-	firstY          float32 // cumulative height before first
+	firstY          float64 // cumulative height before first, before viewport rebasing
 	lastContentSize geometry.Size
 
 	lastViewportWidth float32 // cache for invalidating heights on resize
@@ -284,20 +285,23 @@ func (lv *ListView) revealItem() {
 		lv.revealPending = false
 		return
 	}
-	bounds, _ := lv.ItemBounds(index)
-	y, h := bounds.Y, bounds.Height
+	y, h := lv.itemY(index), lv.heightAt(index)
 	row, realized := lv.items[index]
 	exact := realized && row.base().measureValid
-	visible := float64(y) >= float64(lv.scrollY) && float64(y)+float64(h) <= float64(lv.scrollY)+float64(lv.viewport.Height)
-	if h > lv.viewport.Height {
-		visible = y == lv.scrollY
+	visible := y >= float64(lv.scrollY) && y+float64(h) <= float64(lv.scrollY)+float64(lv.viewport.Height)
+	if h >= lv.viewport.Height {
+		// Exact-fit rows also need a representable leading offset when their
+		// accumulated document origin is between two float32 DIP values.
+		visible = floorScrollCoordinate(y) == lv.scrollY
 	}
 	if exact && visible {
 		lv.revealPending = false
 		lv.revealed.Emit(index)
 		return
 	}
-	lv.revealSignal.Emit(geometry.Rect(lv.scrollX, y, lv.viewport.Width, h))
+	start := floorScrollCoordinate(y)
+	height := ceilScrollCoordinate(y + float64(h) - float64(start))
+	lv.revealSignal.Emit(geometry.Rect(lv.scrollX, start, lv.viewport.Width, height))
 }
 
 // ItemBounds returns the estimated default allocation in content-local DIP,
@@ -308,11 +312,15 @@ func (lv *ListView) ItemBounds(index int) (geometry.Rectangle, bool) {
 	if lv.Destroyed() || index < 0 || index >= lv.ItemsCount() {
 		return geometry.Rectangle{}, false
 	}
-	y := float32(0)
+	return geometry.Rect(0, float32(lv.itemY(index)), max(lv.viewport.Width, lv.widths[index]), lv.heightAt(index)), true
+}
+
+func (lv *ListView) itemY(index int) float64 {
+	y := float64(0)
 	for i := 0; i < index; i++ {
-		y += lv.heightAt(i)
+		y += float64(lv.heightAt(i))
 	}
-	return geometry.Rect(0, y, max(lv.viewport.Width, lv.widths[index]), lv.heightAt(index)), true
+	return y
 }
 
 // reload unbinds items and drops index-based measurements. Shells remain
@@ -338,6 +346,7 @@ func (lv *ListView) reload() {
 	}
 	lv.modelCount = lv.ItemsCount()
 	lv.heights = make(map[int]float32)
+	lv.heightSum = 0
 	lv.widths = make(map[int]float32)
 	lv.first, lv.firstY = 0, 0
 	lv.estimate = lv.seedHeight
@@ -394,6 +403,10 @@ func (lv *ListView) itemsChanged(change ListChange) {
 	}
 	lv.items = shiftListItems(lv.items, change)
 	lv.heights = shiftListItems(lv.heights, change)
+	lv.heightSum = 0
+	for _, height := range lv.heights {
+		lv.heightSum += float64(height)
+	}
 	lv.widths = shiftListItems(lv.widths, change)
 	if lv.revealPending {
 		if lv.revealIndex >= change.Position && lv.revealIndex < end {
@@ -434,15 +447,13 @@ func (lv *ListView) ContentSize() geometry.Size {
 	if n == 0 {
 		return geometry.Size{}
 	}
-	total := float32(0)
-	for i := 0; i < n; i++ {
-		if h, ok := lv.heights[i]; ok {
-			total += h
-		} else {
-			total += lv.estimate
-		}
-	}
-	return geometry.Size{Width: lv.contentWidth, Height: total}
+	total := lv.heightSum + float64(n-len(lv.heights))*float64(lv.estimate)
+	return geometry.Size{Width: lv.contentWidth, Height: ceilScrollCoordinate(total)}
+}
+
+func (lv *ListView) setMeasuredHeight(index int, height float32) {
+	lv.heightSum += float64(height) - float64(lv.heights[index])
+	lv.heights[index] = height
 }
 
 // ItemsCount returns the number of items from the model.
@@ -516,6 +527,7 @@ func (lv *ListView) LayoutVisible(viewport geometry.Size, offset geometry.Point)
 	if lv.lastViewportWidth != viewport.Width {
 		lv.lastViewportWidth = viewport.Width
 		lv.heights = make(map[int]float32)
+		lv.heightSum = 0
 		lv.estimate = lv.seedHeight
 		lv.recomputeContentWidth()
 		lv.first, lv.firstY = 0, 0
@@ -542,7 +554,7 @@ func (lv *ListView) LayoutVisible(viewport geometry.Size, offset geometry.Point)
 	visible := geometry.Rectangle{Pos: offset, Size: viewport}
 	last := first
 	y := firstY
-	for last < n && y < lv.scrollY+viewport.Height {
+	for last < n && y < float64(lv.scrollY)+float64(viewport.Height) {
 		w := lv.itemAt(last)
 		if lv.Destroyed() || revision != lv.revision {
 			return
@@ -558,7 +570,7 @@ func (lv *ListView) LayoutVisible(viewport geometry.Size, offset geometry.Point)
 			oldWidth := lv.widths[last]
 			oldHeight := lv.heightAt(last)
 			h = lv.measureItem(last, w)
-			lv.heights[last] = h
+			lv.setMeasuredHeight(last, h)
 			if oldHeight != h {
 				// A later backwards scroll must not use a prefix computed before
 				// these measurements changed (even if their mean is unchanged).
@@ -577,21 +589,25 @@ func (lv *ListView) LayoutVisible(viewport geometry.Size, offset geometry.Point)
 		if rowW > lv.contentWidth {
 			lv.contentWidth = rowW
 		}
-		bounds := geometry.Rect(0, y, rowW, h)
+		bounds := geometry.Rect(0, float32(y), rowW, h)
+		documentY := y
 		itemOffset := offset
 		if d, ok := lv.delegate.(ListItemLayoutDelegate); ok {
 			bounds, itemOffset = d.ItemLayout(last, w, bounds, visible)
 			if lv.Destroyed() || revision != lv.revision || w.Parent() != lv {
 				return
 			}
+			if bounds.Y != float32(y) {
+				documentY = float64(bounds.Y)
+			}
 		}
 		bounds.X = float32(float64(bounds.X) - float64(itemOffset.X))
-		bounds.Y = float32(float64(bounds.Y) - float64(itemOffset.Y))
+		bounds.Y = float32(documentY - float64(itemOffset.Y))
 		w.Arrange(bounds)
 		if lv.Destroyed() || revision != lv.revision {
 			return
 		}
-		y += h
+		y += float64(h)
 		last++
 	}
 	last-- // inclusive
@@ -619,11 +635,7 @@ func (lv *ListView) LayoutVisible(viewport geometry.Size, offset geometry.Point)
 
 	// Update estimate as the running mean of measured heights.
 	if count := len(lv.heights); count > 0 {
-		sum := float32(0)
-		for _, h := range lv.heights {
-			sum += h
-		}
-		estimate := sum / float32(count)
+		estimate := float32(lv.heightSum / float64(count))
 		if estimate != lv.estimate {
 			// The cached prefix may include rows still using the old estimate.
 			// Otherwise retain the incremental locator for ordinary scrolling.
@@ -691,28 +703,28 @@ func (lv *ListView) unbindItem(index int, widget Widget) {
 // measured items and estimated for the rest, so a jump across unmeasured
 // regions may be off by an estimate page on the first frame; the layout loop
 // below measures everything visible, so the next frame is exact.
-func (lv *ListView) locateFirst() (int, float32) {
+func (lv *ListView) locateFirst() (int, float64) {
 	n := lv.ItemsCount()
 	if n == 0 {
 		return 0, 0
 	}
 	first, y := lv.first, lv.firstY
-	if lv.scrollY >= y {
+	if float64(lv.scrollY) >= y {
 		for first < n-1 {
 			h := lv.heightAt(first)
 			if h <= 0 {
 				break // no seed yet (nothing measured, estimate unknown)
 			}
-			if y+h > lv.scrollY {
+			if y+float64(h) > float64(lv.scrollY) {
 				break
 			}
-			y += h
+			y += float64(h)
 			first++
 		}
 	} else {
-		for first > 0 && y > lv.scrollY {
+		for first > 0 && y > float64(lv.scrollY) {
 			first--
-			y -= lv.heightAt(first)
+			y -= float64(lv.heightAt(first))
 		}
 	}
 	lv.first, lv.firstY = first, y
