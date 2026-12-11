@@ -1,12 +1,98 @@
 package style
 
 import (
+	"fmt"
 	"image/color"
+	"math/rand"
+	"slices"
 	"testing"
 
 	"github.com/golang-gui/goui/core/colors"
 	"github.com/golang-gui/goui/core/geometry"
 )
+
+// 以原有分阶段匹配规则为参考，覆盖全部公开状态组合和未知名称／Part。
+func TestSheetResolutionMatchesOrderedRules(t *testing.T) {
+	random := rand.New(rand.NewSource(71))
+	parts := []string{"", "text", "indicator"}
+	var rules []Rule
+	for name := range 4 {
+		for _, part := range parts {
+			rules = append(rules, Name(fmt.Sprintf("control-%d", name)).Part(part).Radius(float32(name+1)))
+		}
+	}
+	for i := range 100 {
+		rule := Name(fmt.Sprintf("control-%d", random.Intn(4))).Part(parts[random.Intn(len(parts))]).State(State(random.Intn(1 << 10)))
+		if i%2 == 0 {
+			rule = rule.BorderWidth(float32(i % 5))
+		} else {
+			rule = rule.ForegroundColor(color.NRGBA{R: uint8(i), G: 90, A: 128})
+		}
+		rules = append(rules, rule)
+	}
+	random.Shuffle(len(rules), func(i, j int) { rules[i], rules[j] = rules[j], rules[i] })
+	sheet := Sheet(rules...)
+	ordered := slices.Clone(rules)
+	slices.SortStableFunc(ordered, func(a, b Rule) int {
+		ka, kb := stateOrder(a.Sel.State), stateOrder(b.Sel.State)
+		if ka < kb {
+			return -1
+		}
+		if ka > kb {
+			return 1
+		}
+		return 0
+	})
+	for name := range 5 {
+		for _, part := range append(parts, "unknown") {
+			for state := range 1 << 10 {
+				sel := Sel{Name: fmt.Sprintf("control-%d", name), Part: part, State: State(state)}
+				var want Style
+				for _, rule := range ordered {
+					if rule.Sel.Name == sel.Name && rule.Sel.Part == PartDefault && rule.Sel.State == Normal {
+						want = want.merge(rule.Style)
+					}
+				}
+				if part != PartDefault {
+					for _, rule := range ordered {
+						if rule.Sel.Name == sel.Name && rule.Sel.Part == part && rule.Sel.State == Normal {
+							want = want.merge(rule.Style)
+						}
+					}
+				}
+				for _, rule := range ordered {
+					if rule.Sel.Name == sel.Name && rule.Sel.Part == part && rule.Sel.State != Normal && sel.State.Normalized().Has(rule.Sel.State) {
+						want = want.merge(rule.Style)
+					}
+				}
+				if got := sheet.Resolve(sel); !sameStyle(got, want) {
+					t.Fatalf("选择器%+v与有序规则结果不一致", sel)
+				}
+			}
+		}
+	}
+}
+
+var resolvedStyleBenchmark Style
+
+func BenchmarkSheetResolution(b *testing.B) {
+	for _, count := range []int{100, 1000, 10000} {
+		b.Run(fmt.Sprintf("rules=%d", count), func(b *testing.B) {
+			rules := make([]Rule, 0, count+2)
+			for i := range count {
+				rules = append(rules, Name(fmt.Sprintf("unrelated-%d", i)).Radius(4))
+			}
+			rules = append(rules, Name("button").Radius(4), Name("button").State(Hovered).BorderWidth(2))
+			sheet := Sheet(rules...)
+			sel := Sel{Name: "button", State: Hovered | Focused}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				resolvedStyleBenchmark = sheet.Resolve(sel)
+			}
+		})
+	}
+}
 
 func TestBorderSidesAtomicOverride(t *testing.T) {
 	if _, set := (Style{}).BorderSides(); set {

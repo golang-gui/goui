@@ -240,6 +240,13 @@ supply rules (see Non-Goals and Declarative UI Responsibilities).
 
 `State` is a uint32 flag set. Normal is zero; simultaneous states are queried with Has. State rules match subsets, then merge by specificity and fixed priority; disabled rules apply last. FocusVisible implies Focused; Disabled removes transient input conditions. Normal defaults are shared with a requested Part, but nonzero state rules remain isolated by Part. See [Widget state](DesignWidgetState.md) for ownership and ordering.
 
+`Sheet` builds immutable indexes by Name and Part and merges their normal
+defaults at creation. `Resolve` only visits the selected Part's state rules,
+preserving stable priority and duplicate-rule ordering. Unknown Parts retain
+the name's normal defaults. Each sheet owns its index; resolution has no global
+cache or runtime cache growth, and custom StyleSheet implementations keep their
+existing interface.
+
 `Name` and `Part` are strings because both need to be open to user-defined
 values.
 
