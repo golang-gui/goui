@@ -9,7 +9,7 @@
 
 图形页新增两个装饰 Widget，展示四角独立半径、统一边框与匹配轮廓的 BoxShadow。
 使用普通 ViewBase 绑定与公开 WidgetStyle/PaintStyledBox/Painter，绘制保留在
-当前后端，不经 DrawingArea 或 CPU 位图。阴影空间由示例在自身 bounds 内预留；
+当前后端，不经 CPU 位图缓存。阴影空间由示例在自身 bounds 内预留；
 圆角不影响子控件裁剪或原生窗口装饰。Snapshot 使用装饰图像角色，无交互动作。
 亮暗／主题色变化沿用统一样式更新，数值和 API 名称不作自然语言翻译。
 
@@ -95,7 +95,7 @@ Observable 适配。样例不把整个 App.RequestUpdate 当作通用 change 回
 - 布局：四边 Padding 与局部数值更新。
 - 数据：TreeView 激活、TableView 列显隐和扩展列。
 - 覆盖层：正式 Dialog／Toast；Dialog 由 OverlayItem.Modal 隔离输入和焦点。
-- 图形：即时 Widget 绘图与 DrawingArea 缓存绘图并列，展示显式生成、复用和停止。
+- 图形：即时 Widget 绘图与 DrawingArea 绘图并列，展示内容更新、动画及暂停。
 - 窗口：再次 Show 请求前置和激活；窗口管理器可限制该请求。
 
 普通 Box 已支持样式背景。常规卡片和布局不再需要自定义绘制包装；保留确有用途的
@@ -106,9 +106,9 @@ Observable 适配。样例不把整个 App.RequestUpdate 当作通用 change 回
 保留在页面内，允许背景操作。标签关闭确认放在标签所在窗口，移交后不会在源窗口
 出现。ToastHandle 稳定归属覆盖层功能，宿主只声明位置；显示由用户操作启动，离页取消。
 
-DrawingArea 的内容版本、脏标记与帧连接由图形功能持有，普通重绘复用缓存；
-显式生成改变版本，帧开关连接主窗口 ConnectFrame 并请求下一帧，关闭和离页断开。
-绘制回调读取输入并记录缓存已更新，不在构建时启动帧循环。文档统计使用小型
+DrawingArea 的内容版本、动画相位与帧连接由图形功能持有，普通重绘直接提交当前内容；
+改变内容更新版本，动画通过主窗口 AfterPaint 按可绘制性请求下一帧，关闭和离页断开。
+绘制回调读取当前输入与累计相位，不在构建时启动帧循环。文档统计使用小型
 Observable 包装既有 TextModel 事件，订阅由局部组合生命周期管理。
 
 ## 验证与阶段

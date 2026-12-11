@@ -42,10 +42,10 @@ func IsDrawable(widget Widget) bool
 控件 Paint 的临时 SetClipRect／Transform 不向子树传播，不能据此剔除子树。
 
 可见区域像素不变：旧实现已在空有效 clip 时抑制图元，本次进一步避免 Paint 内的
-文字／图片准备及 DrawingArea 栅格化。Measure、Arrange、事件、挂载和 Snapshot
+文字／图片准备及 DrawingArea 绘图回调。Measure、Arrange、事件、挂载和 Snapshot
 仍按原契约处理，Snapshot.Visible 不改为“本帧绘制过”。
 Paint 不保证每根帧执行；业务状态、计时及最终释放不能依赖 Paint。缓存和失效标记
-保留到实际绘制，DrawingArea.ShouldDraw／DrawFunc 在重新可见后按既有规则执行。
+保留到实际绘制，DrawingArea.DrawFunc 在重新可见后按既有规则执行。
 
 ## 重绘请求
 
@@ -82,8 +82,8 @@ RenderWidget 不发出 Root.Frame／AfterPaint，也不改变屏幕根裁剪缓�
 
 ## 诊断与验证
 
-沿用 Widget.PaintRequests（请求意图）、Root.PaintRequests（实际转发）、PaintCalls、
-DrawingGenerations 等计数，不增加常驻观测。HUD 的一次空闲清零帧作为独立预期保留。
+沿用 Widget.PaintRequests（请求意图）、Root.PaintRequests（实际转发）和 PaintCalls。
+窗口用例另行计数 DrawingArea 回调，不增加常驻观测。HUD 的一次空闲清零帧作为独立预期保留。
 
 - 包内：普通容器／嵌套 viewport／部分可见／空尺寸／祖先隐藏／宿主暂停，查询与实际
   绘制一致；查询零堆分配，不依赖 ScrollView；失效连接及初始根裁剪未知处理。
