@@ -45,7 +45,8 @@ func (d *overlaysDemo) view() ui.View {
 		section("PopoverMenu",
 			ui.HWrap(ui.MenuButton(resource.ActionsMenu()).ID("command-menu").Menu(ui.MenuItem(resource.Execute()).Command("demo.execute"), d.moreActions(), ui.MenuItem(resource.DisabledMenuItem(), nil).Enabled(false), ui.MenuSeparator(), ui.MenuItem(resource.ShowToast(), func() { d.showToast(resource.MenuToast()) })),
 				ui.MenuButton(resource.LongMenu()).Menu(long...),
-				ui.Button(resource.Popover()).ID("popover-anchor").OnClick(d.openPopover)).Spacing(12).LineSpacing(8),
+				ui.Button(resource.Popover()).ID("popover-anchor").OnClick(d.openPopover),
+				ui.Button(resource.Popover()+" (Overlay)").ID("popover-overlay-anchor").OnClick(func() { d.openPopoverMode("popover-overlay-anchor", gui.PopoverPresentationOverlay) })).Spacing(12).LineSpacing(8),
 			ui.Build(func() ui.View {
 				return wui.Switch(resource.CommandEnabled()).ID("command-enabled").Checked(d.commandEnabled.Get()).OnChange(d.commandEnabled.Set)
 			}),
@@ -101,15 +102,19 @@ func (d *overlaysDemo) stop() {
 }
 
 func (d *overlaysDemo) openPopover() {
+	d.openPopoverMode("popover-anchor", gui.PopoverPresentationAuto)
+}
+
+func (d *overlaysDemo) openPopoverMode(anchorID string, presentation gui.PopoverPresentation) {
 	if d.popup != nil {
 		d.popup.Destroy()
 		d.popup = nil
 	}
-	anchor := d.host.app.FindWidget("main", "popover-anchor")
+	anchor := d.host.app.FindWidget("main", anchorID)
 	if anchor == nil {
 		return
 	}
-	p := gui.NewPopover(anchor, nil)
+	p := gui.NewPopover(anchor, &gui.PopoverOptions{Presentation: presentation, Transparent: true})
 	box := gui.NewLinearBox(layout.DirectionVertical)
 	box.SetPadding(geometry.UniformInsets(16))
 	box.SetSpacing(12)
@@ -118,6 +123,10 @@ func (d *overlaysDemo) openPopover() {
 	closeLabel := gui.NewLabel(resource.Close())
 	box.AddChild(title)
 	box.AddChild(description)
+	nested := gui.NewMenuButton()
+	nested.SetChild(gui.NewLabel(resource.ActionsMenu()))
+	nested.SetMenu(gui.NewSliceListModel([]*gui.MenuItem{gui.NewMenuItem(resource.Execute(), d.executeCommand), gui.NewMenuItem(resource.ShowToast(), func() { d.showToast(resource.MenuToast()) })}))
+	box.AddChild(nested)
 	button := gui.NewButton()
 	button.SetChild(closeLabel)
 	button.ConnectClicked(func() { p.Hide() })

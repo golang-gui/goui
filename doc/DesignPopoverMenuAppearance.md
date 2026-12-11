@@ -3,9 +3,9 @@
 > 状态：**第 6 步代码及本机自动测试已完成，三平台真机验收待执行**。
 > 共享阴影样式先于 Modern 实施；完整顺序见 [Modern 样式](DesignModernStyle.md)。
 >
-> 本切片先完善现有原生 Popup 承载的 PopoverMenu，不同时实现 Overlay。
-> Menu 与 DropDown 继续使用原生 Popover，不迁移 Overlay。普通 Overlay 已实现，
-> 与本宿主独立；不恢复旧 PopupAppearance 平台圆角方案。
+> 菜单外观与承载分开：Native 和 Overlay 复用同一个 Popover 外壳，菜单不读取
+> 表面来源、透明能力或圆角几何。承载契约见 [Popover](DesignPopup.md)。
+> 普通 Overlay 仍是独立的布局容器；不恢复旧 PopupAppearance 平台圆角方案。
 >
 > 相关背景：[菜单模型与渲染](DesignMenu.md)、[Popover](DesignPopup.md)、
 > [样式系统](DesignStyle.md)、[透明表面](DesignTransparency.md)、
@@ -18,8 +18,8 @@
 GUI 使用独立的完整 Basic 兜底，包含菜单外壳和菜单项规则，不因 Modern 包增加而自动换肤。
 
 - `style`：描述背景、边框、圆角、阴影、文字及状态颜色。
-- `gui.Popover`：管理外壳绘制、阴影占位、原生表面尺寸和定位。
-- `gui.PopoverMenu`：管理内容布局、菜单状态、激活和关闭。
+- `gui.Popover`：管理共同外壳、阴影占位和定位，实际表面由私有呈现实现管理。
+- `gui.PopoverMenu`：管理内容布局、菜单状态、激活和关闭；只消费共同布局和命中结果。
 - `platform`：提供透明表面和已有绘制能力，不读取菜单样式。
 - `ui`：继续复用现有菜单薄适配，不增加第二套外观模型。
 

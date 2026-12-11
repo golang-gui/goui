@@ -6,7 +6,6 @@ import (
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/core/signal"
-	"github.com/golang-gui/goui/platform"
 	"github.com/golang-gui/goui/platform/events"
 )
 
@@ -210,6 +209,7 @@ type sharedPopoverSlot struct {
 func newSharedPopoverSlot(owner *surfaceBase, anchor Widget) *sharedPopoverSlot {
 	s := &sharedPopoverSlot{owner: owner, popup: NewPopover(anchor, &PopoverOptions{Transparent: true}).(*popover)}
 	s.popup.app = owner.app
+	s.popup.preferOpaqueNative = true
 	// Register before the cached root can be borrowed. Internal identity is
 	// cleared before any client or occurrence-level closing callback can reenter.
 	s.popup.ConnectClosed(func() {
@@ -318,13 +318,7 @@ func (p *sharedPopover) Show() error {
 	popup.layoutDirty = true
 	popup.requestedSize = geometry.Size{}
 	err := popup.Show()
-	var creation *popoverCreationError
-	if err != nil && current() && popup.transparent && errors.As(err, &creation) &&
-		(errors.Is(err, platform.ErrUnsupported) || errors.Is(err, platform.ErrUnavailable)) {
-		// Native transparency becomes fixed when a configuration succeeds.
-		popup.transparent = false
-		err = popup.Show()
-	}
+
 	if err != nil {
 		s.closeClient(p)
 		if errors.Is(err, ErrPopoverSuperseded) || p.destroyed || core.destroyed {

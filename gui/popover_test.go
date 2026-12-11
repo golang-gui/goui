@@ -21,6 +21,16 @@ import (
 	"github.com/golang-gui/goui/style"
 )
 
+// 原生资源检查保留在测试侧，不给通用 Popover 增加原生访问接口。
+func testPopoverPopup(p *popover) platform.Popup {
+	if p != nil {
+		if n, ok := p.presentation.(*nativePopoverPresentation); ok {
+			return n.popup
+		}
+	}
+	return nil
+}
+
 type popoverMeasureWidget struct {
 	WidgetBase
 	size      geometry.Size
@@ -106,7 +116,7 @@ func TestWindowPopoversExcludeFailedShowAndOwnerDestruction(t *testing.T) {
 	if err := p.Show(); err == nil || len(w.Popovers()) != 0 || p.Visible() {
 		t.Fatal("failed native Show registered a visible popup")
 	}
-	p.releaseNative()
+	p.releasePresentation()
 	app.platform = plat
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
@@ -311,9 +321,9 @@ func TestPopoverResizeKeepsObservedNativeSizeUntilSizeEvent(t *testing.T) {
 	// 可见实例提交尺寸：原生按整数像素向外取整，查询和通知仍报告实际 50 DIP。
 	native := &recordingPlatformPopup{observed: &geometry.Size{Width: 120, Height: 50}}
 	p := &popover{rootBase: rootBase{width: 120, height: 50, pixelWidth: 120, pixelHeight: 50},
-		platformPopup: native,
-		visible:       true,
-		widget:        &popoverMeasureWidget{size: geometry.Size{Width: 120, Height: 49.65625}}}
+		presentation: &nativePopoverPresentation{popup: native},
+		visible:      true,
+		widget:       &popoverMeasureWidget{size: geometry.Size{Width: 120, Height: 49.65625}}}
 
 	p.measureAndSize()
 	if native.width != 120 || native.height != 49.65625 {
@@ -626,7 +636,7 @@ func TestPopoverCloseClearsHover(t *testing.T) {
 				}
 				before := leaves
 				if release {
-					p.releaseNative()
+					p.releasePresentation()
 				} else {
 					p.Hide()
 				}
@@ -787,7 +797,7 @@ func TestPopoverCannotOpenFromOwnerDestroy(t *testing.T) {
 		}
 	})
 	app.windows[0].Destroy()
-	if !called || p.Visible() || p.platformPopup != nil {
+	if !called || p.Visible() || testPopoverPopup(p) != nil {
 		t.Fatal("销毁期间重入 Show 遗留资源")
 	}
 }
@@ -877,6 +887,7 @@ func TestPopoverNativeTerminationPreservesContent(t *testing.T) {
 			old := plat.natives[0]
 			backend := &lifecyclePainter{}
 			p.painter = backend
+			p.presentation.(*nativePopoverPresentation).painter = backend // 探针替换实际资源所有者。
 			closed := 0
 			p.ConnectClosed(func() { closed++ })
 			terminate := func() { old.handler(events.DestroyEvent{}) }
@@ -888,7 +899,7 @@ func TestPopoverNativeTerminationPreservesContent(t *testing.T) {
 			}
 			old.handler(events.DestroyEvent{})
 			old.handler(events.PaintEvent{})
-			if p.Visible() || p.platformPopup != nil || p.painter != nil || p.destroyed || content.base().destroyed || p.Widget() != content || closed != 1 || !old.destroyed {
+			if p.Visible() || testPopoverPopup(p) != nil || p.painter != nil || p.destroyed || content.base().destroyed || p.Widget() != content || closed != 1 || !old.destroyed {
 				t.Fatalf("终止后状态错误: visible=%v destroyed=%v closed=%d", p.Visible(), p.destroyed, closed)
 			}
 			want := []string{"destroy"}
@@ -906,7 +917,7 @@ func TestPopoverNativeTerminationPreservesContent(t *testing.T) {
 			}
 			old.handler(events.DestroyEvent{})
 			old.handler(events.PaintEvent{})
-			if !p.Visible() || closed != 1 || p.platformPopup != plat.natives[1] {
+			if !p.Visible() || closed != 1 || testPopoverPopup(p) != plat.natives[1] {
 				t.Fatal("旧表面的事件污染了重新打开的 Popover")
 			}
 			p.Destroy()
@@ -975,7 +986,7 @@ func TestPopoverSetAnchorReusesNativeWithinSurface(t *testing.T) {
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
-	native, painter := p.platformPopup, p.painter
+	native, painter := testPopoverPopup(p), p.painter
 	if len(w.ownedPopovers) != 1 {
 		t.Fatal("可见实例没有登记资源归属")
 	}
@@ -990,7 +1001,7 @@ func TestPopoverSetAnchorReusesNativeWithinSurface(t *testing.T) {
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
-	if p.platformPopup != native || p.painter != painter || content.Root() != p || mounts != 1 || unmounts != 0 {
+	if testPopoverPopup(p) != native || p.painter != painter || content.Root() != p || mounts != 1 || unmounts != 0 {
 		t.Fatal("同 Surface 换锚点重建资源或重复挂载")
 	}
 	if p.requestedPosition != (geometry.Point{X: 210, Y: 70}) {
@@ -1015,28 +1026,28 @@ func TestPopoverSetAnchorRebuildsAcrossSurfaces(t *testing.T) {
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
-	native, painter := p.platformPopup, p.painter
+	native, painter := testPopoverPopup(p), p.painter
 	other := testWindowWithSurface(&window{surfaceBase: surfaceBase{platformWindow: &placementWindow{area: geometry.Rect(0, 0, 1000, 800)}}})
 	t.Cleanup(other.Destroy)
 	anchor := newTestWidget()
 	other.SetWidget(anchor)
 	anchor.Arrange(geometry.Rect(50, 60, 40, 30))
 	p.SetAnchor(anchor)
-	if p.platformPopup != native || len(plat.natives) != 1 {
+	if testPopoverPopup(p) != native || len(plat.natives) != 1 {
 		t.Fatal("SetAnchor 提前重建了原生窗口")
 	}
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
-	if p.platformPopup == native || p.painter == painter || !plat.natives[0].destroyed || len(plat.natives) != 2 || p.Widget().Root() != p {
+	if testPopoverPopup(p) == native || p.painter == painter || !plat.natives[0].destroyed || len(plat.natives) != 2 || p.Widget().Root() != p {
 		t.Fatal("跨 Surface 未释放重建资源并保留 Go Root")
 	}
 	if len(old.ownedPopovers) != 0 || len(other.ownedPopovers) != 1 {
 		t.Fatal("资源仍登记在旧 Surface")
 	}
-	current := p.platformPopup
+	current := testPopoverPopup(p)
 	old.Destroy()
-	if p.platformPopup != current || !p.Visible() || plat.natives[1].destroyed {
+	if testPopoverPopup(p) != current || !p.Visible() || plat.natives[1].destroyed {
 		t.Fatal("旧 Surface 销毁影响了新归属")
 	}
 }
@@ -1046,10 +1057,10 @@ func TestPopoverAnchorUnmountRetainsUntilOwnerEnds(t *testing.T) {
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
-	native, painter := p.platformPopup, p.painter
+	native, painter := testPopoverPopup(p), p.painter
 	tree := w.Widget().(*testWidget)
 	tree.RemoveChild(a)
-	if p.Visible() || p.platformPopup != native || p.painter != painter || plat.natives[0].destroyed {
+	if p.Visible() || testPopoverPopup(p) != native || p.painter != painter || plat.natives[0].destroyed {
 		t.Fatal("锚点卸载销毁了仍有效的资源")
 	}
 	tree.AddChild(a)
@@ -1057,7 +1068,7 @@ func TestPopoverAnchorUnmountRetainsUntilOwnerEnds(t *testing.T) {
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
-	if p.platformPopup != native || p.painter != painter {
+	if testPopoverPopup(p) != native || p.painter != painter {
 		t.Fatal("重新挂载后没有复用")
 	}
 	w.Destroy()
@@ -1097,13 +1108,13 @@ func TestPopoverPreparationFailureRetainsValidNative(t *testing.T) {
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
-	native, painter := p.platformPopup, p.painter
+	native, painter := testPopoverPopup(p), p.painter
 	p.Hide()
 	w.platformWindow.(*placementWindow).err = platform.ErrUnavailable
 	if err := p.Show(); !errors.Is(err, platform.ErrUnavailable) || p.Visible() {
 		t.Fatal("查询失败仍显示或错误丢失", err)
 	}
-	if p.platformPopup != native || p.painter != painter || plat.natives[0].destroyed {
+	if testPopoverPopup(p) != native || p.painter != painter || plat.natives[0].destroyed {
 		t.Fatal("普通准备失败销毁了有效资源")
 	}
 }
@@ -1120,7 +1131,7 @@ func TestPopoverContentUnmountCanDestroyOwner(t *testing.T) {
 		}
 	})
 	p.SetWidget(newTestWidget())
-	if w.platformWindow != nil || !plat.natives[0].destroyed || p.platformPopup != nil {
+	if w.platformWindow != nil || !plat.natives[0].destroyed || testPopoverPopup(p) != nil {
 		t.Fatal("普通弹层内容卸载后未安全完成资源清理")
 	}
 }
@@ -1140,7 +1151,7 @@ func TestSharedSetAnchorSelectsExistingDestinationCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := w.shared.popup
-	nativeSource := source.platformPopup
+	nativeSource := testPopoverPopup(source)
 	other := testWindowWithSurface(&window{surfaceBase: surfaceBase{platformWindow: &placementWindow{area: geometry.Rect(0, 0, 1000, 800)}}})
 	t.Cleanup(other.Destroy)
 	anchor := newTestWidget()
@@ -1151,22 +1162,22 @@ func TestSharedSetAnchorSelectsExistingDestinationCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	destination := other.shared.popup
-	nativeDestination := destination.platformPopup
+	nativeDestination := testPopoverPopup(destination)
 	a.SetAnchor(anchor)
-	if a.Visible() || source.platformPopup != nativeSource || plat.natives[0].destroyed {
+	if a.Visible() || testPopoverPopup(source) != nativeSource || plat.natives[0].destroyed {
 		t.Fatal("共享客户端换锚点销毁或迁移了源缓存")
 	}
 	if err := a.Show(); err != nil {
 		t.Fatal(err)
 	}
-	if b.Visible() || a.Widget().Root() != destination || destination.platformPopup != nativeDestination || len(plat.natives) != 2 {
+	if b.Visible() || a.Widget().Root() != destination || testPopoverPopup(destination) != nativeDestination || len(plat.natives) != 2 {
 		t.Fatal("未选择目标 Surface 已存在的缓存")
 	}
 	c := makeClient(nil)
 	if err := c.Show(); err != nil {
 		t.Fatal(err)
 	}
-	if c.Widget().Root() != source || source.platformPopup != nativeSource || len(plat.natives) != 2 {
+	if c.Widget().Root() != source || testPopoverPopup(source) != nativeSource || len(plat.natives) != 2 {
 		t.Fatal("源 Surface 不能继续复用缓存")
 	}
 }
@@ -1250,7 +1261,7 @@ func TestHiddenPopoverDefersStyleLayout(t *testing.T) {
 			case "shared-evicted":
 				client.Destroy()
 			}
-			native, painter := p.platformPopup, p.painter
+			native, painter := testPopoverPopup(p), p.painter
 			beforeMeasures := content.measures
 			beforeQueries := 0
 			for _, host := range queries {
@@ -1266,7 +1277,7 @@ func TestHiddenPopoverDefersStyleLayout(t *testing.T) {
 			if output.Len() != 0 || content.measures != beforeMeasures || afterQueries != beforeQueries {
 				t.Fatalf("隐藏样式更新不应定位或测量：queries=%d→%d measures=%d→%d log=%s", beforeQueries, afterQueries, beforeMeasures, content.measures, output)
 			}
-			if p.Visible() || !p.layoutDirty || p.platformPopup != native || p.painter != painter || plat.natives[0].destroyed ||
+			if p.Visible() || !p.layoutDirty || testPopoverPopup(p) != native || p.painter != painter || plat.natives[0].destroyed ||
 				len(plat.natives[0].sizes) != beforeSizes || len(plat.natives[0].positions) != beforePositions || len(plat.painters[0].calls) != beforePaints {
 				t.Fatal("隐藏样式更新操作了原生资源，或未保留待布局状态")
 			}
@@ -1286,10 +1297,10 @@ func TestHiddenPopoverDefersStyleLayout(t *testing.T) {
 				t.Fatalf("重开未采用新样式布局：requested=%v content=%v", p.requestedSize, content.Rect())
 			}
 			if migrated {
-				if len(plat.natives) != 2 || !plat.natives[0].destroyed || p.platformPopup == native || p.painter == painter {
+				if len(plat.natives) != 2 || !plat.natives[0].destroyed || testPopoverPopup(p) == native || p.painter == painter {
 					t.Fatal("跨 Surface 重开未正确迁移资源")
 				}
-			} else if len(plat.natives) != 1 || p.platformPopup != native || p.painter != painter {
+			} else if len(plat.natives) != 1 || testPopoverPopup(p) != native || p.painter != painter {
 				t.Fatal("同 Surface 重开未复用原生资源")
 			}
 		})
@@ -1342,7 +1353,7 @@ func TestHiddenPopoverConfigurationDefersNativeWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.Widget().(*testWidget).RemoveChild(a)
-	native, painter := p.platformPopup, p.painter
+	native, painter := testPopoverPopup(p), p.painter
 	query := w.platformWindow.(*placementWindow)
 	beforeQueries, beforePaints := len(query.points), len(plat.painters[0].calls)
 	beforeSizes, beforePositions := len(plat.natives[0].sizes), len(plat.natives[0].positions)
@@ -1364,7 +1375,7 @@ func TestHiddenPopoverConfigurationDefersNativeWork(t *testing.T) {
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
-	if p.platformPopup != native || p.painter != painter || content.Rect().Size != (geometry.Size{Width: 80, Height: 40}) ||
+	if testPopoverPopup(p) != native || p.painter != painter || content.Rect().Size != (geometry.Size{Width: 80, Height: 40}) ||
 		p.requestedPosition != (geometry.Point{X: 70, Y: 110}) || p.StyleName() != "updated-popover" {
 		t.Fatal("重新挂载未应用隐藏期间的内容和配置")
 	}
@@ -1380,11 +1391,11 @@ func TestVisiblePopoverStyleUpdateResizesRetainedResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := w.shared.popup
-	native, painter := p.platformPopup, p.painter
+	native, painter := testPopoverPopup(p), p.painter
 	output := capturePopoverLog(t)
 	App.SetStyleSheet(popoverInvalidationSheet(20))
 	p.paint()
-	if output.Len() != 0 || !client.Visible() || p.platformPopup != native || p.painter != painter || len(plat.natives) != 1 ||
+	if output.Len() != 0 || !client.Visible() || testPopoverPopup(p) != native || p.painter != painter || len(plat.natives) != 1 ||
 		p.requestedSize != (geometry.Size{Width: 80, Height: 40}) || content.Rect().Size != p.bodyRect().Size {
 		t.Fatal("可见样式更新未重新布局，或改变了资源归属", output)
 	}
@@ -1444,7 +1455,7 @@ func TestPopoverPlacementConfiguration(t *testing.T) {
 	}
 	p.SetPlacement(PopoverPlacementBottom)
 	p.SetPlacement(PopoverPlacement(255))
-	if p.Placement() != PopoverPlacementPoint || p.Position() != pos || p.platformPopup != nil {
+	if p.Placement() != PopoverPlacementPoint || p.Position() != pos || testPopoverPopup(p) != nil {
 		t.Fatal("invalid enum normalization changed position or created a popup")
 	}
 	p.Destroy()
@@ -1560,11 +1571,19 @@ func (p *placementNative) Destroy()       { p.destroyed = true }
 
 type placementPlatform struct {
 	platform.Platform
+	cursorFactory  func(platform.Surface) (platform.Cursor, error)
 	natives        []*placementNative
 	created        []geometry.Size
 	syncSize       bool
 	transparentErr error
 	options        []platform.PopupOptions
+}
+
+func (p *placementPlatform) NewCursor(surface platform.Surface) (platform.Cursor, error) {
+	if p.cursorFactory != nil {
+		return p.cursorFactory(surface)
+	}
+	return nil, platform.ErrUnsupported
 }
 
 func (p *placementPlatform) NewPopup(_ platform.Window, size geometry.Size, handler platform.EventHandler, options platform.PopupOptions) (platform.Popup, error) {
@@ -2645,5 +2664,673 @@ func TestPopoverFirstVisibleFrameArrangesContent(t *testing.T) {
 			t.Fatalf("第 %d 次显示没有在可见状态重新布局：%d", i, visibleArranges)
 		}
 		p.Hide()
+	}
+}
+
+// --- 窗口内呈现：真实 Software 像素和正常输入路径 ---
+
+type overlayCountPainter struct {
+	graphics.Painter
+	active       bool
+	begins, ends int
+}
+
+func (p *overlayCountPainter) Begin(w, h, scale float32) {
+	if p.active {
+		panic("嵌套 Begin")
+	}
+	p.active = true
+	p.begins++
+	p.Painter.Begin(w, h, scale)
+}
+func (p *overlayCountPainter) End() { p.Painter.End(); p.ends++; p.active = false }
+
+type overlayPaintWidget struct {
+	WidgetBase
+	size  geometry.Size
+	paint func(Painter)
+}
+
+func (w *overlayPaintWidget) Measure(c layout.Constraint) layout.Measurement {
+	return layout.Measured(c.Clamp(w.size))
+}
+func (w *overlayPaintWidget) Paint(p Painter) {
+	if w.paint != nil {
+		w.paint(p)
+	}
+}
+
+type overlayFactoryPlatform struct {
+	*placementPlatform
+	failure  error
+	requests int
+}
+
+func (p *overlayFactoryPlatform) NewPopup(owner platform.Window, size geometry.Size, handler platform.EventHandler, options platform.PopupOptions) (platform.Popup, error) {
+	p.requests++
+	if p.failure != nil {
+		return nil, p.failure
+	}
+	return p.placementPlatform.NewPopup(owner, size, handler, options)
+}
+
+func overlayFixture(t *testing.T, scale float32) (*window, *popover, *transparentFrame, *overlayFactoryPlatform) {
+	t.Helper()
+	plat := &overlayFactoryPlatform{placementPlatform: &placementPlatform{syncSize: true}}
+	app := &application{platform: plat}
+	useTestApplication(t, app)
+	app.style = style.Sheet(style.Name("popover").BackgroundColor(color.NRGBA{B: 255, A: 255}))
+	output := &transparentFrame{}
+	backend, err := software.NewPainter(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	native := &desktopTestWindow{}
+	w := testWindowWithSurface(&window{surfaceBase: surfaceBase{platformWindow: native, rootBase: rootBase{
+		app: app, painter: &overlayCountPainter{Painter: backend}, surface: native, width: 200, height: 140, pixelWidth: 200 * scale, pixelHeight: 140 * scale,
+	}}})
+	app.windows = []*window{w}
+	root := &overlayPaintWidget{size: geometry.Size{Width: 200, Height: 140}}
+	root.paint = func(p Painter) {
+		p.FillRect(geometry.Rect(0, 0, 200, 140), graphics.ColorOf(color.NRGBA{R: 255, A: 255}))
+	}
+	anchor := NewButton()
+	root.WidgetBase.AddChild(root, anchor)
+	anchor.Arrange(geometry.Rect(20, 20, 20, 10))
+	w.SetWidget(root)
+	p := NewPopover(anchor, &PopoverOptions{Presentation: PopoverPresentationOverlay}).(*popover)
+	p.SetWidget(&overlayPaintWidget{size: geometry.Size{Width: 60, Height: 40}})
+	p.SetPlacement(PopoverPlacementBottom)
+	t.Cleanup(w.Destroy)
+	return w, p, output, plat
+}
+
+func TestPopoverOverlaySharesOneFrameAndRestoresBackdrop(t *testing.T) {
+	for _, scale := range []float32{1, 1.5, 2} {
+		t.Run(fmt.Sprint(scale), func(t *testing.T) {
+			w, p, out, plat := overlayFixture(t, scale)
+			var order []string
+			p.ConnectFrame(func(time.Time) { order = append(order, "frame") })
+			p.ConnectBeforePaint(func() {
+				if w.painter.(*overlayCountPainter).active {
+					t.Fatal("BeforePaint 位于 Begin 内")
+				}
+				order = append(order, "before")
+			})
+			p.ConnectAfterPaint(func(draw Painter, bounds geometry.Rectangle) {
+				order = append(order, "after")
+				if bounds != geometry.Rect(0, 0, p.width, p.height) {
+					t.Fatal("浮层回调坐标不是 Root 局部", bounds)
+				}
+				draw.FillRect(geometry.Rect(0, 0, 3, 3), graphics.ColorOf(color.NRGBA{G: 255, A: 255}))
+			})
+			if err := p.Show(); err != nil {
+				t.Fatal(err)
+			}
+			if out.image != nil {
+				t.Fatal("Show 嵌套绘制了 owner")
+			}
+			w.paint()
+			if backend := w.painter.(*overlayCountPainter); backend.begins != 1 || backend.ends != 1 {
+				t.Fatal("浮层独立提交了帧", backend.begins, backend.ends)
+			}
+			if fmt.Sprint(order) != "[frame before after]" {
+				t.Fatal("浮层帧回调顺序", order)
+			}
+			// 不透明 sRGB 原色，预乘值不变；取内部完整像素，不包含 AA 边界，无容差。
+			sample := func(x, y float32) color.NRGBA {
+				return color.NRGBAModel.Convert(out.image.At(int(x*scale), int(y*scale))).(color.NRGBA)
+			}
+			if got := sample(30, 40); got != (color.NRGBA{B: 255, A: 255}) {
+				t.Fatal("浮层未按 owner 原点绘制", got, p.requestedPosition)
+			}
+			if got := sample(21, 31); got != (color.NRGBA{G: 255, A: 255}) {
+				t.Fatal("AfterPaint 未采用浮层原点", got)
+			}
+			if got := sample(2, 2); got != (color.NRGBA{R: 255, A: 255}) {
+				t.Fatal("浮层清空了 owner", got)
+			}
+			if plat.requests != 0 || p.painter != w.painter || len(w.Popovers()) != 1 {
+				t.Fatal("Overlay 创建了原生资源或丢失独立 Root")
+			}
+			target := p.target
+			p.Hide()
+			w.paint()
+			if target.Visible() || len(w.Popovers()) != 0 || sample(30, 40) != (color.NRGBA{R: 255, A: 255}) {
+				t.Fatal("隐藏未恢复底层或旧句柄有效")
+			}
+			if err := p.Show(); err != nil {
+				t.Fatal(err)
+			}
+			p.Destroy()
+			w.paint()
+			if sample(30, 40) != (color.NRGBA{R: 255, A: 255}) {
+				t.Fatal("销毁误释放 owner Painter")
+			}
+		})
+	}
+}
+
+func TestPopoverOverlayInputCaptureAndOutsideDismiss(t *testing.T) {
+	w, p, _, _ := overlayFixture(t, 1)
+	button := NewButton()
+	button.SetChild(NewLabel("popup"))
+	p.SetWidget(button)
+	var popupClicks, backgroundClicks int
+	button.ConnectClicked(func() { popupClicks++ })
+	background := NewClickEventController()
+	background.ConnectClicked(func(EventContext, ClickInfo) { backgroundClicks++ })
+	w.Widget().AddEventController(background)
+	p.SetModal(true)
+	p.SetAutoDismiss(true)
+	p.ConnectDismissRequest(p.Hide)
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	w.paint()
+	send := func(kind events.EventType, point geometry.Point) {
+		t.Helper()
+		if err := w.DispatchEvent(events.PointerEvent{EventType: kind, PointerType: events.PointerTypeTouch, ID: 1, Position: point}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	point := p.toOwner(button.Rect().Center())
+	send(events.PointerDown, point)
+	send(events.PointerUp, point)
+	if popupClicks != 1 || backgroundClicks != 0 || !p.Visible() {
+		t.Fatal("浮层内部触摸被判定为外部", popupClicks, backgroundClicks, p.Visible())
+	}
+	send(events.PointerDown, geometry.Point{X: 190, Y: 130})
+	send(events.PointerUp, geometry.Point{X: 190, Y: 130})
+	if p.Visible() || backgroundClicks != 0 {
+		t.Fatal("外部关闭穿透背景", backgroundClicks)
+	}
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	w.paint()
+	point = p.toOwner(button.Rect().Center())
+	send(events.PointerDown, point)
+	p.Hide()
+	send(events.PointerMove, geometry.Point{X: 190, Y: 130})
+	send(events.PointerUp, geometry.Point{X: 190, Y: 130})
+	if popupClicks != 1 || backgroundClicks != 0 {
+		t.Fatal("已取消的浮层序列迁移到背景", popupClicks, backgroundClicks)
+	}
+}
+
+func TestPopoverAutoFallsBackOnlyForUnsupportedPopup(t *testing.T) {
+	for _, failure := range []error{platform.ErrUnsupported, platform.ErrUnavailable, errors.New("native failure")} {
+		t.Run(failure.Error(), func(t *testing.T) {
+			w, p, _, plat := overlayFixture(t, 1)
+			p.requestedPresentation = PopoverPresentationAuto
+			plat.failure = failure
+			err := p.Show()
+			if errors.Is(failure, platform.ErrUnsupported) {
+				if err != nil || p.presentationMode != PopoverPresentationOverlay || !p.Visible() {
+					t.Fatal("未采用窗口内呈现", err)
+				}
+				w.paint()
+			} else if !errors.Is(err, failure) || p.Visible() {
+				t.Fatal("原生失败被错误降级", err)
+			}
+		})
+	}
+}
+
+func TestSharedPopoverInheritsOverlayAndKeepsClientIsolation(t *testing.T) {
+	w, parent, _, plat := overlayFixture(t, 1)
+	anchor := NewButton()
+	anchor.SetChild(NewLabel("nested"))
+	parent.SetWidget(anchor)
+	if err := parent.Show(); err != nil {
+		t.Fatal(err)
+	}
+	w.paint()
+	a, b := NewSharedPopover(anchor), NewSharedPopover(anchor)
+	a.SetWidget(NewLabel("first"))
+	b.SetWidget(NewLabel("second"))
+	if err := a.Show(); err != nil {
+		t.Fatal(err)
+	}
+	root := a.Widget().Root()
+	old := w.Popovers()[1]
+	if err := b.Show(); err != nil {
+		t.Fatal(err)
+	}
+	if a.Visible() || old.Visible() || b.Widget().Root() != root || !parent.Visible() || plat.requests != 0 {
+		t.Fatal("共享 Overlay 丢失 Root/归属隔离")
+	}
+	w.paint()
+	parent.Hide()
+	if b.Visible() || len(w.Popovers()) != 0 {
+		t.Fatal("父浮层隐藏未关闭子层")
+	}
+}
+
+type overlayFrameObserver struct {
+	EventControllerBase
+	points, frames int
+	handle         func(EventContext)
+}
+
+func (o *overlayFrameObserver) HandleEvent(ctx EventContext) {
+	if o.handle != nil {
+		o.handle(ctx)
+	}
+	if _, ok := ctx.Event().(events.PointerEvent); ok {
+		o.points++
+	}
+}
+func (o *overlayFrameObserver) PointerFrameFinished(EventContext) { o.frames++ }
+
+func TestPopoverOverlayPreservesPointerFrameAndMultipleRoots(t *testing.T) {
+	w, p, _, _ := overlayFixture(t, 1)
+	content := &overlayPaintWidget{size: geometry.Size{Width: 60, Height: 40}}
+	observer := &overlayFrameObserver{EventControllerBase: NewEventControllerBase(PhaseBubble)}
+	content.AddEventController(observer)
+	p.SetWidget(content)
+	background := &overlayFrameObserver{EventControllerBase: NewEventControllerBase(PhaseBubble)}
+	w.Widget().AddEventController(background)
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	w.paint()
+	points := []events.PointerEvent{
+		{EventType: events.PointerDown, PointerType: events.PointerTypeTouch, ID: 1, Position: geometry.Point{X: 30, Y: 40}},
+		{EventType: events.PointerDown, PointerType: events.PointerTypeTouch, ID: 2, Position: geometry.Point{X: 40, Y: 45}},
+		{EventType: events.PointerDown, PointerType: events.PointerTypeTouch, ID: 3, Position: geometry.Point{X: 180, Y: 130}},
+	}
+	if err := w.DispatchEvent(events.PointerFrameEvent{Points: points}); err != nil {
+		t.Fatal(err)
+	}
+	if observer.points != 2 || observer.frames != 1 || background.points != 1 || background.frames != 1 {
+		t.Fatal("拆分 Root 改变了原生采样边界", observer, background)
+	}
+}
+
+type overlaySafeWindow struct {
+	desktopTestWindow
+	area geometry.Rectangle
+	err  error
+}
+
+func (w *overlaySafeWindow) SafeArea() (geometry.Rectangle, error) { return w.area, w.err }
+
+func TestPopoverOverlaySafeAreaResizeAndUnavailableOwner(t *testing.T) {
+	w, p, _, _ := overlayFixture(t, 1)
+	native := &overlaySafeWindow{area: geometry.Rect(5, 12, 180, 110)}
+	w.platformWindow = native
+	p.SetPosition(geometry.Point{X: 170, Y: 100})
+	p.SetPlacement(PopoverPlacementPoint)
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	w.paint()
+	if r := p.bodyInOwner(); r.Intersect(native.area) != r {
+		t.Fatal("浮层超出安全区", r, native.area)
+	}
+	native.area = geometry.Rect(5, 12, 120, 80)
+	w.requestLayout()
+	w.paint()
+	if r := p.bodyInOwner(); r.Intersect(native.area) != r {
+		t.Fatal("安全区变化未重新定位", r, native.area)
+	}
+	w.observeVisibility(false)
+	if p.Visible() || len(w.overlays) != 0 {
+		t.Fatal("后台仍保留可交互浮层")
+	}
+	if err := p.Show(); !errors.Is(err, platform.ErrUnavailable) {
+		t.Fatal("后台 Show 没有返回暂不可用", err)
+	}
+}
+
+func TestPopoverOverlayNestedMenuKeepsPresentationIndependent(t *testing.T) {
+	w, p, _, plat := overlayFixture(t, 1)
+	anchor := NewButton()
+	p.SetWidget(anchor)
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	w.paint()
+	menu := NewPopoverMenu(anchor)
+	branch := NewMenuItem("branch", nil)
+	branch.SetSubmenu(NewSliceListModel([]*MenuItem{NewMenuItem("leaf", nil)}))
+	menu.SetMenu(NewSliceListModel([]*MenuItem{branch}))
+	t.Cleanup(menu.Destroy)
+	if err := menu.ShowAt(geometry.Point{}); err != nil {
+		t.Fatal(err)
+	}
+	w.paint()
+	menu.openChild(branch, true)
+	w.paint()
+	if menu.child == nil || !menu.child.Visible() || plat.requests != 0 || len(w.Popovers()) != 3 {
+		t.Fatal("嵌套菜单依赖原生呈现", len(w.Popovers()), plat.requests)
+	}
+	p.Hide()
+	if menu.Visible() || len(w.Popovers()) != 0 {
+		t.Fatal("父层结束没有关闭完整菜单链")
+	}
+}
+
+func TestPopoverExplicitPresentationRejectsUnsupportedAndInvalidModes(t *testing.T) {
+	for _, mode := range []PopoverPresentation{PopoverPresentationNative, PopoverPresentation(255)} {
+		t.Run(fmt.Sprint(mode), func(t *testing.T) {
+			_, p, _, plat := overlayFixture(t, 1)
+			p.requestedPresentation = mode
+			plat.failure = platform.ErrUnsupported
+			if err := p.Show(); err == nil || p.Visible() {
+				t.Fatal("无效/不支持请求被当成成功", err)
+			}
+		})
+	}
+}
+
+func TestPopoverOverlayNestedModalRestoresParent(t *testing.T) {
+	w, parent, _, _ := overlayFixture(t, 1)
+	anchor := NewButton()
+	parent.SetWidget(anchor)
+	parent.SetModal(true)
+	if err := parent.Show(); err != nil {
+		t.Fatal(err)
+	}
+	w.paint()
+	child := NewSharedPopover(anchor)
+	child.SetWidget(NewButton())
+	child.SetModal(true)
+	if err := child.Show(); err != nil {
+		t.Fatal(err)
+	}
+	if w.modalTarget == parent {
+		t.Fatal("子层未取得模态输入")
+	}
+	child.Hide()
+	if w.modalTarget != parent || !parent.ownsModalInput() {
+		t.Fatal("子层关闭丢失父模态输入")
+	}
+}
+
+func TestPopoverOverlayForwardsKeysOnlyFromFocusedModalAnchor(t *testing.T) {
+	w, parent, _, _ := overlayFixture(t, 1)
+	menu := NewMenuButton()
+	menu.SetChild(NewLabel("menu"))
+	menu.SetMenu(NewSliceListModel([]*MenuItem{NewMenuItem("action", nil)}))
+	menu.SetFocusOnPointer(true)
+	parent.SetWidget(menu)
+	parent.SetModal(true)
+	parent.SetAutoDismiss(true)
+	parent.ConnectDismissRequest(parent.Hide)
+	if err := parent.Show(); err != nil {
+		t.Fatal(err)
+	}
+	w.paint()
+	if err := menu.Open(); err != nil {
+		t.Fatal(err)
+	}
+	child := menu.pm.popoverHost()
+	if err := child.DispatchEvent(events.KeyEvent{EventType: events.KeyDown, Key: events.KeyEscape}); err == nil {
+		t.Fatal("公共子层入口绕过模态所有权")
+	}
+	if err := w.DispatchEvent(events.KeyEvent{EventType: events.KeyDown, Key: events.KeyEscape}); err != nil {
+		t.Fatal(err)
+	}
+	if menu.Opened() || !parent.Visible() {
+		t.Fatal("焦点锚点未通过正常路径转发 Escape")
+	}
+}
+
+func TestPopoverModalSelfAnchorEndsWithoutAncestryLoop(t *testing.T) {
+	w, p, _, _ := overlayFixture(t, 1)
+	p.SetModal(true)
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	w.paint()
+	p.SetAnchor(p.Widget())
+	if p.Visible() || w.modalTarget != nil {
+		t.Fatal("循环锚点未结束当前模态显示")
+	}
+	if err := p.Show(); err == nil {
+		t.Fatal("循环锚点被接受")
+	}
+}
+
+func TestPopoverOverlayIgnoresNewTargetsInCurrentPointerSample(t *testing.T) {
+	w, p, _, _ := overlayFixture(t, 1)
+	p.SetModal(true)
+	p.SetAutoDismiss(true)
+	p.ConnectDismissRequest(p.Hide)
+	observer := &overlayFrameObserver{EventControllerBase: NewEventControllerBase(PhaseCapture)}
+	observer.handle = func(ctx EventContext) {
+		if e, ok := ctx.Event().(events.PointerEvent); ok && e.EventType == events.PointerDown && e.ID == 1 {
+			if err := p.Show(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	w.Widget().AddEventController(observer)
+	w.paint()
+	points := []events.PointerEvent{
+		{PointerType: events.PointerTypeTouch, ID: 1, EventType: events.PointerDown, Position: geometry.Point{X: 170, Y: 120}},
+		{PointerType: events.PointerTypeTouch, ID: 2, EventType: events.PointerDown, Position: geometry.Point{X: 180, Y: 125}},
+	}
+	if err := w.DispatchEvent(events.PointerFrameEvent{Points: points}); err != nil {
+		t.Fatal(err)
+	}
+	if !p.Visible() {
+		t.Fatal("当前采样的剩余触点关闭了刚打开的浮层")
+	}
+	for i := range points {
+		points[i].EventType = events.PointerUp
+	}
+	if err := w.DispatchEvent(events.PointerFrameEvent{Points: points}); err != nil {
+		t.Fatal(err)
+	}
+	if !p.Visible() {
+		t.Fatal("被抑制触点的抬起穿透新浮层")
+	}
+}
+
+func TestPopoverNativeTerminationDuringHiddenClearDefersRelease(t *testing.T) {
+	p, _, plat, _ := placementFixture(t, geometry.Rect(0, 0, 1000, 1000))
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	p.Hide()
+	native := plat.natives[0]
+	backend := &lifecyclePainter{}
+	backend.onBegin = func() { native.handler(events.DestroyEvent{}) }
+	p.painter = backend
+	p.presentation.(*nativePopoverPresentation).painter = backend
+	if err := p.Show(); err == nil || p.Visible() {
+		t.Fatal("隐藏清空期间终止仍然显示", err)
+	}
+	if fmt.Sprint(backend.calls) != "[begin end destroy]" {
+		t.Fatal("原生资源在隐藏绘制中提前释放", backend.calls)
+	}
+}
+
+func TestPopoverOverlayKeepsFinalOwnerShape(t *testing.T) {
+	w, p, out, _ := overlayFixture(t, 1)
+	w.clientChrome, w.transparent = true, true
+	p.SetPlacement(PopoverPlacementPoint)
+	p.SetPosition(geometry.Point{X: -20, Y: -20})
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	w.paint()
+	// sRGB 预乘 RGBA；角外完整像素必须透明，内部完整像素为浮层原色，不采样 AA 边。
+	corner := color.RGBAModel.Convert(out.image.At(0, 0)).(color.RGBA)
+	inside := color.RGBAModel.Convert(out.image.At(15, 15)).(color.RGBA)
+	if corner != (color.RGBA{}) || inside != (color.RGBA{B: 255, A: 255}) {
+		t.Fatal("浮层绘制覆盖了 owner 最终外形", corner, inside)
+	}
+}
+
+func TestPopoverOverlayComposesZoomWithTargetOriginAndClip(t *testing.T) {
+	for _, scale := range []float32{1, 1.5, 2} {
+		t.Run(fmt.Sprint(scale), func(t *testing.T) {
+			w, p, out, _ := overlayFixture(t, scale)
+			child := &overlayPaintWidget{size: geometry.Size{Width: 20, Height: 12}}
+			child.paint = func(draw Painter) {
+				if draw.PixelScale() != 2*scale {
+					t.Fatal("Zoom 与设备倍率未组合", draw.PixelScale())
+				}
+				draw.SetPixelSnap(PixelSnapNone)
+				draw.SetClipRect(geometry.Rect(4, 3, 3, 2))
+				draw.FillRect(geometry.Rect(0, 0, 20, 12), graphics.ColorOf(color.NRGBA{G: 255, A: 255}))
+			}
+			zoom := NewZoom()
+			zoom.SetScale(2)
+			zoom.SetChild(child)
+			p.SetWidget(zoom)
+			if err := p.Show(); err != nil {
+				t.Fatal(err)
+			}
+			w.paint()
+			if p.requestedPosition != (geometry.Point{X: 20, Y: 30}) {
+				t.Fatal("浮层基准位置变化", p.requestedPosition)
+			}
+			// 不透明 sRGB 原色，预乘值不变；取完整内部像素，不包含 AA 边界，无容差。
+			// child clip 经 2x Zoom 后为 (8,6,6,4)，再加 owner-local 位移 (20,30)。
+			for _, sample := range []struct {
+				x, y float32
+				want color.NRGBA
+			}{{29, 37, color.NRGBA{G: 255, A: 255}}, {27, 37, color.NRGBA{B: 255, A: 255}}, {35, 37, color.NRGBA{B: 255, A: 255}}, {10, 10, color.NRGBA{R: 255, A: 255}}} {
+				got := color.NRGBAModel.Convert(out.image.At(int(sample.x*scale), int(sample.y*scale))).(color.NRGBA)
+				if got != sample.want {
+					t.Fatalf("(%g,%g)=%v，期望 %v", sample.x, sample.y, got, sample.want)
+				}
+			}
+		})
+	}
+}
+
+type popoverCursorRecorder struct {
+	shape     platform.CursorShape
+	destroyed int
+	sets      int
+}
+
+func (c *popoverCursorRecorder) SetShape(shape platform.CursorShape) { c.shape = shape; c.sets++ }
+func (c *popoverCursorRecorder) Destroy()                            { c.destroyed++ }
+
+func TestNativePopoverOwnsCursorAndKeepsCaptureShape(t *testing.T) {
+	p, _, plat, app := placementFixture(t, geometry.Rect(0, 0, 1000, 1000))
+	ownerCursor := &popoverCursorRecorder{shape: platform.CursorCrosshair}
+	app.windows[0].cursor = ownerCursor
+	cursor, created := &popoverCursorRecorder{}, 0
+	plat.cursorFactory = func(surface platform.Surface) (platform.Cursor, error) {
+		created++
+		if surface != plat.natives[len(plat.natives)-1] {
+			t.Fatal("Cursor 未绑定当前 Popup")
+		}
+		return cursor, nil
+	}
+	root := &popoverMeasureWidget{size: geometry.Size{Width: 180, Height: 70}}
+	left, right := NewButton(), NewButton()
+	left.SetCursor(CursorText)
+	right.SetCursor(CursorCrosshair)
+	left.AddEventController(NewDragEventController())
+	root.WidgetBase.AddChild(root, left)
+	root.WidgetBase.AddChild(root, right)
+	p.SetWidget(root)
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	left.Arrange(geometry.Rect(0, 0, 50, 50))
+	right.Arrange(geometry.Rect(80, 0, 80, 50))
+	send := func(kind events.EventType, x float32, down bool) {
+		t.Helper()
+		buttons := events.PointerButtons(0)
+		if down {
+			buttons = events.PointerButtonLeftDown
+		}
+		point := absOrigin(root)
+		point.X, point.Y = point.X+x, point.Y+20
+		if err := p.DispatchEvent(events.PointerEvent{EventType: kind, Position: point, Button: events.PointerButtonLeft, Buttons: buttons}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(events.PointerMove, 20, false)
+	if cursor.shape != platform.CursorText || ownerCursor.sets != 0 {
+		t.Fatal("悬停未更新独立 Popup Cursor", cursor.shape, ownerCursor.sets)
+	}
+	send(events.PointerDown, 20, true)
+	send(events.PointerMove, 120, true)
+	if cursor.shape != platform.CursorText || p.dispatcher.captureTarget != left {
+		t.Fatal("拖选越界丢失捕获光标", cursor.shape, p.dispatcher.captureTarget)
+	}
+	send(events.PointerUp, 120, false)
+	if cursor.shape != platform.CursorCrosshair {
+		t.Fatal("捕获结束未恢复悬停光标", cursor.shape)
+	}
+	right.SetCursor(CursorNone)
+	if err := p.DispatchEvent(events.KeyEvent{EventType: events.KeyDown, Key: events.KeyA}); err != nil {
+		t.Fatal(err)
+	}
+	if cursor.shape != platform.CursorNone {
+		t.Fatal("按键后未重读控件光标", cursor.shape)
+	}
+	send(events.PointerLeave, 220, false)
+	if cursor.shape != platform.CursorDefault {
+		t.Fatal("离开 Popup 后未恢复默认光标", cursor.shape)
+	}
+	right.SetCursor(CursorNone)
+	send(events.PointerMove, 120, false)
+	p.Hide()
+	if cursor.shape != platform.CursorDefault || cursor.destroyed != 0 {
+		t.Fatal("Hide 未复位隐藏光标或释放了可复用资源", cursor.shape, cursor.destroyed)
+	}
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	if created != 1 {
+		t.Fatal("重开重复创建 Cursor", created)
+	}
+	p.Destroy()
+	if cursor.destroyed != 1 || ownerCursor.destroyed != 0 {
+		t.Fatal("Cursor 生命周期归属错误", cursor.destroyed, ownerCursor.destroyed)
+	}
+}
+
+func TestNativePopoverCursorCreationCanEndPresentation(t *testing.T) {
+	p, _, plat, _ := placementFixture(t, geometry.Rect(0, 0, 1000, 1000))
+	cursor := &popoverCursorRecorder{}
+	plat.cursorFactory = func(platform.Surface) (platform.Cursor, error) {
+		p.Destroy()
+		return cursor, nil
+	}
+	if err := p.Show(); err == nil || p.Visible() || cursor.destroyed != 1 || !plat.natives[0].destroyed {
+		t.Fatal("Cursor 工厂重入终止后仍发布资源", err, cursor.destroyed)
+	}
+}
+
+func TestOverlayPopoverUsesOwnerCursor(t *testing.T) {
+	w, p, _, plat := overlayFixture(t, 1)
+	cursor, created := &popoverCursorRecorder{}, 0
+	w.cursor = cursor
+	plat.cursorFactory = func(platform.Surface) (platform.Cursor, error) {
+		created++
+		return &popoverCursorRecorder{}, nil
+	}
+	content := NewButton()
+	content.SetCursor(CursorText)
+	p.SetWidget(content)
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	w.paint()
+	point := p.toOwner(absOrigin(content))
+	point.X, point.Y = point.X+content.Rect().Width/2, point.Y+content.Rect().Height/2
+	if err := w.DispatchEvent(events.PointerEvent{EventType: events.PointerMove, Position: point}); err != nil {
+		t.Fatal(err)
+	}
+	if created != 0 || cursor.shape != platform.CursorText {
+		t.Fatal("Overlay 未借用 owner Cursor", created, cursor.shape)
+	}
+	p.Destroy()
+	if cursor.destroyed != 0 {
+		t.Fatal("Overlay 释放了 owner Cursor")
 	}
 }

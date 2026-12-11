@@ -53,6 +53,7 @@ type paintRequester interface {
 // its own instance; native window and popover policy remains in those hosts.
 type rootBase struct {
 	contextChanged signal.Signal0     // logical ancestry, enablement and modal context
+	overlays       []*popover         // visible roots sharing this actual drawing target
 	shared         *sharedPopoverSlot // one child presentation cache per actual host
 	modal          *modalState
 	app            *application
@@ -227,6 +228,12 @@ func (b *rootBase) drawSurfaceFrame(content Widget, background, border style.Sty
 	if b.painter == nil || b.frameDestroyed || b.frameSuspended || b.surfaceEpoch != b.frameEpoch || !b.surfaceReady() {
 		return
 	}
+	overlays := b.prepareOverlays()
+	defer func() {
+		for _, p := range overlays {
+			p.finishOverlayFrame()
+		}
+	}()
 	b.traceFramePhase("goui.before-paint")
 	if f := b.frameCapture; f != nil {
 		started := time.Now()
@@ -234,6 +241,11 @@ func (b *rootBase) drawSurfaceFrame(content Widget, background, border style.Sty
 		f.Callbacks += time.Since(started)
 	} else {
 		b.beforePaint.Emit()
+	}
+	for _, p := range overlays {
+		if p.visible && !p.destroyed {
+			p.beforePaint.Emit()
+		}
 	}
 	if b.painter == nil || b.frameDestroyed || b.frameSuspended || b.surfaceEpoch != b.frameEpoch || !b.surfaceReady() {
 		return
@@ -280,6 +292,21 @@ func (b *rootBase) drawSurfaceFrame(content Widget, background, border style.Sty
 	}
 	b.painter.Clear(clearColor)
 	guiPainter.applyState()
+	b.drawRootContents(guiPainter, content, background, border, body, safe, shadow, finish, decorations...)
+	for _, p := range overlays {
+		p.drawOverlay(guiPainter)
+	}
+	if finish != nil {
+		finish(guiPainter)
+	}
+
+	drawn = !b.frameDestroyed && !b.frameSuspended && b.surfaceEpoch == b.frameEpoch && b.surfaceReady()
+}
+
+// drawRootContents draws one logical Root into an already active target.
+func (b *rootBase) drawRootContents(guiPainter *painter, content Widget, background, border style.Style, body, safe geometry.Rectangle, shadow graphics.BoxShadow, finish func(Painter), decorations ...Widget) {
+	bounds := guiPainter.bounds
+	scale := guiPainter.PixelScale()
 	radius, _ := border.CornerRadius()
 	if shadow.Color.A > 0 && body.Width > 0 && body.Height > 0 {
 		b.painter.DrawBoxShadow(body, radius, shadow)
@@ -318,10 +345,6 @@ func (b *rootBase) drawSurfaceFrame(content Widget, background, border style.Sty
 	}
 	PaintStyledBorder(guiPainter, borderBounds, border)
 	b.afterPaint.Emit(guiPainter, bounds)
-	if finish != nil {
-		finish(guiPainter)
-	}
-	drawn = !b.frameDestroyed && !b.frameSuspended && b.surfaceEpoch == b.frameEpoch && b.surfaceReady()
 }
 
 func (b *rootBase) endPainter(backend graphics.Painter) {

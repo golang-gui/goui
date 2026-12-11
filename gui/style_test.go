@@ -410,6 +410,10 @@ func (*stylePopupPlatform) NewPainter(platform.Surface) (graphics.Painter, error
 	return &recordingPainterBackend{}, nil
 }
 
+func (*stylePopupPlatform) NewCursor(platform.Surface) (platform.Cursor, error) {
+	return nil, platform.ErrUnsupported
+}
+
 func TestStyleChangedPopoverSizingAndRecreation(t *testing.T) {
 	plat := &stylePopupPlatform{}
 	app := &application{platform: plat, typo: &styleTypography{}, style: textStyleSheet(10, color.Black)}
@@ -433,7 +437,7 @@ func TestStyleChangedPopoverSizingAndRecreation(t *testing.T) {
 	if plat.popup.width != 150 || plat.popup.height != 30 {
 		t.Fatalf("popover did not resize with font: %+v", plat.popup)
 	}
-	p.releaseNative()
+	p.releasePresentation()
 	app.SetStyleSheet(textStyleSheet(40, color.White))
 	if err := p.Show(); err != nil {
 		t.Fatal(err)

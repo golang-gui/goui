@@ -163,8 +163,8 @@ func (p *Platform) NewInputMethod(window common.Window, handler common.InputMeth
 	return im, nil
 }
 
-func (p *Platform) NewCursor(window common.Window) (common.Cursor, error) {
-	return newCursor(window)
+func (p *Platform) NewCursor(surface common.Surface) (common.Cursor, error) {
+	return newCursor(surface)
 }
 
 func (p *Platform) NewDragDrop(surface common.Surface) (common.DragDrop, error) {
