@@ -110,7 +110,9 @@ func (b *ContentBox) Arrange(rect geometry.Rectangle) {
 	if host, ok := root.(interface{ rootState() *rootBase }); ok && b.insetEdges != InsetNone {
 		state := host.rootState()
 		if !state.frameDestroyed && state.safeAreaValid {
-			area = contentBoxArea(b.windowRect(), state.safeArea, b.insetEdges)
+			origin := widgetCoordinates(b)
+			safe := geometry.Rectangle{Pos: origin.localPoint(state.safeArea.Pos), Size: unscaleSize(state.safeArea.Size, float32(origin.factor()))}
+			area = contentBoxArea(geometry.Rectangle{Size: rect.Size}, safe, b.insetEdges)
 		}
 	}
 	m := measureWidget(child, layout.Tight(area.Size))

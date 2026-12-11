@@ -69,9 +69,7 @@ func NewMenuButton() *MenuButton {
 		}
 		// Native systems can resend motion after a popup changes without moving
 		// the pointer. Keep keyboard navigation until its owner position changes.
-		position := absOrigin(b)
-		position.X += info.Position.X
-		position.Y += info.Position.Y
+		position := widgetCoordinates(b).child(info.Position).point()
 		if b.motionValid && b.motionPosition == position {
 			return
 		}
@@ -432,9 +430,7 @@ func (c *menuButtonMotionController) Reset() {
 func (c *menuButtonMotionController) HandleCrossing(ctx CrossingContext) {
 	if ctx.Type() == CrossingPointer && ctx.Mode() == CrossingContains && ctx.Direction() == CrossingLeave {
 		if point, ok := ctx.Position(); ok {
-			origin := absOrigin(c.button)
-			point.X += origin.X
-			point.Y += origin.Y
+			point = widgetCoordinates(c.button).child(point).point()
 			if point != c.button.motionPosition {
 				c.button.motionValid = false
 			}

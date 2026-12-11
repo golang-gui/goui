@@ -112,6 +112,7 @@ type painter struct {
 
 type painterState struct {
 	origin    geometry.Point
+	scale     float32
 	clip      geometry.Rectangle
 	userXform geometry.Transform
 	pixelSnap PixelSnapMode
@@ -135,10 +136,14 @@ func newPainter(base graphics.Painter, bounds geometry.Rectangle) *painter {
 // drawIn isolates one synchronous drawing callback. Its caller supplies the
 // origin, structural clip and diagnostic name.
 func (p *painter) drawIn(name string, origin geometry.Point, clip geometry.Rectangle, draw func(Painter)) {
+	p.drawScaledIn(name, origin, 1, clip, draw)
+}
+
+func (p *painter) drawScaledIn(name string, origin geometry.Point, scale float32, clip geometry.Rectangle, draw func(Painter)) {
 	parent, caller := p.state, p.callback
 	depth := len(p.saves)
 	p.callback = paintCallback{name: name, saveDepth: depth, clip: clip}
-	p.state = painterState{origin: origin, clip: clip, userXform: geometry.Identity()}
+	p.state = painterState{origin: origin, scale: scale, clip: clip, userXform: geometry.Identity()}
 	defer func() {
 		failure := recover()
 		unbalanced := len(p.saves) - depth
@@ -215,7 +220,7 @@ func (p *painter) SetClipRect(rect geometry.Rectangle) {
 }
 
 func (p *painter) IntersectClipRect(rect geometry.Rectangle) {
-	p.state.clip = intersectLocalRect(p.state.clip, p.state.origin, rect)
+	p.state.clip = intersectScaledRect(p.state.clip, p.state.origin, float64(p.localScale()), rect)
 	p.applyClip()
 }
 
@@ -227,7 +232,18 @@ func (p *painter) SetTransform(matrix geometry.Transform) {
 // fullTransform maps Widget-local coordinates through the Widget's own
 // transform and then into window coordinates.
 func (p *painter) fullTransform() geometry.Transform {
-	return geometry.Translate(p.state.origin.X, p.state.origin.Y).Multiply(p.state.userXform)
+	transform := geometry.Translate(p.state.origin.X, p.state.origin.Y)
+	if scale := p.localScale(); scale != 1 {
+		transform = transform.Scale(scale, scale)
+	}
+	return transform.Multiply(p.state.userXform)
+}
+
+func (p *painter) localScale() float32 {
+	if p.state.scale == 0 {
+		return 1
+	}
+	return p.state.scale
 }
 
 func (p *painter) applyState() {

@@ -32,7 +32,7 @@ func (t paintTree) paint(widget Widget, origin widgetOrigin, clip geometry.Recta
 	}
 	rect := widget.Rect()
 	origin = origin.child(rect.Pos)
-	clip = intersectLocalRect(clip, origin.point(), geometry.Rectangle{Size: rect.Size})
+	clip = intersectScaledRect(clip, origin.point(), origin.factor(), geometry.Rectangle{Size: rect.Size})
 	if emptyRect(clip) {
 		return
 	}
@@ -52,8 +52,9 @@ func (t paintTree) paint(widget Widget, origin widgetOrigin, clip geometry.Recta
 	} else {
 		name = fmt.Sprintf("%T.Paint", widget)
 	}
-	t.p.drawIn(name, origin.point(), clip, widget.Paint)
+	t.p.drawScaledIn(name, origin.point(), float32(origin.factor()), clip, widget.Paint)
 
+	origin = origin.forChildren(widget)
 	for _, child := range widget.base().children {
 		t.paint(child, origin, clip)
 	}

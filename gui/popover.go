@@ -1016,18 +1016,20 @@ func (p *popover) updateNaturalSize() error {
 
 func (p *popover) queryPlacement() (popoverPlacementSnapshot, error) {
 	origin := absOrigin(p.anchor)
+	scale := float32(1)
 	if p.anchor != nil {
+		scale = float32(widgetCoordinates(p.anchor).factor())
 		if parent, ok := p.anchor.Root().(*popover); ok {
 			origin.X += parent.requestedPosition.X
 			origin.Y += parent.requestedPosition.Y
 		}
 	}
-	snapshot := popoverPlacementSnapshot{anchor: geometry.Rect(origin.X+p.position.X, origin.Y+p.position.Y, 0, 0), placement: p.placement}
+	snapshot := popoverPlacementSnapshot{anchor: geometry.Rect(origin.X+p.position.X*scale, origin.Y+p.position.Y*scale, 0, 0), placement: p.placement}
 	point := snapshot.anchor.Pos
 	if snapshot.placement != PopoverPlacementPoint && p.anchor != nil {
-		snapshot.anchor = geometry.Rectangle{Pos: origin, Size: p.anchor.Rect().Size}
+		snapshot.anchor = geometry.Rectangle{Pos: origin, Size: p.anchor.base().windowRect().Size}
 		if p.anchorArea != nil {
-			snapshot.anchor = *p.anchorArea
+			snapshot.anchor = scaleRectangle(*p.anchorArea, scale)
 			snapshot.anchor.X += origin.X
 			snapshot.anchor.Y += origin.Y
 		}
@@ -1220,17 +1222,13 @@ func anchorSurface(anchor Widget) (Surface, bool) {
 	return nil, false
 }
 
-// absOrigin returns a widget's origin in its Root by summing parent-relative
-// origins. queryPlacement separately converts popup-local anchors to their
-// native owner window.
+// absOrigin maps a widget's origin into its Root, including subtree scale.
+// queryPlacement separately converts popup-local anchors to their owner window.
 func absOrigin(w Widget) geometry.Point {
-	var o geometry.Point
-	for cur := w; cur != nil; cur = cur.Parent() {
-		r := cur.Rect()
-		o.X += r.X
-		o.Y += r.Y
+	if w == nil {
+		return geometry.Point{}
 	}
-	return o
+	return widgetCoordinates(w).point()
 }
 
 // Only conservative surface allocation lives here; the graphics backend owns

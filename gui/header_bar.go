@@ -137,12 +137,13 @@ func (h *HeaderBar) contentRect() geometry.Rectangle {
 	// This is the same side policy as the window-owned controls, not a
 	// per-HeaderBar choice. Window coordinates handle split header rows.
 	left := h.info.Controls == ChromeControlsNative
+	scale := float32(widgetCoordinates(h).factor())
 	if left {
-		x := min(bounds.Width, max(0, occupied.X+occupied.Width-own.X))
+		x := min(bounds.Width, max(0, (occupied.X+occupied.Width-own.X)/scale))
 		bounds.Width -= x
 		bounds.X = x
 	} else {
-		bounds.Width = max(0, min(bounds.Width, occupied.X-own.X))
+		bounds.Width = max(0, min(bounds.Width, (occupied.X-own.X)/scale))
 	}
 	return bounds.Insets(h.padding.Left, h.padding.Top, h.padding.Right, h.padding.Bottom)
 }

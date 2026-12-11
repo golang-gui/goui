@@ -838,7 +838,7 @@ func hitTest(widget Widget, point geometry.Point) Widget {
 	}
 	parent := widgetParentOrigin(widget.base())
 	offset := parent.point()
-	return pickWidget(widget, float64(offset.X)+float64(point.X), float64(offset.Y)+float64(point.Y), parent.child(widget.Rect().Pos))
+	return pickWidget(widget, float64(offset.X)+float64(point.X)*parent.factor(), float64(offset.Y)+float64(point.Y)*parent.factor(), parent.child(widget.Rect().Pos))
 }
 
 func (d *EventDispatcher) pick(content Widget, point geometry.Point) Widget {
@@ -905,9 +905,5 @@ func widgetLocalPoint(widget Widget, point geometry.Point) geometry.Point {
 	if widget == nil {
 		return point
 	}
-	rect := widget.base().windowRect()
-	return geometry.Point{
-		X: point.X - rect.X,
-		Y: point.Y - rect.Y,
-	}
+	return widgetCoordinates(widget).localPoint(point)
 }
