@@ -41,6 +41,9 @@ func (n *nativePopoverPresentation) Show(activate func() error) error {
 			return err
 		}
 	}
+	if !current() {
+		return ErrPopoverSuperseded
+	}
 	n.clearing = true
 	err := n.popup.Repaint()
 	n.clearing = false
@@ -66,8 +69,24 @@ func (n *nativePopoverPresentation) Show(activate func() error) error {
 }
 
 func (n *nativePopoverPresentation) onEvent(event events.Event) {
+	if _, terminal := event.(events.DestroyEvent); terminal && n.host.presentation != n {
+		return
+	}
+
 	if _, paint := event.(events.PaintEvent); paint && n.clearing {
 		p := n.host
+		p.paintDepth++
+		owner := surfaceCore(p.owner)
+		defer func() {
+			p.paintDepth--
+			p.finishRelease()
+			if owner != nil {
+				owner.finishDestroy()
+			}
+		}()
+		if p.destroyed || p.presentation != n {
+			return
+		}
 		n.painter.Begin(p.pixelWidth, p.pixelHeight, p.frameScale())
 		defer n.painter.End()
 		clear := graphics.Color{}
@@ -100,7 +119,7 @@ func newNativePopoverPresentation(p *popover, win Surface) (*nativePopoverPresen
 		}
 	}, platform.PopupOptions{Transparent: p.transparent})
 	if err != nil {
-		return nil, &popoverCreationError{fmt.Errorf("create platform popup: %w", err)}
+		return nil, &popoverCreationError{error: fmt.Errorf("create platform popup: %w", err), popup: true}
 	}
 	currentOwner, mounted := anchorSurface(p.anchor)
 	if p.lifecycle != epoch || p.destroyed || !mounted || currentOwner != win || surfaceCore(win) != nil && surfaceCore(win).destroyed {
@@ -110,7 +129,7 @@ func newNativePopoverPresentation(p *popover, win Surface) (*nativePopoverPresen
 	painter, err := App.Platform().NewPainter(pp)
 	if err != nil {
 		pp.Destroy()
-		return nil, &popoverCreationError{fmt.Errorf("create popover painter: %w", err)}
+		return nil, &popoverCreationError{error: fmt.Errorf("create popover painter: %w", err)}
 	}
 	currentOwner, mounted = anchorSurface(p.anchor)
 	if p.lifecycle != epoch || p.destroyed || !mounted || currentOwner != win || surfaceCore(win) != nil && surfaceCore(win).destroyed {
@@ -121,3 +140,5 @@ func newNativePopoverPresentation(p *popover, win Surface) (*nativePopoverPresen
 	n.popup, n.painter = pp, painter
 	return n, nil
 }
+
+func (n *nativePopoverPresentation) drawingHost() *rootBase { return &n.host.rootBase }

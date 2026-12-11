@@ -519,6 +519,9 @@ func (c *menuPointerController) HandleEvent(ctx EventContext) {
 	if !ok || event.EventType != events.PointerMove && event.EventType != events.PointerDown {
 		return
 	}
+	if event.PointerType != events.PointerTypeMouse && event.EventType == events.PointerMove {
+		return
+	}
 	if position, ok := ctx.Position(); ok {
 		if c.content.presenter != nil {
 			c.content.presenter.pointerMotion(position, event.EventType == events.PointerMove)

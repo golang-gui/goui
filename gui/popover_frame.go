@@ -1,10 +1,11 @@
 package gui
 
 import (
+	"math"
+
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/style"
-	"math"
 )
 
 // Frame geometry is shared by all presentations. Content consumes numeric
@@ -81,4 +82,20 @@ func (p *popover) adjacentAnchor(row Widget, overlap, topInset float32) geometry
 	origin := absOrigin(row)
 	overlap = min(overlap, body.Width/2)
 	return geometry.Rect(body.X-origin.X+overlap, -topInset, max(0, body.Width-2*overlap), row.Rect().Height)
+}
+
+type popoverFrame struct {
+	background, border style.Style
+	shadow             graphics.BoxShadow
+	body, safe         geometry.Rectangle
+}
+
+func (p *popover) frameGeometry() popoverFrame {
+	background, border, shadow := p.surfaceStyle()
+	radius, _ := border.CornerRadius()
+	width, _ := border.BorderWidth()
+	body := p.bodyRect()
+	inset := popoverSafeInset(radius.Max(), width)
+	return popoverFrame{background: background, border: border, shadow: shadow, body: body,
+		safe: geometry.Rect(body.X+inset, body.Y+inset, max(0, body.Width-2*inset), max(0, body.Height-2*inset))}
 }

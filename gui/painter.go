@@ -96,11 +96,13 @@ type Painter interface {
 // painter maps local drawing commands onto a surface. The caller supplies
 // origins and clip limits for each callback.
 type painter struct {
-	base     graphics.Painter
-	bounds   geometry.Rectangle
-	state    painterState
-	saves    []painterState
-	callback paintCallback
+	targetOrigin geometry.Point     // logical Root origin in the actual target
+	targetClip   geometry.Rectangle // optional actual-target clip
+	base         graphics.Painter
+	bounds       geometry.Rectangle
+	state        painterState
+	saves        []painterState
+	callback     paintCallback
 
 	appliedSnap  PixelSnapMode
 	snapApplied  bool
@@ -232,7 +234,7 @@ func (p *painter) SetTransform(matrix geometry.Transform) {
 // fullTransform maps Widget-local coordinates through the Widget's own
 // transform and then into window coordinates.
 func (p *painter) fullTransform() geometry.Transform {
-	transform := geometry.Translate(p.state.origin.X, p.state.origin.Y)
+	transform := geometry.Translate(p.state.origin.X+p.targetOrigin.X, p.state.origin.Y+p.targetOrigin.Y)
 	if scale := p.localScale(); scale != 1 {
 		transform = transform.Scale(scale, scale)
 	}
@@ -338,7 +340,16 @@ func (p *painter) DrawImage(rect geometry.Rectangle, img graphics.Image) {
 }
 
 func (p *painter) canDraw() bool {
-	return !emptyRect(p.state.clip)
+	if emptyRect(p.state.clip) {
+		return false
+	}
+	if p.targetClip != (geometry.Rectangle{}) {
+		clip := p.state.clip
+		clip.X += p.targetOrigin.X
+		clip.Y += p.targetOrigin.Y
+		return !emptyRect(clip.Intersect(p.targetClip))
+	}
+	return true
 }
 
 func (p *painter) applyClip() {
@@ -347,9 +358,16 @@ func (p *painter) applyClip() {
 	// full-target GUI clip has the same native representation. An empty GUI
 	// clip is also represented this way at the backend, but canDraw suppresses
 	// every draw until a non-empty state is restored.
-	if !p.canDraw() || clip == p.bounds {
+	if !p.canDraw() {
+		clip = geometry.Rectangle{}
+	} else if p.targetClip != (geometry.Rectangle{}) {
+		clip.X += p.targetOrigin.X
+		clip.Y += p.targetOrigin.Y
+		clip = clip.Intersect(p.targetClip)
+	} else if clip == p.bounds {
 		clip = geometry.Rectangle{}
 	}
+
 	if p.clipApplied && p.appliedClip == clip {
 		return
 	}
