@@ -84,6 +84,81 @@ func TestLabelMeasureUsesTypography(t *testing.T) {
 	}
 }
 
+// 只保守取整整块文本的期望尺寸；原生度量、基线和实际分配保留小数。
+func TestLabelMeasureRoundsDesiredSize(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  geometry.Size
+		want geometry.Size
+	}{
+		{"小数", geometry.Size{Width: 42.25, Height: 18.125}, geometry.Size{Width: 43, Height: 19}},
+		{"整数", geometry.Size{Width: 42, Height: 18}, geometry.Size{Width: 42, Height: 18}},
+		{"零宽", geometry.Size{Height: 18.125}, geometry.Size{Height: 19}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			typo := &testTypography{
+				measureSize: tc.raw,
+				lines:       []typography.TextLine{{Start: 0, Length: 5, Height: tc.raw.Height, Baseline: 14.375}},
+			}
+			setTestApplication(t, typo)
+			label := NewLabel("hello")
+			t.Cleanup(label.releaseLayout)
+			c := layout.Loose(geometry.Size{Width: 100.5, Height: 50.25})
+			for range 3 {
+				m := label.Measure(c)
+				if m.Size != tc.want || !m.HasBaseline || m.Baseline != 14.375 {
+					t.Fatalf("期望尺寸或基线错误：got=%+v want=%+v，基线应为 14.375", m, tc.want)
+				}
+			}
+			if len(typo.calls) != 1 || typo.calls[0].width != 100.5 || typo.calls[0].height != 50.25 {
+				t.Fatal("原生查询约束被取整或重复创建了排版", typo.calls)
+			}
+			label.Arrange(geometry.Rect(10.125, 20.375, 80.5, 30.25))
+			painter := new(testLabelPainter)
+			label.Paint(painter)
+			w, h := painter.textLayout.Size()
+			rawWidth, rawHeight := painter.textLayout.MeasureSize()
+			if w != 80.5 || h != 30.25 || rawWidth != tc.raw.Width || rawHeight != tc.raw.Height {
+				t.Fatalf("实际分配或原生度量被取整：box=%gx%g metrics=%gx%g", w, h, rawWidth, rawHeight)
+			}
+			if label.Snapshot().Bounds != label.Rect() {
+				t.Fatal("语义边界没有保留实际的小数分配", label.Snapshot().Bounds, label.Rect())
+			}
+		})
+	}
+}
+
+// 向上取整先于当前约束；同一原生查询的缓存不能冻结上一次的最小尺寸。
+func TestLabelRoundedMeasurementHonorsConstraints(t *testing.T) {
+	typo := &testTypography{measureSize: geometry.Size{Width: 42.25, Height: 18.125}}
+	setTestApplication(t, typo)
+	label := NewLabel("hello")
+	t.Cleanup(label.releaseLayout)
+	c := layout.Loose(geometry.Size{Width: 100, Height: 50})
+	if got := label.Measure(c).Size; got != (geometry.Size{Width: 43, Height: 19}) {
+		t.Fatal("自然期望尺寸没有向上取整", got)
+	}
+	label.SetMinSize(geometry.Size{Width: 43.25, Height: 19.5})
+	if got := label.Measure(c).Size; got != (geometry.Size{Width: 43.25, Height: 19.5}) || len(typo.calls) != 1 {
+		t.Fatal("缓存没有重新应用小数最小尺寸", got, len(typo.calls))
+	}
+	label.SetMinSize(geometry.Size{})
+	label.SetMaxSize(geometry.Size{Width: 42.5, Height: 18.5})
+	if got := label.Measure(c).Size; got != (geometry.Size{Width: 42.5, Height: 18.5}) || len(typo.calls) != 1 {
+		t.Fatal("向上取整突破了控件最大尺寸", got, len(typo.calls))
+	}
+	for _, limit := range []geometry.Size{{Width: 42.375, Height: 18.25}, {}} {
+		if got := label.Measure(layout.Loose(limit)).Size; got != limit {
+			t.Fatal("向上取整突破了父级最大尺寸", got, limit)
+		}
+	}
+	label.SetMinSize(geometry.Size{Width: 80, Height: 40})
+	limit := geometry.Size{Width: 40.125, Height: 17.375}
+	if got := label.Measure(layout.Tight(limit)).Size; got != limit {
+		t.Fatal("父级紧约束没有优先于控件偏好和取整", got, limit)
+	}
+}
+
 func TestLabelMeasureReportsFirstBaseline(t *testing.T) {
 	typo := &testTypography{
 		measureSize: geometry.Size{Width: 42, Height: 18},
