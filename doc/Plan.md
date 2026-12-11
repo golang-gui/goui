@@ -11,6 +11,15 @@
 
 ## 待实施
 
+### v0.9.0：float64 DIP
+
+- [ ] 将共享逻辑几何、布局、滚动、输入、几何动画及对应公共 API 迁移为直接
+  `float64`，不引入 DIP／Scalar 数值别名；保留原生 ABI、物理像素及 GPU 表示边界。
+- [ ] 打通大坐标输入累计、文档／视口重基、命中与 Snapshot 的精度链，覆盖后端
+  像素对齐和文字／图片回归，完成同条件性能对照及 v0.9.0 API 迁移说明。
+
+范围、阶段和验收条件见 [float64 DIP 迁移计划](HiDPI.md#float64-dip-v090)。
+
 ### WindowHandle 与 HeaderBar
 
 - [ ] 增加轻量 `gui.WindowHandle`／`ui.WindowHandle`：单子项透传，无默认装饰、
