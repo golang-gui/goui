@@ -394,7 +394,7 @@ func macPreview(preview dragdrop.Preview, w *Window) (NativeImage, NSRect, error
 	if img == nil {
 		// NSDraggingItem needs content even for a local-only payload. Keep the
 		// generic icon 24 DIP wide at the effective backing scale.
-		physical := float32(w.window.BackingScaleFactor() * pointsPerLogicalUnit(w.window))
+		physical := float32(w.window.BackingScaleFactor() * w.pointsPerLogicalUnit())
 		size := max(1, int(math.Round(float64(24*physical))))
 		fallback := image.NewRGBA(image.Rect(0, 0, size, size))
 		for y := size / 12; y < size-size/12; y++ {
@@ -423,9 +423,9 @@ func macPreview(preview dragdrop.Preview, w *Window) (NativeImage, NSRect, error
 	if scale == 0 {
 		// Backing pixels / DIP = (backing pixels / point) * (points / DIP).
 		// The ratio matters when common's explicit scale differs from Retina.
-		scale = float32(w.window.BackingScaleFactor() * pointsPerLogicalUnit(w.window))
+		scale = float32(w.window.BackingScaleFactor() * w.pointsPerLogicalUnit())
 	}
-	ppu := pointsPerLogicalUnit(w.window)
+	ppu := w.pointsPerLogicalUnit()
 	width := CGFloat(img.Bounds().Dx()) / CGFloat(scale) * ppu
 	height := CGFloat(img.Bounds().Dy()) / CGFloat(scale) * ppu
 	point := w.view.ConvertPointFromView(w.dragDown.LocationInWindow(), NSView{})
@@ -481,7 +481,7 @@ func dragSourceEnded(view NSView, session DraggingSession, point NSPoint, operat
 		result := macDragResult(operation, s.actions, s.canceled, s.started, eventType, key, stamp)
 		if w := s.service.window; !result.Canceled && w != nil && w.window.Valid() {
 			content := w.window.ContentRectForFrameRect(w.window.Frame())
-			ppu := pointsPerLogicalUnit(w.window)
+			ppu := w.pointsPerLogicalUnit()
 			result.Position = geometry.Point{
 				X: float32((point.X - content.Origin.X) / ppu),
 				Y: float32((content.Origin.Y + content.Size.Height - point.Y) / ppu),
@@ -652,7 +652,7 @@ func readMacPasteboard(pb NSPasteboard, format dragdrop.Format) (*dragdrop.Data,
 func macDragPoint(w *Window, info DraggingInfo) geometry.Point {
 	point := w.view.ConvertPointFromView(info.Location(), NSView{})
 	bounds := w.view.Bounds()
-	scale := pointsPerLogicalUnit(w.window)
+	scale := w.pointsPerLogicalUnit()
 	return geometry.Point{X: float32((point.X - bounds.Origin.X) / scale), Y: float32((bounds.Origin.Y + bounds.Size.Height - point.Y) / scale)}
 }
 

@@ -26,8 +26,16 @@ type Popup struct {
 }
 
 func newPopup(owner common.Window, size geometry.Size, onEvent events.EventHandler, options common.PopupOptions) (common.Popup, error) {
+	var ownerWindow NSWindow
+	ownerWindow.ID = ID(owner.NativeHandle())
+	var scaleOverride float32
+	if nativeOwner := windowMap[ownerWindow]; nativeOwner != nil {
+		scaleOverride = nativeOwner.scaleOverride
+	} else {
+		scaleOverride = common.GetPreferScale()
+	}
 	// newNativeWindow converts the requested logical content size to points.
-	win := newNativeWindow(onEvent, popupClass, NSWindowStyleMaskBorderless, NSMakeRect(0, 0, CGFloat(size.Width), CGFloat(size.Height)), options.Transparent)
+	win := newNativeWindow(onEvent, popupClass, NSWindowStyleMaskBorderless, NSMakeRect(0, 0, CGFloat(size.Width), CGFloat(size.Height)), options.Transparent, scaleOverride)
 	AutoReleasePool(func() {
 		win.window.SetLevel(popupWindowLevel) // float above ordinary windows
 		win.window.SetCollectionBehavior(NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorMoveToActiveSpace)
@@ -80,7 +88,10 @@ func (p *Popup) SetPosition(x, y float32) {
 		var ownerWin NSWindow
 		ownerWin.ID = ID(p.owner.NativeHandle())
 		content := ownerWin.ContentRectForFrameRect(ownerWin.Frame())
-		scale := pointsPerLogicalUnit(ownerWin)
+		scale := CGFloat(1)
+		if p.win.scaleOverride > 0 {
+			scale = CGFloat(p.win.scaleOverride) / ownerWin.BackingScaleFactor()
+		}
 		topLeft := NSPoint{
 			X: content.Origin.X + CGFloat(x)*scale,
 			Y: content.Origin.Y + content.Size.Height - CGFloat(y)*scale,
@@ -94,7 +105,7 @@ func (p *Popup) SetSize(width, height float32) {
 		return
 	}
 	AutoReleasePool(func() {
-		p.win.window.SetContentSize(popupContentSize(p.win.window, width, height))
+		p.win.window.SetContentSize(p.win.popupContentSize(width, height))
 	})
 }
 
@@ -103,7 +114,7 @@ func (p *Popup) ClientSize() (logical, pixels geometry.Size, err error) {
 		return logical, pixels, common.ErrUnavailable
 	}
 	var size events.SizeEvent
-	AutoReleasePool(func() { size = makeSizeEvent(p.win.view) })
+	AutoReleasePool(func() { size = p.win.makeSizeEvent(p.win.view) })
 	return geometry.Size{Width: size.Width, Height: size.Height}, geometry.Size{Width: size.PixelWidth, Height: size.PixelHeight}, nil
 }
 
@@ -138,8 +149,8 @@ func (p *Popup) Repaint() error {
 	return nil
 }
 
-func popupContentSize(window NSWindow, width, height float32) NSSize {
-	return popupSizeInPoints(width, height, window.BackingScaleFactor(), CGFloat(common.GetPreferScale()))
+func (w *Window) popupContentSize(width, height float32) NSSize {
+	return popupSizeInPoints(width, height, w.window.BackingScaleFactor(), CGFloat(w.scaleOverride))
 }
 
 // popupSizeInPoints rounds outward in backing pixels, not logical units or

@@ -58,7 +58,7 @@ func (w *Window) trackResize() {
 	p := w.window.ConvertRectToScreen(NSRect{Origin: w.window.MouseLocationOutsideOfEventStream()}).Origin
 	f := w.window.Frame()
 	content := w.window.ContentRectForFrameRect(f)
-	minimum := logicalContentSize(w.window, max(1, w.minWidth), max(1, w.minHeight))
+	minimum := w.logicalContentSize(max(1, w.minWidth), max(1, w.minHeight))
 	next := resizedFrame(r.frame, r.edge, float64(p.X-r.point.X), float64(p.Y-r.point.Y),
 		float64(minimum.Width+f.Size.Width-content.Size.Width), float64(minimum.Height+f.Size.Height-content.Size.Height))
 	f.Origin.X, f.Origin.Y = CGFloat(next.x), CGFloat(next.y)

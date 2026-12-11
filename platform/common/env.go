@@ -41,10 +41,14 @@ func GetPreferPainter() string {
 	return os.Getenv("GOUI_PLAT_PAINTER")
 }
 
-// GetPreferScale returns the GOUI_PLAT_SCALE env override. Returns 0 if unset
-// or invalid, in which case the platform's auto-detected scale is used.
+// GetPreferScale parses the current GOUI_PLAT_SCALE override. It returns 0 if
+// unset or invalid. Window owners capture it separately from native DPI.
 func GetPreferScale() float32 {
-	if v, err := strconv.ParseFloat(os.Getenv("GOUI_PLAT_SCALE"), 32); err == nil && v > 0 && !math.IsInf(v, 0) {
+	value := os.Getenv("GOUI_PLAT_SCALE")
+	if value == "" {
+		return 0
+	}
+	if v, err := strconv.ParseFloat(value, 32); err == nil && v > 0 && !math.IsInf(v, 0) {
 		return float32(v)
 	}
 	return 0

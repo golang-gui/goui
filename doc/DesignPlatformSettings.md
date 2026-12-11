@@ -143,6 +143,21 @@ and uses the existing shared polling and notification cycle. Native transparent
 surface creation still uses an immediate backend query, independent of that cache.
 See [Settings](Settings.md) for notification and lifetime semantics.
 
+## Scale override lifetime
+
+`common.GetPreferScale()` parses the current `GOUI_PLAT_SCALE` value. A finite
+positive value is an override; empty or invalid values return zero. Windows,
+macOS and mobile Window adapters capture that override when created. Existing
+windows do not reread it during geometry, input, drag/drop or target replacement.
+Owned popups reuse their owner's override, including when the environment has
+changed before popup creation. Configure the override before creating the
+application and native resources when all surfaces should use the same units.
+
+The captured override is separate from the current system scale. Without an
+override, Windows continues querying the window DPI, macOS follows AppKit backing
+changes, and mobile hosts use the density supplied with each native target.
+The existing X11 display-global startup scale cache remains unchanged.
+
 ## X11 desktop settings without a GTK event loop
 
 The display owns one native XSETTINGS client, independent of libXcursor and the

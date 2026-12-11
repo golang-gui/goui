@@ -258,6 +258,58 @@ func TestWindowCoreConstructor(t *testing.T) {
 	}
 }
 
+// 环境覆盖值属于逻辑 Window；更换原生目标不重新读取环境，系统密度仍可变化。
+func TestWindowCapturesScaleOverride(t *testing.T) {
+	for _, setting := range []string{"", "1.25", "invalid"} {
+		t.Run(setting, func(t *testing.T) {
+			t.Setenv("GOUI_PLAT_SCALE", setting)
+			loop := newTestEventLoop(t)
+			defer loop.Destroy()
+			var sizes []events.SizeEvent
+			w, err := NewWindow(loop, func(event events.Event) {
+				if size, ok := event.(events.SizeEvent); ok {
+					sizes = append(sizes, size)
+				}
+			}, &testWindowHost{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer w.Destroy()
+			t.Setenv("GOUI_PLAT_SCALE", "3")
+			first := &surfaceTarget{handle: 1, generation: 1, alive: true}
+			w.attach(first, 800, 600, 2)
+			first.revoke()
+			w.detach(first)
+			w.attach(&surfaceTarget{handle: 2, generation: 2, alive: true}, 900, 600, 3)
+			want := []events.SizeEvent{
+				{Width: 400, Height: 300, PixelWidth: 800, PixelHeight: 600},
+				{Width: 300, Height: 200, PixelWidth: 900, PixelHeight: 600},
+			}
+			if setting == "1.25" {
+				want[0].Width, want[0].Height = 640, 480
+				want[1].Width, want[1].Height = 720, 480
+			}
+			if !reflect.DeepEqual(sizes, want) {
+				t.Fatalf("目标重建改变了启动覆盖或冻结了系统密度：%+v，预期 %+v", sizes, want)
+			}
+			var newerSize events.SizeEvent
+			newer, err := NewWindow(loop, func(event events.Event) {
+				if size, ok := event.(events.SizeEvent); ok {
+					newerSize = size
+				}
+			}, &testWindowHost{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer newer.Destroy()
+			newer.attach(&surfaceTarget{handle: 3, generation: 3, alive: true}, 900, 600, 2)
+			if newerSize != (events.SizeEvent{Width: 300, Height: 200, PixelWidth: 900, PixelHeight: 600}) {
+				t.Fatalf("新 Window 没有读取更新后的覆盖值：%+v", newerSize)
+			}
+		})
+	}
+}
+
 // 保留取消前的回调以模拟原生已投递、无法撤回的通知。
 type frameWindowHost struct {
 	testWindowHost

@@ -264,6 +264,11 @@ Android 与 iOS 支持正在开发。源码已包含原生宿主、绘制、排�
 
 `GOUI_PLAT_SCALE=2` 表示 1 DIP 对应 2 个物理像素，它不修改操作系统的显示设置，也不能代替真实设备上的 HiDPI 验证。
 
+应用可在创建应用和原生资源前，通过启动代码设置 `GOUI_PLAT_SCALE`。
+Windows、macOS 和移动端在创建 Window 时保存覆盖值，所属 Popup 沿用该值；
+之后修改环境只影响新窗口。未指定覆盖值时，原生 DPI 和 backing scale 变化仍然生效。
+Linux/X11 保持显示级的启动缩放快照。
+
 绘图后端名称使用小写。未设置或名称不识别时使用默认选择：
 
 - **Windows：** 默认 Direct2D，初始化失败时依次尝试 OpenGL、Software。

@@ -63,6 +63,32 @@ func TestCustomWindowSize(t *testing.T) {
 	}
 }
 
+// 使用已知覆盖值隔离 Win32 DPI 查询，验证窗口及嵌套 Popup 不重新读取环境。
+func TestWindowScaleOverrideAndPopupOwner(t *testing.T) {
+	t.Setenv("GOUI_PLAT_SCALE", "1.25")
+	owner := &Window{hwnd: 1, scaleOverride: common.GetPreferScale()}
+	baseOwner := struct{ common.Window }{owner}
+	popup := &Window{hwnd: 2, scaleOwner: baseOwner}
+	nested := &Window{hwnd: 3, scaleOwner: popup}
+	previous := windowMap
+	windowMap = map[winapi.HWND]*Window{1: owner, 2: popup, 3: nested}
+	t.Cleanup(func() { windowMap = previous })
+	t.Setenv("GOUI_PLAT_SCALE", "3")
+	for _, window := range []*Window{owner, popup, nested} {
+		if got := window.scaleFactor(); got != 1.25 {
+			t.Fatalf("窗口 %d 的单位被环境改变：%g，预期 1.25", window.hwnd, got)
+		}
+		if got := hwndScale(window.hwnd); got != 1.25 {
+			t.Fatalf("原生坐标换算没有沿用 owner 的单位：%g", got)
+		}
+	}
+	newer := &Window{hwnd: 4, scaleOverride: common.GetPreferScale()}
+	windowMap[4] = newer
+	if got := newer.scaleFactor(); got != 3 {
+		t.Fatalf("新窗口没有使用更新后的覆盖值：%g", got)
+	}
+}
+
 func TestSkipTaskbarWindowExStyle(t *testing.T) {
 	for _, chrome := range []common.WindowChrome{common.WindowChromeNative, common.WindowChromeNone, common.WindowChromeIntegrated} {
 		for _, transparent := range []bool{false, true} {
