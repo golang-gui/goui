@@ -6,7 +6,7 @@ import (
 	"strconv"
 )
 
-// PixelSnapMode selects the process-wide policy for geometric pixel alignment.
+// PixelSnapMode selects the environment policy captured by each new Painter.
 // It includes text layout placement, independently of antialiasing, font hinting,
 // image filtering and clip rounding.
 type PixelSnapMode uint8
@@ -23,7 +23,10 @@ const (
 	PixelSnapNone
 )
 
-var pixelSnapMode = func() PixelSnapMode {
+// GetPixelSnapMode reads and parses the current GOUI_PIXEL_SNAP value.
+// The case-sensitive values auto, custom and none are supported; empty,
+// unset and invalid values select auto. Painters capture this value at creation.
+func GetPixelSnapMode() PixelSnapMode {
 	switch os.Getenv("GOUI_PIXEL_SNAP") {
 	case "none":
 		return PixelSnapNone
@@ -32,12 +35,7 @@ var pixelSnapMode = func() PixelSnapMode {
 	default:
 		return PixelSnapAuto
 	}
-}()
-
-// GetPixelSnapMode returns the policy read once during package initialization.
-// GOUI_PIXEL_SNAP accepts the case-sensitive values auto, custom and none.
-// Empty, unset and invalid values select auto; runtime changes have no effect.
-func GetPixelSnapMode() PixelSnapMode { return pixelSnapMode }
+}
 
 func GetPreferPainter() string {
 	return os.Getenv("GOUI_PLAT_PAINTER")

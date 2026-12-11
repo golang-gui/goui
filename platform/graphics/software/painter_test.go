@@ -1499,12 +1499,13 @@ func TestSetPixelSnapControlsPrimitiveCoverage(t *testing.T) {
 	if mode == "none" {
 		changed = "auto"
 	}
-	t.Setenv("GOUI_PIXEL_SNAP", changed)
 	p, err := NewPainter(&renderImageSurface{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer p.Destroy()
+	// 创建之后修改环境，已有 Painter 的普通帧和离屏绘制仍使用原策略。
+	t.Setenv("GOUI_PIXEL_SNAP", changed)
 	for range 2 {
 		p.Begin(16, 16, 1)
 		got := p.(*Painter).snapMode
@@ -1528,6 +1529,22 @@ func TestSetPixelSnapControlsPrimitiveCoverage(t *testing.T) {
 	defer bitmap.Destroy()
 	text := &testTextLayout{bitmap: typography.TextBitmap{Width: 8, Height: 8, Stride: source.Stride, Pixels: source.Pix}}
 	box := graphics.Rect(4.25, 4.25, 8, 8)
+	newer, err := NewPainter(&renderImageSurface{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer newer.Destroy()
+	if _, err := newer.RenderImage(16, 16, 1, func() {
+		want := box
+		if changed == "auto" {
+			want = graphics.Rect(4, 4, 8, 8)
+		}
+		if got := newer.SnapRect(box); got != want {
+			t.Fatalf("新 Painter 未读取更新后的环境：%v，预期 %v", got, want)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
 	line := geometry.Point{X: 4.25, Y: 4.75}
 	for _, tc := range []struct {
 		name     string

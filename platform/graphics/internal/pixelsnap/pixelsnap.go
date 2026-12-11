@@ -11,9 +11,9 @@ import (
 	"github.com/golang-gui/goui/platform/graphics"
 )
 
-// Enabled resolves a local request against the immutable process policy.
-func Enabled(mode graphics.PixelSnapMode) bool {
-	switch common.GetPixelSnapMode() {
+// Enabled resolves a local request against the Painter's captured policy.
+func Enabled(policy common.PixelSnapMode, mode graphics.PixelSnapMode) bool {
+	switch policy {
 	case common.PixelSnapNone:
 		return false
 	case common.PixelSnapCustom:
@@ -23,9 +23,9 @@ func Enabled(mode graphics.PixelSnapMode) bool {
 	}
 }
 
-// QueryRect is independent of local mode, except for process-wide none.
-func QueryRect(rect geometry.Rectangle, t geometry.Transform, scale float32) geometry.Rectangle {
-	if common.GetPixelSnapMode() == common.PixelSnapNone {
+// QueryRect is independent of local mode, except for captured policy none.
+func QueryRect(policy common.PixelSnapMode, rect geometry.Rectangle, t geometry.Transform, scale float32) geometry.Rectangle {
+	if policy == common.PixelSnapNone {
 		return rect
 	}
 	return Rect(rect, t, scale)
@@ -33,8 +33,8 @@ func QueryRect(rect geometry.Rectangle, t geometry.Transform, scale float32) geo
 
 // TextOrigin aligns the complete layout once, using the explicit point query's
 // grid and transform eligibility. Glyph positions and rasterization are unchanged.
-func TextOrigin(mode graphics.PixelSnapMode, origin geometry.Point, t geometry.Transform, scale float32) geometry.Point {
-	if !Enabled(mode) {
+func TextOrigin(policy common.PixelSnapMode, mode graphics.PixelSnapMode, origin geometry.Point, t geometry.Transform, scale float32) geometry.Point {
+	if !Enabled(policy, mode) {
 		return origin
 	}
 	return Rect(geometry.Rectangle{Pos: origin}, t, scale).Pos
@@ -42,8 +42,8 @@ func TextOrigin(mode graphics.PixelSnapMode, origin geometry.Point, t geometry.T
 
 // ImageForMode resolves the local policy and aligns only the image origin.
 // Auto requires a one-to-one translation; Prefer accepts supported uniform scales.
-func ImageForMode(mode graphics.PixelSnapMode, rect geometry.Rectangle, width, height int, t geometry.Transform, scale float32) geometry.Rectangle {
-	if !Enabled(mode) {
+func ImageForMode(policy common.PixelSnapMode, mode graphics.PixelSnapMode, rect geometry.Rectangle, width, height int, t geometry.Transform, scale float32) geometry.Rectangle {
+	if !Enabled(policy, mode) {
 		return rect
 	}
 	if mode == graphics.PixelSnapPrefer {

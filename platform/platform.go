@@ -194,6 +194,7 @@ type Platform interface {
 	NewEventLoop() (EventLoop, error)
 	NewTypography() (typography.Context, error)
 	// NewPainter creates a painter for any paint target — a Window or a Popup.
+	// It captures GOUI_PIXEL_SNAP; later environment changes affect only new painters.
 	NewPainter(surface Surface) (graphics.Painter, error)
 	NewSettings() (Settings, error)
 	NewClipboard() (Clipboard, error)

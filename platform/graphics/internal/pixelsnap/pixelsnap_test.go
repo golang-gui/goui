@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/golang-gui/goui/core/geometry"
+	"github.com/golang-gui/goui/platform/common"
 	"github.com/golang-gui/goui/platform/graphics"
 )
 
@@ -278,13 +279,15 @@ func TestPolicyQueriesAndExplicitImageOrigin(t *testing.T) {
 		return
 	}
 	// 列依次为局部 Auto、None、Prefer；进程 none 始终优先于显式请求。
+	policy := common.GetPixelSnapMode()
+	t.Setenv("GOUI_PIXEL_SNAP", "invalid")
 	wantEnabled := map[string][3]bool{
 		"auto":   {true, false, true},
 		"custom": {false, false, true},
 		"none":   {false, false, false},
 	}[mode]
 	for i, state := range []graphics.PixelSnapMode{graphics.PixelSnapAuto, graphics.PixelSnapNone, graphics.PixelSnapPrefer} {
-		if got := Enabled(state); got != wantEnabled[i] {
+		if got := Enabled(policy, state); got != wantEnabled[i] {
 			t.Fatalf("进程=%s 局部=%v：自动对齐=%v，预期%v", mode, state, got, wantEnabled[i])
 		}
 	}
@@ -296,7 +299,7 @@ func TestPolicyQueriesAndExplicitImageOrigin(t *testing.T) {
 				if mode == "none" {
 					query = input
 				}
-				if got := QueryRect(input, transform, scale); got != query || QueryRect(got, transform, scale) != got {
+				if got := QueryRect(policy, input, transform, scale); got != query || QueryRect(policy, got, transform, scale) != got {
 					t.Fatalf("%s 查询或幂等错误：%v 预期%v", mode, got, query)
 				}
 			}
@@ -306,8 +309,8 @@ func TestPolicyQueriesAndExplicitImageOrigin(t *testing.T) {
 					if mode != "none" && (state == graphics.PixelSnapPrefer || state == graphics.PixelSnapAuto && mode == "auto" && source == 8 && transform.A11 == 1 && transform.A22 == 1 && transform.A12 == 0 && transform.A21 == 0) {
 						want.Pos = Rect(geometry.Rectangle{Pos: rect.Pos}, transform, scale).Pos
 					}
-					got := ImageForMode(state, rect, source, source, transform, scale)
-					if got != want || ImageForMode(state, got, source, source, transform, scale) != got {
+					got := ImageForMode(policy, state, rect, source, source, transform, scale)
+					if got != want || ImageForMode(policy, state, got, source, source, transform, scale) != got {
 						t.Fatalf("mode=%s state=%d source=%d transform=%v：%v 预期%v", mode, state, source, transform, got, want)
 					}
 				}
@@ -340,6 +343,8 @@ func TestTextOriginPolicyAndTransforms(t *testing.T) {
 	wantEnabled := map[string][3]bool{
 		"auto": {true, false, true}, "custom": {false, false, true}, "none": {false, false, false},
 	}[mode]
+	policy := common.GetPixelSnapMode()
+	t.Setenv("GOUI_PIXEL_SNAP", "invalid")
 	for _, scale := range []float32{0, 1, 1.25, 1.5, 2, float32(math.Inf(1))} {
 		for _, transform := range []geometry.Transform{
 			geometry.Identity(), geometry.Translate(10.25, 20.375).Scale(1.5, 1.5),
@@ -349,7 +354,7 @@ func TestTextOriginPolicyAndTransforms(t *testing.T) {
 		} {
 			for i, local := range []graphics.PixelSnapMode{graphics.PixelSnapAuto, graphics.PixelSnapNone, graphics.PixelSnapPrefer} {
 				for _, origin := range []geometry.Point{{X: 2.3, Y: 4.7}, {X: -.5, Y: .5}, {X: .5, Y: 1.5}} {
-					got := TextOrigin(local, origin, transform, scale)
+					got := TextOrigin(policy, local, origin, transform, scale)
 					want := origin
 					eligible := scale > 0 && scale <= math.MaxFloat32 && transform.A11 > 0 && transform.A11 == transform.A22 && transform.A12 == 0 && transform.A21 == 0 && transform.TX <= math.MaxFloat32
 					if wantEnabled[i] && eligible {
@@ -362,10 +367,10 @@ func TestTextOriginPolicyAndTransforms(t *testing.T) {
 					if got != want {
 						t.Fatalf("策略=%s 局部=%d 比例=%g 变换=%v 原点=%v：%v，预期%v", mode, local, scale, transform, origin, got, want)
 					}
-					if again := TextOrigin(local, got, transform, scale); again != got {
+					if again := TextOrigin(policy, local, got, transform, scale); again != got {
 						t.Fatalf("重复文字对齐改变原点：%v -> %v", got, again)
 					}
-					if wantEnabled[i] && got != QueryRect(geometry.Rectangle{Pos: origin}, transform, scale).Pos {
+					if wantEnabled[i] && got != QueryRect(policy, geometry.Rectangle{Pos: origin}, transform, scale).Pos {
 						t.Fatal("文字原点与显式点查询不一致")
 					}
 				}

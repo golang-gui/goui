@@ -40,6 +40,7 @@ type Painter struct {
 	textPixels    []byte
 	pendingImages int
 	scale         float32
+	snapPolicy    common.PixelSnapMode
 	snapMode      graphics.PixelSnapMode
 	transform     geometry.Transform
 	clip          image.Rectangle
@@ -56,6 +57,7 @@ type Drawable interface {
 
 func NewPainter(drawable Drawable) (graphics.Painter, error) {
 	p := new(Painter)
+	p.snapPolicy = common.GetPixelSnapMode()
 	p.drawable = drawable
 	p.transparent = drawable.Transparent()
 	p.images = make(map[*imageResource]struct{})
@@ -277,7 +279,7 @@ func (p *Painter) DrawBoxShadow(rect graphics.Rectangle, radius geometry.CornerR
 func (p *Painter) FillRect(rect graphics.Rectangle, brush graphics.Brush) {
 	if p.setBrush(brush) {
 		defer p.filler.Clear()
-		if pixelsnap.Enabled(p.snapMode) {
+		if pixelsnap.Enabled(p.snapPolicy, p.snapMode) {
 			rect = pixelsnap.Rect(rect, p.transform, p.scale)
 		}
 		clip := p.addRect(p.filler, rect)
@@ -292,7 +294,7 @@ func (p *Painter) FillRect(rect graphics.Rectangle, brush graphics.Brush) {
 func (p *Painter) FillRoundRect(rect graphics.Rectangle, radius float32, brush graphics.Brush) {
 	if p.setBrush(brush) {
 		defer p.filler.Clear()
-		if pixelsnap.Enabled(p.snapMode) {
+		if pixelsnap.Enabled(p.snapPolicy, p.snapMode) {
 			rect = pixelsnap.Rect(rect, p.transform, p.scale)
 		}
 		clip := p.addRoundRect(p.filler, rect, radius)
@@ -378,7 +380,7 @@ func (p *Painter) ClearPath(path graphics.Path) {
 func (p *Painter) DrawLine(p0, p1 graphics.Point, strokeWidth float32, brush graphics.Brush) {
 	if p.setBrush(brush) {
 		defer p.stroker.Clear()
-		if pixelsnap.Enabled(p.snapMode) {
+		if pixelsnap.Enabled(p.snapPolicy, p.snapMode) {
 			p0, p1 = pixelsnap.Line(p0, p1, strokeWidth, p.transform, p.scale)
 		}
 		p0, p1 = p.devicePoint(p0), p.devicePoint(p1)
@@ -400,7 +402,7 @@ func (p *Painter) DrawLine(p0, p1 graphics.Point, strokeWidth float32, brush gra
 func (p *Painter) DrawRect(rect graphics.Rectangle, strokeWidth float32, brush graphics.Brush) {
 	if p.setBrush(brush) {
 		defer p.stroker.Clear()
-		if pixelsnap.Enabled(p.snapMode) {
+		if pixelsnap.Enabled(p.snapPolicy, p.snapMode) {
 			rect = pixelsnap.StrokeRect(rect, strokeWidth, p.transform, p.scale)
 		}
 		strokeWidth = p.deviceStrokeWidth(strokeWidth)
@@ -419,7 +421,7 @@ func (p *Painter) DrawRect(rect graphics.Rectangle, strokeWidth float32, brush g
 func (p *Painter) DrawRoundRect(rect graphics.Rectangle, radius, strokeWidth float32, brush graphics.Brush) {
 	if p.setBrush(brush) {
 		defer p.stroker.Clear()
-		if pixelsnap.Enabled(p.snapMode) {
+		if pixelsnap.Enabled(p.snapPolicy, p.snapMode) {
 			rect = pixelsnap.StrokeRect(rect, strokeWidth, p.transform, p.scale)
 		}
 		strokeWidth = p.deviceStrokeWidth(strokeWidth)
@@ -476,7 +478,7 @@ func (p *Painter) DrawTextLayout(origin graphics.Point, layout typography.TextLa
 		return
 	}
 	// Resolve placement once. Every raster region retains the layout's grid.
-	origin = pixelsnap.TextOrigin(p.snapMode, origin, p.transform, p.scale)
+	origin = pixelsnap.TextOrigin(p.snapPolicy, p.snapMode, origin, p.transform, p.scale)
 	clip := p.bgra.Rect
 	if p.clipActive {
 		clip = clip.Intersect(p.clip)
@@ -512,7 +514,7 @@ func (p *Painter) PixelScale() float32 {
 }
 
 func (p *Painter) SnapRect(rect graphics.Rectangle) graphics.Rectangle {
-	return pixelsnap.QueryRect(rect, p.transform, p.scale)
+	return pixelsnap.QueryRect(p.snapPolicy, rect, p.transform, p.scale)
 }
 
 func (p *Painter) setBrush(brush graphics.Brush) bool {
@@ -662,7 +664,7 @@ func (p *Painter) drawImage(rect graphics.Rectangle, img graphics.Image, snap bo
 	}
 	native.lastDrawFrame = p.frameID
 	if snap {
-		rect = pixelsnap.ImageForMode(p.snapMode, rect, native.bitmap.Width, native.bitmap.Height, p.transform, p.scale)
+		rect = pixelsnap.ImageForMode(p.snapPolicy, p.snapMode, rect, native.bitmap.Width, native.bitmap.Height, p.transform, p.scale)
 	}
 	if !p.drawAxisAlignedBitmap(rect, native.bitmap) {
 		p.drawBitmap(rect, native.bitmap)

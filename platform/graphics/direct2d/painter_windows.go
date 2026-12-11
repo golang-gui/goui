@@ -7,6 +7,7 @@ import (
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/internal/diagnostic"
+	"github.com/golang-gui/goui/platform/common"
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/graphics/internal/boxshadow"
 	"github.com/golang-gui/goui/platform/graphics/internal/offscreen"
@@ -55,6 +56,7 @@ type Painter struct {
 	width                uint32
 	height               uint32
 	scale                float32
+	snapPolicy           common.PixelSnapMode
 	snapMode             graphics.PixelSnapMode
 	transform            geometry.Transform
 	matrix               d2d1.Matrix3x2F
@@ -79,6 +81,7 @@ type NativeWindow interface {
 
 func NewPainter(win NativeWindow) (_ graphics.Painter, err error) {
 	p := new(Painter)
+	p.snapPolicy = common.GetPixelSnapMode()
 	p.window = win
 	p.hwnd = win.NativeHandle()
 	p.transparent = win.Transparent()
@@ -874,7 +877,7 @@ func (p *Painter) FillRect(rect graphics.Rectangle, brush graphics.Brush) {
 		return
 	}
 	if d2dBrush := p.setBrush(brush); d2dBrush != nil {
-		if pixelsnap.Enabled(p.snapMode) {
+		if pixelsnap.Enabled(p.snapPolicy, p.snapMode) {
 			rect = pixelsnap.Rect(rect, p.transform, p.scale)
 		}
 		p.setRect(rect)
@@ -887,7 +890,7 @@ func (p *Painter) FillRoundRect(rect graphics.Rectangle, radius float32, brush g
 		return
 	}
 	if d2dBrush := p.setBrush(brush); d2dBrush != nil {
-		if pixelsnap.Enabled(p.snapMode) {
+		if pixelsnap.Enabled(p.snapPolicy, p.snapMode) {
 			rect = pixelsnap.Rect(rect, p.transform, p.scale)
 		}
 		p.setRoundRect(rect, radius)
@@ -948,7 +951,7 @@ func (p *Painter) DrawLine(p0, p1 graphics.Point, strokeWidth float32, brush gra
 		return
 	}
 	if d2dBrush := p.setBrush(brush); d2dBrush != nil {
-		if pixelsnap.Enabled(p.snapMode) {
+		if pixelsnap.Enabled(p.snapPolicy, p.snapMode) {
 			p0, p1 = pixelsnap.Line(p0, p1, strokeWidth, p.transform, p.scale)
 		}
 		point0 := d2d1.Point2F{X: p0.X, Y: p0.Y}
@@ -962,7 +965,7 @@ func (p *Painter) DrawRect(rect graphics.Rectangle, strokeWidth float32, brush g
 		return
 	}
 	if d2dBrush := p.setBrush(brush); d2dBrush != nil {
-		if pixelsnap.Enabled(p.snapMode) {
+		if pixelsnap.Enabled(p.snapPolicy, p.snapMode) {
 			rect = pixelsnap.StrokeRect(rect, strokeWidth, p.transform, p.scale)
 		}
 		p.setRect(rect)
@@ -975,7 +978,7 @@ func (p *Painter) DrawRoundRect(rect graphics.Rectangle, radius, strokeWidth flo
 		return
 	}
 	if d2dBrush := p.setBrush(brush); d2dBrush != nil {
-		if pixelsnap.Enabled(p.snapMode) {
+		if pixelsnap.Enabled(p.snapPolicy, p.snapMode) {
 			rect = pixelsnap.StrokeRect(rect, strokeWidth, p.transform, p.scale)
 		}
 		p.setRoundRect(rect, radius)
@@ -1011,7 +1014,7 @@ func (p *Painter) DrawTextLayout(origin graphics.Point, layout typography.TextLa
 		return
 	}
 	if textLayout, ok := layout.(*directwrite.TextLayout); ok {
-		origin = pixelsnap.TextOrigin(p.snapMode, origin, p.transform, p.scale)
+		origin = pixelsnap.TextOrigin(p.snapPolicy, p.snapMode, origin, p.transform, p.scale)
 		point := d2d1.Point2F{X: origin.X, Y: origin.Y}
 		// The Painter's clip controls visibility. Layout constraints affect
 		// shaping; they must not silently hide overflowing unwrapped text.
@@ -1029,7 +1032,7 @@ func (p *Painter) PixelScale() float32 {
 }
 
 func (p *Painter) SnapRect(rect graphics.Rectangle) graphics.Rectangle {
-	return pixelsnap.QueryRect(rect, p.transform, p.scale)
+	return pixelsnap.QueryRect(p.snapPolicy, rect, p.transform, p.scale)
 }
 
 func (p *Painter) SetTransform(t geometry.Transform) {
@@ -1075,8 +1078,8 @@ func (p *Painter) DrawImage(rect graphics.Rectangle, img graphics.Image) {
 		native.bitmap = bitmap
 	}
 	native.lastDrawFrame = p.frameID
-	if pixelsnap.Enabled(p.snapMode) {
-		rect = pixelsnap.ImageForMode(p.snapMode, rect, native.width, native.height, p.transform, p.scale)
+	if pixelsnap.Enabled(p.snapPolicy, p.snapMode) {
+		rect = pixelsnap.ImageForMode(p.snapPolicy, p.snapMode, rect, native.width, native.height, p.transform, p.scale)
 	}
 	p.drawNativeImage(rect, native.bitmap)
 }

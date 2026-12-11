@@ -17,6 +17,7 @@ import (
 	"github.com/goexlib/cgo"
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/internal/diagnostic"
+	"github.com/golang-gui/goui/platform/common"
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/typography"
 	"github.com/golang-gui/goui/platform/typography/directwrite"
@@ -51,8 +52,8 @@ func TestPixelSnapStateInRenderImage(t *testing.T) {
 	if mode == "none" {
 		changed = "auto"
 	}
-	t.Setenv("GOUI_PIXEL_SNAP", changed)
 	p := newRenderImageTestPainter(t)
+	t.Setenv("GOUI_PIXEL_SNAP", changed)
 	p.SetPixelSnap(graphics.PixelSnapPrefer)
 	for _, scale := range []float32{1, 1.25, 1.5, 2} {
 		for _, local := range []graphics.PixelSnapMode{graphics.PixelSnapAuto, graphics.PixelSnapNone, graphics.PixelSnapPrefer, graphics.PixelSnapAuto} {
@@ -726,7 +727,7 @@ func renderTestImage(t *testing.T, scale float32, transform geometry.Transform, 
 	t.Helper()
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	p := &Painter{scale: scale, images: make(map[*imageResource]struct{})}
+	p := &Painter{scale: scale, snapPolicy: common.GetPixelSnapMode(), images: make(map[*imageResource]struct{})}
 	defer p.Destroy()
 	var err error
 	p.factory, err = d2d1.CreateFactory[d2d1.Factory1](d2d1.D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d1.IID_ID2D1Factory1, nil)
@@ -820,7 +821,7 @@ func newRenderImageTestPainter(t testing.TB) *Painter {
 	t.Helper()
 	runtime.LockOSThread()
 	t.Cleanup(runtime.UnlockOSThread)
-	p := &Painter{images: make(map[*imageResource]struct{})}
+	p := &Painter{snapPolicy: common.GetPixelSnapMode(), images: make(map[*imageResource]struct{})}
 	t.Cleanup(p.Destroy)
 	var err error
 	p.factory, err = d2d1.CreateFactory[d2d1.Factory1](d2d1.D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d1.IID_ID2D1Factory1, nil)
@@ -1086,7 +1087,7 @@ func renderAlphaTestImage(t *testing.T, scale float32, transform geometry.Transf
 	t.Helper()
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	p := &Painter{scale: scale, images: make(map[*imageResource]struct{})}
+	p := &Painter{scale: scale, snapPolicy: common.GetPixelSnapMode(), images: make(map[*imageResource]struct{})}
 	defer p.Destroy()
 	var err error
 	p.factory, err = d2d1.CreateFactory[d2d1.Factory1](d2d1.D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d1.IID_ID2D1Factory1, nil)
