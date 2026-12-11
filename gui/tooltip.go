@@ -166,9 +166,9 @@ func (t *tooltipState) show() {
 	p.SetStyleName("tooltip")
 	p.SetPlacement(PopoverPlacementBottom)
 	area := t.bounds
-	origin := target.base().windowRect().Pos
-	area.X -= origin.X
-	area.Y -= origin.Y
+	origin := widgetCoordinates(target)
+	area.Pos = origin.localPoint(area.Pos)
+	area.Size = unscaleSize(area.Size, float32(origin.factor()))
 	p.anchorArea = &area
 	p.SetWidget(newTooltipContent(target, t.text))
 	t.popup = p
@@ -293,9 +293,9 @@ func (t *tooltipState) refresh(layoutChanged bool) {
 	if t.popup != nil && (bounds != t.bounds || layoutChanged) {
 		t.bounds = bounds
 		area := bounds
-		origin := t.target.base().windowRect().Pos
-		area.X -= origin.X
-		area.Y -= origin.Y
+		origin := widgetCoordinates(t.target)
+		area.Pos = origin.localPoint(area.Pos)
+		area.Size = unscaleSize(area.Size, float32(origin.factor()))
 		t.popup.anchorArea = &area
 		invalidateStyleSubtree(t.popup.Widget())
 		if t.popup.slot != nil {

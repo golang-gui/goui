@@ -28,6 +28,21 @@ type Scrollable interface {
 	LayoutVisible(viewport geometry.Size, offset geometry.Point)
 }
 
+// scrollingContent is also used by transparent coordinate boundaries. Keep
+// the public Widget identity separate from this optional scrolling behavior.
+type scrollingContent interface {
+	ContentSize() geometry.Size
+	LayoutVisible(geometry.Size, geometry.Point)
+}
+
+func scrollingWidget(widget Widget) scrollingContent {
+	if wrapper, ok := widget.(interface{ scrollingContent() scrollingContent }); ok {
+		return wrapper.scrollingContent()
+	}
+	content, _ := widget.(Scrollable)
+	return content
+}
+
 // ScrollIntoViewRequester is optional scrolling-content behavior. Requests use
 // content-local DIP coordinates before subtracting the scroll offset. A
 // ScrollView connects to its content automatically; the content does not need
@@ -766,8 +781,9 @@ func (sv *ScrollView) Measure(c layout.Constraint) layout.Measurement {
 	}
 	inset := sv.contentInset()
 	inner := sv.layoutConstraint(c).Inset(inset)
-	if sc, ok := sv.content.(Scrollable); ok {
-		if !ensureWidgetStyle(sc) {
+	if sc := scrollingWidget(sv.content); sc != nil {
+		content := sv.content
+		if !ensureWidgetStyle(content) {
 			return layout.Measurement{}
 		}
 		// Measure determines the requested viewport; ContentSize remains the
@@ -778,8 +794,8 @@ func (sv *ScrollView) Measure(c layout.Constraint) layout.Measurement {
 		if childConstraint.Max.Width < layout.Inf {
 			childConstraint.Min.Width = childConstraint.Max.Width
 		}
-		measured := measureWidget(sc, childConstraint)
-		if sv.Destroyed() || sv.content != sc || sc.base().destroyed {
+		measured := measureWidget(content, childConstraint)
+		if sv.Destroyed() || sv.content != content || content.base().destroyed {
 			return layout.Measurement{}
 		}
 		size := sc.ContentSize()
@@ -866,8 +882,8 @@ func (sv *ScrollView) Arrange(rect geometry.Rectangle) {
 	defer sv.finishContentLayout()
 	sv.WidgetBase.Arrange(rect)
 	inner := sv.innerRect()
-	if sc, virtual := sv.content.(Scrollable); virtual {
-		if ensureWidgetStyle(sc) {
+	if sc := scrollingWidget(sv.content); sc != nil {
+		if ensureWidgetStyle(sv.content) {
 			// Seed first-pass growth, but retain the allocated extent until
 			// LayoutVisible refreshes it. Editors can temporarily report a small
 			// estimate while replacing text or deferring width-sensitive work.
@@ -915,15 +931,16 @@ func (sv *ScrollView) Arrange(rect geometry.Rectangle) {
 // reveal request. LayoutVisible may measure items lazily, so layout also calls
 // this after arranging to catch first-pass growth.
 func (sv *ScrollView) refreshContentSize() bool {
-	sc, ok := sv.content.(Scrollable)
-	if !ok {
+	sc := scrollingWidget(sv.content)
+	if sc == nil {
 		return false
 	}
-	if !ensureWidgetStyle(sc) {
+	content := sv.content
+	if !ensureWidgetStyle(content) {
 		return false
 	}
 	size := sc.ContentSize()
-	if sv.destroyed || sv.content != sc || sc.base().destroyed {
+	if sv.destroyed || sv.content != content || content.base().destroyed {
 		return false
 	}
 	if size.Width == sv.contentWidth && size.Height == sv.contentHeight {
@@ -940,7 +957,7 @@ func (sv *ScrollView) arrangeContent() {
 		return
 	}
 	area := sv.contentAreaSize()
-	if sc, ok := sv.content.(Scrollable); ok {
+	if sc := scrollingWidget(sv.content); sc != nil {
 		sv.content.Arrange(geometry.Rect(0, 0, area.Width, area.Height))
 		sc.LayoutVisible(area, geometry.Point{X: sv.scrollX, Y: sv.scrollY})
 	} else {
@@ -1404,11 +1421,12 @@ func (c *scrollTouchController) apply(ctx EventContext) {
 		return
 	}
 	next := geometry.Point{X: c.owner.ScrollX(), Y: c.owner.ScrollY()}
+	scale := float32(widgetCoordinates(c.owner).factor())
 	if c.horizontal {
-		next.X = c.offset.X + c.start.X - e.Position.X
+		next.X = c.offset.X + (c.start.X-e.Position.X)/scale
 	}
 	if c.vertical {
-		next.Y = c.offset.Y + c.start.Y - e.Position.Y
+		next.Y = c.offset.Y + (c.start.Y-e.Position.Y)/scale
 	}
 	c.owner.cancelReveal()
 	c.owner.applyScrollPosition(next)
@@ -1487,6 +1505,8 @@ func (c *scrollTouchController) HandleEvent(ctx EventContext) {
 		}
 		c.velocity.add(e)
 		velocity := c.velocity.estimate()
+		scale := float32(widgetCoordinates(c.owner).factor())
+		velocity.X, velocity.Y = velocity.X/scale, velocity.Y/scale
 		if !c.horizontal {
 			velocity.X = 0
 		}

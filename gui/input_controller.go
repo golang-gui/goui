@@ -579,7 +579,14 @@ func (c *WheelEventController) HandleEvent(ctx EventContext) {
 		return
 	}
 	epoch := c.generation
-	c.scroll.Emit(newInputNotification(ctx, func() bool { return c.generation == epoch }), WheelInfo{Position: position, DeltaX: wheelEvent.DeltaX, DeltaY: wheelEvent.DeltaY, Mode: wheelEvent.Mode, Buttons: wheelEvent.Buttons, Modifiers: wheelEvent.Modifiers, Continuity: wheelEvent.Continuity, Phase: wheelEvent.Phase, MomentumPhase: wheelEvent.MomentumPhase})
+	dx, dy := wheelEvent.DeltaX, wheelEvent.DeltaY
+	if wheelEvent.Mode == events.WheelDeltaPixel {
+		if context, ok := ctx.(*eventContext); ok && context.current != nil {
+			scale := float32(widgetCoordinates(context.current).factor())
+			dx, dy = dx/scale, dy/scale
+		}
+	}
+	c.scroll.Emit(newInputNotification(ctx, func() bool { return c.generation == epoch }), WheelInfo{Position: position, DeltaX: dx, DeltaY: dy, Mode: wheelEvent.Mode, Buttons: wheelEvent.Buttons, Modifiers: wheelEvent.Modifiers, Continuity: wheelEvent.Continuity, Phase: wheelEvent.Phase, MomentumPhase: wheelEvent.MomentumPhase})
 }
 
 func (c *WheelEventController) HandleCrossing(ctx CrossingContext) {}

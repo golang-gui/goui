@@ -938,13 +938,7 @@ func (w *surfaceBase) imSetCaretRect(local geometry.Rectangle) {
 	if w.inputMethod == nil || w.focusedWidget == nil {
 		return
 	}
-	origin := w.focusedWidget.base().windowRect().Pos
-	w.inputMethod.SetCaretRect(geometry.Rect(
-		local.X+origin.X,
-		local.Y+origin.Y,
-		local.Width,
-		local.Height,
-	))
+	w.inputMethod.SetCaretRect(widgetCoordinates(w.focusedWidget).rect(local))
 }
 
 // imReset asks the platform to cancel any in-progress composition.

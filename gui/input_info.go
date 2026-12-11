@@ -46,8 +46,9 @@ type DragInfo struct {
 	Modifiers   events.Modifiers
 }
 
-// WheelInfo carries a wheel input with a widget-local DIP position. Deltas
-// retain their native Mode; converting Position does not scale the deltas.
+// WheelInfo carries a wheel input in widget-local DIP. Pixel deltas follow the
+// subtree scale; Step deltas retain their unitless native values. EventContext
+// still exposes the original window-local platform event.
 type WheelInfo struct {
 	Position   geometry.Point
 	DeltaX     float32

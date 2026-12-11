@@ -624,7 +624,7 @@ func (w *WidgetBase) Snapshot() WidgetInfo {
 }
 
 func (w *WidgetBase) windowRect() geometry.Rectangle {
-	return geometry.Rectangle{Pos: widgetParentOrigin(w).child(w.rect.Pos).point(), Size: w.rect.Size}
+	return widgetParentOrigin(w).rect(w.rect)
 }
 
 func (w *WidgetBase) RequestLayout() {
@@ -782,13 +782,14 @@ func allocatedWidgetClip(widget Widget, clip geometry.Rectangle) (widgetOrigin, 
 	var origin widgetOrigin
 	if parent := base.parentWidget; parent != nil {
 		origin, clip = allocatedWidgetClip(parent, clip)
+		origin = origin.forChildren(parent)
 	}
 	if emptyRect(clip) {
 		return origin, clip
 	}
 	rect := widget.Rect()
 	origin = origin.child(rect.Pos)
-	return origin, intersectLocalRect(clip, origin.point(), geometry.Rectangle{Size: rect.Size})
+	return origin, intersectScaledRect(clip, origin.point(), origin.factor(), geometry.Rectangle{Size: rect.Size})
 }
 
 // liveRoot returns root, or nil if it has been destroyed — letting a host drop
@@ -1330,16 +1331,16 @@ func Pick(widget Widget, point geometry.Point) Widget {
 	if widget == nil {
 		return nil
 	}
-	origin := widgetParentOrigin(widget.base()).child(widget.Rect().Pos)
+	origin := widgetCoordinates(widget)
 	offset := origin.point()
-	return pickWidget(widget, float64(offset.X)+float64(point.X), float64(offset.Y)+float64(point.Y), origin)
+	return pickWidget(widget, float64(offset.X)+float64(point.X)*origin.factor(), float64(offset.Y)+float64(point.Y)*origin.factor(), origin)
 }
 
 // pickWidget uses the same projected origin as painting and snapshots. The
 // input position stays in the initial coordinate space throughout traversal.
 func pickWidget(widget Widget, x, y float64, origin widgetOrigin) Widget {
 	if widget == nil || widget.base().destroyed || !windowVisible(widget) ||
-		!containsPointAt(geometry.Rectangle{Pos: origin.point(), Size: widget.Rect().Size}, x, y) {
+		!containsPointAt(geometry.Rectangle{Pos: origin.point(), Size: scaleSize(widget.Rect().Size, float32(origin.factor()))}, x, y) {
 		return nil
 	}
 	children := widget.Children()
@@ -1348,7 +1349,7 @@ func pickWidget(widget Widget, x, y float64, origin widgetOrigin) Widget {
 		if child == nil {
 			continue
 		}
-		if target := pickWidget(child, x, y, origin.child(child.Rect().Pos)); target != nil {
+		if target := pickWidget(child, x, y, origin.forChildren(widget).child(child.Rect().Pos)); target != nil {
 			return target
 		}
 	}

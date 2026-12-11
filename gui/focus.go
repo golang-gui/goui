@@ -3,6 +3,7 @@ package gui
 import (
 	"slices"
 
+	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/platform/events"
 )
 
@@ -120,10 +121,10 @@ func revealFocusedWidget(host EventTarget, target Widget) {
 		if !ok || scroll.content == nil || !target.base().isDescendant(target, scroll.content) {
 			continue
 		}
-		rect, origin := target.base().windowRect(), scroll.content.base().windowRect().Pos
-		rect.X -= origin.X
-		rect.Y -= origin.Y
-		if _, virtual := scroll.content.(Scrollable); virtual {
+		bounds := target.base().windowRect()
+		contentOrigin := widgetCoordinates(scroll.content)
+		rect := geometry.Rectangle{Pos: contentOrigin.localPoint(bounds.Pos), Size: unscaleSize(bounds.Size, float32(contentOrigin.factor()))}
+		if scrollingWidget(scroll.content) != nil {
 			// Scrollable places visible children inside a fixed viewport-sized
 			// content widget; its origin does not include the scrolling offset.
 			rect.X += scroll.ScrollX()
