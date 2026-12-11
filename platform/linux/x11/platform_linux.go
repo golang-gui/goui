@@ -329,9 +329,9 @@ func (p *Platform) NewInputMethod(window common.Window, handler common.InputMeth
 	return im, nil
 }
 
-// NewCursor creates an x11 cursor capability for window.
-func (p *Platform) NewCursor(window common.Window) (common.Cursor, error) {
-	return p.newCursor(window)
+// NewCursor creates an x11 cursor capability for a Window or Popup.
+func (p *Platform) NewCursor(surface common.Surface) (common.Cursor, error) {
+	return p.newCursor(surface)
 }
 
 func (p *Platform) NewDragDrop(surface common.Surface) (common.DragDrop, error) {

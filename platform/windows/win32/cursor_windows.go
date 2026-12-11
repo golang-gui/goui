@@ -1,8 +1,6 @@
 package win32
 
 import (
-	"errors"
-
 	"github.com/golang-gui/goui/platform/common"
 	"github.com/golang-gui/goui/platform/windows/sdk/winapi"
 )
@@ -14,12 +12,22 @@ type cursor struct {
 	shape  common.CursorShape
 }
 
-// newCursor creates the win32 cursor capability for window and installs it so
+// newCursor creates the win32 cursor capability for a surface and installs it so
 // WndProc can consult it on WM_SETCURSOR.
-func newCursor(window common.Window) (*cursor, error) {
-	win, ok := window.(*Window)
-	if !ok || win.hwnd == 0 {
-		return nil, errors.New("win32: invalid window for cursor")
+func newCursor(surface common.Surface) (*cursor, error) {
+	var win *Window
+	switch target := surface.(type) {
+	case *Window:
+		win = target
+	case *Popup:
+		if target != nil {
+			win = target.win
+		}
+	default:
+		return nil, common.ErrUnsupported
+	}
+	if win == nil || win.hwnd == 0 {
+		return nil, common.ErrUnavailable
 	}
 	c := &cursor{window: win, shape: common.CursorDefault}
 	win.cursor = c

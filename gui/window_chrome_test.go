@@ -82,7 +82,7 @@ func (p *chromeTestPlatform) NewPainter(platform.Surface) (graphics.Painter, err
 func (*chromeTestPlatform) NewInputMethod(platform.Window, platform.InputMethodHandler) (platform.InputMethod, error) {
 	return nil, platform.ErrUnsupported
 }
-func (*chromeTestPlatform) NewCursor(platform.Window) (platform.Cursor, error) {
+func (*chromeTestPlatform) NewCursor(platform.Surface) (platform.Cursor, error) {
 	return nil, platform.ErrUnsupported
 }
 func (*chromeTestPlatform) NewDragDrop(platform.Surface) (platform.DragDrop, error) {

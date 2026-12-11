@@ -202,10 +202,10 @@ type Platform interface {
 	// handler receives committed/preedit text. Returns ErrUnsupported when the
 	// platform or window does not support input methods.
 	NewInputMethod(window Window, handler InputMethodHandler) (InputMethod, error)
-	// NewCursor creates the mouse-cursor capability for window, used to change
-	// the window's current cursor shape. Returns ErrUnsupported when the platform
-	// or window does not support cursor control.
-	NewCursor(window Window) (Cursor, error)
+	// NewCursor creates the mouse-cursor capability for a live Window or Popup.
+	// Returns ErrUnsupported when the platform or surface does not support
+	// cursor control. Destroy the capability before destroying its surface.
+	NewCursor(surface Surface) (Cursor, error)
 	// NewDragDrop creates the native drag/drop service for a live Window or
 	// Popup surface. A backend without native DnD returns ErrUnsupported.
 	NewDragDrop(surface Surface) (DragDrop, error)

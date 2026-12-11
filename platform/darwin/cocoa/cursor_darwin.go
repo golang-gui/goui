@@ -1,18 +1,26 @@
 package cocoa
 
 import (
-	"errors"
-
 	"github.com/golang-gui/goui/platform/common"
 
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/appkit"
 )
 
-// newCursor creates the cocoa cursor capability for window.
-func newCursor(window common.Window) (*cursor, error) {
-	win, ok := window.(*Window)
-	if !ok {
-		return nil, errors.New("cocoa: invalid window for cursor")
+// newCursor creates the cocoa cursor capability for a Window or Popup.
+func newCursor(surface common.Surface) (*cursor, error) {
+	var win *Window
+	switch target := surface.(type) {
+	case *Window:
+		win = target
+	case *Popup:
+		if target != nil {
+			win = target.win
+		}
+	default:
+		return nil, common.ErrUnsupported
+	}
+	if win == nil || win.closed || !win.window.Valid() {
+		return nil, common.ErrUnavailable
 	}
 	c := &cursor{window: win}
 	win.cursor = c

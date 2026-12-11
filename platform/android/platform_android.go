@@ -203,7 +203,7 @@ func (*Platform) NewClipboard() (common.Clipboard, error) { return nil, common.E
 func (*Platform) NewInputMethod(common.Window, common.InputMethodHandler) (common.InputMethod, error) {
 	return nil, common.ErrUnsupported
 }
-func (*Platform) NewCursor(common.Window) (common.Cursor, error) { return nil, common.ErrUnsupported }
+func (*Platform) NewCursor(common.Surface) (common.Cursor, error) { return nil, common.ErrUnsupported }
 func (*Platform) NewDragDrop(common.Surface) (common.DragDrop, error) {
 	return nil, common.ErrUnsupported
 }

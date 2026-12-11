@@ -44,13 +44,13 @@ const (
 	CursorResizeBottomRight
 )
 
-// Cursor is a window's mouse-cursor capability — the object that sets the
-// window's current cursor, not a single cursor. Like Window/Popup/InputMethod/
+// Cursor is a surface's mouse-cursor capability — the object that sets the
+// current cursor of a Window or Popup, not a single cursor. Like Window/Popup/InputMethod/
 // Painter it is a capability noun. Obtain one via Platform.NewCursor; not every
-// platform or window supports it (the factory returns an error when it does
-// not). It is thread-affine like the window it belongs to.
+// platform or surface supports it (the factory returns an error when it does
+// not). It is thread-affine like the surface it belongs to.
 type Cursor interface {
-	// SetShape sets the window's current cursor to the given standard shape.
+	// SetShape sets the surface's current cursor to the given standard shape.
 	SetShape(shape CursorShape)
 	// Destroy releases any native cursor resources held by this capability.
 	Destroy()

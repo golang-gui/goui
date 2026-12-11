@@ -1,20 +1,26 @@
 package x11
 
 import (
-	"errors"
-
 	"github.com/golang-gui/goui/platform/common"
 	"github.com/golang-gui/goui/platform/linux/libs/xcursor"
 	"github.com/golang-gui/goui/platform/linux/libs/xlib"
 )
 
-var errNoCursor = errors.New("x11: cursor not supported")
-
-// newCursor creates the x11 cursor capability for window.
-func (p *Platform) newCursor(window common.Window) (*cursor, error) {
-	win, ok := window.(*Window)
-	if !ok {
-		return nil, errNoCursor
+// newCursor creates the x11 cursor capability for a Window or Popup.
+func (p *Platform) newCursor(surface common.Surface) (*cursor, error) {
+	var win *Window
+	switch target := surface.(type) {
+	case *Window:
+		win = target
+	case *Popup:
+		if target != nil {
+			win = target.win
+		}
+	default:
+		return nil, common.ErrUnsupported
+	}
+	if win == nil || win.wid == 0 {
+		return nil, common.ErrUnavailable
 	}
 	c := &cursor{
 		window:  win,

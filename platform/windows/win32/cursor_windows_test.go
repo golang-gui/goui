@@ -27,3 +27,24 @@ func TestResizeCursorIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestPopupCursorKeepsIndependentWindowOwnership(t *testing.T) {
+	// 不调用原生光标 API；用独立句柄验证 Popup 解包与能力释放的归属。
+	owner, native := &Window{hwnd: 1}, &Window{hwnd: 2}
+	outer, err := newCursor(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner, err := newCursor(&Popup{win: native, owner: owner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inner.window != native || native.cursor != inner || owner.cursor != outer {
+		t.Fatal("Popup Cursor 被绑定到 owner")
+	}
+	inner.Destroy()
+	if native.cursor != nil || owner.cursor != outer {
+		t.Fatal("Popup Cursor 释放影响 owner")
+	}
+	outer.Destroy()
+}
