@@ -28,28 +28,30 @@ func main() {
 	for file, patches := range map[string][][2]string{
 		"shared_popover.go": {
 			{"\treturn nil\n}\n\nfunc (s *sharedPopoverSlot) closeClient", `
-            fmt.Printf("TRACE LEASE root=%p native=%p handle=%x painter=%p style=%s\n", s.popup, s.popup.platformPopup, s.popup.platformPopup.NativeHandle(), s.popup.painter, p.StyleName())
+            if native,ok := s.popup.presentation.(*nativePopoverPresentation); ok {
+            fmt.Printf("TRACE LEASE root=%p native=%p handle=%x painter=%p style=%s\n", s.popup, native.popup, native.popup.NativeHandle(), s.popup.painter, p.StyleName())
+            }
             return nil
 }
 
 func (s *sharedPopoverSlot) closeClient`},
 		},
-		"popover.go": {
-			{`"math"`, `"math"
+		"popover_native.go": {
+			{`"fmt"`, `"fmt"
             "os"
             "strconv"
             "time"`},
-			{`// Commit visibility and modal ownership before allowing frame callbacks.`, `if delay,err:=strconv.Atoi(os.Getenv("GOUI_VERIFY_SLOW_MS"));err==nil && delay>0 {
-                fmt.Printf("TRACE SLOW root=%p delay=%dms\n", p,delay)
+			{`if err := n.popup.Repaint(); err != nil {`, `if delay,err:=strconv.Atoi(os.Getenv("GOUI_VERIFY_SLOW_MS"));err==nil && delay>0 {
+                fmt.Printf("TRACE SLOW root=%p delay=%dms\n", n.host,delay)
                 time.Sleep(time.Duration(delay)*time.Millisecond)
             }
-            // Commit visibility and modal ownership before allowing frame callbacks.`},
-			{`p.platformPopup = pp`, `kind := "independent"
+            if err := n.popup.Repaint(); err != nil {`},
+			{`n.popup, n.painter = pp, painter`, `kind := "independent"
             if owner := surfaceCore(p.owner); owner != nil && owner.shared != nil && owner.shared.popup == p { kind = "shared" }
             fmt.Printf("TRACE CREATE %s root=%p native=%p handle=%x painter=%p backend=%s\n", kind, p, pp, pp.NativeHandle(), painter, painter.Name())
-            p.platformPopup = pp`},
-			{`p.painter.Destroy()`, `fmt.Printf("TRACE DESTROY root=%p native=%p painter=%p\n", p, p.platformPopup, p.painter)
-            p.painter.Destroy()`},
+            n.popup, n.painter = pp, painter`},
+			{`n.painter.Destroy()`, `fmt.Printf("TRACE DESTROY root=%p native=%p painter=%p\n", n.host, n.popup, n.painter)
+            n.painter.Destroy()`},
 		},
 	} {
 		data, err := os.ReadFile(filepath.Join(repo, "gui", file))
