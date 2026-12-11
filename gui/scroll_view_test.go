@@ -1070,6 +1070,53 @@ func TestScrollViewSideBySideInLinearBox(t *testing.T) {
 	}
 }
 
+// 普通HBox，不使用Zoom。期望由自然宽度320/200和相等权重独立计算。
+// 隐藏滚动条避免主题占位影响数值；历史视口不得参与下一次自然尺寸测量。
+func TestScrollViewNaturalBasisDoesNotFollowPreviousViewport(t *testing.T) {
+	for _, previous := range []float32{300, 800} {
+		t.Run(fmt.Sprintf("previous=%g", previous), func(t *testing.T) {
+			setTestApplication(t, nil)
+			lv := NewListView()
+			lv.SetModel(NewSliceListModel([]int{0, 1}))
+			d := newMockListDelegate(nil)
+			d.widths = map[int]float32{0: 200, 1: 200}
+			lv.SetDelegate(d)
+			lv.LayoutVisible(geometry.Size{Width: previous, Height: 20}, geometry.Point{})
+			left, right := NewScrollView(), NewScrollView()
+			left.SetChild(&mockWidget{size: geometry.Size{Width: 320, Height: 1000}})
+			right.SetChild(lv)
+			for _, scroll := range []*ScrollView{left, right} {
+				scroll.SetHScrollBarOptions(ScrollBarOptions{Policy: ScrollBarHidden})
+				scroll.SetVScrollBarOptions(ScrollBarOptions{Policy: ScrollBarHidden})
+			}
+			box := NewLinearBox(layout.DirectionHorizontal)
+			box.SetCrossAlign(layout.CrossStretch)
+			box.AddChild(left)
+			box.AddChild(right)
+			win := testWindowWithSurface(&window{surfaceBase: surfaceBase{rootBase: rootBase{height: 200}}})
+			win.SetWidget(box)
+			t.Cleanup(win.Destroy)
+			for _, tc := range []struct{ width, left, right float32 }{{1000, 560, 440}, {1200, 660, 540}, {900, 510, 390}} {
+				win.width = tc.width
+				win.layoutDirty = true
+				for frame := range 4 {
+					win.updateStateStyles()
+					win.layoutFrame(box)
+					if left.Rect() != geometry.Rect(0, 0, tc.left, 200) || right.Rect() != geometry.Rect(tc.left, 0, tc.right, 200) {
+						t.Fatalf("宽度=%g，第%d次布局=%v/%v，期望%g/%g", tc.width, frame, left.Rect(), right.Rect(), tc.left, tc.right)
+					}
+					if !win.layoutDirty {
+						break
+					}
+					if frame == 3 {
+						t.Fatal("稳定内容没有收敛")
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestScrollViewStackedInVerticalLinearBox(t *testing.T) {
 	box := NewLinearBox(layout.DirectionVertical)
 	top := NewScrollView()

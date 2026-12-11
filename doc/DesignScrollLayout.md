@@ -79,6 +79,12 @@ ScrollView 自身 Min/Max 先参与测量约束，硬父约束优先；普通内
 Min/Max 不能突破宿主紧约束。ScrollBoth 沿用既有纵向 viewport 的固有尺寸
 规则，不借本切片重设计默认值。Direction 不改变 MainWeight，不替代父级分配。
 
+ListView的自然期望宽度来自已测行的最大自然宽度，不包含上次分配的视口下限；
+估计总高继续参与内容驱动测量。ContentSize及行分配保留视口下限，两者不能
+混用，否则加权布局或Zoom会把上次分配反复反馈到下次自然测量。离屏宽度仍是
+估计，不通过测量查询实现离屏行；摘要更新与失效规则见
+[ListView测量缓存](DesignScroll.md#listview测量缓存与状态2026-11-04)。
+
 Scrollable 仍收到最终 viewport/offset，负责虚拟化和换行。Direction 仅限制
 宿主的滚动轴、偏移和滚动条，不篡改 ContentSize，不要求已有虚拟列表或编辑器
 因关闭横向滚动自动换行。

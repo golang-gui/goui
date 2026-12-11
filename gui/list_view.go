@@ -54,7 +54,9 @@ type ListView struct {
 	estimate   float32 // estimated height of unmeasured items
 	seedHeight float32 // first measured height after Bind (estimate seed)
 
-	contentWidth float32 // horizontal scroll extent = max measured row width
+	naturalWidth      float32 // maximum cached natural row width, independent of allocation
+	naturalWidthDirty bool    // a former maximum shrank; rebuild once after measuring the viewport
+	contentWidth      float32 // horizontal scroll extent = max(naturalWidth, viewport.Width)
 
 	modelHandle   signal.Handle // exactly one coarse or incremental subscription
 	reloading     bool          // guards reentrant model notifications
@@ -350,6 +352,8 @@ func (lv *ListView) reload() {
 	lv.widths = make(map[int]float32)
 	lv.first, lv.firstY = 0, 0
 	lv.estimate = lv.seedHeight
+	lv.naturalWidth = 0
+	lv.naturalWidthDirty = false
 	lv.contentWidth = 0
 	lv.lastContentSize = geometry.Size{}
 	lv.RequestLayout()
@@ -415,10 +419,8 @@ func (lv *ListView) itemsChanged(change ListChange) {
 			lv.revealIndex += change.Added - change.Removed
 		}
 	}
-	lv.contentWidth = lv.viewport.Width
-	for _, width := range lv.widths {
-		lv.contentWidth = max(lv.contentWidth, width)
-	}
+	lv.recomputeNaturalWidth()
+	lv.contentWidth = max(lv.naturalWidth, lv.viewport.Width)
 	lv.first, lv.firstY = 0, 0
 	lv.Refresh()
 }
@@ -443,17 +445,32 @@ func shiftListItems[T any](items map[int]T, change ListChange) map[int]T {
 // least the viewport width). It only reflects measured rows, so it can grow as
 // wider rows are revealed by scrolling; ScrollView re-lays out when it changes.
 func (lv *ListView) ContentSize() geometry.Size {
+	return lv.estimatedSize(lv.contentWidth)
+}
+
+func (lv *ListView) estimatedSize(width float32) geometry.Size {
 	n := lv.ItemsCount()
 	if n == 0 {
 		return geometry.Size{}
 	}
 	total := lv.heightSum + float64(n-len(lv.heights))*float64(lv.estimate)
-	return geometry.Size{Width: lv.contentWidth, Height: ceilScrollCoordinate(total)}
+	return geometry.Size{Width: width, Height: ceilScrollCoordinate(total)}
 }
 
 func (lv *ListView) setMeasuredHeight(index int, height float32) {
 	lv.heightSum += float64(height) - float64(lv.heights[index])
 	lv.heights[index] = height
+}
+
+func (lv *ListView) setMeasuredWidth(index int, width float32) {
+	previous := lv.widths[index]
+	lv.widths[index] = width
+	if width >= lv.naturalWidth {
+		lv.naturalWidth = width
+		lv.naturalWidthDirty = false
+	} else if previous == lv.naturalWidth && width < previous {
+		lv.naturalWidthDirty = true
+	}
 }
 
 // ItemsCount returns the number of items from the model.
@@ -473,6 +490,7 @@ func (lv *ListView) LayoutVisible(viewport geometry.Size, offset geometry.Point)
 		return
 	}
 	revision := lv.revision
+	previousNaturalWidth := lv.naturalWidth
 	if lv.viewport != viewport {
 		lv.resetItemsRequest()
 	}
@@ -529,13 +547,10 @@ func (lv *ListView) LayoutVisible(viewport geometry.Size, offset geometry.Point)
 		lv.heights = make(map[int]float32)
 		lv.heightSum = 0
 		lv.estimate = lv.seedHeight
-		lv.recomputeContentWidth()
 		lv.first, lv.firstY = 0, 0
 	}
 
-	if len(lv.widths) == 0 {
-		lv.contentWidth = viewport.Width
-	}
+	lv.contentWidth = max(lv.naturalWidth, viewport.Width)
 	first, firstY := lv.locateFirst()
 	// Recycle old rows before realizing the new viewport, keeping the pool
 	// bounded during large jumps. A row taller than the viewport remains valid.
@@ -567,7 +582,6 @@ func (lv *ListView) LayoutVisible(viewport geometry.Size, offset geometry.Point)
 		// does the same for a historical offscreen estimate. A state notification
 		// on the list itself must not discard unrelated row measurements.
 		if !known || !w.base().measureValid {
-			oldWidth := lv.widths[last]
 			oldHeight := lv.heightAt(last)
 			h = lv.measureItem(last, w)
 			lv.setMeasuredHeight(last, h)
@@ -575,11 +589,6 @@ func (lv *ListView) LayoutVisible(viewport geometry.Size, offset geometry.Point)
 				// A later backwards scroll must not use a prefix computed before
 				// these measurements changed (even if their mean is unchanged).
 				lv.first, lv.firstY = 0, 0
-			}
-			if oldWidth == lv.contentWidth && lv.widths[last] < oldWidth {
-				// The previous widest row shrank. Other cached rows still count
-				// toward the extent, including rows outside the viewport.
-				lv.recomputeContentWidth()
 			}
 		}
 		if lv.Destroyed() || revision != lv.revision {
@@ -644,9 +653,15 @@ func (lv *ListView) LayoutVisible(viewport geometry.Size, offset geometry.Point)
 		}
 	}
 
-	// Request a relayout only when the total extent changed, so ScrollView
-	// re-clamps; once heights are cached this stops (no layout storm).
-	if size := lv.ContentSize(); size != lv.lastContentSize {
+	if lv.naturalWidthDirty {
+		// A batch can shrink several equally wide rows. Historical offscreen
+		// widths still count; scan them once, rather than once per changed row.
+		lv.recomputeNaturalWidth()
+	}
+	lv.contentWidth = max(lv.naturalWidth, viewport.Width)
+	// Natural width affects Measure even when the viewport still dominates
+	// the scroll extent. Recycling unchanged metrics requests no root layout.
+	if size := lv.ContentSize(); size != lv.lastContentSize || lv.naturalWidth != previousNaturalWidth {
 		lv.lastContentSize = size
 		lv.RequestLayout()
 	}
@@ -782,7 +797,7 @@ func (lv *ListView) itemAt(index int) Widget {
 // and returns the height. Allocation applies the viewport minimum separately.
 func (lv *ListView) measureItem(index int, w Widget) float32 {
 	if !w.Visible() {
-		lv.widths[index] = 0
+		lv.setMeasuredWidth(index, 0)
 		return 0
 	}
 	size := measureWidget(w, layout.Constraint{
@@ -792,15 +807,16 @@ func (lv *ListView) measureItem(index int, w Widget) float32 {
 	if size.Height <= 0 {
 		size.Height = lv.estimate
 	}
-	lv.widths[index] = max(0, size.Width)
+	lv.setMeasuredWidth(index, max(0, size.Width))
 	return size.Height
 }
 
-func (lv *ListView) recomputeContentWidth() {
-	lv.contentWidth = lv.viewport.Width
+func (lv *ListView) recomputeNaturalWidth() {
+	lv.naturalWidth = 0
 	for _, width := range lv.widths {
-		lv.contentWidth = max(lv.contentWidth, width)
+		lv.naturalWidth = max(lv.naturalWidth, width)
 	}
+	lv.naturalWidthDirty = false
 }
 
 // VisibleIndexes returns the currently attached item indices in ascending
@@ -835,11 +851,11 @@ func (lv *ListView) Snapshot() WidgetInfo {
 	return info
 }
 
-// Measure reports the requested viewport size (the list itself is sized by
-// its parent; content height comes from ContentSize).
+// Measure reports the widest cached natural row and estimated content height.
+// The allocated viewport minimum belongs to ContentSize, not the desired size.
 func (lv *ListView) Measure(c layout.Constraint) layout.Measurement {
 	if !lv.Visible() {
 		return layout.Measurement{}
 	}
-	return layout.Measured(lv.constrain(c, lv.ContentSize()))
+	return layout.Measured(lv.constrain(c, lv.estimatedSize(lv.naturalWidth)))
 }
