@@ -26,7 +26,8 @@ import (
 // -auto 使用正常分发的采样包断言两指合成变换；-native 使用系统触摸注入（Windows）。
 // 输入到达不等待绘制；自动退出前等待变换后的下一帧。30秒上限。
 // 报告目录 transform.json 含实际后端、控件边界、手势值和生命周期计数。
-// 副作用：自己的窗口/报告；原生注入只面向本窗口。关闭或创建 stop 正常退出。
+// 副作用：自己的窗口、报告和 PixelSnap 选择文件；原生注入只面向本窗口。
+// Next start 保存下次进程启动的策略；关闭或创建 stop 正常退出。
 var nativeTransformInput func(gui.Surface, geometry.Rectangle, int) error
 var verifyNativeTransform func()
 var verifyTransformOnce sync.Once
@@ -41,6 +42,7 @@ type transformScenario struct {
 	onComplete                                                func()
 	stopped, finished                                         bool
 	backend                                                   string
+	pixelSnap                                                 *pixelSnapPreference
 	host                                                      gui.Surface
 	app                                                       gui.Application
 	status                                                    *gui.Label
@@ -55,8 +57,8 @@ type transformScenario struct {
 	scale, angle                                              float32
 }
 
-func runTransformScenario(dir string, auto, native bool) {
-	a := newTransformScenario(dir, auto, native)
+func runTransformScenario(dir string, auto, native bool, preference *pixelSnapPreference) {
+	a := newTransformScenario(dir, auto, native, preference)
 	if native {
 		require(nativeTransformInput != nil, "此目标没有原生触摸注入器")
 	}
@@ -73,7 +75,7 @@ func runTransformScenario(dir string, auto, native bool) {
 			if mobile() {
 				return root.Surface(ui.Surface("main").Content(content).OnAfterPaint(after))
 			}
-			return root.Windows(ui.Window("main").Title("GOUI Transform").Size(640, 560).Content(content).OnAfterPaint(after))
+			return root.Windows(ui.Window("main").Title("GOUI Transform | PixelSnap "+pixelSnapPolicy()).Size(640, 560).Content(content).OnAfterPaint(after))
 		}))
 		return
 	}
@@ -92,19 +94,19 @@ func runTransformScenario(dir string, auto, native bool) {
 		host.ConnectAfterPaint(func(gui.Painter, geometry.Rectangle) { a.frames++ })
 		a.start(app, host)
 		if w, ok := host.(gui.Window); ok {
-			must(w.SetTitle("GOUI Transform"))
+			must(w.SetTitle("GOUI Transform | PixelSnap " + pixelSnapPolicy()))
 			must(w.Show())
 		}
 	})
 	must(app.Run())
 }
 
-func newTransformScenario(dir string, auto, native bool) *transformScenario {
-	return &transformScenario{dir: dir, auto: auto, native: native, deadline: time.Now().Add(30 * time.Second), viewValue: ui.MakeState("Two fingers: pan / zoom / rotate"), baseline: geometry.Identity(), current: geometry.Identity(), scale: 1}
+func newTransformScenario(dir string, auto, native bool, preference *pixelSnapPreference) *transformScenario {
+	return &transformScenario{dir: dir, pixelSnap: preference, auto: auto, native: native, deadline: time.Now().Add(30 * time.Second), viewValue: ui.MakeState("Two fingers: pan / zoom / rotate"), baseline: geometry.Identity(), current: geometry.Identity(), scale: 1}
 }
 
 func (a *transformScenario) uiContent() ui.View {
-	return ui.ContentBox(ui.VBox(ui.Build(func() ui.View { return ui.Label(a.viewValue.Get()).ID("transform-status") }), ui.DrawingArea(a.draw).MinSize(300, 320).OnShouldDraw(func(v *bool) { *v = true }).ID("canvas").TransformGesture(ui.TransformGesture().OnBegin(a.begin).OnUpdate(a.update).OnEnd(a.end).OnCanceled(a.cancel)), ui.Button("Reset").ID("transform-reset").OnClick(a.reset)).CrossAlign(layout.CrossStretch).Spacing(12).Padding(16)).ID("transform-page")
+	return ui.ContentBox(ui.VBox(ui.Build(func() ui.View { return ui.Label(a.viewValue.Get()).ID("transform-status") }), a.pixelSnap.uiControl(), ui.DrawingArea(a.draw).MinSize(300, 320).OnShouldDraw(func(v *bool) { *v = true }).ID("canvas").TransformGesture(ui.TransformGesture().OnBegin(a.begin).OnUpdate(a.update).OnEnd(a.end).OnCanceled(a.cancel)), ui.Button("Reset").ID("transform-reset").OnClick(a.reset)).CrossAlign(layout.CrossStretch).Spacing(12).Padding(16)).ID("transform-page")
 }
 
 func (a *transformScenario) guiContent() gui.Widget {
@@ -114,6 +116,7 @@ func (a *transformScenario) guiContent() gui.Widget {
 	root.SetSpacing(12)
 	a.status = gui.NewLabel("Two fingers: pan / zoom / rotate")
 	root.AddChild(a.status)
+	root.AddChild(a.pixelSnap.guiControl())
 	area := gui.NewDrawingArea(a.draw)
 	area.SetID("canvas")
 	area.SetMinSize(geometry.Size{Width: 300, Height: 320})
@@ -322,7 +325,7 @@ func (a *transformScenario) input(bounds geometry.Rectangle, stage int) {
 	must(a.host.DispatchEvent(events.PointerFrameEvent{Points: changes}))
 }
 func (a *transformScenario) save() {
-	data, err := json.MarshalIndent(map[string]any{"pid": os.Getpid(), "view": viewMode, "painter": painterName, "backend": a.backend, "bounds": a.area.Snapshot().Bounds, "begins": a.begins, "updates": a.updates, "ends": a.ends, "cancels": a.cancels, "down": a.downs, "up": a.ups, "info": a.info, "stage": a.stage, "frames": a.frames}, "", "  ")
+	data, err := json.MarshalIndent(map[string]any{"pid": os.Getpid(), "view": viewMode, "painter": painterName, "backend": a.backend, "pixelSnap": pixelSnapPolicy(), "nextPixelSnap": a.pixelSnap.next.Get(), "pixelSnapOverride": a.pixelSnap.overridden, "bounds": a.area.Snapshot().Bounds, "begins": a.begins, "updates": a.updates, "ends": a.ends, "cancels": a.cancels, "down": a.downs, "up": a.ups, "info": a.info, "stage": a.stage, "frames": a.frames}, "", "  ")
 	must(err)
 	must(os.WriteFile(filepath.Join(a.dir, "transform.json"), data, 0600))
 }
