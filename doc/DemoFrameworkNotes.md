@@ -13,7 +13,7 @@
 - 标签移交会改变窗口集合，继续使用应用更新和公开 AfterUpdate；没有为了彻底
   局部化再创建窗口协调器。普通状态变化与窗口结构变化采用不同更新范围。
 - GUI ScrollBar 和通用 Popover 仍由标准 WidgetView／命令式接口桥接；本轮不为
-  展示增加 UI 特例。DrawingArea 直接使用已有 UI View 与 Image.Update 缓存机制。
+  展示增加 UI 特例。DrawingArea 的现行绘制契约见 [DrawingArea 设计](DesignDrawingArea.md)。
 
 历史验证通过对应变更的 PR 与 Git 历史查询；下方保留早期发现及处理。
 

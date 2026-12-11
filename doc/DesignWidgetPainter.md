@@ -94,8 +94,8 @@ type Painter interface {
 
 Painter 的有效期是当前同步回调，包括 `Widget.Paint`、`DrawingArea` 的绘图函数
 和宿主的 `AfterPaint`。窗口 Painter 创建的 `graphics.Image` 按后端资源的
-生命周期管理，可以跨帧持有。`DrawingArea` 绘图函数中的 Painter 和它创建的图片
-只在该次软件绘图回调内使用。
+生命周期管理，可以跨帧持有。`DrawingArea` 使用当前控件的 Painter，
+其图片遵循相同资源契约；Painter 本身不得逃逸回调。
 
 `SetPixelSnap` 使用 `PixelSnapAuto`、`PixelSnapNone` 和 `PixelSnapPrefer` 控制自动
 像素对齐。每次帧、离屏绘制以及 GUI 绘制回调都从局部 `Auto` 开始，再由 Painter 保存的策略
@@ -207,7 +207,7 @@ Microsoft 的 [DrawTextOptions](https://learn.microsoft.com/en-us/windows/win32/
 
 给定绘制目标、倍率、局部原点和裁剪边界，`gui.painter` 就能执行一个绘制回调。
 它持有数值坐标、裁剪、用户矩阵、对齐开关和保存栈。控件可见性、父子关系、分配矩形和
-控件级诊断由 GUI 的树遍历处理。宿主的 AfterPaint、DrawingArea 离屏绘制和
+控件级诊断由 GUI 的树遍历处理。宿主的 AfterPaint、DrawingArea 绘图回调和
 Widget.Paint 使用相同的回调隔离规则。只转发 `gui.Painter` 全部方法的包装器
 必须得到相同的绘制结果，包括文字、选区和分页裁剪。
 

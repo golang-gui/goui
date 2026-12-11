@@ -159,7 +159,7 @@ Window、Popover 不修改统计记录字段。rootBase 提供私有布局阶段
 ### 资源
 
 成功的 TextLayout 创建、尺寸调整、逻辑销毁和实际栅格化；graphics.Image 创建、更新、
-逻辑销毁；文字位图缓存命中／未命中／失效；Icon 源调用和 DrawingArea 生成。
+逻辑销毁；文字位图缓存命中／未命中／失效；Icon 源调用；DrawingArea 直接绘图沿用 Widget Paint 统计。
 不包装或替换资源，不改变具体类型、线程亲和、延迟释放和失败回退。
 
 资源按采集期间的进程活动汇总，含离屏及其它线程，不冒充某个 Widget／窗口独占开销。
