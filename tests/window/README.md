@@ -75,6 +75,7 @@
 | 通用数据树、虚拟化、按需加载、选择与键盘导航 | [widgets/tree_view](widgets/tree_view/main.go) | 三平台桌面；默认 UI，`-gui` 命令式，`-fallback-style` 兜底样式；1x/2x、万行定位、行内按钮、上下文菜单、重建和 Snapshot 断言 |
 | 树、标签、表格右键菜单关闭后的动作执行 | [widgets/context_menu](widgets/context_menu/main.go) | 三平台桌面；`-auto` 验证六种鼠标／Enter 组合；`-nested` 级联、`-dark` 暗色；断言同步执行一次及实际新增副本 |
 | 列表、表格和树的首批、预取、分页与失败重试 | [widgets/lazy_loading](widgets/lazy_loading/main.go) | 三平台桌面；默认 UI、`-gui` 命令式；可见请求数、等待、空批次和失败状态，检查暂停、显式重试、重建、Reset、嵌套分支、视口变化和 Snapshot |
+| 嵌套分栏中的虚拟列表布局失效 | [widgets/split_view](widgets/split_view/main.go) | `-virtual-list` 自动检查声明式行回收、往返小数滚动、固定兄弟节点的测量计数、语义范围及外部行高修改；Software/OpenGL、1x/2x |
 | 数据表格、固定表头、列宽调整、排序请求与双向滚动 | [widgets/table](widgets/table/main.go) | 三平台桌面；默认 UI，`-gui` 命令式，`-fallback-style` 兜底样式；`-appearance=plain/zebra/rows/grid/thick` 或 Appearance 切换背景／网格／粗线，检查自绘单元格避让；1x/2x、万行与换行、选择和键盘导航、菜单、拖宽与 Esc 回退、重建、亮暗切换和 Snapshot 断言 |
 
 各入口注释是操作步骤与预期的权威来源；表格仅作主题索引。`go test ./...` 编译这些命令包，

@@ -201,6 +201,7 @@ type WidgetBase struct {
 	measureConstraint   layout.Constraint
 	measureResult       layout.Measurement
 	measureValid        bool
+	recyclingChildren   bool // automatic tree changes stay inside a recycled row
 	styleValid          bool // zero value requests the first framework notification
 	destroyed           bool
 	reparenting         bool
@@ -869,7 +870,7 @@ func (w *WidgetBase) RemoveChild(child Widget) {
 // unchanged. A change requests layout/paint and a semantic update.
 // Invalid, destroyed, identical or already-positioned children are a no-op.
 func (w *WidgetBase) MoveChildBefore(child, sibling Widget) {
-	w.moveChild(child, sibling, false)
+	w.moveChild(child, sibling, false, nil)
 }
 
 // MoveChildAfter moves an existing direct child immediately after sibling.
@@ -877,10 +878,10 @@ func (w *WidgetBase) MoveChildBefore(child, sibling Widget) {
 // The same ownership, invalid-input and invalidation rules as MoveChildBefore
 // apply. Neither method attaches children or moves them between parents.
 func (w *WidgetBase) MoveChildAfter(child, sibling Widget) {
-	w.moveChild(child, sibling, true)
+	w.moveChild(child, sibling, true, nil)
 }
 
-func (w *WidgetBase) moveChild(child, sibling Widget, after bool) {
+func (w *WidgetBase) moveChild(child, sibling Widget, after bool, layoutOwner *WidgetBase) {
 	if w.destroyed || child == nil || child == sibling || child.base().destroyed {
 		return
 	}
@@ -912,11 +913,18 @@ func (w *WidgetBase) moveChild(child, sibling Widget, after bool) {
 	w.children = slices.Delete(w.children, from, from+1)
 	w.children = slices.Insert(w.children, index, child)
 	modalChanged(w.root())
-	w.RequestLayout()
+	w.requestChildLayout(nil, layoutOwner)
 	w.requestSemanticUpdate()
 }
 
 func (w *WidgetBase) setParent(child, parent Widget) {
+	w.setParentInLayout(child, parent, nil)
+}
+
+// layoutOwner accounts for its own content extent after realizing children.
+// Only this operation's automatic structural notification is localized; user
+// callbacks still call ordinary setters and RequestLayout.
+func (w *WidgetBase) setParentInLayout(child, parent Widget, layoutOwner *WidgetBase) {
 	if child == nil || child.base() != w || w.reparenting {
 		return
 	}
@@ -958,10 +966,10 @@ func (w *WidgetBase) setParent(child, parent Widget) {
 	if w.destroyed {
 		return
 	}
-	w.detach(child)
+	w.detachInLayout(child, layoutOwner)
 
 	if parent != nil && !parent.base().destroyed {
-		w.attachChild(parent, child)
+		w.attachChild(parent, child, layoutOwner)
 	}
 	w.updateEnabled()
 	if !rootChanged && oldRoot != nil {
@@ -1020,7 +1028,7 @@ func (w *WidgetBase) detachRoot(child Widget) {
 	w.updateEnabled()
 }
 
-func (w *WidgetBase) attachChild(parent, child Widget) {
+func (w *WidgetBase) attachChild(parent, child Widget, layoutOwner *WidgetBase) {
 	if child == nil || child.base() != w {
 		return
 	}
@@ -1030,11 +1038,15 @@ func (w *WidgetBase) attachChild(parent, child Widget) {
 	parentBase.children = append(parentBase.children, child)
 	modalChanged(parent.Root())
 	invalidateStyleSubtree(child)
-	parent.RequestLayout()
+	parentBase.requestChildLayout(parent, layoutOwner)
 	parentBase.requestSemanticUpdate()
 }
 
 func (w *WidgetBase) detach(child Widget) {
+	w.detachInLayout(child, nil)
+}
+
+func (w *WidgetBase) detachInLayout(child Widget, layoutOwner *WidgetBase) {
 	if child == nil || child.base() != w {
 		return
 	}
@@ -1047,7 +1059,7 @@ func (w *WidgetBase) detach(child Widget) {
 		}
 		modalChanged(parent.Root())
 		w.parentWidget = nil
-		parent.RequestLayout()
+		parentBase.requestChildLayout(parent, layoutOwner)
 		parentBase.requestSemanticUpdate()
 		return
 	}
@@ -1055,6 +1067,33 @@ func (w *WidgetBase) detach(child Widget) {
 		// A host's root widget is owned by the host and managed through its
 		// SetWidget; detaching it any other way just severs the back-link here.
 		w.parentRoot = nil
+	}
+}
+
+// Structural edits within a row being unbound invalidate its local caches,
+// but cannot affect its former owner's desired size. Explicit RequestLayout
+// calls are never intercepted, including calls made by lifecycle callbacks.
+func (w *WidgetBase) requestChildLayout(widget Widget, layoutOwner *WidgetBase) {
+	for current := w; current != nil; {
+		if current == layoutOwner || current.recyclingChildren {
+			for local := w; ; local = local.parentWidget.base() {
+				local.measureValid = false
+				if local == current {
+					break
+				}
+			}
+			w.RequestPaint()
+			return
+		}
+		if current.parentWidget == nil {
+			break
+		}
+		current = current.parentWidget.base()
+	}
+	if widget != nil {
+		widget.RequestLayout()
+	} else {
+		w.RequestLayout()
 	}
 }
 

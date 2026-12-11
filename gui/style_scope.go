@@ -36,7 +36,7 @@ func (s *StyleScope) SetChild(child Widget) {
 	if child != nil {
 		child.base().setParent(child, s)
 	}
-	s.RequestLayout()
+	s.requestChildLayout(s, nil)
 }
 func (s *StyleScope) StyleSheet() style.StyleSheet { return s.sheet }
 

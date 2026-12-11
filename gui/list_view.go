@@ -64,9 +64,9 @@ type ListView struct {
 	scrollX  float32       // last LayoutVisible horizontal offset
 	viewport geometry.Size // last LayoutVisible viewport
 
-	first             int     // first visible index (incremental locate cache)
-	firstY            float32 // cumulative height before first
-	lastContentHeight float32
+	first           int     // first visible index (incremental locate cache)
+	firstY          float32 // cumulative height before first
+	lastContentSize geometry.Size
 
 	lastViewportWidth float32 // cache for invalidating heights on resize
 	revision          uint64
@@ -145,7 +145,7 @@ func (lv *ListView) requestItems() {
 	if !ok {
 		return
 	}
-	if lv.lastContentHeight > lv.scrollY+lv.viewport.Height+lv.prefetchDistance {
+	if lv.lastContentSize.Height > lv.scrollY+lv.viewport.Height+lv.prefetchDistance {
 		lv.resetItemsRequest()
 		return
 	}
@@ -342,7 +342,7 @@ func (lv *ListView) reload() {
 	lv.first, lv.firstY = 0, 0
 	lv.estimate = lv.seedHeight
 	lv.contentWidth = 0
-	lv.lastContentHeight = 0
+	lv.lastContentSize = geometry.Size{}
 	lv.RequestLayout()
 }
 
@@ -472,7 +472,7 @@ func (lv *ListView) LayoutVisible(viewport geometry.Size, offset geometry.Point)
 	n := lv.ItemsCount()
 	if n == 0 || lv.delegate == nil || viewport.Height <= 0 {
 		if n == 0 {
-			lv.lastContentHeight = 0
+			lv.lastContentSize = geometry.Size{}
 		}
 		lv.detachAll()
 		lv.requestItems()
@@ -531,11 +531,11 @@ func (lv *ListView) LayoutVisible(viewport geometry.Size, offset geometry.Point)
 		if index < first {
 			w := lv.items[index]
 			delete(lv.items, index)
-			lv.delegate.Unbind(index, w)
+			lv.unbindItem(index, w)
 			if lv.Destroyed() || revision != lv.revision {
 				return
 			}
-			lv.WidgetBase.RemoveChild(w)
+			w.base().setParentInLayout(w, nil, &lv.WidgetBase)
 			lv.pool = append(lv.pool, w)
 		}
 	}
@@ -598,7 +598,7 @@ func (lv *ListView) LayoutVisible(viewport geometry.Size, offset geometry.Point)
 	var sibling Widget
 	for i := last; i >= first; i-- {
 		if w := lv.items[i]; w != nil {
-			lv.MoveChildBefore(w, sibling)
+			lv.WidgetBase.moveChild(w, sibling, false, &lv.WidgetBase)
 			sibling = w
 		}
 	}
@@ -607,11 +607,11 @@ func (lv *ListView) LayoutVisible(viewport geometry.Size, offset geometry.Point)
 	for index, w := range lv.items {
 		if index < first || index > last {
 			delete(lv.items, index)
-			lv.delegate.Unbind(index, w)
+			lv.unbindItem(index, w)
 			if lv.Destroyed() || revision != lv.revision {
 				return
 			}
-			lv.WidgetBase.RemoveChild(w)
+			w.base().setParentInLayout(w, nil, &lv.WidgetBase)
 			delete(lv.items, index)
 			lv.pool = append(lv.pool, w)
 		}
@@ -634,8 +634,8 @@ func (lv *ListView) LayoutVisible(viewport geometry.Size, offset geometry.Point)
 
 	// Request a relayout only when the total extent changed, so ScrollView
 	// re-clamps; once heights are cached this stops (no layout storm).
-	if h := lv.ContentSize().Height; h != lv.lastContentHeight {
-		lv.lastContentHeight = h
+	if size := lv.ContentSize(); size != lv.lastContentSize {
+		lv.lastContentSize = size
 		lv.RequestLayout()
 	}
 	lv.revealItem()
@@ -661,13 +661,13 @@ func (lv *ListView) detachAll() {
 func (lv *ListView) releaseItem(index int, widget Widget) bool {
 	revision := lv.revision
 	if lv.delegate != nil {
-		lv.delegate.Unbind(index, widget)
+		lv.unbindItem(index, widget)
 	}
 	if lv.Destroyed() {
 		return false
 	}
 	if widget.Parent() == lv {
-		lv.WidgetBase.RemoveChild(widget)
+		widget.base().setParentInLayout(widget, nil, &lv.WidgetBase)
 	}
 	if lv.Destroyed() || lv.revision != revision {
 		return false
@@ -676,6 +676,14 @@ func (lv *ListView) releaseItem(index int, widget Widget) bool {
 		lv.pool = append(lv.pool, widget)
 	}
 	return true
+}
+
+func (lv *ListView) unbindItem(index int, widget Widget) {
+	base := widget.base()
+	previous := base.recyclingChildren
+	base.recyclingChildren = true
+	defer func() { base.recyclingChildren = previous }()
+	lv.delegate.Unbind(index, widget)
 }
 
 // locateFirst finds the first visible index and its cumulative offset,
@@ -751,7 +759,7 @@ func (lv *ListView) itemAt(index int) Widget {
 		lv.estimate = lv.seedHeight
 	}
 	lv.items[index] = w
-	lv.WidgetBase.AddChild(lv, w)
+	w.base().setParentInLayout(w, lv, &lv.WidgetBase)
 	return w
 }
 

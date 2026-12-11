@@ -51,7 +51,7 @@ func (h *HeaderBar) SetChild(child Widget) {
 	if child != nil {
 		h.WidgetBase.AddChild(h, child)
 	}
-	h.RequestLayout()
+	h.requestChildLayout(h, nil)
 }
 
 func (h *HeaderBar) Padding() geometry.Insets { return h.padding }

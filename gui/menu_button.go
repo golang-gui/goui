@@ -125,7 +125,7 @@ func (b *MenuButton) SetChild(child Widget) {
 	if child != nil {
 		b.WidgetBase.AddChild(b, child)
 	}
-	b.RequestLayout()
+	b.requestChildLayout(b, nil)
 }
 func (b *MenuButton) Child() Widget { return b.content }
 

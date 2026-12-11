@@ -53,7 +53,7 @@ func (b *ContentBox) SetChild(child Widget) {
 		b.WidgetBase.AddChild(b, child)
 	}
 	if !b.destroyed {
-		b.RequestLayout()
+		b.requestChildLayout(b, nil)
 	}
 }
 

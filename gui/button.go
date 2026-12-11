@@ -79,7 +79,7 @@ func (b *Button) SetChild(child Widget) {
 	if child != nil {
 		b.WidgetBase.AddChild(b, child)
 	}
-	b.RequestLayout()
+	b.requestChildLayout(b, nil)
 }
 
 // Child returns the button's single child, or nil.
