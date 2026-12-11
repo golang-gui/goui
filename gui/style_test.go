@@ -433,7 +433,7 @@ func TestStyleChangedPopoverSizingAndRecreation(t *testing.T) {
 	if plat.popup.width != 150 || plat.popup.height != 30 {
 		t.Fatalf("popover did not resize with font: %+v", plat.popup)
 	}
-	p.releaseNative()
+	p.releasePresentation()
 	app.SetStyleSheet(textStyleSheet(40, color.White))
 	if err := p.Show(); err != nil {
 		t.Fatal(err)

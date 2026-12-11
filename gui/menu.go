@@ -193,7 +193,7 @@ type PopoverMenu struct {
 	pending       *MenuItem
 	pointer       geometry.Point
 	pointerValid  bool
-	pointerSource *PopoverMenu // root only: latest native receiver, before shadow routing
+	pointerSource *PopoverMenu // root only: latest presentation receiver, before shadow routing
 	protectUntil  time.Time
 	modelHandles  signal.Handles
 
@@ -749,10 +749,7 @@ func (mc *menuContent) Measure(c layout.Constraint) layout.Measurement {
 		return layout.Measurement{}
 	}
 	// The content owns padding, while its host owns the rounded perimeter.
-	s := ResolveWidgetStyle(mc, styleNameMenu, style.PartDefault, style.Normal)
-	radius, _ := s.CornerRadius()
-	border, _ := s.BorderWidth()
-	padding := max(float32(menuContentPadding), popoverSafeInset(radius.Max(), border))
+	padding := max(float32(menuContentPadding), frameContentInset(mc, styleNameMenu))
 	if padding != mc.padding {
 		mc.padding, mc.valid = padding, false
 	}
