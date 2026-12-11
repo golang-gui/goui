@@ -17,6 +17,9 @@ import (
 const (
 	hudInterval     = 250 * time.Millisecond
 	hudIdleInterval = time.Second
+	hudLabels       = "FPS\nFrame\nLayout\nPaint\nEnd\nBackend"
+	hudColumnGap    = 16
+	hudValueWidth   = 80
 )
 
 // HUD draws recent CPU-frame statistics over a Surface without taking input or
@@ -25,19 +28,22 @@ const (
 // After one second without drawing, one repaint changes FPS to zero. The other
 // readings retain the last completed sample; no continuous frame loop is added.
 type HUD struct {
-	capture   *Capture
-	window    gui.Surface
-	position  geometry.Point
-	paint     signal.Handle
-	destroy   signal.Handle
-	layout    typography.TextLayout
-	size      geometry.Size
-	updated   time.Time
-	timer     *gui.Timer
-	timeout   signal.Handle
-	lastPaint time.Time
-	idle      bool
-	idlePaint bool
+	capture    *Capture
+	window     gui.Surface
+	position   geometry.Point
+	paint      signal.Handle
+	destroy    signal.Handle
+	labels     typography.TextLayout
+	layout     typography.TextLayout
+	labelWidth float32
+	valueWidth float32
+	size       geometry.Size
+	updated    time.Time
+	timer      *gui.Timer
+	timeout    signal.Handle
+	lastPaint  time.Time
+	idle       bool
+	idlePaint  bool
 }
 
 // ShowHUD displays one overlay for window in this active capture. Repeated
@@ -46,7 +52,7 @@ type HUD struct {
 // Showing requests one repaint. Subsequent updates only use ordinary host
 // frames, at most four text updates per second. A one-shot idle timer requests
 // one repaint to show zero FPS after a second without drawing.
-// Draw FPS measures CPU-frame completion, not GPU or display presentation.
+// FPS measures CPU-frame completion, not GPU or display presentation.
 func (c *Capture) ShowHUD(window gui.Surface) (*HUD, error) {
 	if c == nil || c.session == nil || !c.session.Active() {
 		return nil, errors.New("diagnostics HUD requires an active capture")
@@ -69,7 +75,7 @@ func (c *Capture) ShowHUD(window gui.Surface) (*HUD, error) {
 		return h, nil
 	}
 	h := &HUD{capture: c, window: window, position: geometry.Point{X: 12, Y: 12}}
-	if err := h.setText(hudText(diagnostic.RootSample{}, false)); err != nil {
+	if err := h.setValues(hudValues(diagnostic.RootSample{}, false)); err != nil {
 		return nil, err
 	}
 	h.timer = app.NewTimer()
@@ -125,6 +131,8 @@ func (h *HUD) release(repaint bool) {
 	h.timer, h.timeout = nil, nil
 	h.layout.Destroy()
 	h.layout = nil
+	h.labels.Destroy()
+	h.labels = nil
 	delete(capture.huds, window)
 	if len(capture.huds) == 0 {
 		capture.stopped.Disconnect()
@@ -141,23 +149,42 @@ func (c *Capture) destroyHUDs() {
 	}
 }
 
-func (h *HUD) setText(text string) error {
+func (h *HUD) setValues(text string) error {
 	if h.layout != nil && h.layout.Text() == text {
 		return nil
 	}
-	layout, err := h.capture.session.Owner().(gui.Application).Typography().NewTextLayout(text,
-		typography.TextFormat{
-			Font: typography.FontInfo{Size: 9}, TextColor: graphics.RGB(245, 247, 250),
-		}, 1024, 512)
+	context := h.capture.session.Owner().(gui.Application).Typography()
+	format := typography.TextFormat{
+		Font: typography.FontInfo{Size: 9}, TextColor: graphics.RGB(245, 247, 250),
+		TextAlign: typography.TextAlignEnd, WrapMode: typography.WrapWordChar,
+	}
+	layout, err := context.NewTextLayout(text, format, 1024, 512)
 	if err != nil {
 		return fmt.Errorf("diagnostics HUD text: %w", err)
 	}
+	if h.labels == nil {
+		format.TextAlign = typography.TextAlignBegin
+		labels, err := context.NewTextLayout(hudLabels, format, 1024, 512)
+		if err != nil {
+			layout.Destroy()
+			return fmt.Errorf("diagnostics HUD labels: %w", err)
+		}
+		w, _ := labels.MeasureSize()
+		h.labels, h.labelWidth = labels, float32(math.Ceil(float64(w)))
+		labels.SetSize(h.labelWidth, 512)
+	}
+	w, height := layout.MeasureSize()
+	// Keep the right edge stable as readings change, growing only for values
+	// that exceed the reserved column. Whole DIP widths leave room for native
+	// layout constraints that have coarser precision than glyph advances.
+	valueWidth := max(hudValueWidth, h.valueWidth, float32(math.Ceil(float64(w))))
+	layout.SetSize(valueWidth, 512)
 	if h.layout != nil {
 		h.layout.Destroy()
 	}
-	h.layout = layout
-	w, height := layout.MeasureSize()
-	h.size = geometry.Size{Width: w + 20, Height: height + 16}
+	h.layout, h.valueWidth = layout, valueWidth
+	_, labelHeight := h.labels.MeasureSize()
+	h.size = geometry.Size{Width: h.labelWidth + hudColumnGap + valueWidth + 20, Height: max(height, labelHeight) + 16}
 	return nil
 }
 
@@ -186,10 +213,12 @@ func (h *HUD) draw(p gui.Painter, _ geometry.Rectangle) {
 			sample.Root.Idle = true
 		}
 		// A transient native text failure retains the previous readable sample.
-		_ = h.setText(hudText(sample, ok))
+		_ = h.setValues(hudValues(sample, ok))
 	}
 	p.FillRoundRect(geometry.Rectangle{Pos: h.position, Size: h.size}, 6, graphics.RGBA(20, 24, 30, 230))
-	p.DrawTextLayout(h.position.Add(geometry.Point{X: 10, Y: 8}), h.layout)
+	origin := h.position.Add(geometry.Point{X: 10, Y: 8})
+	p.DrawTextLayout(origin, h.labels)
+	p.DrawTextLayout(origin.Add(geometry.Point{X: h.labelWidth + hudColumnGap}), h.layout)
 }
 
 func (h *HUD) onIdle() {
@@ -217,7 +246,7 @@ func (h *HUD) onIdle() {
 	}
 }
 
-func hudText(sample diagnostic.RootSample, ok bool) string {
+func hudValues(sample diagnostic.RootSample, ok bool) string {
 	fps, frame, layout, paint, end, backend := "--", "--", "--", "--", "--", "--"
 	if ok {
 		if sample.Root.Idle && sample.Frame.Completed {
@@ -233,5 +262,5 @@ func hudText(sample diagnostic.RootSample, ok bool) string {
 			backend = sample.Root.Backend
 		}
 	}
-	return fmt.Sprintf("Draw FPS   %s\nFrame   %s\nLayout   %s\nPaint   %s\nEnd   %s\n%s", fps, frame, layout, paint, end, backend)
+	return fmt.Sprintf("%s\n%s\n%s\n%s\n%s\n%s", fps, frame, layout, paint, end, backend)
 }
