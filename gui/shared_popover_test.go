@@ -87,7 +87,7 @@ func TestSharedPopoverOwnsOnlyClientState(t *testing.T) {
 	if actual, ok := root.(*popover); !ok || actual != w.shared.popup {
 		t.Fatal("共享内容没有使用 Surface 缓存的普通 Popover")
 	}
-	native, painter := testSharedCore(p).platformPopup, testSharedCore(p).painter
+	native, painter := testPopoverPopup(testSharedCore(p)), testSharedCore(p).painter
 	p.Hide()
 	if a.Root() != root || mounts != 1 || unmounts != 0 {
 		t.Fatal("Hide 没有保留唯一缓存树")
@@ -107,7 +107,7 @@ func TestSharedPopoverOwnsOnlyClientState(t *testing.T) {
 	if err := q.Show(); err != nil {
 		t.Fatal(err)
 	}
-	if a.Root() != nil || b.Root() != root || unmounts != 1 || testSharedCore(q).platformPopup != native || testSharedCore(q).painter != painter {
+	if a.Root() != nil || b.Root() != root || unmounts != 1 || testPopoverPopup(testSharedCore(q)) != native || testSharedCore(q).painter != painter {
 		t.Fatal("换内容没有复用唯一 GUI/原生宿主")
 	}
 	p.SetStyleName("old")
@@ -339,9 +339,9 @@ func TestTransientPopupRetainsNativeAndPainterAcrossPresenters(t *testing.T) {
 				t.Fatal(err)
 			}
 			if native == nil {
-				native, painter = testSharedCore(p).platformPopup, testSharedCore(p).painter
+				native, painter = testPopoverPopup(testSharedCore(p)), testSharedCore(p).painter
 			}
-			if testSharedCore(p).platformPopup != native || testSharedCore(p).painter != painter || len(plat.natives) != 1 || len(plat.painters) != 1 {
+			if testPopoverPopup(testSharedCore(p)) != native || testSharedCore(p).painter != painter || len(plat.natives) != 1 || len(plat.painters) != 1 {
 				t.Fatal("切换或重新打开创建了新的 Popup/Painter")
 			}
 			frames++ // 每次 Show 现在同步完成首帧，Hide 不应新增绘制或销毁。
@@ -375,7 +375,7 @@ func TestTransientPopupOrdinaryAndWindowIsolation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(plat.natives) != 3 || len(plat.painters) != 3 || len(w.Popovers()) != 2 || len(other.Popovers()) != 1 || testSharedCore(p).platformPopup == testSharedCore(q).platformPopup || testSharedCore(p).painter == testSharedCore(q).painter {
+	if len(plat.natives) != 3 || len(plat.painters) != 3 || len(w.Popovers()) != 2 || len(other.Popovers()) != 1 || testPopoverPopup(testSharedCore(p)) == testPopoverPopup(testSharedCore(q)) || testSharedCore(p).painter == testSharedCore(q).painter {
 		t.Fatal("普通 Popover 或不同窗口错误共用宿主")
 	}
 	p.Destroy()
@@ -422,7 +422,7 @@ func TestTransientPopupUnmountMigrationAndGeometry(t *testing.T) {
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
-	native, painter := testSharedCore(p).platformPopup, testSharedCore(p).painter
+	native, painter := testPopoverPopup(testSharedCore(p)), testSharedCore(p).painter
 	p.Hide()
 	// 不改变原生尺寸、也不再发送 SizeEvent；新 presenter 必须继承实际像素尺寸。
 	plat.natives[0].syncSize = false
@@ -436,13 +436,13 @@ func TestTransientPopupUnmountMigrationAndGeometry(t *testing.T) {
 		t.Fatal("源控件卸载没有归还宿主或销毁了缓存")
 	}
 	w.SetWidget(anchor)
-	if err := p.Show(); err != nil || testSharedCore(p).platformPopup != native || testSharedCore(p).painter != painter {
+	if err := p.Show(); err != nil || testPopoverPopup(testSharedCore(p)) != native || testSharedCore(p).painter != painter {
 		t.Fatalf("同窗重新挂载没有复用：%v", err)
 	}
 	other := testWindowWithSurface(&window{surfaceBase: surfaceBase{platformWindow: &placementWindow{area: geometry.Rect(0, 0, 1000, 800)}}})
 	t.Cleanup(other.Destroy)
 	other.SetWidget(anchor)
-	if err := p.Show(); err != nil || testSharedCore(p).platformPopup == native || testSharedCore(p).painter == painter || len(plat.natives) != 2 || plat.natives[0].destroyed {
+	if err := p.Show(); err != nil || testPopoverPopup(testSharedCore(p)) == native || testSharedCore(p).painter == painter || len(plat.natives) != 2 || plat.natives[0].destroyed {
 		t.Fatalf("迁窗没有隔离资源：%v", err)
 	}
 }
@@ -465,7 +465,7 @@ func TestTransientPopupRoutesEventsToCurrentContent(t *testing.T) {
 		t.Fatalf("复用后输入误投旧内容：%v", calls)
 	}
 	first.Destroy()
-	if !second.Visible() || testSharedCore(second).platformPopup == nil {
+	if !second.Visible() || testPopoverPopup(testSharedCore(second)) == nil {
 		t.Fatal("旧 presenter 销毁影响新内容")
 	}
 }
@@ -585,7 +585,7 @@ func TestTransientPopupOwnerDestroyedDuringCreation(t *testing.T) {
 	creation := &transientCreationPlatform{transientTestPlatform: plat, onPainter: w.Destroy}
 	App.(*application).platform = creation
 	p := makePopup(nil)
-	if err := p.Show(); err == nil || p.Visible() || testSharedCore(p).platformPopup != nil || testSharedCore(p).painter != nil || w.platformWindow != nil {
+	if err := p.Show(); err == nil || p.Visible() || testPopoverPopup(testSharedCore(p)) != nil || testSharedCore(p).painter != nil || w.platformWindow != nil {
 		t.Fatal("创建回调销毁 owner 后仍成功显示或残留借用资源")
 	}
 	if len(plat.natives) != 1 || !plat.natives[0].destroyed || len(plat.painters) != 1 || len(plat.painters[0].calls) != 1 || plat.painters[0].calls[0] != "destroy" {

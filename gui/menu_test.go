@@ -1711,7 +1711,7 @@ func TestMenuSubmenuKeyboardChainAndActivation(t *testing.T) {
 			if pm.child.child == nil || !pm.child.child.Visible() || len(w.Popovers()) != 3 {
 				t.Fatal("孙菜单未展开")
 			}
-			if modal && w.modalTarget != pm.nativeHost() {
+			if modal && w.modalTarget != pm.popoverHost() {
 				t.Fatal("子菜单抢占根模态登记")
 			}
 			if err := pm.child.popover.DispatchEvent(shortcutPress(events.KeyArrowDown, 0)); modal && err == nil {
@@ -1864,7 +1864,7 @@ func TestMenuSubmenuHoverUsesCancelableTimer(t *testing.T) {
 	if err := pm.ShowAt(geometry.Point{}); err != nil {
 		t.Fatal(err)
 	}
-	host := pm.nativeHost()
+	host := pm.popoverHost()
 	point := pm.rowFor(branch).windowRect().Center()
 	if err := pm.popover.DispatchEvent(events.PointerEvent{EventType: events.PointerMove, Position: point}); err != nil {
 		t.Fatal(err)
@@ -1931,9 +1931,9 @@ func TestMenuSubmenuBorrowsNonComparableModel(t *testing.T) {
 	if pm.child == nil || !pm.child.Visible() {
 		t.Fatal("非可比较模型未展开")
 	}
-	old := pm.child.nativeHost().platformPopup
+	old := testPopoverPopup(pm.child.popoverHost())
 	pm.activate(b)
-	if !pm.child.Visible() || pm.expanded != b || pm.child.nativeHost().platformPopup != old {
+	if !pm.child.Visible() || pm.expanded != b || testPopoverPopup(pm.child.popoverHost()) != old {
 		t.Fatal("共享模型的兄弟项未复用同层资源")
 	}
 }
@@ -2015,7 +2015,7 @@ func TestMenuSubmenuPointerEnterHonorsStationaryBaseline(t *testing.T) {
 		t.Fatal(err)
 	}
 	point := pm.rowFor(branch).windowRect().Center()
-	host := pm.nativeHost()
+	host := pm.popoverHost()
 	ownerPoint := geometry.Point{X: point.X + host.requestedPosition.X, Y: point.Y + host.requestedPosition.Y}
 	pm.Hide()
 	w.cursorInside, w.cursorPosition = true, ownerPoint
@@ -2061,7 +2061,7 @@ func TestMenuSubmenuBodyOverlap(t *testing.T) {
 			if pm.child == nil || !pm.child.Visible() {
 				t.Fatal("分支未展开")
 			}
-			parent, descendant := pm.nativeHost(), pm.child.nativeHost()
+			parent, descendant := pm.popoverHost(), pm.child.popoverHost()
 			parentBody, childBody := parent.bodyRect(), descendant.bodyRect()
 			parentBody.X += parent.requestedPosition.X
 			childBody.X += descendant.requestedPosition.X
@@ -2108,7 +2108,7 @@ func TestMenuSubmenuShadowCrossingKeepsLogicalHover(t *testing.T) {
 				t.Fatal(err)
 			}
 			pm.activate(branch)
-			parent, descendant := pm.nativeHost(), pm.child.nativeHost()
+			parent, descendant := pm.popoverHost(), pm.child.popoverHost()
 			body := descendant.bodyRect()
 			body.X += descendant.requestedPosition.X
 			body.Y += descendant.requestedPosition.Y
@@ -2123,7 +2123,7 @@ func TestMenuSubmenuShadowCrossingKeepsLogicalHover(t *testing.T) {
 			}
 			dispatch := func(menu *PopoverMenu, kind events.EventType, position geometry.Point) {
 				t.Helper()
-				host := menu.nativeHost()
+				host := menu.popoverHost()
 				local := geometry.Point{X: position.X - host.requestedPosition.X, Y: position.Y - host.requestedPosition.Y}
 				if err := menu.popover.DispatchEvent(events.PointerEvent{EventType: kind, Position: local}); err != nil {
 					t.Fatal(err)
@@ -2508,15 +2508,15 @@ func TestMenuSubmenuOwnerMotionPreservesCapture(t *testing.T) {
 	row.AddEventController(capture)
 	point := row.windowRect().Center()
 	_ = pm.child.popover.DispatchEvent(events.PointerEvent{EventType: events.PointerDown, Position: point, Button: events.PointerButtonLeft, Buttons: events.PointerButtonLeftDown})
-	if pm.child.nativeHost().dispatcher.captureTarget == nil {
+	if pm.child.popoverHost().dispatcher.captureTarget == nil {
 		t.Fatal("前提失败：子项未取得捕获")
 	}
 	_ = w.DispatchEvent(events.PointerEvent{EventType: events.PointerMove, Position: geometry.Point{X: 500, Y: 500}, Buttons: events.PointerButtonLeftDown})
-	if !pm.child.Visible() || pm.child.nativeHost().dispatcher.captureTarget == nil {
+	if !pm.child.Visible() || pm.child.popoverHost().dispatcher.captureTarget == nil {
 		t.Fatal("宿主移动越过了子项的既有捕获")
 	}
 	_ = pm.child.popover.DispatchEvent(events.PointerEvent{EventType: events.PointerUp, Position: point, Button: events.PointerButtonLeft})
-	if !pm.child.Visible() || pm.child.nativeHost().dispatcher.captureTarget != nil || capture.accepted != 1 || capture.canceled != 0 {
+	if !pm.child.Visible() || pm.child.popoverHost().dispatcher.captureTarget != nil || capture.accepted != 1 || capture.canceled != 0 {
 		t.Fatal("捕获释放未正常完成原有手势")
 	}
 }

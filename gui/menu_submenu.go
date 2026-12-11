@@ -46,7 +46,7 @@ func (pm *PopoverMenu) rootMenu() *PopoverMenu {
 	}
 	return pm
 }
-func (pm *PopoverMenu) nativeHost() *popover {
+func (pm *PopoverMenu) popoverHost() *popover {
 	if p, ok := pm.popover.(*sharedPopover); ok && p.Visible() {
 		return p.slot.popup
 	}
@@ -161,7 +161,7 @@ func (pm *PopoverMenu) openChild(item *MenuItem, keyboard bool) {
 		}
 	}
 	pm.closeChild()
-	if host := pm.nativeHost(); host != nil && host.layoutDirty {
+	if host := pm.popoverHost(); host != nil && host.layoutDirty {
 		if err := host.layoutPopup(); err != nil {
 			pm.report(err)
 			return
@@ -186,7 +186,7 @@ func (pm *PopoverMenu) openChild(item *MenuItem, keyboard bool) {
 	}
 	child.SetMenu(model)
 	placement := popoverPlacementRight
-	host := pm.nativeHost()
+	host := pm.popoverHost()
 	if host == nil {
 		return
 	}
@@ -194,17 +194,14 @@ func (pm *PopoverMenu) openChild(item *MenuItem, keyboard bool) {
 		placement = popoverPlacementLeft
 	}
 	if pm.parent != nil {
-		parent := pm.parent.nativeHost()
-		if parent != nil && host.requestedPosition.X < parent.requestedPosition.X {
+		parent := pm.parent.popoverHost()
+		if parent != nil && host.toOwner(geometry.Point{}).X < parent.toOwner(geometry.Point{}).X {
 			placement = popoverPlacementLeft
 		}
 	}
 	// Source row supplies vertical alignment. The parent body supplies horizontal
 	// edges: row padding must not accumulate at each cascade level.
-	body := host.bodyRect()
-	origin := absOrigin(row)
-	overlap := min(float32(menuSubmenuOverlap), body.Width/2)
-	area := geometry.Rect(body.X-origin.X+overlap, -pm.content.padding, max(0, body.Width-2*overlap), row.Rect().Height)
+	area := host.adjacentAnchor(row, menuSubmenuOverlap, pm.content.padding)
 	// The child's own padding is the same menu style and is measured before Show.
 	// Position its first row at the source row's top.
 	if child.popover == nil {
@@ -237,7 +234,7 @@ func (pm *PopoverMenu) openChild(item *MenuItem, keyboard bool) {
 }
 
 func (pm *PopoverMenu) anchorVisible(row *menuItemRow) bool {
-	if row == nil || row.Root() != pm.nativeHost() || !visibleInTree(row) {
+	if row == nil || row.Root() != pm.popoverHost() || !visibleInTree(row) {
 		return false
 	}
 	viewport := pm.content.sv.viewport.windowRect()
@@ -248,7 +245,7 @@ func (pm *PopoverMenu) checkChildAnchor() {
 	if pm.expanded != nil {
 		if !pm.anchorVisible(pm.rowFor(pm.expanded)) {
 			pm.closeChild()
-		} else if child := pm.child.nativeHost(); child != nil {
+		} else if child := pm.child.popoverHost(); child != nil {
 			child.requestLayout()
 		}
 	}
@@ -300,7 +297,7 @@ func (pm *PopoverMenu) observeModels() {
 func (pm *PopoverMenu) filterEvent(e events.Event) bool {
 	if key, ok := e.(events.KeyEvent); ok {
 		root := pm.rootMenu()
-		host := root.nativeHost()
+		host := root.popoverHost()
 		if host == nil {
 			return true
 		}
@@ -312,7 +309,7 @@ func (pm *PopoverMenu) filterEvent(e events.Event) bool {
 		for target.keyboardChild && target.child != nil && target.child.Visible() {
 			target = target.child
 		}
-		actual := target.nativeHost()
+		actual := target.popoverHost()
 		if actual != nil && actual.owner == host.owner && modalWidgetAllowed(target.anchor) && target.ancestorsAvailable() {
 			_ = actual.dispatcher.DispatchEvent(actual, key)
 		}
@@ -327,7 +324,7 @@ func (pm *PopoverMenu) filterEvent(e events.Event) bool {
 	default:
 		return false
 	}
-	host := pm.nativeHost()
+	host := pm.popoverHost()
 	if host == nil {
 		return true
 	}
@@ -346,19 +343,18 @@ func (pm *PopoverMenu) filterEvent(e events.Event) bool {
 	// An accepted gesture owns move/up before body hit testing.
 	if pointer.EventType == events.PointerMove || pointer.EventType == events.PointerUp {
 		for layer := root; layer != nil && layer.Visible(); layer = layer.child {
-			p := layer.nativeHost()
+			p := layer.popoverHost()
 			if p != nil && p.dispatcher.captureTarget != nil {
 				if p == host {
 					return false
 				}
-				pointer.Position.X += host.requestedPosition.X - p.requestedPosition.X
-				pointer.Position.Y += host.requestedPosition.Y - p.requestedPosition.Y
+				pointer.Position = p.fromOwner(host.toOwner(pointer.Position))
 				_ = p.dispatcher.DispatchEvent(p, pointer)
 				return true
 			}
 		}
 	}
-	position := geometry.Point{X: pointer.Position.X + host.requestedPosition.X, Y: pointer.Position.Y + host.requestedPosition.Y}
+	position := host.toOwner(pointer.Position)
 	picked := root.layerAt(position)
 	if picked != nil {
 		if !root.clearPointerExcept(picked) {
@@ -373,15 +369,15 @@ func (pm *PopoverMenu) filterEvent(e events.Event) bool {
 			}
 			picked.keyboardChild = false
 		}
-		p := picked.nativeHost()
+		p := picked.popoverHost()
 		if p == nil || p.owner != host.owner || !modalWidgetAllowed(picked.anchor) {
 			return true
 		}
 		if pointer.EventType == events.PointerEnter {
-			pointer.Position = geometry.Point{X: position.X - p.requestedPosition.X, Y: position.Y - p.requestedPosition.Y}
+			pointer.Position = p.fromOwner(position)
 			epoch, occurrence := root.epoch, picked.epoch
 			_ = p.dispatcher.DispatchEvent(p, pointer)
-			if root.Visible() && root.epoch == epoch && picked.epoch == occurrence && picked.nativeHost() == p {
+			if root.Visible() && root.epoch == epoch && picked.epoch == occurrence && picked.popoverHost() == p {
 				// An ancestor may already logically contain the pointer. In that
 				// case no new contains-enter is emitted for its menu controller.
 				picked.pointerEnter(subtractPoint(pointer.Position, absOrigin(picked.content)))
@@ -391,7 +387,7 @@ func (pm *PopoverMenu) filterEvent(e events.Event) bool {
 		if picked == pm {
 			return false
 		}
-		pointer.Position = geometry.Point{X: position.X - p.requestedPosition.X, Y: position.Y - p.requestedPosition.Y}
+		pointer.Position = p.fromOwner(position)
 		// The source already passed Popover's input checks. Keep its identity
 		// while the selected layer uses the ordinary dispatcher/controller path.
 		_ = p.dispatcher.DispatchEvent(p, pointer)
@@ -417,7 +413,7 @@ func (pm *PopoverMenu) filterEvent(e events.Event) bool {
 // the chain, so stop before touching the replacement's state.
 func (pm *PopoverMenu) clearPointerExcept(picked *PopoverMenu) bool {
 	root := pm.rootMenu()
-	host := root.nativeHost()
+	host := root.popoverHost()
 	if host == nil {
 		return false
 	}
@@ -427,7 +423,7 @@ func (pm *PopoverMenu) clearPointerExcept(picked *PopoverMenu) bool {
 		if layer == picked {
 			continue
 		}
-		host := layer.nativeHost()
+		host := layer.popoverHost()
 		if host == nil {
 			return false
 		}
@@ -441,7 +437,7 @@ func (pm *PopoverMenu) clearPointerExcept(picked *PopoverMenu) bool {
 			leave.EventType = events.PointerLeave
 			_ = host.dispatcher.DispatchEvent(host, leave)
 		}
-		if !root.Visible() || root.epoch != epoch || owner.popoversShown != shown || layer.nativeHost() != host {
+		if !root.Visible() || root.epoch != epoch || owner.popoversShown != shown || layer.popoverHost() != host {
 			return false
 		}
 	}
@@ -524,41 +520,39 @@ func (r *menuItemRow) submenuWidth() float32 {
 // Seed before queued crossing events: opening a surface under a stationary
 // pointer may update selection, but must not count as movement to a branch.
 func (pm *PopoverMenu) seedPointer() {
-	host := pm.nativeHost()
+	host := pm.popoverHost()
 	if host == nil {
 		return
 	}
 	var point geometry.Point
 	if pm.parent != nil && pm.parent.pointerValid {
-		parent := pm.parent.nativeHost()
+		parent := pm.parent.popoverHost()
 		if parent == nil {
 			return
 		}
 		origin := absOrigin(pm.parent.content)
-		point = geometry.Point{X: pm.parent.pointer.X + origin.X + parent.requestedPosition.X, Y: pm.parent.pointer.Y + origin.Y + parent.requestedPosition.Y}
+		point = parent.toOwner(geometry.Point{X: pm.parent.pointer.X + origin.X, Y: pm.parent.pointer.Y + origin.Y})
 	} else if owner := surfaceCore(host.owner); owner != nil && owner.cursorInside {
 		point = owner.cursorPosition
 	} else {
 		return
 	}
 	origin := absOrigin(pm.content)
-	pm.pointer = geometry.Point{X: point.X - host.requestedPosition.X - origin.X, Y: point.Y - host.requestedPosition.Y - origin.Y}
+	point = host.fromOwner(point)
+	pm.pointer = geometry.Point{X: point.X - origin.X, Y: point.Y - origin.Y}
 	pm.pointerValid = true
 }
 
-// layerAt uses body geometry, including round corners, in native owner DIP.
+// layerAt uses body geometry, including round corners, in owner-local DIP.
 // Shadows never keep an unrelated branch active.
 func (pm *PopoverMenu) layerAt(position geometry.Point) *PopoverMenu {
 	var picked *PopoverMenu
 	for layer := pm.rootMenu(); layer != nil && layer.Visible(); layer = layer.child {
-		host := layer.nativeHost()
+		host := layer.popoverHost()
 		if host == nil {
 			break
 		}
-		point := geometry.Point{X: position.X - host.requestedPosition.X, Y: position.Y - host.requestedPosition.Y}
-		_, border, _ := host.surfaceStyle()
-		radius, _ := border.CornerRadius()
-		if roundedBodyContains(host.bodyRect(), radius, point) {
+		if host.containsBody(position) {
 			picked = layer
 		}
 	}
@@ -570,25 +564,25 @@ func (pm *PopoverMenu) observeOwnerPointer(event events.PointerEvent) {
 		return
 	}
 	for layer := pm; layer != nil && layer.Visible(); layer = layer.child {
-		if host := layer.nativeHost(); host != nil && host.dispatcher.captureTarget != nil {
+		if host := layer.popoverHost(); host != nil && host.dispatcher.captureTarget != nil {
 			return
 		}
 	}
 	epoch := pm.epoch
-	owner := surfaceCore(pm.nativeHost().owner)
+	owner := surfaceCore(pm.popoverHost().owner)
 	shown := owner.popoversShown
 	for layer := pm; layer != nil && layer.Visible(); layer = layer.child {
 		layer.content.selectItem(nil)
 		layer.pointerValid = false
 		layer.cancelHover()
 		layer.protectUntil = time.Time{}
-		host := layer.nativeHost()
+		host := layer.popoverHost()
 		local := event
 		local.EventType = events.PointerLeave
-		local.Position = geometry.Point{X: event.Position.X - host.requestedPosition.X, Y: event.Position.Y - host.requestedPosition.Y}
+		local.Position = host.fromOwner(event.Position)
 		_ = host.dispatcher.DispatchEvent(host, local)
 		// Crossing observers may destroy or replace the displayed chain.
-		if !pm.Visible() || pm.epoch != epoch || owner.popoversShown != shown || layer.nativeHost() != host {
+		if !pm.Visible() || pm.epoch != epoch || owner.popoversShown != shown || layer.popoverHost() != host {
 			return
 		}
 	}
@@ -607,7 +601,7 @@ func (pm *PopoverMenu) pointerEnter(position geometry.Point) {
 		return
 	}
 	pm.cancelAncestorHover()
-	if host := pm.nativeHost(); host != nil && !host.showing {
+	if host := pm.popoverHost(); host != nil && !host.showing {
 		pm.pointerMotion(position, true)
 	}
 }
@@ -672,7 +666,7 @@ func (pm *PopoverMenu) pointerMotion(position geometry.Point, motion bool) {
 }
 
 func (pm *PopoverMenu) hoverNow() time.Time {
-	if host := pm.nativeHost(); host != nil && host.app != nil && host.app.timers != nil {
+	if host := pm.popoverHost(); host != nil && host.app != nil && host.app.timers != nil {
 		return host.app.timers.now()
 	}
 	return time.Now()
@@ -705,7 +699,7 @@ func (pm *PopoverMenu) scheduleHover(item *MenuItem, delay time.Duration) {
 		return
 	}
 	pm.cancelHover()
-	host := pm.nativeHost()
+	host := pm.popoverHost()
 	if host == nil || host.app == nil {
 		return
 	}
@@ -733,14 +727,15 @@ func (pm *PopoverMenu) finishHover(item *MenuItem) {
 	}
 }
 func (pm *PopoverMenu) movingTowardChild(previous, current geometry.Point) bool {
-	host, child := pm.nativeHost(), pm.child.nativeHost()
+	host, child := pm.popoverHost(), pm.child.popoverHost()
 	if host == nil || child == nil {
 		return false
 	}
-	body := child.bodyRect()
-	left := child.requestedPosition.X + body.X - host.requestedPosition.X
+	body := child.bodyInOwner()
+	point := host.fromOwner(body.Pos)
+	left := point.X
 	right := left + body.Width
-	top := child.requestedPosition.Y + body.Y - host.requestedPosition.Y
+	top := point.Y
 	bottom := top + body.Height
 	edge := left
 	if right <= previous.X {

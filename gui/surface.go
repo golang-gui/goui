@@ -371,7 +371,7 @@ func (w *surfaceBase) finishDestroy() {
 		w.shared.destroy()
 	}
 	for p := range w.ownedPopovers {
-		p.releaseNative()
+		p.releasePresentation()
 	}
 	w.cancelInput(GestureHostClosed)
 	w.drag.destroy()

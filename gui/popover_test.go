@@ -21,6 +21,16 @@ import (
 	"github.com/golang-gui/goui/style"
 )
 
+// 原生资源检查保留在测试侧，不给通用 Popover 增加原生访问接口。
+func testPopoverPopup(p *popover) platform.Popup {
+	if p != nil {
+		if n, ok := p.presentation.(*nativePopoverPresentation); ok {
+			return n.popup
+		}
+	}
+	return nil
+}
+
 type popoverMeasureWidget struct {
 	WidgetBase
 	size      geometry.Size
@@ -106,7 +116,7 @@ func TestWindowPopoversExcludeFailedShowAndOwnerDestruction(t *testing.T) {
 	if err := p.Show(); err == nil || len(w.Popovers()) != 0 || p.Visible() {
 		t.Fatal("failed native Show registered a visible popup")
 	}
-	p.releaseNative()
+	p.releasePresentation()
 	app.platform = plat
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
@@ -311,9 +321,9 @@ func TestPopoverResizeKeepsObservedNativeSizeUntilSizeEvent(t *testing.T) {
 	// 可见实例提交尺寸：原生按整数像素向外取整，查询和通知仍报告实际 50 DIP。
 	native := &recordingPlatformPopup{observed: &geometry.Size{Width: 120, Height: 50}}
 	p := &popover{rootBase: rootBase{width: 120, height: 50, pixelWidth: 120, pixelHeight: 50},
-		platformPopup: native,
-		visible:       true,
-		widget:        &popoverMeasureWidget{size: geometry.Size{Width: 120, Height: 49.65625}}}
+		presentation: &nativePopoverPresentation{popup: native},
+		visible:      true,
+		widget:       &popoverMeasureWidget{size: geometry.Size{Width: 120, Height: 49.65625}}}
 
 	p.measureAndSize()
 	if native.width != 120 || native.height != 49.65625 {
@@ -626,7 +636,7 @@ func TestPopoverCloseClearsHover(t *testing.T) {
 				}
 				before := leaves
 				if release {
-					p.releaseNative()
+					p.releasePresentation()
 				} else {
 					p.Hide()
 				}
@@ -787,7 +797,7 @@ func TestPopoverCannotOpenFromOwnerDestroy(t *testing.T) {
 		}
 	})
 	app.windows[0].Destroy()
-	if !called || p.Visible() || p.platformPopup != nil {
+	if !called || p.Visible() || testPopoverPopup(p) != nil {
 		t.Fatal("销毁期间重入 Show 遗留资源")
 	}
 }
@@ -877,6 +887,7 @@ func TestPopoverNativeTerminationPreservesContent(t *testing.T) {
 			old := plat.natives[0]
 			backend := &lifecyclePainter{}
 			p.painter = backend
+			p.presentation.(*nativePopoverPresentation).painter = backend // 探针替换实际资源所有者。
 			closed := 0
 			p.ConnectClosed(func() { closed++ })
 			terminate := func() { old.handler(events.DestroyEvent{}) }
@@ -888,7 +899,7 @@ func TestPopoverNativeTerminationPreservesContent(t *testing.T) {
 			}
 			old.handler(events.DestroyEvent{})
 			old.handler(events.PaintEvent{})
-			if p.Visible() || p.platformPopup != nil || p.painter != nil || p.destroyed || content.base().destroyed || p.Widget() != content || closed != 1 || !old.destroyed {
+			if p.Visible() || testPopoverPopup(p) != nil || p.painter != nil || p.destroyed || content.base().destroyed || p.Widget() != content || closed != 1 || !old.destroyed {
 				t.Fatalf("终止后状态错误: visible=%v destroyed=%v closed=%d", p.Visible(), p.destroyed, closed)
 			}
 			want := []string{"destroy"}
@@ -906,7 +917,7 @@ func TestPopoverNativeTerminationPreservesContent(t *testing.T) {
 			}
 			old.handler(events.DestroyEvent{})
 			old.handler(events.PaintEvent{})
-			if !p.Visible() || closed != 1 || p.platformPopup != plat.natives[1] {
+			if !p.Visible() || closed != 1 || testPopoverPopup(p) != plat.natives[1] {
 				t.Fatal("旧表面的事件污染了重新打开的 Popover")
 			}
 			p.Destroy()
@@ -975,7 +986,7 @@ func TestPopoverSetAnchorReusesNativeWithinSurface(t *testing.T) {
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
-	native, painter := p.platformPopup, p.painter
+	native, painter := testPopoverPopup(p), p.painter
 	if len(w.ownedPopovers) != 1 {
 		t.Fatal("可见实例没有登记资源归属")
 	}
@@ -990,7 +1001,7 @@ func TestPopoverSetAnchorReusesNativeWithinSurface(t *testing.T) {
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
-	if p.platformPopup != native || p.painter != painter || content.Root() != p || mounts != 1 || unmounts != 0 {
+	if testPopoverPopup(p) != native || p.painter != painter || content.Root() != p || mounts != 1 || unmounts != 0 {
 		t.Fatal("同 Surface 换锚点重建资源或重复挂载")
 	}
 	if p.requestedPosition != (geometry.Point{X: 210, Y: 70}) {
@@ -1015,28 +1026,28 @@ func TestPopoverSetAnchorRebuildsAcrossSurfaces(t *testing.T) {
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
-	native, painter := p.platformPopup, p.painter
+	native, painter := testPopoverPopup(p), p.painter
 	other := testWindowWithSurface(&window{surfaceBase: surfaceBase{platformWindow: &placementWindow{area: geometry.Rect(0, 0, 1000, 800)}}})
 	t.Cleanup(other.Destroy)
 	anchor := newTestWidget()
 	other.SetWidget(anchor)
 	anchor.Arrange(geometry.Rect(50, 60, 40, 30))
 	p.SetAnchor(anchor)
-	if p.platformPopup != native || len(plat.natives) != 1 {
+	if testPopoverPopup(p) != native || len(plat.natives) != 1 {
 		t.Fatal("SetAnchor 提前重建了原生窗口")
 	}
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
-	if p.platformPopup == native || p.painter == painter || !plat.natives[0].destroyed || len(plat.natives) != 2 || p.Widget().Root() != p {
+	if testPopoverPopup(p) == native || p.painter == painter || !plat.natives[0].destroyed || len(plat.natives) != 2 || p.Widget().Root() != p {
 		t.Fatal("跨 Surface 未释放重建资源并保留 Go Root")
 	}
 	if len(old.ownedPopovers) != 0 || len(other.ownedPopovers) != 1 {
 		t.Fatal("资源仍登记在旧 Surface")
 	}
-	current := p.platformPopup
+	current := testPopoverPopup(p)
 	old.Destroy()
-	if p.platformPopup != current || !p.Visible() || plat.natives[1].destroyed {
+	if testPopoverPopup(p) != current || !p.Visible() || plat.natives[1].destroyed {
 		t.Fatal("旧 Surface 销毁影响了新归属")
 	}
 }
@@ -1046,10 +1057,10 @@ func TestPopoverAnchorUnmountRetainsUntilOwnerEnds(t *testing.T) {
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
-	native, painter := p.platformPopup, p.painter
+	native, painter := testPopoverPopup(p), p.painter
 	tree := w.Widget().(*testWidget)
 	tree.RemoveChild(a)
-	if p.Visible() || p.platformPopup != native || p.painter != painter || plat.natives[0].destroyed {
+	if p.Visible() || testPopoverPopup(p) != native || p.painter != painter || plat.natives[0].destroyed {
 		t.Fatal("锚点卸载销毁了仍有效的资源")
 	}
 	tree.AddChild(a)
@@ -1057,7 +1068,7 @@ func TestPopoverAnchorUnmountRetainsUntilOwnerEnds(t *testing.T) {
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
-	if p.platformPopup != native || p.painter != painter {
+	if testPopoverPopup(p) != native || p.painter != painter {
 		t.Fatal("重新挂载后没有复用")
 	}
 	w.Destroy()
@@ -1097,13 +1108,13 @@ func TestPopoverPreparationFailureRetainsValidNative(t *testing.T) {
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
-	native, painter := p.platformPopup, p.painter
+	native, painter := testPopoverPopup(p), p.painter
 	p.Hide()
 	w.platformWindow.(*placementWindow).err = platform.ErrUnavailable
 	if err := p.Show(); !errors.Is(err, platform.ErrUnavailable) || p.Visible() {
 		t.Fatal("查询失败仍显示或错误丢失", err)
 	}
-	if p.platformPopup != native || p.painter != painter || plat.natives[0].destroyed {
+	if testPopoverPopup(p) != native || p.painter != painter || plat.natives[0].destroyed {
 		t.Fatal("普通准备失败销毁了有效资源")
 	}
 }
@@ -1120,7 +1131,7 @@ func TestPopoverContentUnmountCanDestroyOwner(t *testing.T) {
 		}
 	})
 	p.SetWidget(newTestWidget())
-	if w.platformWindow != nil || !plat.natives[0].destroyed || p.platformPopup != nil {
+	if w.platformWindow != nil || !plat.natives[0].destroyed || testPopoverPopup(p) != nil {
 		t.Fatal("普通弹层内容卸载后未安全完成资源清理")
 	}
 }
@@ -1140,7 +1151,7 @@ func TestSharedSetAnchorSelectsExistingDestinationCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := w.shared.popup
-	nativeSource := source.platformPopup
+	nativeSource := testPopoverPopup(source)
 	other := testWindowWithSurface(&window{surfaceBase: surfaceBase{platformWindow: &placementWindow{area: geometry.Rect(0, 0, 1000, 800)}}})
 	t.Cleanup(other.Destroy)
 	anchor := newTestWidget()
@@ -1151,22 +1162,22 @@ func TestSharedSetAnchorSelectsExistingDestinationCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	destination := other.shared.popup
-	nativeDestination := destination.platformPopup
+	nativeDestination := testPopoverPopup(destination)
 	a.SetAnchor(anchor)
-	if a.Visible() || source.platformPopup != nativeSource || plat.natives[0].destroyed {
+	if a.Visible() || testPopoverPopup(source) != nativeSource || plat.natives[0].destroyed {
 		t.Fatal("共享客户端换锚点销毁或迁移了源缓存")
 	}
 	if err := a.Show(); err != nil {
 		t.Fatal(err)
 	}
-	if b.Visible() || a.Widget().Root() != destination || destination.platformPopup != nativeDestination || len(plat.natives) != 2 {
+	if b.Visible() || a.Widget().Root() != destination || testPopoverPopup(destination) != nativeDestination || len(plat.natives) != 2 {
 		t.Fatal("未选择目标 Surface 已存在的缓存")
 	}
 	c := makeClient(nil)
 	if err := c.Show(); err != nil {
 		t.Fatal(err)
 	}
-	if c.Widget().Root() != source || source.platformPopup != nativeSource || len(plat.natives) != 2 {
+	if c.Widget().Root() != source || testPopoverPopup(source) != nativeSource || len(plat.natives) != 2 {
 		t.Fatal("源 Surface 不能继续复用缓存")
 	}
 }
@@ -1250,7 +1261,7 @@ func TestHiddenPopoverDefersStyleLayout(t *testing.T) {
 			case "shared-evicted":
 				client.Destroy()
 			}
-			native, painter := p.platformPopup, p.painter
+			native, painter := testPopoverPopup(p), p.painter
 			beforeMeasures := content.measures
 			beforeQueries := 0
 			for _, host := range queries {
@@ -1266,7 +1277,7 @@ func TestHiddenPopoverDefersStyleLayout(t *testing.T) {
 			if output.Len() != 0 || content.measures != beforeMeasures || afterQueries != beforeQueries {
 				t.Fatalf("隐藏样式更新不应定位或测量：queries=%d→%d measures=%d→%d log=%s", beforeQueries, afterQueries, beforeMeasures, content.measures, output)
 			}
-			if p.Visible() || !p.layoutDirty || p.platformPopup != native || p.painter != painter || plat.natives[0].destroyed ||
+			if p.Visible() || !p.layoutDirty || testPopoverPopup(p) != native || p.painter != painter || plat.natives[0].destroyed ||
 				len(plat.natives[0].sizes) != beforeSizes || len(plat.natives[0].positions) != beforePositions || len(plat.painters[0].calls) != beforePaints {
 				t.Fatal("隐藏样式更新操作了原生资源，或未保留待布局状态")
 			}
@@ -1286,10 +1297,10 @@ func TestHiddenPopoverDefersStyleLayout(t *testing.T) {
 				t.Fatalf("重开未采用新样式布局：requested=%v content=%v", p.requestedSize, content.Rect())
 			}
 			if migrated {
-				if len(plat.natives) != 2 || !plat.natives[0].destroyed || p.platformPopup == native || p.painter == painter {
+				if len(plat.natives) != 2 || !plat.natives[0].destroyed || testPopoverPopup(p) == native || p.painter == painter {
 					t.Fatal("跨 Surface 重开未正确迁移资源")
 				}
-			} else if len(plat.natives) != 1 || p.platformPopup != native || p.painter != painter {
+			} else if len(plat.natives) != 1 || testPopoverPopup(p) != native || p.painter != painter {
 				t.Fatal("同 Surface 重开未复用原生资源")
 			}
 		})
@@ -1342,7 +1353,7 @@ func TestHiddenPopoverConfigurationDefersNativeWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.Widget().(*testWidget).RemoveChild(a)
-	native, painter := p.platformPopup, p.painter
+	native, painter := testPopoverPopup(p), p.painter
 	query := w.platformWindow.(*placementWindow)
 	beforeQueries, beforePaints := len(query.points), len(plat.painters[0].calls)
 	beforeSizes, beforePositions := len(plat.natives[0].sizes), len(plat.natives[0].positions)
@@ -1364,7 +1375,7 @@ func TestHiddenPopoverConfigurationDefersNativeWork(t *testing.T) {
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
-	if p.platformPopup != native || p.painter != painter || content.Rect().Size != (geometry.Size{Width: 80, Height: 40}) ||
+	if testPopoverPopup(p) != native || p.painter != painter || content.Rect().Size != (geometry.Size{Width: 80, Height: 40}) ||
 		p.requestedPosition != (geometry.Point{X: 70, Y: 110}) || p.StyleName() != "updated-popover" {
 		t.Fatal("重新挂载未应用隐藏期间的内容和配置")
 	}
@@ -1380,11 +1391,11 @@ func TestVisiblePopoverStyleUpdateResizesRetainedResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := w.shared.popup
-	native, painter := p.platformPopup, p.painter
+	native, painter := testPopoverPopup(p), p.painter
 	output := capturePopoverLog(t)
 	App.SetStyleSheet(popoverInvalidationSheet(20))
 	p.paint()
-	if output.Len() != 0 || !client.Visible() || p.platformPopup != native || p.painter != painter || len(plat.natives) != 1 ||
+	if output.Len() != 0 || !client.Visible() || testPopoverPopup(p) != native || p.painter != painter || len(plat.natives) != 1 ||
 		p.requestedSize != (geometry.Size{Width: 80, Height: 40}) || content.Rect().Size != p.bodyRect().Size {
 		t.Fatal("可见样式更新未重新布局，或改变了资源归属", output)
 	}
@@ -1444,7 +1455,7 @@ func TestPopoverPlacementConfiguration(t *testing.T) {
 	}
 	p.SetPlacement(PopoverPlacementBottom)
 	p.SetPlacement(PopoverPlacement(255))
-	if p.Placement() != PopoverPlacementPoint || p.Position() != pos || p.platformPopup != nil {
+	if p.Placement() != PopoverPlacementPoint || p.Position() != pos || testPopoverPopup(p) != nil {
 		t.Fatal("invalid enum normalization changed position or created a popup")
 	}
 	p.Destroy()
