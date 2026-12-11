@@ -6,10 +6,11 @@
 // 桌面 -auto/-motion/-fractional/-transform 保留直接验收入口，-ui 选择声明式；
 // -launcher -auto 验证首页的14次进入/返回和复位。显式 -painter 核对实际后端。
 // -pixel-snap auto/custom/none 在创建应用前设置环境，GUI/UI 与移动端使用相同路径。
-// Next start 保存下次进程启动的策略；启动参数、环境、保存选择依次优先。
+// 首页集中显示下次启动的后端、缩放与像素对齐设置；启动参数、环境、保存选择依次优先。
 // 有启动覆盖时选择按钮禁用，保存不改变当前绘制，须终止进程后重启。
-// 基础触摸页：Count: 0 | Plain: 0、滚动容器外的普通按钮、输入框、Tap、Switch 和行按钮。
-// 页面由 ContentBox 按四边建议区域摆放，内部保留16 DIP间距；列表共64项 Row 00—63。
+// 基础触摸页：Tap 0、Outside 0、滚动容器外的普通按钮、输入框、Tap、Switch 和行按钮。
+// 页面由 ContentBox 按四边建议区域摆放，内部保留8 DIP间距；列表共64项 Row 00—63。
+// 状态与普通按钮共用一行，启动配置只放在首页；横屏时列表占据主要可用高度。
 // 旋转后状态栏、普通按钮和滚动视口仍在建议区域内；上下滑动可到达列表首尾。
 // 操作及预期：轻点 Tap 仅抬起后计数；从 Tap/输入框上纵向滑动只滚动，不点击、
 // 不改变选区；Switch 横向拖动切换、纵向滑动滚动。两指分别操作不同控件互不覆盖。
@@ -24,7 +25,8 @@
 // 复位：返回首页后重新进入；删除 settings.json 和 pixel-snap 可恢复启动设置默认值。
 // 退出：窗口关闭或报告目录创建 stop；移动也可系统终止。
 // 运动验收：-motion（可加 -ui）验证滚轮经过中间帧再到80 DIP；正常Up后偏移继续增加；
-// 再次轻点只停止惯性、不激活行。20秒超时非零退出，成功输出MOTION PASS。
+// 合成输入先按平台参考终点验证自然停止，再次甩动后轻点只停止惯性、不激活行。
+// 20秒超时非零退出，成功输出MOTION PASS。
 // Windows 加 -native 通过系统注入验证原生采样时间；未加时是GUI分发模拟，不算设备验收。
 // 手工：快速滑动后松手应减速，停住再松手不滑行；惯性中再次按下并继续拖动应跟手。
 // 连续绘制：-fractional（可加-ui）使相邻行采用不同的小数高度，每个已绘制帧前进
@@ -111,6 +113,7 @@ type scenario struct {
 	dir                             string
 	count, plainCount, rows, frames int
 	motionAuto, nativeMotion        bool
+	naturalStopVerified             bool
 	fractional                      bool
 	fractionalFrame                 int
 	fractionalBounds                [3]geometry.Rectangle
@@ -262,7 +265,7 @@ func (a *scenario) afterPaint(p gui.Painter) {
 }
 func (a *scenario) statusText() string {
 	value := a.value.Get()
-	return fmt.Sprintf("Count: %d | Plain: %d | Snap: %s", value[0], value[1], pixelSnapPolicy())
+	return fmt.Sprintf("Tap %d · Outside %d · %s", value[0], value[1], pixelSnapPolicy())
 }
 func (a *scenario) tapped() {
 	a.count++
@@ -281,19 +284,23 @@ func (a *scenario) updateCounts() {
 func (a *scenario) guiContent() gui.Widget {
 	root := gui.NewLinearBox(layout.DirectionVertical)
 	root.SetID("page")
-	root.SetPadding(geometry.UniformInsets(16))
-	root.SetSpacing(12)
+	root.SetPadding(geometry.UniformInsets(8))
+	root.SetSpacing(6)
 	root.SetCrossAlign(layout.CrossStretch)
+	header := gui.NewLinearBox(layout.DirectionHorizontal)
+	header.SetID("touch-header")
+	header.SetSpacing(8)
 	status := gui.NewLabel(a.statusText())
 	status.SetID("status")
-	root.AddChild(status)
-	root.AddChild(a.pixelSnap.guiControl())
+	status.SetMainWeight(1)
+	header.AddChild(status)
 	plain := gui.NewButton()
 	plain.SetID("plain-action")
-	plain.SetChild(gui.NewLabel("Tap outside scroll"))
+	plain.SetChild(gui.NewLabel("Tap outside"))
 	plain.SetMinSize(geometry.Size{Height: 48})
 	plain.ConnectClicked(a.plainTapped)
-	root.AddChild(plain)
+	header.AddChild(plain)
+	root.AddChild(header)
 	content := gui.NewLinearBox(layout.DirectionVertical)
 	content.SetSpacing(12)
 	content.SetCrossAlign(layout.CrossStretch)
@@ -301,18 +308,21 @@ func (a *scenario) guiContent() gui.Widget {
 	input.SetID("editor")
 	input.SetText("Touch to focus; slide to scroll")
 	input.SetMinSize(geometry.Size{Height: 40})
-	content.AddChild(input)
 	button := gui.NewButton()
 	button.SetID("action")
 	button.SetChild(gui.NewLabel("Tap"))
 	button.SetMinSize(geometry.Size{Height: 48})
 	button.ConnectClicked(a.tapped)
-	content.AddChild(button)
 	toggle := widgets.NewSwitch()
 	toggle.SetID("switch")
 	toggle.SetChild(gui.NewLabel("Horizontal switch / vertical scroll"))
 	toggle.SetMinSize(geometry.Size{Height: 40})
-	content.AddChild(toggle)
+	controls := []gui.Widget{input, button, toggle}
+	if !a.fractional {
+		for _, control := range controls {
+			content.AddChild(control)
+		}
+	}
 	for i := range rowCount {
 		b := gui.NewButton()
 		b.SetChild(gui.NewLabel(fmt.Sprintf("Row %02d", i)))
@@ -320,6 +330,13 @@ func (a *scenario) guiContent() gui.Widget {
 		b.SetMinSize(geometry.Size{Height: a.rowHeight(i)})
 		b.ConnectClicked(func() { a.rows++ })
 		content.AddChild(b)
+	}
+	if a.fractional {
+		// 前三行完整参与像素对照；顶部余量覆盖自动场景的10 DIP位移。
+		content.SetPadding(geometry.Insets{Top: 16})
+		for _, control := range controls {
+			content.AddChild(control)
+		}
 	}
 	scroll := gui.NewScrollView()
 	scroll.SetID("scroll")
@@ -333,11 +350,24 @@ func (a *scenario) guiContent() gui.Widget {
 	return box
 }
 func (a *scenario) uiContent() ui.View {
-	children := []ui.View{ui.TextInput().ID("editor").Text("Touch to focus; slide to scroll").MinSize(0, 40), ui.Button("Tap").ID("action").MinSize(0, 48).OnClick(a.tapped), wui.Switch("Horizontal switch / vertical scroll").ID("switch").MinSize(0, 40)}
+	controls := []ui.View{ui.TextInput().ID("editor").Text("Touch to focus; slide to scroll").MinSize(0, 40), ui.Button("Tap").ID("action").MinSize(0, 48).OnClick(a.tapped), wui.Switch("Horizontal switch / vertical scroll").ID("switch").MinSize(0, 40)}
+	var children []ui.View
+	if !a.fractional {
+		children = append(children, controls...)
+	}
 	for i := range rowCount {
 		children = append(children, ui.Button(fmt.Sprintf("Row %02d", i)).ID(fmt.Sprintf("row-%02d", i)).MinSize(0, a.rowHeight(i)).OnClick(func() { a.rows++ }))
 	}
-	page := ui.VBox(ui.Build(func() ui.View { return ui.Label(a.statusText()).ID("status") }), a.pixelSnap.uiControl(), ui.Button("Tap outside scroll").ID("plain-action").MinSize(0, 48).OnClick(a.plainTapped), ui.ScrollView(ui.VBox(children...).Spacing(12).CrossAlign(layout.CrossStretch)).Direction(ui.ScrollVertical).ID("scroll")).Spacing(12).CrossAlign(layout.CrossStretch).Padding(16).ID("page")
+	padding := geometry.Insets{}
+	if a.fractional {
+		padding.Top = 16
+		children = append(children, controls...)
+	}
+	header := ui.HBox(
+		ui.Build(func() ui.View { return ui.Label(a.statusText()).ID("status").MainWeight(1) }),
+		ui.Button("Tap outside").ID("plain-action").MinSize(0, 48).OnClick(a.plainTapped),
+	).Spacing(8).ID("touch-header")
+	page := ui.VBox(header, ui.ScrollView(ui.VBox(children...).Spacing(12).Paddings(padding).CrossAlign(layout.CrossStretch)).Direction(ui.ScrollVertical).ID("scroll")).Spacing(6).CrossAlign(layout.CrossStretch).Padding(8).ID("page")
 	return ui.ContentBox(page).ID("safe-area")
 }
 func (a *scenario) start(app gui.Application, host gui.Surface) {
@@ -560,7 +590,7 @@ func (a *scenario) save() {
 	if w := gui.FindWidget(a.host, "plain-action"); w != nil {
 		plainPressed = w.Snapshot().Pressed
 	}
-	data, err := json.MarshalIndent(map[string]any{"pid": os.Getpid(), "focused": a.host.Focused(), "view": viewMode, "painter": painterName, "backend": a.backend, "pixelSnap": pixelSnapPolicy(), "nextPixelSnap": a.pixelSnap.next.Get(), "pixelSnapOverride": a.pixelSnap.overridden, "auto": a.auto || a.motionAuto, "motion": a.motionAuto, "fractional": a.fractional, "fractionalPixelChecks": a.fractionalPixelChecks, "stage": a.stage, "sampleTime": a.sampledTime.String(), "samples": a.nativeSamples, "verified": a.verified, "stopped": a.stopped, "count": a.count, "plainCount": a.plainCount, "rows": a.rows, "rowCount": rowCount, "frames": a.frames, "down": a.down, "up": a.up, "cancel": a.cancel, "bounds": bounds, "scroll": scroll, "maxScroll": maxScroll, "selection": selection, "checked": checked, "pressed": pressed, "plainPressed": plainPressed, "feedbackPainted": a.feedbackPainted, "tapFeedbackPainted": a.tapFeedbackPainted, "plainFeedbackPainted": a.plainFeedbackPainted, "visible": a.host.Visible()}, "", "  ")
+	data, err := json.MarshalIndent(map[string]any{"pid": os.Getpid(), "focused": a.host.Focused(), "view": viewMode, "painter": painterName, "backend": a.backend, "pixelSnap": pixelSnapPolicy(), "nextPixelSnap": a.pixelSnap.next.Get(), "pixelSnapOverride": a.pixelSnap.overridden, "auto": a.auto || a.motionAuto, "motion": a.motionAuto, "naturalStopVerified": a.naturalStopVerified, "fractional": a.fractional, "fractionalPixelChecks": a.fractionalPixelChecks, "stage": a.stage, "sampleTime": a.sampledTime.String(), "samples": a.nativeSamples, "verified": a.verified, "stopped": a.stopped, "count": a.count, "plainCount": a.plainCount, "rows": a.rows, "rowCount": rowCount, "frames": a.frames, "down": a.down, "up": a.up, "cancel": a.cancel, "bounds": bounds, "scroll": scroll, "maxScroll": maxScroll, "selection": selection, "checked": checked, "pressed": pressed, "plainPressed": plainPressed, "feedbackPainted": a.feedbackPainted, "tapFeedbackPainted": a.tapFeedbackPainted, "plainFeedbackPainted": a.plainFeedbackPainted, "visible": a.host.Visible()}, "", "  ")
 	must(err)
 	path := filepath.Join(a.dir, "touch.json")
 	must(os.WriteFile(path+".tmp", data, 0600))
@@ -648,16 +678,45 @@ func (a *scenario) exerciseMotion() {
 		if a.nativeMotion {
 			require(a.nativeSamples >= 4 && a.sampledTime > 0, "原生触摸缺少采样时间")
 		}
+		if !a.nativeMotion && !a.naturalStopVerified {
+			// 固定输入的释放速度为960 DIP/s，释放位置为90 DIP。
+			// 终点来自独立参考，不根据等待时长猜测惯性已经结束。
+			want := float32(248.33333333333334)
+			switch runtime.GOOS {
+			case "android":
+				want = 271.0178330545349
+			case "ios":
+				want = 564.524841508132
+			}
+			require(scroll.ScrollY() <= want+.001, "惯性越过平台参考终点")
+			if math.Abs(float64(scroll.ScrollY()-want)) > .001 {
+				return
+			}
+			a.naturalStopVerified = true
+			fmt.Printf("MOTION natural stop=%g\n", scroll.ScrollY())
+			scroll.SetScrollY(0)
+			a.motionPoint = scroll.Snapshot().Bounds.Center()
+			a.motionTouch(events.PointerDown, a.motionPoint, 2*time.Second)
+			for i := 1; i <= 3; i++ {
+				a.motionPoint.Y -= 25
+				kind := events.PointerMove
+				if i == 3 {
+					kind = events.PointerUp
+				}
+				a.motionTouch(kind, a.motionPoint, 2*time.Second+time.Duration(i)*25*time.Millisecond)
+			}
+			return
+		}
 		fmt.Printf("MOTION inertia offset=%g native=%t sampled=%s\n", scroll.ScrollY(), a.nativeMotion, a.sampledTime)
 		a.motionPoint = scroll.Snapshot().Bounds.Center()
-		a.motionTouch(events.PointerDown, a.motionPoint, 2*time.Second)
+		a.motionTouch(events.PointerDown, a.motionPoint, 3*time.Second)
 		a.stage = 8
 	case 8:
 		if a.down < 2 {
 			return
 		}
 		a.releaseOffset = scroll.ScrollY()
-		a.motionTouch(events.PointerUp, a.motionPoint, 2*time.Second+25*time.Millisecond)
+		a.motionTouch(events.PointerUp, a.motionPoint, 3*time.Second+25*time.Millisecond)
 		a.stage = 9
 	case 9:
 		if a.up < 2 {
@@ -753,15 +812,18 @@ func (a *scenario) compareFractionalPixels(row gui.Widget) {
 	}
 	img, err := gui.RenderWidget(a.host.Widget(), scale)
 	must(err)
+	viewport := gui.FindWidget(a.host, "scroll").Snapshot().Bounds
+	clip := image.Rect(int(math.Ceil(float64(viewport.X*scale))), int(math.Ceil(float64(viewport.Y*scale))), int(math.Floor(float64((viewport.X+viewport.Width)*scale))), int(math.Floor(float64((viewport.Y+viewport.Height)*scale))))
 	if a.fractionalImage == nil {
 		first, last := row.Snapshot().Bounds, gui.FindWidget(a.host, "row-02").Snapshot().Bounds
 		a.fractionalROI = image.Rect(int((first.X+4)*scale), int((first.Y+4)*scale), int((first.X+first.Width-4)*scale), int((last.Y+last.Height-4)*scale))
-		require(!a.fractionalROI.Empty() && a.fractionalROI.In(img.Bounds()), "像素对照需要完整显示前三行，请增大窗口或可用桌面")
+		require(!a.fractionalROI.Empty() && a.fractionalROI.In(img.Bounds()) && a.fractionalROI.In(clip), "像素对照需要在视口内完整显示前三行，请增大窗口或可用桌面")
 		a.fractionalImage = img
 		return
 	}
 	dy := int(math.Round(shift))
-	require(a.fractionalROI.Add(image.Pt(0, dy)).In(img.Bounds()), "整数位移后的像素对照区域越界")
+	moved := a.fractionalROI.Add(image.Pt(0, dy))
+	require(moved.In(img.Bounds()) && moved.In(clip), "整数位移后的像素对照区域越过窗口或视口")
 	for y := a.fractionalROI.Min.Y; y < a.fractionalROI.Max.Y; y++ {
 		for x := a.fractionalROI.Min.X; x < a.fractionalROI.Max.X; x++ {
 			r, g, b, alpha := img.At(x, y+dy).RGBA()
