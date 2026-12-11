@@ -64,19 +64,19 @@ Windows — Direct2D，暗色外观，英文 · 图形与动画
 [Demo](../example/demo) 是控件展厅，集中展示基础控件、文本编辑、布局、数据视图、可拖出的
 标签页、覆盖层、图形、动画和系统集成，支持切换亮暗模式、主题色和八种界面语言。
 
-**Demo 0.8.3 / build 1** 已发布，增加 Fixed 定位、可选平滑滚轮和
-文本／HTML 剪贴板可视读回示例。变化与 API 迁移见 [v0.8.3 发布说明](ReleaseV083.md)，操作见
+**Demo 0.8.4 / build 1** 已发布，更新 DrawingArea 直接绘图、连续尺寸动画和
+Diagnostic HUD 展示。变化与 API 迁移见 [v0.8.4 发布说明](ReleaseV084.md)，操作见
 [Demo 使用说明](../example/demo/README.md)。
 
 | 平台 | Demo 下载 |
 | --- | --- |
-| Windows x64 | [下载 EXE](https://github.com/golang-gui/goui/releases/download/v0.8.3/goui-demo-v0.8.3-windows-amd64.exe) |
-| macOS Apple Silicon | [下载 .app ZIP](https://github.com/golang-gui/goui/releases/download/v0.8.3/goui-demo-v0.8.3-darwin-arm64.zip) |
-| Linux x64 / X11 | [下载可执行文件](https://github.com/golang-gui/goui/releases/download/v0.8.3/goui-demo-v0.8.3-linux-amd64) |
+| Windows x64 | [下载 EXE](https://github.com/golang-gui/goui/releases/download/v0.8.4/goui-demo-v0.8.4-windows-amd64.exe) |
+| macOS Apple Silicon | [下载 .app ZIP](https://github.com/golang-gui/goui/releases/download/v0.8.4/goui-demo-v0.8.4-darwin-arm64.zip) |
+| Linux x64 / X11 | [下载可执行文件](https://github.com/golang-gui/goui/releases/download/v0.8.4/goui-demo-v0.8.4-linux-amd64) |
 
-上方为已发布的 **Demo 0.8.3 / build 1**。来源、摘要和验收范围见[发布说明](https://github.com/golang-gui/goui/releases/tag/v0.8.3)及其 BUILD-INFO.md / SHA256SUMS 附件。
+上方为已发布的 **Demo 0.8.4 / build 1**。来源、摘要和验收范围见[发布说明](https://github.com/golang-gui/goui/releases/tag/v0.8.4)及其 BUILD-INFO.md / SHA256SUMS 附件。
 
-Linux 下载后先执行 `chmod +x goui-demo-v0.8.3-linux-amd64`，再启动程序。
+Linux 下载后先执行 `chmod +x goui-demo-v0.8.4-linux-amd64`，再启动程序。
 macOS 解压后打开 `GOUI Demo.app`，已使用 Developer ID 签名并通过 Apple 公证。
 
 ## 为什么选择 GOUI？
@@ -126,7 +126,7 @@ Linux平台下的运行时数据参考(RSS 包含驻留的共享库页面，PSS 
 | 声明式 UI | 状态与属性绑定、局部依赖追踪和子树更新、View 组合、通用修饰、自定义 Widget／View。 |
 | 基础控件 | 按钮与连排按钮组、图片／图标、复选／单选／按钮式选择及分组、Switch、DropDown、可组合设置／操作条目 ListRow 及连接行分组、长条／圆形进度指示。 |
 | 文本 | 格式化与可选择的 Label；Unicode 单行／多行编辑、窗口原生 IME、选词与三击逻辑行拖选、剪贴板、撤销／重做、占位提示、自定义遮蔽、末字素短暂显露和可组合输入过滤。 |
-| 布局 | 约束式横纵线性盒、换行布局、Fixed 定位、基线对齐、四边 Padding、滚动、SplitView 和 Overlay。 |
+| 布局 | 约束式横纵线性盒、换行布局、Fixed 定位、基线对齐、四边 Padding、滚动、SplitView、Overlay、参与布局的子树缩放及可选安全区域几何退让。 |
 | 数据视图 | 虚拟化列表及列表／表格／树按需分页；具备视口行区域、局部行样式和连续选区背景的树；具备可编辑单元格、独立伸展／收缩分配、稳定手动列宽、排序、自有样式部件及独立单元格／滚动槽／视口边框的表格。 |
 | 多标签工作区 | 关闭请求与右键菜单、拖动排序、缩小与溢出滚动、跨窗口移交、拖出创建窗口。 |
 | 菜单与覆盖内容 | 自适应菜单栏、级联子菜单、菜单按钮及分组联动、共享 Command 与实时启用和勾选状态、独立快捷键文本列、右键菜单、Popover、Tooltip、模态输入边界、窗口内 Dialog 和 Toast。 |
@@ -139,15 +139,20 @@ Linux平台下的运行时数据参考(RSS 包含驻留的共享库页面，PSS 
 核心控件位于 `gui`，声明式绑定位于 `ui`；配套控件位于 `widgets`，对应绑定位于
 `widgets/ui`。
 
-### v0.8.3 更新
+### v0.8.4 更新
 
-- **触摸与滚动：** 按触点路由及平移／缩放／旋转手势；保留小数滚动位置，接入精确触控板、系统惯性与直接触摸惯性。步进滚轮动画通过 `SmoothWheel` 可选开启。
-- **数据视图：** 列表、表格和树可按需求追加模型分页；`TableColumn.Shrink` 独立控制是否允许自动压缩到基础宽度以下。
-- **剪贴板与布局：** 同时发布／读取纯文本、HTML 和私有 MIME；Fixed 按指定位置放置保留自然尺寸的子项，并按加入顺序处理重叠。
-- **原生集成：** 窗口级亮暗外观请求、可指定条目归属且跟随语言更新的 macOS 应用菜单，以及 Android／iOS 的语言、明暗和普通正文字体设置。
-- **动画与修复：** 按需跟随平台绘制机会，不再固定限制为 60 FPS；修正文本选词、模态触摸、滚动绘制与 Windows Integrated 窗口边框。
+- **像素对齐：** 明确 Auto／None／Prefer 模式、`GOUI_PIXEL_SNAP=auto|custom|none` 和 Icon／Image 局部策略；布局、滚动和动画继续保留连续 DIP。
+- **自定义绘图：** DrawingArea 直接使用当前控件 Painter，应用自行管理缓存；修正视口定位、嵌套裁剪、文字原点和 Direct2D 曲线精度。
+- **布局：** Zoom 在布局、绘制、输入和语义边界中统一缩放子树；ContentBox 按选边处理移动安全区域，修正虚拟列表尺寸并减少 SplitView 的重复测量。
+- **文本与诊断：** Label 的文本期望宽高向上取整到 DIP，实际分配仍保持连续；Diagnostic HUD 首行显示 FPS，名称和值分别对齐。
 
-Demo **0.8.3 / build 1** 保留九页导航和八种语言，增加 Fixed、平滑滚轮和文本／HTML 剪贴板示例。升级前请阅读 [v0.8.3 API 迁移](ReleaseV083.md#api-migration)，特别是自定义剪贴板实现和树加载模型。
+Demo **0.8.4 / build 1** 保留九页导航和八种语言。升级前请阅读
+[v0.8.4 迁移说明](ReleaseV084.md)，特别是 DrawingArea 和自定义 Painter 实现。
+移动端继续属于实验性支持；移动 Popover、Back 输入和完整原生 IME 不在本版支持范围内。
+
+计划在 **v0.9.0** 将逻辑 DIP 与共享几何从 float32 直接迁移为 **float64**，涉及
+公共数值 API 类型变更。v0.8.4 仍使用 float32，详见
+[迁移计划](HiDPI.md#float64-dip-v090)。
 
 ## 快速上手
 
