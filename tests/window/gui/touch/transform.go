@@ -27,7 +27,7 @@ import (
 // 输入到达不等待绘制；自动退出前等待变换后的下一帧。30秒上限。
 // 报告目录 transform.json 含实际后端、控件边界、手势值和生命周期计数。
 // 副作用：自己的窗口、报告和 PixelSnap 选择文件；原生注入只面向本窗口。
-// Next start 保存下次进程启动的策略；关闭或创建 stop 正常退出。
+// 首页的像素对齐按钮保存下次进程启动的策略；关闭或创建 stop 正常退出。
 var nativeTransformInput func(gui.Surface, geometry.Rectangle, int) error
 var verifyNativeTransform func()
 var verifyTransformOnce sync.Once
@@ -106,7 +106,7 @@ func newTransformScenario(dir string, auto, native bool, preference *pixelSnapPr
 }
 
 func (a *transformScenario) uiContent() ui.View {
-	return ui.ContentBox(ui.VBox(ui.Build(func() ui.View { return ui.Label(a.viewValue.Get()).ID("transform-status") }), a.pixelSnap.uiControl(), ui.DrawingArea(a.draw).MinSize(300, 320).ID("canvas").TransformGesture(ui.TransformGesture().OnBegin(a.begin).OnUpdate(a.update).OnEnd(a.end).OnCanceled(a.cancel)), ui.Button("Reset").ID("transform-reset").OnClick(a.reset)).CrossAlign(layout.CrossStretch).Spacing(12).Padding(16)).ID("transform-page")
+	return ui.ContentBox(ui.VBox(ui.Build(func() ui.View { return ui.Label(a.viewValue.Get()).ID("transform-status") }), ui.DrawingArea(a.draw).MinSize(160, 160).MainWeight(1).ID("canvas").TransformGesture(ui.TransformGesture().OnBegin(a.begin).OnUpdate(a.update).OnEnd(a.end).OnCanceled(a.cancel)), ui.Button("Reset").ID("transform-reset").OnClick(a.reset)).CrossAlign(layout.CrossStretch).Spacing(12).Padding(16)).ID("transform-page")
 }
 
 func (a *transformScenario) guiContent() gui.Widget {
@@ -116,10 +116,9 @@ func (a *transformScenario) guiContent() gui.Widget {
 	root.SetSpacing(12)
 	a.status = gui.NewLabel("Two fingers: pan / zoom / rotate")
 	root.AddChild(a.status)
-	root.AddChild(a.pixelSnap.guiControl())
 	area := gui.NewDrawingArea(a.draw)
 	area.SetID("canvas")
-	area.SetMinSize(geometry.Size{Width: 300, Height: 320})
+	area.SetMinSize(geometry.Size{Width: 160, Height: 160})
 	area.SetMainWeight(1)
 	root.AddChild(area)
 	c := gui.NewTransformEventController()

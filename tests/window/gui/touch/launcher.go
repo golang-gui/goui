@@ -87,12 +87,17 @@ func (l *touchLauncher) content() ui.View {
 			content = imperativeContent(l.scenario.guiContent)
 		}
 	}
-	return ui.ContentBox(ui.VBox(
-		ui.Button("返回首页").ID("launcher-back").MinSize(0, 48).OnClick(func() { l.app.Post(l.back) }),
-		ui.Label(l.active.title+" · "+l.settings.View),
-		ui.Label(l.result).ID("launcher-result"),
-		ui.Modify(content).MainWeight(1),
-	).CrossAlign(layout.CrossStretch).Spacing(4)).ID("launcher-safe")
+	children := []ui.View{
+		ui.HBox(
+			ui.Button("返回首页").ID("launcher-back").MinSize(0, 48).OnClick(func() { l.app.Post(l.back) }),
+			ui.Label(l.active.title+" · "+l.settings.View).WrapMode(gui.WrapWordChar).MainWeight(1),
+		).Spacing(8),
+	}
+	if l.result != "" {
+		children = append(children, ui.Label(l.result).ID("launcher-result"))
+	}
+	children = append(children, ui.Modify(content).MainWeight(1))
+	return ui.ContentBox(ui.VBox(children...).CrossAlign(layout.CrossStretch).Spacing(4)).ID("launcher-safe")
 }
 
 func (l *touchLauncher) home() ui.View {
@@ -120,7 +125,7 @@ func (l *touchLauncher) home() ui.View {
 	for _, feature := range touchFeatures {
 		children = append(children, ui.Button(feature.title).ID("case-"+feature.id).MinSize(0, 48).OnClick(func() { l.app.Post(func() { l.begin(feature) }) }))
 	}
-	children = append(children,
+	startup := ui.VBox(
 		ui.Label("下次启动的显示设置"),
 		ui.Button("后端："+choiceLabel(l.settings.Painter)).ID("launcher-painter").MinSize(0, 48).OnClick(func() {
 			choices := []string{"", "software", "opengl"}
@@ -134,6 +139,7 @@ func (l *touchLauncher) home() ui.View {
 			l.settings.Scale = nextChoice(l.settings.Scale, []string{"", "1", "1.5", "2", "3"})
 			l.app.RequestUpdate()
 		}),
+		l.pixelSnap.uiControl(),
 		ui.Button("保存启动设置").ID("launcher-save").MinSize(0, 48).OnClick(func() {
 			if err := saveLauncherSettings(filepath.Join(l.dir, "settings.json"), l.settings); err != nil {
 				l.notice = "保存失败：" + err.Error()
@@ -143,7 +149,8 @@ func (l *touchLauncher) home() ui.View {
 			l.app.RequestUpdate()
 		}),
 		ui.Label(l.notice).WrapMode(gui.WrapWordChar).ID("launcher-notice"),
-	)
+	).Spacing(8).CrossAlign(layout.CrossStretch).ID("launcher-startup-settings")
+	children = append(children, startup)
 	return ui.ContentBox(ui.ScrollView(ui.VBox(children...).Spacing(8).Padding(16).CrossAlign(layout.CrossStretch)).Direction(ui.ScrollVertical).ID("launcher-scroll")).ID("launcher-safe")
 }
 
@@ -237,7 +244,7 @@ func (l *touchLauncher) tick() {
 	if l.backend != "" {
 		checkPainter(l.backend)
 	}
-	text := fmt.Sprintf("当前后端：%s\n当前缩放：%g px/DIP", l.backend, l.scale)
+	text := fmt.Sprintf("当前后端：%s\n当前缩放：%g px/DIP · PixelSnap：%s", l.backend, l.scale, pixelSnapPolicy())
 	if text != l.liveText.Peek() {
 		l.liveText.Set(text)
 	}

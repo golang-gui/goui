@@ -27,6 +27,17 @@ func (l *touchLauncher) exercise() {
 	}
 	feature := touchFeatures[l.step%len(touchFeatures)]
 	if l.active == nil {
+		settings := gui.FindWidget(l.host, "launcher-startup-settings")
+		if settings == nil || settings.Rect().Height <= 0 {
+			return
+		}
+		area := settings.Snapshot().Bounds
+		for _, id := range []string{"launcher-painter", "launcher-scale", "pixel-snap", "launcher-save"} {
+			control := gui.FindWidget(l.host, id)
+			require(control != nil, "首页缺少启动配置："+id)
+			bounds := control.Snapshot().Bounds
+			require(bounds.Y >= area.Y && bounds.Y+bounds.Height <= area.Y+area.Height, "启动配置没有集中摆放："+id)
+		}
 		if l.settings.View != view {
 			l.click("launcher-view")
 			return
@@ -40,6 +51,10 @@ func (l *touchLauncher) exercise() {
 		return
 	}
 	if a := l.scenario; a != nil && a.host != nil && a.frames > 0 {
+		page := gui.FindWidget(l.host, "page").Snapshot().Bounds
+		viewport := gui.FindWidget(l.host, "scroll").Snapshot().Bounds
+		require(viewport.Height >= page.Height*.7, "滚动视口没有占据主要测试高度")
+		require(gui.FindWidget(l.host, "pixel-snap") == nil, "启动设置挤占了滚动测试区域")
 		if feature.auto {
 			if !a.finished {
 				return

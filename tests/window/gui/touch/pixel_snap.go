@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/golang-gui/goui/core/geometry"
-	"github.com/golang-gui/goui/gui"
 	"github.com/golang-gui/goui/platform/common"
 	"github.com/golang-gui/goui/ui"
 )
@@ -84,27 +82,13 @@ func (p *pixelSnapPreference) cycle() error {
 
 func (p *pixelSnapPreference) caption() string {
 	if p.overridden {
-		return "PixelSnap: " + p.current + " (override)"
+		return "像素对齐：" + p.current + "（启动参数覆盖）"
 	}
-	return "Next start: " + p.next.Get() + " (restart)"
-}
-
-func (p *pixelSnapPreference) guiControl() gui.Widget {
-	label := gui.NewLabel(p.caption())
-	button := gui.NewButton()
-	button.SetID("pixel-snap")
-	button.SetChild(label)
-	button.SetMinSize(geometry.Size{Height: 36})
-	button.SetEnabled(!p.overridden)
-	button.ConnectClicked(func() {
-		must(p.cycle())
-		label.SetText(p.caption())
-	})
-	return button
+	return "像素对齐：" + p.next.Get() + "（下次启动）"
 }
 
 func (p *pixelSnapPreference) uiControl() ui.View {
 	return ui.Build(func() ui.View {
-		return ui.Button(p.caption()).ID("pixel-snap").MinSize(0, 36).Enabled(!p.overridden).OnClick(func() { must(p.cycle()) })
+		return ui.Button(p.caption()).ID("pixel-snap").MinSize(0, 48).Enabled(!p.overridden).OnClick(func() { must(p.cycle()) })
 	})
 }
