@@ -33,7 +33,7 @@ type Painter interface {
 	Restore()
 	// NewImage snapshots src into a resource owned by the current platform
 	// Painter. The returned Image follows graphics.Image's lifecycle contract.
-	// Images created in a DrawingArea draw function are local to that callback.
+	// Images may be retained across callbacks while their owner Painter is alive.
 	NewImage(src image.Image) (graphics.Image, error)
 	// PixelScale is the physical-pixels-per-DIP scale needed for raster content
 	// under the current transform (including its maximum stretch and HiDPI).

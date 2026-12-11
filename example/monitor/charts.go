@@ -9,8 +9,7 @@ import (
 	"github.com/golang-gui/goui/ui"
 )
 
-// chartWidget paints with the window's own Painter. The chart slides on every
-// frame, so an offscreen DrawingArea would rasterize and upload each frame.
+// chartWidget adds chart semantics to direct painting with the current Painter.
 type chartWidget struct {
 	gui.WidgetBase
 	label string

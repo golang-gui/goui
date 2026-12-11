@@ -1371,8 +1371,8 @@ func TestDemoDialogAndDrawingActivityOwnership(t *testing.T) {
 	if d.mainDialog() != nil {
 		t.Fatal("关闭后仍有对话框输出")
 	}
-	d.graphics.regenerateDrawing()
-	if !d.graphics.drawingDirty || d.graphics.drawingGeneration.Get() != 1 {
+	d.graphics.changeDrawing()
+	if d.graphics.drawingGeneration.Get() != 1 {
 		t.Fatal("内容请求未失效")
 	}
 	var frames signal.Signal0

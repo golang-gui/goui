@@ -106,7 +106,7 @@ func newTransformScenario(dir string, auto, native bool, preference *pixelSnapPr
 }
 
 func (a *transformScenario) uiContent() ui.View {
-	return ui.ContentBox(ui.VBox(ui.Build(func() ui.View { return ui.Label(a.viewValue.Get()).ID("transform-status") }), a.pixelSnap.uiControl(), ui.DrawingArea(a.draw).MinSize(300, 320).OnShouldDraw(func(v *bool) { *v = true }).ID("canvas").TransformGesture(ui.TransformGesture().OnBegin(a.begin).OnUpdate(a.update).OnEnd(a.end).OnCanceled(a.cancel)), ui.Button("Reset").ID("transform-reset").OnClick(a.reset)).CrossAlign(layout.CrossStretch).Spacing(12).Padding(16)).ID("transform-page")
+	return ui.ContentBox(ui.VBox(ui.Build(func() ui.View { return ui.Label(a.viewValue.Get()).ID("transform-status") }), a.pixelSnap.uiControl(), ui.DrawingArea(a.draw).MinSize(300, 320).ID("canvas").TransformGesture(ui.TransformGesture().OnBegin(a.begin).OnUpdate(a.update).OnEnd(a.end).OnCanceled(a.cancel)), ui.Button("Reset").ID("transform-reset").OnClick(a.reset)).CrossAlign(layout.CrossStretch).Spacing(12).Padding(16)).ID("transform-page")
 }
 
 func (a *transformScenario) guiContent() gui.Widget {
@@ -121,7 +121,6 @@ func (a *transformScenario) guiContent() gui.Widget {
 	area.SetID("canvas")
 	area.SetMinSize(geometry.Size{Width: 300, Height: 320})
 	area.SetMainWeight(1)
-	area.ConnectShouldDraw(func(v *bool) { *v = true })
 	root.AddChild(area)
 	c := gui.NewTransformEventController()
 	c.ConnectBegin(a.begin)

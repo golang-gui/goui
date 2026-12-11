@@ -192,7 +192,7 @@ func runUniformRows(auto, basicTheme, dark bool) {
 	}
 }
 
-// 直接 Widget.Paint 中的资源类型记录真实宿主后端，不使用 DrawingArea 的离屏 Software Painter。
+// Widget.Paint 中的资源类型记录真实宿主后端。
 type uniformProbeView struct {
 	ui.ViewBase[uniformProbeView]
 	painter *string
