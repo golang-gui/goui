@@ -371,7 +371,7 @@ func (sv *ScrollView) SetChild(content Widget) {
 		sv.viewport.WidgetBase.AddChild(sv.viewport, content)
 	}
 	sv.connectReveal()
-	sv.RequestLayout()
+	sv.requestChildLayout(sv, nil)
 	if content == nil {
 		sv.syncBars()
 	}

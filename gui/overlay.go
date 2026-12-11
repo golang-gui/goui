@@ -60,7 +60,7 @@ func (o *Overlay) SetChild(child Widget) {
 			o.children[0] = child
 		}
 	}
-	o.RequestLayout()
+	o.requestChildLayout(o, nil)
 }
 
 // AddOverlay appends a floating child above the current children. Adding the

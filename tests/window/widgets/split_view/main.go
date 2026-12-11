@@ -8,6 +8,7 @@
 // 默认为 UI 声明绑定；加 -gui 验证纯 GUI 控件。GOUI_PLAT_PAINTER=software
 // 或 opengl，Windows 可选 direct2d；GOUI_PLAT_SCALE=2 请求逻辑 2x。
 // -fallback-style 改用显式 GUI+widgets 兜底样式；环境变量只代表请求。
+// -virtual-list 自动验证嵌套分栏中的声明式虚拟列表；操作与预期见 list.go。
 // 初始：Native 900×600 DIP 窗口，Modern 亮色；左侧最小 120 DIP，右侧最小
 // 240 DIP，编辑区与终端上下分区，终端初始固定 140 DIP。左侧有输入框和滚动列表。
 // 透明抓取带初始5 DIP，线1 DIP；抓取带向两侧面板各覆盖2 DIP。
@@ -89,9 +90,12 @@ var document = strings.Repeat("SplitView text: edit, select and scroll independe
 func main() {
 	guiMode := flag.Bool("gui", false, "use imperative GUI instead of UI binding")
 	fallback := flag.Bool("fallback-style", false, "compose GUI and widgets fallback rules")
+	virtualList := flag.Bool("virtual-list", false, "验证虚拟列表滚动不会重测不变的分栏")
 	flag.Parse()
 	var err error
-	if *guiMode {
+	if *virtualList {
+		err = runVirtualListCheck()
+	} else if *guiMode {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 		err = runGUI(*fallback)

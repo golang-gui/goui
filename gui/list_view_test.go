@@ -109,6 +109,85 @@ func TestListViewDirectLayoutConsumesStyleBeforeRows(t *testing.T) {
 	}
 }
 
+func TestListViewRecyclingInvalidatesOnlyChangedExtents(t *testing.T) {
+	for _, mode := range []string{"unchanged", "bin", "width", "callback", "unmount"} {
+		t.Run(mode, func(t *testing.T) {
+			setTestApplication(t, nil)
+			lv := NewListView()
+			lv.SetModel(NewSliceListModel(make([]int, 100)))
+			d := &changingListDelegate{mockListDelegate: newMockListDelegate(nil)}
+			d.widths = map[int]float32{5: 100}
+			if mode == "width" {
+				d.widths[5] = 500
+			}
+			lv.SetDelegate(d)
+			sv := NewScrollView()
+			sv.SetChild(lv)
+			win := testWindowWithSurface(&window{surfaceBase: surfaceBase{rootBase: rootBase{width: 150, height: 30}}})
+			win.SetWidget(sv)
+			t.Cleanup(win.Destroy)
+			settle := func() {
+				t.Helper()
+				for range 10 {
+					win.updateStateStyles()
+					win.layoutFrame(sv)
+					if !win.layoutDirty && len(win.stateStyles) == 0 {
+						return
+					}
+				}
+				t.Fatal("初始布局未收敛")
+			}
+			settle()
+			// 模拟声明式Unbind释放行内子树，保留实际挂载／卸载顺序。
+			old := lv.items[0]
+			inner := new(WidgetBase)
+			bin := NewButton()
+			bin.SetChild(inner)
+			old.base().AddChild(old, bin)
+			settle()
+			if mode == "unmount" {
+				old.ConnectUnmount(lv.RequestLayout)
+			}
+			d.unbind = func() {
+				if mode == "bin" {
+					bin.SetChild(nil)
+				} else {
+					old.base().RemoveChild(bin)
+				}
+				if mode == "callback" {
+					lv.RequestLayout()
+				}
+			}
+			sv.SetScrollY(50)
+			if lv.items[5] == nil {
+				t.Fatal("滚动未实现目标行")
+			}
+			if want := mode != "unchanged" && mode != "bin"; win.layoutDirty != want {
+				t.Fatalf("范围／外部请求=%s，根布局失效=%t，期望%t", mode, win.layoutDirty, want)
+			}
+			if old.base().recyclingChildren {
+				t.Fatal("Unbind后仍保留行内树变更作用域")
+			}
+			info := lv.Snapshot()
+			if info.Role != RoleList || info.ItemCount != 100 || info.VisibleStart != 5 || len(info.Children) == 0 || info.Children[0].Role != RoleListItem || info.Children[0].Bounds.Y != 0 {
+				t.Fatal("虚拟行更替破坏了语义范围、角色或坐标", info)
+			}
+			if mode == "unchanged" || mode == "bin" {
+				// 回滚会插入前面的行并整理兄弟顺序，也不能失效宿主测量。
+				sv.SetScrollY(0)
+				if win.layoutDirty || lv.items[0] == nil {
+					t.Fatal("回滚仅更换可见行却请求了根布局")
+				}
+			} else {
+				settle()
+				if mode == "width" && sv.Snapshot().MaxScrollX <= 0 {
+					t.Fatal("最宽行进入后未发布横向滚动范围")
+				}
+			}
+		})
+	}
+}
+
 func TestListViewRevealEstimatedVariableAndOversizedRows(t *testing.T) {
 	for _, oversized := range []bool{false, true} {
 		lv := NewListView()
