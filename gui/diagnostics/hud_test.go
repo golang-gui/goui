@@ -228,10 +228,13 @@ func TestHUDTextReportsCompletedCPUFrames(t *testing.T) {
 		Frame: diagnostic.Frame{Completed: true, Total: 3 * time.Millisecond, End: time.Millisecond},
 	}
 	text = hudText(sample, true)
-	for _, part := range []string{"120.0", "3.00 ms", "1.00 ms", "OpenGL", "recent CPU frames"} {
+	for _, part := range []string{"120.0", "3.00 ms", "1.00 ms", "OpenGL"} {
 		if !strings.Contains(text, part) {
 			t.Fatal("HUD 统计口径或单位错误", text)
 		}
+	}
+	if last := text[strings.LastIndex(text, "\n")+1:]; last != "OpenGL" {
+		t.Fatal("HUD 末行应只显示绘制后端", text)
 	}
 	sample.Root.Idle = true
 	if text := hudText(sample, true); !strings.Contains(text, "Draw FPS   0\n") || !strings.Contains(text, "3.00 ms") {

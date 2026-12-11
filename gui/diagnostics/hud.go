@@ -233,5 +233,5 @@ func hudText(sample diagnostic.RootSample, ok bool) string {
 			backend = sample.Root.Backend
 		}
 	}
-	return fmt.Sprintf("Draw FPS   %s\nFrame   %s\nLayout   %s\nPaint   %s\nEnd   %s\n%s · recent CPU frames", fps, frame, layout, paint, end, backend)
+	return fmt.Sprintf("Draw FPS   %s\nFrame   %s\nLayout   %s\nPaint   %s\nEnd   %s\n%s", fps, frame, layout, paint, end, backend)
 }
