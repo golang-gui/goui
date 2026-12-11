@@ -41,6 +41,7 @@ type touchLauncher struct {
 	timer                   *gui.Timer
 	dir                     string
 	settings                launcherSettings
+	pixelSnap               *pixelSnapPreference
 	active                  *touchFeature
 	scenario                *scenario
 	transform               *transformScenario
@@ -53,8 +54,8 @@ type touchLauncher struct {
 	deadline                time.Time
 }
 
-func runLauncher(dir string, settings launcherSettings, auto bool, settingsErr error) {
-	l := &touchLauncher{dir: dir, settings: settings, auto: auto, deadline: time.Now().Add(90 * time.Second), liveText: ui.MakeState("正在读取绘制状态…")}
+func runLauncher(dir string, settings launcherSettings, auto bool, settingsErr error, preference *pixelSnapPreference) {
+	l := &touchLauncher{dir: dir, settings: settings, pixelSnap: preference, auto: auto, deadline: time.Now().Add(90 * time.Second), liveText: ui.MakeState("正在读取绘制状态…")}
 	if settingsErr != nil {
 		l.notice = "读取启动设置失败，使用本次默认值：" + settingsErr.Error()
 	}
@@ -169,10 +170,10 @@ func (l *touchLauncher) begin(feature touchFeature) {
 	viewMode = l.settings.View
 	complete := func() { l.result = "校验通过"; l.app.RequestUpdate() }
 	if feature.transform {
-		l.transform = newTransformScenario(l.dir, feature.auto, false)
+		l.transform = newTransformScenario(l.dir, feature.auto, false, l.pixelSnap)
 		l.transform.capture, l.transform.onComplete = l.capture, complete
 	} else {
-		l.scenario = newScenario(l.dir, feature.auto, feature.motion, false, feature.fractional, l.settings.Dark)
+		l.scenario = newScenario(l.dir, feature.auto, feature.motion, false, feature.fractional, l.settings.Dark, l.pixelSnap)
 		l.scenario.capture, l.scenario.onComplete = l.capture, complete
 	}
 	l.app.RequestUpdate()

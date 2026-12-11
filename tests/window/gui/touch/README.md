@@ -38,6 +38,35 @@ go run ./tests/window/gui/touch -auto -ui -painter opengl
 `-painter software/opengl/direct2d` 覆盖配置；显式指定后核对实际 Backend，降级则失败。
 成功输出与报告的 `backend` 均记录实际后端，`painter` 只记录显式请求（默认空）。
 `GOUI_PLAT_SCALE=1/2` 检查布局和像素倍率。
+
+使用 `-pixel-snap auto/custom/none` 在启动时选择整个用例的像素对齐策略，GUI、UI、
+`-fractional`、`-motion` 和 `-transform` 均适用。例如：
+
+```sh
+go run ./tests/window/gui/touch -fractional -pixel-snap auto
+go run ./tests/window/gui/touch -fractional -pixel-snap custom -ui
+go run ./tests/window/gui/touch -fractional -pixel-snap none -painter opengl
+```
+
+显式参数只接受上述三个值，在创建应用和 Painter 前设置环境变量，桌面和移动端使用
+同一路径。启动参数优先于外部 `GOUI_PIXEL_SNAP`，其次是用例保存的选择，最后为
+`auto`。窗口标题、状态和报告中的 `pixelSnap` 记录本次启动实际策略。
+
+不指定启动参数和外部环境变量时，点击 `Next start` 按钮按 `auto → custom → none`
+循环选择；按钮文字和报告中的 `nextPixelSnap` 表示已经保存的下次启动策略。
+选择不修改当前环境或绘制，须完全退出并重新启动进程后才生效。普通前后台切换、
+旋转或 Activity 重建不会应用新选择。启动参数或环境覆盖时按钮禁用，显示
+`override`，报告 `pixelSnapOverride=true`；移除覆盖后仍会恢复保存的选择。
+设置保存在报告目录的 `pixel-snap` 文件；删除该文件可复位为 `auto`。
+
+- `auto`：按图元默认规则自动对齐，允许局部关闭、`Prefer` 和显式 `SnapRect`。
+- `custom`：底层默认连续绘制，上层 `Prefer` 和 `SnapRect` 仍可对齐；样式中的主动
+  对齐也有效，因此不等同于全部连续绘制。
+- `none`：禁用自动和主动几何对齐，包括文字整体原点；`SnapRect` 返回原值。
+
+这些模式不切换文字 Hinting、抗锯齿或图片采样方式。可对照观察滚动时文字、背景、
+边框的位移量化和清晰度变化；本例没有为 Widget 树增加 PixelSnap 继承。
+
 自动场景等待有效布局、绘制和宿主焦点，20 秒超时；成功输出 TOUCH PASS 并退出。
 `-launcher -auto`通过正常事件分发进入全部七个入口的GUI/UI版本，检查校验结果、
 手动点击和变换复位、返回后旧计时器停止，90秒上限；全部通过后退出。
@@ -62,6 +91,11 @@ go run ./cmd/goui build -config tests/window/gui/touch/goui.toml -target ios/arm
 Software；报告中的`backend`给出实际选择。显式选择后端时会核对，不把降级计为
 请求的后端通过。GUI/UI、主题和功能可在应用内切换，后端和缩放按上述方式保存。
 设备包另行签名后安装，模拟器结果不代表物理触屏、Pencil 或系统键盘通过。
+Android/iOS 同一安装包内使用 `Next start` 选择策略，完全结束应用进程再重新启动，
+无需重新构建或安装。启动代码在创建应用前读取保存的选择并设置 `GOUI_PIXEL_SNAP`，
+后端在 Painter 创建时保存该策略。已有 Painter 不随运行中的环境变化而改变。
+Android 设置位于应用 cache/goui-touch，清除缓存或系统回收缓存后复位；iOS 位于
+Documents/Touch。卸载应用同样清除保存选择。实际与待生效策略可从界面和报告确认。
 
 1. 轻点滚动容器内的 Tap 或容器外的 Tap outside scroll：Count／Plain 立即增加一次，
    不等待反馈期限；两者短轻点都有短暂可见反馈。容器内按住约100ms可见 Pressed，
@@ -82,7 +116,8 @@ Software；报告中的`backend`给出实际选择。显式选择后端时会核
 ## 报告、复位与退出
 
 每 50 ms 原子更新 `touch.json`，包含 count、rows、down/up/cancel、scroll、checked、
-selection、控件宿主局部边界、可见性、实际后端和自动模式结果。边界可用于生成
+selection、控件宿主局部边界、可见性、实际后端、`pixelSnap`、`nextPixelSnap`、
+`pixelSnapOverride` 和自动模式结果。边界可用于生成
 原生操作坐标，最终效果仍须断言；不把固定等待当作布局或原生窗口已就绪。
 `rowCount`为列表总项数，`rows`仍表示行点击次数；`maxScroll`为最大纵向偏移。
 `bounds`包含完整 ContentBox（safe-area）、退让后的页面（page）及首尾行，方便
@@ -139,3 +174,18 @@ Windows追加 `-native -painter direct2d`，以系统Touch Injection取得真实
 此场景通过不等于物理设备手感验收。手工还应检查停住再松手、边界、惯性中继续
 拖动、禁用／隐藏与内容替换。键鼠应继续可用，系统触控板momentum不受本地
 TouchInertia开关影响。滚轮平滑用例明确设置40 DIP步长，避免系统字体差异改变目标。
+
+## 小数位移与像素策略对照
+
+`-fractional` 使用交替小数行高，每个已绘制帧推进 0.1 DIP，手工模式在超过100 DIP后
+复位循环。分别以三种 `-pixel-snap` 策略启动，观察文字、圆角、背景和边框在分数帧的
+采样或位移变化；`auto` 下独立图元可以在不同帧跨越像素边界，不要求整行同步取整。
+
+加 `-auto` 后，逐帧断言前三行的位置与同一个连续滚动偏移一致，行宽、高和X坐标
+保持不变；窗口和可用桌面须足够大，能完整显示前三行。仅在整数物理像素位移处，
+要求包含三行及间距的整个区域按已知位移保持
+原像素；使用同后端预乘RGBA8，每通道允许1级覆盖率量化误差，不搜索其他位移。
+分数帧允许按所选策略改变覆盖率，不使用整块整数像素匹配代替连续绘制的正确性。
+至少100帧后停到整数物理像素位移，断言像素检查实际执行，并通过正常鼠标分发验证
+行命中。报告 `fractionalPixelChecks` 给出像素对照次数。
+`FRACTIONAL PASS` 表示几何、整数位移像素与输入断言通过，不代表运动观感已验收。

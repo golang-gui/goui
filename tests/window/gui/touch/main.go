@@ -5,6 +5,9 @@
 // 应用进程并重新打开才生效；首页分别显示当前实际后端、倍率和下次启动设置。
 // 桌面 -auto/-motion/-fractional/-transform 保留直接验收入口，-ui 选择声明式；
 // -launcher -auto 验证首页的14次进入/返回和复位。显式 -painter 核对实际后端。
+// -pixel-snap auto/custom/none 在创建应用前设置环境，GUI/UI 与移动端使用相同路径。
+// Next start 保存下次进程启动的策略；启动参数、环境、保存选择依次优先。
+// 有启动覆盖时选择按钮禁用，保存不改变当前绘制，须终止进程后重启。
 // 基础触摸页：Count: 0 | Plain: 0、滚动容器外的普通按钮、输入框、Tap、Switch 和行按钮。
 // 页面由 ContentBox 按四边建议区域摆放，内部保留16 DIP间距；列表共64项 Row 00—63。
 // 旋转后状态栏、普通按钮和滚动视口仍在建议区域内；上下滑动可到达列表首尾。
@@ -17,8 +20,8 @@
 // 20 秒超时。自动通过不代表原生触屏通过；桌面目前只验证鼠标回归和合成触摸。
 // 报告含边界、计数、滚动和选区，便于独立断言，不以启动或截图作为通过。
 // -auto等待普通按钮/容器内按钮的短轻点反馈实际绘制并结束，再验证按住后滑动取消。
-// 副作用：仅测试窗口及自己的报告；不启动键盘、访问剪贴板或修改系统配置。
-// 复位：返回首页后重新进入；settings.json 保留启动设置，删除可恢复默认。
+// 副作用：测试窗口、报告和私有 PixelSnap 选择文件；不启动键盘、访问剪贴板或修改系统配置。
+// 复位：返回首页后重新进入；删除 settings.json 和 pixel-snap 可恢复启动设置默认值。
 // 退出：窗口关闭或报告目录创建 stop；移动也可系统终止。
 // 运动验收：-motion（可加 -ui）验证滚轮经过中间帧再到80 DIP；正常Up后偏移继续增加；
 // 再次轻点只停止惯性、不激活行。20秒超时非零退出，成功输出MOTION PASS。
@@ -26,9 +29,9 @@
 // 手工：快速滑动后松手应减速，停住再松手不滑行；惯性中再次按下并继续拖动应跟手。
 // 连续绘制：-fractional（可加-ui）使相邻行采用不同的小数高度，每个已绘制帧前进
 // 0.1 DIP。观察文字、圆角和背景的相对位置是否稳定，停止后不能逐行跳回。
-// 加-auto先检查11帧三行文字/边框共享整数像素位移，100帧后检查语义位移和
-// 正常鼠标事件分发命中并退出；FRACTIONAL PASS
-// 仅表示几何/输入断言通过，视觉需观察；可用-painter指定Software/OpenGL/Direct2D，
+// 加-auto逐帧检查三行连续DIP几何，并在整数物理像素位移处比较整块像素；
+// 至少100帧后停到整数物理像素位移，检查正常鼠标事件分发命中并退出；FRACTIONAL PASS
+// 仅表示几何、整数位移像素和输入断言通过，视觉需观察；可用-painter指定Software/OpenGL/Direct2D，
 // -dark检查暗色，GOUI_PLAT_SCALE选择可覆盖的平台倍率。
 package main
 
@@ -58,6 +61,7 @@ import (
 
 var painterName string
 var viewMode = "gui"
+var activePixelSnap string
 
 const rowCount = 64
 
@@ -72,6 +76,10 @@ func require(ok bool, message string) {
 	}
 }
 func mobile() bool { return runtime.GOOS == "android" || runtime.GOOS == "ios" }
+
+func pixelSnapPolicy() string {
+	return activePixelSnap
+}
 
 // 只有命令行/构建参数明确指定后端时，才将平台回退视为验收失败。
 func checkPainter(backend string) {
@@ -96,6 +104,7 @@ type scenario struct {
 	ownsCapture                     bool
 	backend                         string
 	dark                            bool
+	pixelSnap                       *pixelSnapPreference
 	app                             gui.Application
 	host                            gui.Surface
 	timer                           *gui.Timer
@@ -104,10 +113,11 @@ type scenario struct {
 	motionAuto, nativeMotion        bool
 	fractional                      bool
 	fractionalFrame                 int
-	fractionalOrigin                float32
+	fractionalBounds                [3]geometry.Rectangle
 	fractionalScale                 float32
 	fractionalImage                 image.Image
 	fractionalROI                   image.Rectangle
+	fractionalPixelChecks           int
 	releaseOffset                   float32
 	motionPoint                     geometry.Point
 	pressPoint                      geometry.Point
@@ -138,7 +148,12 @@ func main() {
 	fractional := flag.Bool("fractional", false, "小数行高和连续位移绘制验收")
 	motion := flag.Bool("motion", false, "验证平滑滚轮、触摸惯性和轻点接管后退出")
 	launcher := flag.Bool("launcher", false, "显示功能首页；与-auto组合验证入口切换")
+	pixelSnap := flag.String("pixel-snap", "", "启动像素对齐策略 auto/custom/none（优先于环境和保存的选择）")
 	flag.Parse()
+	if *pixelSnap != "" && !validPixelSnap(*pixelSnap) {
+		fmt.Fprintln(os.Stderr, "-pixel-snap 只接受 auto、custom 或 none：", *pixelSnap)
+		os.Exit(2)
+	}
 	dir := filepath.Join(os.TempDir(), "goui-touch")
 	if runtime.GOOS == "ios" {
 		home, err := os.UserHomeDir()
@@ -146,7 +161,11 @@ func main() {
 		dir = filepath.Join(home, "Documents", "Touch")
 	}
 	must(os.MkdirAll(dir, 0700))
+	preference, err := loadPixelSnapPreference(dir, *pixelSnap)
+	must(err)
+	activePixelSnap = preference.current
 	fmt.Println("TOUCH reports:", dir)
+	fmt.Println("TOUCH PixelSnap:", pixelSnapPolicy())
 	if *uiMode {
 		viewMode = "ui"
 	}
@@ -173,15 +192,15 @@ func main() {
 		painterName = settings.Painter
 		must(os.Setenv("GOUI_PLAT_PAINTER", settings.Painter))
 		must(os.Setenv("GOUI_PLAT_SCALE", settings.Scale))
-		runLauncher(dir, settings, *auto, err)
+		runLauncher(dir, settings, *auto, err, preference)
 		return
 	}
 	if painterName != "" {
 		must(os.Setenv("GOUI_PLAT_PAINTER", painterName))
 	}
-	a := newScenario(dir, *auto, *motion, *native, *fractional, *dark)
+	a := newScenario(dir, *auto, *motion, *native, *fractional, *dark, preference)
 	if *transform {
-		runTransformScenario(dir, *auto, *native)
+		runTransformScenario(dir, *auto, *native, preference)
 		return
 	}
 	if *uiMode || viewMode == "ui" {
@@ -197,7 +216,7 @@ func main() {
 			if mobile() {
 				return root.Surface(ui.Surface("main").Content(a.uiContent()).OnAfterPaint(after))
 			}
-			return root.Windows(ui.Window("main").Title("GOUI Touch").Size(420, 680).Content(a.uiContent()).OnAfterPaint(after))
+			return root.Windows(ui.Window("main").Title("GOUI Touch | PixelSnap "+pixelSnapPolicy()).Size(420, 680).Content(a.uiContent()).OnAfterPaint(after))
 		}))
 	} else {
 		app, err := gui.NewApplication("org.golanggui.Touch")
@@ -216,7 +235,7 @@ func main() {
 			a.start(app, host)
 			host.ConnectAfterPaint(func(p gui.Painter, _ geometry.Rectangle) { a.afterPaint(p) })
 			if w, ok := host.(gui.Window); ok {
-				must(w.SetTitle("GOUI Touch"))
+				must(w.SetTitle("GOUI Touch | PixelSnap " + pixelSnapPolicy()))
 				must(w.Show())
 			}
 		})
@@ -224,8 +243,8 @@ func main() {
 	}
 }
 
-func newScenario(dir string, auto, motion, native, fractional, dark bool) *scenario {
-	return &scenario{dir: dir, auto: auto, motionAuto: motion, nativeMotion: native, fractional: fractional, dark: dark, deadline: time.Now().Add(20 * time.Second), value: ui.MakeState([2]int{})}
+func newScenario(dir string, auto, motion, native, fractional, dark bool, preference *pixelSnapPreference) *scenario {
+	return &scenario{dir: dir, pixelSnap: preference, auto: auto, motionAuto: motion, nativeMotion: native, fractional: fractional, dark: dark, deadline: time.Now().Add(20 * time.Second), value: ui.MakeState([2]int{})}
 }
 
 func (a *scenario) afterPaint(p gui.Painter) {
@@ -243,7 +262,7 @@ func (a *scenario) afterPaint(p gui.Painter) {
 }
 func (a *scenario) statusText() string {
 	value := a.value.Get()
-	return fmt.Sprintf("Count: %d | Plain: %d", value[0], value[1])
+	return fmt.Sprintf("Count: %d | Plain: %d | Snap: %s", value[0], value[1], pixelSnapPolicy())
 }
 func (a *scenario) tapped() {
 	a.count++
@@ -268,6 +287,7 @@ func (a *scenario) guiContent() gui.Widget {
 	status := gui.NewLabel(a.statusText())
 	status.SetID("status")
 	root.AddChild(status)
+	root.AddChild(a.pixelSnap.guiControl())
 	plain := gui.NewButton()
 	plain.SetID("plain-action")
 	plain.SetChild(gui.NewLabel("Tap outside scroll"))
@@ -317,7 +337,7 @@ func (a *scenario) uiContent() ui.View {
 	for i := range rowCount {
 		children = append(children, ui.Button(fmt.Sprintf("Row %02d", i)).ID(fmt.Sprintf("row-%02d", i)).MinSize(0, a.rowHeight(i)).OnClick(func() { a.rows++ }))
 	}
-	page := ui.VBox(ui.Build(func() ui.View { return ui.Label(a.statusText()).ID("status") }), ui.Button("Tap outside scroll").ID("plain-action").MinSize(0, 48).OnClick(a.plainTapped), ui.ScrollView(ui.VBox(children...).Spacing(12).CrossAlign(layout.CrossStretch)).Direction(ui.ScrollVertical).ID("scroll")).Spacing(12).CrossAlign(layout.CrossStretch).Padding(16).ID("page")
+	page := ui.VBox(ui.Build(func() ui.View { return ui.Label(a.statusText()).ID("status") }), a.pixelSnap.uiControl(), ui.Button("Tap outside scroll").ID("plain-action").MinSize(0, 48).OnClick(a.plainTapped), ui.ScrollView(ui.VBox(children...).Spacing(12).CrossAlign(layout.CrossStretch)).Direction(ui.ScrollVertical).ID("scroll")).Spacing(12).CrossAlign(layout.CrossStretch).Padding(16).ID("page")
 	return ui.ContentBox(page).ID("safe-area")
 }
 func (a *scenario) start(app gui.Application, host gui.Surface) {
@@ -513,7 +533,7 @@ func (a *scenario) save() {
 		return
 	}
 	bounds := map[string]geometry.Rectangle{}
-	for _, id := range []string{"safe-area", "page", "editor", "action", "plain-action", "switch", "scroll", "status", "row-00", fmt.Sprintf("row-%02d", rowCount-1)} {
+	for _, id := range []string{"safe-area", "page", "editor", "action", "plain-action", "switch", "scroll", "status", "pixel-snap", "row-00", fmt.Sprintf("row-%02d", rowCount-1)} {
 		if w := gui.FindWidget(a.host, id); w != nil {
 			bounds[id] = w.Snapshot().Bounds
 		}
@@ -540,7 +560,7 @@ func (a *scenario) save() {
 	if w := gui.FindWidget(a.host, "plain-action"); w != nil {
 		plainPressed = w.Snapshot().Pressed
 	}
-	data, err := json.MarshalIndent(map[string]any{"pid": os.Getpid(), "focused": a.host.Focused(), "view": viewMode, "painter": painterName, "backend": a.backend, "auto": a.auto || a.motionAuto, "motion": a.motionAuto, "fractional": a.fractional, "stage": a.stage, "sampleTime": a.sampledTime.String(), "samples": a.nativeSamples, "verified": a.verified, "stopped": a.stopped, "count": a.count, "plainCount": a.plainCount, "rows": a.rows, "rowCount": rowCount, "frames": a.frames, "down": a.down, "up": a.up, "cancel": a.cancel, "bounds": bounds, "scroll": scroll, "maxScroll": maxScroll, "selection": selection, "checked": checked, "pressed": pressed, "plainPressed": plainPressed, "feedbackPainted": a.feedbackPainted, "tapFeedbackPainted": a.tapFeedbackPainted, "plainFeedbackPainted": a.plainFeedbackPainted, "visible": a.host.Visible()}, "", "  ")
+	data, err := json.MarshalIndent(map[string]any{"pid": os.Getpid(), "focused": a.host.Focused(), "view": viewMode, "painter": painterName, "backend": a.backend, "pixelSnap": pixelSnapPolicy(), "nextPixelSnap": a.pixelSnap.next.Get(), "pixelSnapOverride": a.pixelSnap.overridden, "auto": a.auto || a.motionAuto, "motion": a.motionAuto, "fractional": a.fractional, "fractionalPixelChecks": a.fractionalPixelChecks, "stage": a.stage, "sampleTime": a.sampledTime.String(), "samples": a.nativeSamples, "verified": a.verified, "stopped": a.stopped, "count": a.count, "plainCount": a.plainCount, "rows": a.rows, "rowCount": rowCount, "frames": a.frames, "down": a.down, "up": a.up, "cancel": a.cancel, "bounds": bounds, "scroll": scroll, "maxScroll": maxScroll, "selection": selection, "checked": checked, "pressed": pressed, "plainPressed": plainPressed, "feedbackPainted": a.feedbackPainted, "tapFeedbackPainted": a.tapFeedbackPainted, "plainFeedbackPainted": a.plainFeedbackPainted, "visible": a.host.Visible()}, "", "  ")
 	must(err)
 	path := filepath.Join(a.dir, "touch.json")
 	must(os.WriteFile(path+".tmp", data, 0600))
@@ -672,15 +692,29 @@ func (a *scenario) exerciseFractional() {
 		return
 	}
 	a.fractionalFrame = a.frames
-	if a.stage == 0 {
-		a.fractionalOrigin = row.Snapshot().Bounds.Y
-	}
 	actual := scroll.ScrollY()
-	if a.auto && a.stage <= 10 {
+	for i := range a.fractionalBounds {
+		bounds := gui.FindWidget(a.host, fmt.Sprintf("row-%02d", i)).Snapshot().Bounds
+		if a.stage == 0 {
+			a.fractionalBounds[i] = bounds
+		}
+		original := a.fractionalBounds[i]
+		require(math.Abs(float64(bounds.Y+actual-original.Y)) < .001, fmt.Sprintf("行%d的语义位置与连续滚动位移不一致", i))
+		if a.auto {
+			require(bounds.X == original.X && bounds.Width == original.Width && bounds.Height == original.Height, fmt.Sprintf("行%d的小数滚动改变了横向位置或尺寸", i))
+		}
+	}
+	if a.auto {
 		a.compareFractionalPixels(row)
 	}
-	require(math.Abs(float64(row.Snapshot().Bounds.Y+actual-a.fractionalOrigin)) < .001, "语义位置与实际位移不一致")
 	if a.auto && a.stage >= 100 {
+		physical := float64(actual * a.fractionalScale)
+		if math.Abs(physical-math.Round(physical)) > .001 {
+			scroll.SetScrollY(float32(math.Ceil(physical)) / a.fractionalScale)
+			a.stage++
+			return
+		}
+		require(a.fractionalPixelChecks > 0, "未验证整数物理像素位移的绘制结果")
 		point := row.Snapshot().Bounds.Center()
 		for _, kind := range []events.EventType{events.PointerDown, events.PointerUp} {
 			buttons := events.PointerButtons(0)
@@ -691,11 +725,15 @@ func (a *scenario) exerciseFractional() {
 		}
 		require(a.rows == 1, "连续小数滚动后鼠标未命中实际行")
 		a.verified = true
+		fmt.Println("FRACTIONAL PIXELS PASS", viewMode, a.backend, "PixelSnap=", pixelSnapPolicy(), "checks=", a.fractionalPixelChecks)
 		fmt.Println("FRACTIONAL PASS", viewMode, a.backend, "geometry and hit testing")
 		a.complete()
 		return
 	}
 	next := actual + .1
+	if a.auto {
+		next = float32(a.stage+1) / 10
+	}
 	if !a.auto && next > 100 {
 		next = 0
 	}
@@ -704,42 +742,36 @@ func (a *scenario) exerciseFractional() {
 }
 
 // 原生后端的8位预乘RGBA对照，容许每通道1级的覆盖率量化误差。
-// 整块区域必须共享同一个整数物理像素位移，不能逐行寻找不同匹配。
+// 仅在整数物理像素位移处要求整块像素平移一致；分数帧允许按策略重新采样。
+// 位移由连续DIP几何独立给出，不逐行搜索或猜测匹配位置。
 func (a *scenario) compareFractionalPixels(row gui.Widget) {
 	scale := a.fractionalScale
 	require(scale > 0, "没有有效的绘制倍率")
+	shift := float64((row.Snapshot().Bounds.Y - a.fractionalBounds[0].Y) * scale)
+	if math.Abs(shift-math.Round(shift)) > .001 {
+		return
+	}
 	img, err := gui.RenderWidget(a.host.Widget(), scale)
 	must(err)
 	if a.fractionalImage == nil {
 		first, last := row.Snapshot().Bounds, gui.FindWidget(a.host, "row-02").Snapshot().Bounds
 		a.fractionalROI = image.Rect(int((first.X+4)*scale), int((first.Y+4)*scale), int((first.X+first.Width-4)*scale), int((last.Y+last.Height-4)*scale))
+		require(!a.fractionalROI.Empty() && a.fractionalROI.In(img.Bounds()), "像素对照需要完整显示前三行，请增大窗口或可用桌面")
 		a.fractionalImage = img
 		return
 	}
-	expected := -float64(float32(a.stage) / 10 * scale)
-	for dy := int(math.Floor(expected)) - 1; dy <= int(math.Ceil(expected))+1; dy++ {
-		match := true
-		for y := a.fractionalROI.Min.Y; y < a.fractionalROI.Max.Y && match; y++ {
-			for x := a.fractionalROI.Min.X; x < a.fractionalROI.Max.X; x++ {
-				r, g, b, alpha := img.At(x, y+dy).RGBA()
-				rr, gg, bb, aa := a.fractionalImage.At(x, y).RGBA()
-				for _, d := range []int{int(r) - int(rr), int(g) - int(gg), int(b) - int(bb), int(alpha) - int(aa)} {
-					if d < -257 || d > 257 {
-						match = false
-						break
-					}
-				}
-				if !match {
-					break
+	dy := int(math.Round(shift))
+	require(a.fractionalROI.Add(image.Pt(0, dy)).In(img.Bounds()), "整数位移后的像素对照区域越界")
+	for y := a.fractionalROI.Min.Y; y < a.fractionalROI.Max.Y; y++ {
+		for x := a.fractionalROI.Min.X; x < a.fractionalROI.Max.X; x++ {
+			r, g, b, alpha := img.At(x, y+dy).RGBA()
+			rr, gg, bb, aa := a.fractionalImage.At(x, y).RGBA()
+			for _, d := range []int{int(r) - int(rr), int(g) - int(gg), int(b) - int(bb), int(alpha) - int(aa)} {
+				if d < -257 || d > 257 {
+					panic(fmt.Sprintf("整数物理像素位移后绘制不一致：frame=%d backend=%s scale=%g snap=%s shift=%d pixel=(%d,%d)", a.stage, a.backend, scale, pixelSnapPolicy(), dy, x, y))
 				}
 			}
-		}
-		if match {
-			if a.stage == 10 {
-				fmt.Println("FRACTIONAL PIXELS PASS", viewMode, a.backend, "scale=", scale)
-			}
-			return
 		}
 	}
-	panic(fmt.Sprintf("小数滚动发生局部跳动或重采样：frame=%d backend=%s scale=%g", a.stage, a.backend, scale))
+	a.fractionalPixelChecks++
 }
