@@ -46,6 +46,63 @@ func arrangeSplit(v *SplitView, main, cross float32) {
 	v.Measure(layout.Tight(size))
 	v.Arrange(geometry.Rectangle{Size: size})
 }
+
+func TestSplitViewTightMeasurementUsesAssignedSizes(t *testing.T) {
+	for _, direction := range []layout.Direction{layout.DirectionHorizontal, layout.DirectionVertical} {
+		for _, mode := range []string{"ratio", "start", "end"} {
+			t.Run(fmt.Sprintf("%v/%s", direction, mode), func(t *testing.T) {
+				v := splitFixture(direction)
+				switch mode {
+				case "ratio":
+					v.SetRatio(.35)
+				case "start":
+					v.SetStartSize(240)
+				case "end":
+					v.SetEndSize(150)
+				}
+				start := v.StartChild().LayoutManager().(*splitTestLayout)
+				end := v.EndChild().LayoutManager().(*splitTestLayout)
+				size := v.size(801, 200)
+				if got := v.Measure(layout.Tight(size)).Size; got != size {
+					t.Fatal("紧约束测量改变了父级尺寸", got)
+				}
+				if start.measures != 1 || end.measures != 1 {
+					t.Fatalf("已知分配仍探测自然尺寸：start=%d end=%d", start.measures, end.measures)
+				}
+				v.Arrange(geometry.Rectangle{Size: size})
+				if start.measures != 1 || end.measures != 1 {
+					t.Fatal("Arrange未复用相同最终约束的测量")
+				}
+			})
+		}
+	}
+}
+
+func TestSplitViewNestedTightMeasurementsStayBounded(t *testing.T) {
+	for _, depth := range []int{1, 2, 4, 8} {
+		t.Run(fmt.Sprintf("depth=%d", depth), func(t *testing.T) {
+			var child gui.Widget = splitTestChild(10, 20)
+			leaves := []*splitTestLayout{child.LayoutManager().(*splitTestLayout)}
+			for range depth {
+				v := NewSplitView(layout.DirectionHorizontal)
+				v.SetRatio(.5)
+				v.SetStartChild(child)
+				end := splitTestChild(10, 20)
+				leaves = append(leaves, end.LayoutManager().(*splitTestLayout))
+				v.SetEndChild(end)
+				child = v
+			}
+			size := geometry.Size{Width: 4096, Height: 200}
+			child.Measure(layout.Tight(size))
+			child.Arrange(geometry.Rectangle{Size: size})
+			for i, leaf := range leaves {
+				if leaf.measures != 1 {
+					t.Fatalf("深度%d叶节点%d测量%d次，期望一次", depth, i, leaf.measures)
+				}
+			}
+		})
+	}
+}
 func checkSplit(t *testing.T, v *SplitView, start, end float32) {
 	t.Helper()
 	a, b := v.Sizes()

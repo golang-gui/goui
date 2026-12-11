@@ -313,10 +313,21 @@ type splitPane struct {
 
 func newSplitPane() *splitPane {
 	p := new(splitPane)
-	p.SetLayoutManager(layout.NewFillLayout())
+	p.SetLayoutManager(new(splitPaneLayout))
 	return p
 }
 func (p *splitPane) present() bool { return p.child != nil && p.child.Visible() }
+
+// A pane transparently forwards its allocation constraints. Loosening a tight
+// allocation here would restart natural-size probes in every nested SplitView.
+type splitPaneLayout struct{ layout.FillLayout }
+
+func (*splitPaneLayout) Measure(children []layout.Child, c layout.Constraint) layout.Measurement {
+	if len(children) == 0 {
+		return layout.Measurement{}.Constrain(c)
+	}
+	return children[0].Measure(c).Constrain(c)
+}
 
 type splitLimit struct{ min, max float32 }
 
@@ -384,10 +395,20 @@ func (l *splitLayout) natural(children []layout.Child, maximum geometry.Size) (s
 
 func (l *splitLayout) Measure(children []layout.Child, c layout.Constraint) layout.Measurement {
 	v := l.view
-	s, e := l.natural(children, c.Max)
+	// A bounded tight main axis and an explicit preference already determine
+	// the allocation. Natural probes would only evict the final-size caches,
+	// multiplying repeated work in nested splits.
+	fixed := v.active() && v.preference.mode != splitAuto && v.axis(c.Min) == v.axis(c.Max) && v.axis(c.Max) < layout.Inf
+	var s, e layout.Measurement
+	if !fixed {
+		s, e = l.natural(children, c.Max)
+	}
 	main := v.axis(s.Size) + v.axis(e.Size)
 	if v.active() {
 		main += v.lineWidth()
+	}
+	if fixed {
+		main = v.axis(c.Max)
 	}
 	cross := max(v.cross(s.Size), v.cross(e.Size))
 	result := c.Clamp(v.size(main, cross))
@@ -396,8 +417,12 @@ func (l *splitLayout) Measure(children []layout.Child, c layout.Constraint) layo
 	if v.active() {
 		a := max(0, v.axis(result)-v.lineWidth())
 		position := splitAllocate(a, v.preference, v.axis(s.Size), v.axis(e.Size), v.start.limits(v), v.end.limits(v))
-		s = children[0].Measure(layout.Constraint{Min: v.size(position, 0), Max: v.size(position, v.cross(c.Max))})
-		e = children[1].Measure(layout.Constraint{Min: v.size(a-position, 0), Max: v.size(a-position, v.cross(c.Max))})
+		crossMin := float32(0)
+		if fixed {
+			crossMin = v.cross(c.Min)
+		}
+		s = children[0].Measure(layout.Constraint{Min: v.size(position, crossMin), Max: v.size(position, v.cross(c.Max))})
+		e = children[1].Measure(layout.Constraint{Min: v.size(a-position, crossMin), Max: v.size(a-position, v.cross(c.Max))})
 		result = c.Clamp(v.size(v.axis(result), max(v.cross(s.Size), v.cross(e.Size))))
 	}
 	return layout.Measured(result)
