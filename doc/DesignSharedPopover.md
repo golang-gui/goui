@@ -5,13 +5,14 @@
 
 ## 两个概念和唯一实际宿主
 
-Popover 是完整的 GUI 弹层，拥有 Root、控件树、布局、输入、焦点、帧、原生 Popup 和
-Painter。SharedPopover 是轻量客户端，仅保存配置与内容引用，并协调使用最近呈现宿主的缓存。
+Popover 是完整的 GUI 弹层，拥有 Root、控件树、布局、输入、焦点和帧。其私有呈现实现
+选择 Native 或 Overlay：前者拥有原生 Popup 和 Painter，后者借用 owner 的目标。SharedPopover 是轻量客户端，仅保存配置与内容引用，并协调使用最近呈现宿主的缓存。
 不增加 ReusedPopover 或另一种实际 Root。
 
 Window 与普通 Popover 的私有共享子槽各缓存一个普通 `*popover`；槽本身不实现 Root、
 不嵌入 rootBase。独立创建的普通 Popover 不占窗口共享槽，也可提供自己的共享子槽。
-每层的 Root、Popup 和 Painter 在正常反复显示和同层客户端切换中保持同一身份。
+每层 Root 在正常反复显示和同层客户端切换中保持同一身份；Native 的 Popup/Painter
+保持身份，Overlay 复用 owner 的 Painter。承载选择与共同生命周期见 [Popover](DesignPopup.md)。
 
 `Widget.Root()` 返回实际普通 Popover。它是借用对象；能进行类型断言不等于取得缓存
 宿主的所有权。SharedPopover 句柄不实现 Root，Destroy 永远不销毁共享宿主。
@@ -50,7 +51,7 @@ SharedPopover.Show 才创建。每次显示都完整设置当前内容、锚点�
 
 B 替换 A：校验目标和模态准入 → Hide A → 完成关闭通知 → 检查代次 → 卸载旧内容 →
 应用 B 配置及内容 → 调用普通 Popover.Show。若 A.Closed 打开 C，B 取消并保留 C。
-返回可用 errors.Is 判断的 ErrPopoverSuperseded；真实原生错误保留原因。
+返回可用 errors.Is 判断的 ErrPopoverSuperseded；真实呈现错误保留原因。
 
 Hide 只结束自身显示，保留至多一份挂载树；同客户端重开不重复挂载。换客户端才卸载。
 Destroy、锚点卸载或替换已缓存的内容只移除自身缓存和连接，不销毁原生资源。旧客户端
@@ -67,7 +68,8 @@ SharedPopover 迁移到另一呈现宿主时改用目标缓存，源缓存留下
 
 ## 通用显示与平台职责
 
-普通与缓存 Popover 使用同一个 Show，不再有 show(false)/show(true) 两条路径。
+普通与缓存 Popover 使用同一个 Show。以下隐藏准备和原生尺寸反馈描述 Native；
+Overlay 使用相同定位与布局，随后请求 owner 帧，不伪造原生尺寸通知。
 隐藏阶段 Measure → 提交尺寸 → ClientSize 查询实际 DIP/像素 → Arrange → 按锚点与
 工作区定位。移动改变 backing scale 时有限地重新确认尺寸，未收敛不得显示。
 
@@ -80,8 +82,9 @@ DirectComposition 解除旧 Visual 内容并 Commit/WaitForCommitCompletion，�
 后重新挂接；Software 转发其原生上传呈现失效。后端不感知 SharedPopover 或抢占。
 不以等待、坐标补偿、反复重绘或重建原生窗口代替资源与呈现正确性。
 
-共享缓存首次创建沿用透明能力协商，仅创建阶段的 Unsupported/Unavailable 能力失败
-允许改为不透明配置；布局、定位和普通 Show 错误不得触发能力降级。
+Native 创建阶段保留透明能力协商，仅相应创建失败允许尝试不透明配置。明确不支持
+原生 Popup 时 Auto 可以采用 Overlay，并恢复原透明意图；布局、定位、Painter 创建
+和普通 Show 错误不触发 Overlay 降级。Overlay 不创建原生资源，首帧由 owner 帧完成。
 
 ## 隐藏期间的失效与原生通知
 
