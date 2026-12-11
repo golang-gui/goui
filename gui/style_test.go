@@ -410,6 +410,10 @@ func (*stylePopupPlatform) NewPainter(platform.Surface) (graphics.Painter, error
 	return &recordingPainterBackend{}, nil
 }
 
+func (*stylePopupPlatform) NewCursor(platform.Surface) (platform.Cursor, error) {
+	return nil, platform.ErrUnsupported
+}
+
 func TestStyleChangedPopoverSizingAndRecreation(t *testing.T) {
 	plat := &stylePopupPlatform{}
 	app := &application{platform: plat, typo: &styleTypography{}, style: textStyleSheet(10, color.Black)}

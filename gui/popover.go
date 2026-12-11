@@ -454,6 +454,14 @@ func (p *popover) DispatchEvent(event events.Event) error {
 	if !p.visible && (p.anchor != nil || p.lifecycle != 0) {
 		return fmt.Errorf("popover: input target is unavailable")
 	}
+	switch e := event.(type) {
+	case events.PointerEvent:
+		if e.PointerType == events.PointerTypeMouse {
+			defer p.applyCursor()
+		}
+	case events.KeyEvent:
+		defer p.applyCursor()
+	}
 	ensureModal(p)
 	if p.destroyed {
 		return nil

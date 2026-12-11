@@ -85,7 +85,7 @@ Linux GUI 自绘 Integrated 对最终 `ChromeRegion` 结果进行光标映射，
 | 名字 | 层 | 含义 |
 |---|---|---|
 | `common.CursorShape` | platform | 具名标准光标枚举(`CursorDefault`/`CursorText`/`CursorPointing`/…)。平台层类型,因为最终要映射到原生光标 ID |
-| `platform.Cursor` | platform | 每窗口的光标能力对象——**与 `Window`/`Popup`/`InputMethod`/`Painter` 同为"能力名词"**,不是"一个光标"。经 `Platform.NewCursor(window) (Cursor, error)` 获取,和 `NewInputMethod`/`NewClipboard` 一个待遇;不支持返 `ErrUnsupported`。MVP 只有 `SetShape(CursorShape)` + `Destroy()`;方法用 `SetShape` 而非 `Set`,给后续 `SetImage`/`SetAnimate` 留同族命名空间(见 §8) |
+| `platform.Cursor` | platform | 每窗口的光标能力对象——**与 `Window`/`Popup`/`InputMethod`/`Painter` 同为"能力名词"**,不是"一个光标"。经 `Platform.NewCursor(surface) (Cursor, error)` 获取,和 `NewInputMethod`/`NewClipboard` 一个待遇;不支持返 `ErrUnsupported`。MVP 只有 `SetShape(CursorShape)` + `Destroy()`;方法用 `SetShape` 而非 `Set`,给后续 `SetImage`/`SetAnimate` 留同族命名空间(见 §8) |
 | `gui.Cursor` 接口 | gui | 光标值的统一抽象(封印接口,只有 gui 提供的类型可实现)。MVP 唯一实现是 `CursorShape`,将来加自定义图像光标时用 `imageCursor` 结构扩展,无需改 `SetCursor` 签名——迁移对调用方近乎无破坏(§8.1)。**不与** `platform.Cursor`(能力对象)冲突,前者是"光标的值"(应用面),后者是"设光标的能力"(实现面) |
 | `gui.CursorShape` | gui | 新类型包装 `platform.CursorShape`(不是别名,因为需要加方法),实现 `Cursor` 接口。常量 `CursorDefault`/`CursorText`/… 类型为 `gui.CursorShape`,可直接传给 `SetCursor(Cursor)`,让 gui/ui 消费者不直接 import platform |
 | `WidgetBase.Cursor()/SetCursor(Cursor)` | gui | 控件的光标属性,getter 默认为 nil（未设置）；解析时 nil／CursorDefault 均不覆盖。`SetCursor` 仅设字段,不发请求——光标在指针/按键事件派发后自动重解析(§4.3) |
@@ -120,9 +120,9 @@ Cursor() 返回显式设置值，未设为 nil；CursorDefault 是显式的通�
 platform.Cursor     每窗口的原生光标能力对象(吸收平台复杂度)
   · SetShape(shape)  把该窗口"当前光标"设为 shape 对应的原生光标(win32: SetCursor+缓存以应对 WM_SETCURSOR;x11: XDefineCursor;cocoa: NSCursor.set / invalidateCursorRects)
   · 光标句柄由平台缓存(标准光标是共享资源,懒加载一次)
-  · 经 Platform.NewCursor(window) 获取,不支持返 error
+  · 经 Platform.NewCursor(surface) 获取,不支持返 error
         ↑ 无回调:光标是纯输出能力(像 Painter,不像 IME 需要上行)
-gui.Window           指针驱动的「光标路由器」(持有 platform.Cursor,nil=不支持则整体兜底为 no-op)
+gui.Surface / Popover 指针驱动的「光标路由器」(实际宿主持有 Cursor，Overlay 借用 owner；nil 表示不支持)
   · hover 路径变化时,解析出"当前指针下的有效光标",调 cursor.SetShape
   · 有效光标 = 已接受手势捕获目标路径优先，否则 hover 路径；取最内层非 nil／非 Default 值
   · 复用 EventDispatcher 已算好的 hoverPath,不重复命中测试
@@ -130,9 +130,11 @@ gui.WidgetBase       控件的光标属性:Cursor()/SetCursor(Cursor);显式 get
   · SetCursor 仅设字段,不发请求——光标在指针/按键事件派发后自动重解析(§4.3)
 ```
 
-### 3.1 为什么是"每窗口一个 platform.Cursor",而不是 Painter 那样每 Surface
+### 3.1 实际呈现表面的光标能力
 
-光标是**窗口级**状态(原生 API 都作用于窗口:`XDefineCursor(window)`、win32 光标随 `WM_SETCURSOR` 在窗口内解析、`NSCursor` 按窗口的 cursor rects)。popup 是独立原生窗口,若将来 popup 内也要改光标,各自 `NewCursor(popupWindow)` 即可,契约不变。所以能力挂在 `platform.Window` 维度,和 IME 完全对称。
+`Platform.NewCursor(surface)` 接受真实 Window 或 Popup。两者在桌面后端均有独立的原生窗口与光标状态；Cursor 必须在对应表面销毁前释放。Native Popover 的呈现实现拥有自己的 Cursor，Overlay 借用 owner 的接入，不为同一表面重复创建。GUI 复用相同的悬停／捕获路径解析，并在鼠标和按键分发后更新；隐藏 Native Popover 时恢复默认形状，销毁时释放能力。
+
+这不扩大 IME 支持范围：Cursor 是形状输出，Popup 的原生文字合成仍是独立能力。
 
 ### 3.2 为什么无 handler / 无总线事件
 
@@ -164,7 +166,7 @@ IME 要把 commit/preedit **上行**给控件,所以有 `InputMethodHandler`。�
 
 ## 6. 平台后端落地
 
-契约:`common.CursorShape` 枚举 + `common.Cursor{ SetShape(CursorShape); Destroy() }` + `Platform.NewCursor(window) (Cursor, error)`。不支持的后端返 `ErrUnsupported`,gui 拿不到就整体降级(光标恒为窗口类默认)。
+契约:`common.CursorShape` 枚举 + `common.Cursor{ SetShape(CursorShape); Destroy() }` + `Platform.NewCursor(surface) (Cursor, error)`。不支持的后端返 `ErrUnsupported`,gui 拿不到就整体降级(光标恒为窗口类默认)。
 
 - **win32(已落地)**:标准光标 `LoadCursor(0, IDC_*)`(已有绑定,见 `winapi/api_windows.go`)缓存进 map。`SetShape(shape)` 记录当前 shape 并调 `SetCursor(hcursor)`;**关键**:Windows 每次指针在客户区移动会发 `WM_SETCURSOR`,DefWindowProc 会把光标重置回窗口类光标,所以必须在 `WndProc` 处理 `WM_SETCURSOR`(命中客户区时用缓存的当前光标 `SetCursor` 并返回 TRUE),否则光标会闪回箭头。这块是 win32 的必经工作(窗口类光标应改为不设/NULL,交由 WM_SETCURSOR 决定)。
 - **x11(已落地)**:标准光标优先按名称从 libXcursor 当前主题加载，失败才使用 `XCreateFontCursor(display, XC_*)`，缓存在 map 中；主题变化更新缓存（详见上方增量）。`SetShape`→`XDefineCursor`；`CursorNone` 用 `XCreatePixmapCursor` 创建 1x1 透明光标；`Destroy`→`XFreeCursor` 释放资源。

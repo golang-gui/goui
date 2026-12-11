@@ -79,7 +79,8 @@ Native 使用已有 WorkAreaAt 查询和桌面边缘退避。Overlay 限制在 o
 
 ## 绘制
 
-Native 呈现拥有 Popup 和 Painter，保持隐藏准备、旧呈现失效和首帧处理。
+Native 呈现拥有 Popup、Painter 和可选 Cursor，保持隐藏准备、旧呈现失效和首帧处理。
+Cursor 复用 GUI 的悬停／捕获解析，关闭复位，随实际呈现资源释放。
 Overlay 逻辑 Root 借用 owner 的目标和 Painter，不能销毁它们。
 
 一个实际目标的一帧按以下顺序完成：

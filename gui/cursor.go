@@ -36,3 +36,30 @@ const (
 	CursorResizeBottomLeft  = CursorShape(platform.CursorResizeBottomLeft)
 	CursorResizeBottomRight = CursorShape(platform.CursorResizeBottomRight)
 )
+
+// resolveCursor shares Widget policy across actual drawing targets. A captured
+// gesture owns the cursor until it ends; otherwise the live hover path applies.
+func resolveCursor(root Widget, dispatcher *EventDispatcher) CursorShape {
+	path := dispatcher.hoverPath
+	if capture := dispatcher.captureTarget; capture != nil && !capture.base().destroyed && IsEnabled(capture) && visibleInTree(capture) {
+		path = widgetPath(dispatcher.treeRoot(root, capture), capture)
+	}
+	for i := len(path) - 1; i >= 0; i-- {
+		if !IsEnabled(path[i]) {
+			continue
+		}
+		if cursor := path[i].Cursor(); cursor != nil && cursor != CursorDefault {
+			if shape, ok := cursor.(CursorShape); ok {
+				return shape
+			}
+			return CursorDefault
+		}
+	}
+	return CursorDefault
+}
+
+func (p *popover) applyCursor() {
+	if !p.destroyed && p.visible && !p.frameSuspended && p.presentation != nil {
+		p.presentation.applyCursor()
+	}
+}
