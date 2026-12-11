@@ -22,6 +22,8 @@
 //     DEFAULT SNAP PASS 检查普通帧前后离屏绘制的启动默认值、局部覆盖、
 //     图片与矩形的覆盖率；none 下 SnapRect 返回原始值，PixelScale/Transform/clip 不变。
 //     ONE-TO-ONE 的锐利源像素检查使用 Prefer；none 下直接提供整数物理起点。
+//     POLICY LIFETIME PASS 修改本进程环境后，已有 Painter 的普通帧、离屏绘制和
+//     SnapRect 保持创建时策略；新建 Painter 使用新策略，检查后恢复原环境。
 //     -auto 在两个原生帧提交及其间离屏检查后退出，不代替步骤 2 的视觉验收。
 //
 // 平台差异：窗口装饰使用原生样式；不依赖透明窗口或桌面合成器。
@@ -155,6 +157,9 @@ func run() error {
 		return err
 	}
 	defer p.Destroy()
+	if err := checkPainterPolicyLifetime(plat, p.Name()); err != nil {
+		return err
+	}
 	a, err = p.NewImage(solid(color.NRGBA{}))
 	if err != nil {
 		return err
@@ -207,6 +212,99 @@ func rejected(img graphics.Image, src image.Image) (err error) {
 		}
 	}()
 	_ = img.Update(src)
+	return nil
+}
+
+func checkPainterPolicyLifetime(plat platform.Platform, backend string) error {
+	original, present := os.LookupEnv("GOUI_PIXEL_SNAP")
+	defer func() {
+		if present {
+			_ = os.Setenv("GOUI_PIXEL_SNAP", original)
+		} else {
+			_ = os.Unsetenv("GOUI_PIXEL_SNAP")
+		}
+	}()
+	create := func() (graphics.Painter, func(), error) {
+		win, err := plat.NewWindow(geometry.Size{Width: 32, Height: 32}, func(platform.Event) {}, platform.WindowOptions{})
+		if err != nil {
+			return nil, nil, err
+		}
+		painter, err := plat.NewPainter(win)
+		if err != nil {
+			win.Destroy()
+			return nil, nil, err
+		}
+		return painter, func() { painter.Destroy(); win.Destroy() }, nil
+	}
+	for _, policy := range []string{"auto", "custom", "none"} {
+		if err := func() error {
+			if err := os.Setenv("GOUI_PIXEL_SNAP", policy); err != nil {
+				return err
+			}
+			painter, destroy, err := create()
+			if err != nil {
+				return err
+			}
+			defer destroy()
+			if painter.Name() != backend {
+				return fmt.Errorf("策略检查后端回退：期望 %s，实际 %s", backend, painter.Name())
+			}
+			changed := "none"
+			if policy == "none" {
+				changed = "auto"
+			}
+			if err := os.Setenv("GOUI_PIXEL_SNAP", changed); err != nil {
+				return err
+			}
+			rect := geometry.Rect(4.25, 4.25, 8, 8)
+			want := geometry.Rect(4, 4, 8, 8)
+			if policy == "none" {
+				want = rect
+			}
+			for range 2 {
+				painter.Begin(32, 32, 1)
+				got := painter.SnapRect(rect)
+				painter.End()
+				if got != want {
+					return fmt.Errorf("已有 %s Painter 普通帧策略被环境改变：%v，预期 %v", policy, got, want)
+				}
+			}
+			img, err := painter.RenderImage(32, 32, 1, func() { painter.FillRect(rect, graphics.RGB(255, 255, 255)) })
+			if err != nil {
+				return err
+			}
+			wantChannel := uint32(191)
+			if policy == "auto" {
+				wantChannel = 255
+			}
+			r, g, b, a := img.At(8, 4).RGBA()
+			for _, channel := range []uint32{r, g, b, a} {
+				if math.Abs(float64(int(channel>>8)-int(wantChannel))) > 1 {
+					return fmt.Errorf("已有 %s Painter 离屏策略被环境改变：通道=%d，预期 %d", policy, channel>>8, wantChannel)
+				}
+			}
+			newer, destroyNewer, err := create()
+			if err != nil {
+				return err
+			}
+			defer destroyNewer()
+			_, err = newer.RenderImage(32, 32, 1, func() { want = newer.SnapRect(rect) })
+			if err != nil {
+				return err
+			}
+			expected := rect
+			if changed == "auto" {
+				expected = geometry.Rect(4, 4, 8, 8)
+			}
+			if want != expected {
+				return fmt.Errorf("新 Painter 未使用 %s：%v，预期 %v", changed, want, expected)
+			}
+			return nil
+		}(); err != nil {
+			return err
+		}
+	}
+	fmt.Println("POLICY LIFETIME PASS", backend)
 	return nil
 }
 

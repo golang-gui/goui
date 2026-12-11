@@ -98,37 +98,43 @@ Painter 的有效期是当前同步回调，包括 `Widget.Paint`、`DrawingArea
 只在该次软件绘图回调内使用。
 
 `SetPixelSnap` 使用 `PixelSnapAuto`、`PixelSnapNone` 和 `PixelSnapPrefer` 控制自动
-像素对齐。每次帧、离屏绘制以及 GUI 绘制回调都从局部 `Auto` 开始，再由进程策略
-解析。环境变量 `GOUI_PIXEL_SNAP` 在包初始化时读取一次：
+像素对齐。每次帧、离屏绘制以及 GUI 绘制回调都从局部 `Auto` 开始，再由 Painter 保存的策略
+解析。`common.GetPixelSnapMode()` 每次读取并解析当前环境变量 `GOUI_PIXEL_SNAP`；
+Software、OpenGL 和 Direct2D 在创建 Painter 时读取一次并保存策略：
 
-| 配置 | 进程策略 |
+| 环境配置 | Painter 创建时保存的策略 |
 | --- | --- |
 | 未设置、空值或 `auto` | 按图元规则自动对齐，允许局部开关及显式 `SnapRect` |
 | `none` | 禁用所有几何对齐，包括 `Prefer` 和 `SnapRect` |
 | `custom` | 默认连续几何，允许 `Prefer` 和 `SnapRect` 显式对齐 |
 | 其他值（含 `true` / `false`） | 回退到 `auto` |
 
-值区分大小写，不在运行中重新读取。`Painter.SetPixelSnap` 可在当前范围内选择模式；
+值区分大小写。应用可以在创建 Painter 前设置环境变量，包括移动端读取持久化选择后
+设置。已有 Painter 在普通帧、离屏绘制和显式查询中始终使用创建时的策略；之后修改
+环境只影响新建 Painter，不改变已有窗口的策略，也不会让同一个 Painter 在帧间切换。
+绘制 helper 显式接收 Painter 保存的策略，不自行读取环境。应用应在创建应用、窗口及
+离屏绘制资源前完成启动配置，避免不同时间创建的 Painter 捕获不同策略。
+`Painter.SetPixelSnap` 可在当前范围内选择模式；
 `gui.Painter.Save/Restore` 保存和恢复当前值，子控件、兄弟控件及 AfterPaint 各自重新
 从 `Auto` 开始。Icon/Image 的 `PixelSnap(Auto)` 继承当前 Painter，`None` 在自身绘制
-期间关闭，`Prefer` 主动请求支持的图元对齐。局部模式与进程策略的关系为：
+期间关闭，`Prefer` 主动请求支持的图元对齐。局部模式与 Painter 保存的策略的关系为：
 
-| 进程策略 | 局部 `Auto` | 局部 `None` | 局部 `Prefer` | 显式 `SnapRect` |
+| Painter 保存的策略 | 局部 `Auto` | 局部 `None` | 局部 `Prefer` | 显式 `SnapRect` |
 | --- | --- | --- | --- | --- |
 | `auto` | 图元默认策略 | 连续几何 | 对齐支持的图元 | 对齐 |
 | `custom` | 连续几何 | 连续几何 | 对齐支持的图元 | 对齐 |
 | `none` | 连续几何 | 连续几何 | 连续几何 | 返回原值 |
 
 `Prefer` 在满足变换条件时确定地执行对齐，不表示可任意忽略的提示，也不突破
-进程级 `none`。局部 `None` 不禁止显式查询。文字整体原点参与该策略；字形
+Painter 保存的 `none`。局部 `None` 不禁止显式查询。文字整体原点参与该策略；字形
 Hinting、抗锯齿、图像过滤和裁剪取整独立于该策略。
 
-进程策略是几何对齐的总约束，局部模式只控制绘制原语的自动对齐：
+Painter 保存的策略是几何对齐的总约束，局部模式只控制绘制原语的自动对齐：
 
 - `none`：底层自动对齐和上层显式请求均无效。`SnapRect` 直接返回输入的局部 DIP
   矩形或零尺寸点，不先变换再还原；`Prefer` 也不能覆盖它。
 - `auto`：底层按图元规则自动对齐。上层可用 `None` 关闭、`Prefer` 主动开启，或用
-  `SnapRect` 获取共同几何。`Auto` 恢复进程默认策略。
+  `SnapRect` 获取共同几何。`Auto` 恢复 Painter 创建时保存的策略。
 - `custom`：底层默认不自动对齐。上层可用 `Prefer` 请求原语对齐，或用 `SnapRect`
   主动取得对齐几何；局部 `None` 不禁止显式查询。
 
@@ -142,8 +148,9 @@ Hinting、抗锯齿、图像过滤和裁剪取整独立于该策略。
 AfterPaint 回调独立从 `Auto` 开始；父控件 Paint 内的设置不会传播给后代。
 Icon/Image 的 `Auto` 只表示不覆盖当前 Painter 状态，不读取父 Widget 的配置。
 
-默认值由 `platform/common` 统一提供，三后端的普通帧及离屏帧、GUI 绘制回调使用
-同一个策略；首次应用绘制状态必须实际同步后端，不能因状态缓存的零值而跳过。
+默认值由 `platform/common` 统一解析，每个 Painter 的普通帧、离屏帧和 GUI 绘制回调
+使用同一个已保存的策略；设备资源重建不重新读取环境。首次应用绘制状态必须实际
+同步后端，不能因状态缓存的零值而跳过。
 旋转、错切、反射和非均匀缩放
 保留原始几何。设备缩放与用户平移、正向等比缩放共同决定像素网格。
 

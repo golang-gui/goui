@@ -9,6 +9,7 @@ import (
 	"github.com/goexlib/cgo"
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/internal/diagnostic"
+	"github.com/golang-gui/goui/platform/common"
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/graphics/internal/boxshadow"
 	"github.com/golang-gui/goui/platform/graphics/internal/offscreen"
@@ -29,6 +30,7 @@ type Painter struct {
 	textPixels    []byte
 	pendingImages int
 	scale         float32
+	snapPolicy    common.PixelSnapMode
 	snapMode      graphics.PixelSnapMode
 	transform     geometry.Transform
 	viewport      image.Rectangle
@@ -77,6 +79,7 @@ func (i *imageResource) Destroy() {
 // Destroy, on that thread. The painter must be destroyed before the window.
 func NewPainter(win NativeWindow) (_ graphics.Painter, err error) {
 	p := new(Painter)
+	p.snapPolicy = common.GetPixelSnapMode()
 	p.window = win
 	p.transparent = win.Transparent()
 	alphaBits := 0
@@ -405,7 +408,7 @@ func (p *Painter) DrawBoxShadow(rect graphics.Rectangle, radius geometry.CornerR
 func (p *Painter) FillRect(rect graphics.Rectangle, brush graphics.Brush) {
 	if p.beginFill(brush) {
 		defer p.end()
-		if pixelsnap.Enabled(p.snapMode) {
+		if pixelsnap.Enabled(p.snapPolicy, p.snapMode) {
 			rect = pixelsnap.Rect(rect, p.transform, p.scale)
 		}
 		p.vg.BeginPath()
@@ -417,7 +420,7 @@ func (p *Painter) FillRect(rect graphics.Rectangle, brush graphics.Brush) {
 func (p *Painter) FillRoundRect(rect graphics.Rectangle, radius float32, brush graphics.Brush) {
 	if p.beginFill(brush) {
 		defer p.end()
-		if pixelsnap.Enabled(p.snapMode) {
+		if pixelsnap.Enabled(p.snapPolicy, p.snapMode) {
 			rect = pixelsnap.Rect(rect, p.transform, p.scale)
 		}
 		p.vg.BeginPath()
@@ -465,7 +468,7 @@ func (p *Painter) ClearPath(path graphics.Path) {
 func (p *Painter) DrawLine(p0, p1 graphics.Point, strokeWidth float32, brush graphics.Brush) {
 	if p.beginDraw(strokeWidth, brush) {
 		defer p.end()
-		if pixelsnap.Enabled(p.snapMode) {
+		if pixelsnap.Enabled(p.snapPolicy, p.snapMode) {
 			p0, p1 = pixelsnap.Line(p0, p1, strokeWidth, p.transform, p.scale)
 		}
 		p.vg.BeginPath()
@@ -478,7 +481,7 @@ func (p *Painter) DrawLine(p0, p1 graphics.Point, strokeWidth float32, brush gra
 func (p *Painter) DrawRect(rect graphics.Rectangle, strokeWidth float32, brush graphics.Brush) {
 	if p.beginDraw(strokeWidth, brush) {
 		defer p.end()
-		if pixelsnap.Enabled(p.snapMode) {
+		if pixelsnap.Enabled(p.snapPolicy, p.snapMode) {
 			rect = pixelsnap.StrokeRect(rect, strokeWidth, p.transform, p.scale)
 		}
 		p.vg.BeginPath()
@@ -490,7 +493,7 @@ func (p *Painter) DrawRect(rect graphics.Rectangle, strokeWidth float32, brush g
 func (p *Painter) DrawRoundRect(rect graphics.Rectangle, radius, strokeWidth float32, brush graphics.Brush) {
 	if p.beginDraw(strokeWidth, brush) {
 		defer p.end()
-		if pixelsnap.Enabled(p.snapMode) {
+		if pixelsnap.Enabled(p.snapPolicy, p.snapMode) {
 			rect = pixelsnap.StrokeRect(rect, strokeWidth, p.transform, p.scale)
 		}
 		p.vg.BeginPath()
@@ -526,7 +529,7 @@ func (p *Painter) DrawTextLayout(origin graphics.Point, layout typography.TextLa
 		return
 	}
 	// Resolve placement once. Every raster region retains the layout's grid.
-	origin = pixelsnap.TextOrigin(p.snapMode, origin, p.transform, p.scale)
+	origin = pixelsnap.TextOrigin(p.snapPolicy, p.snapMode, origin, p.transform, p.scale)
 	clip := p.viewport
 	if p.clipActive {
 		clip = clip.Intersect(p.clip)
@@ -558,7 +561,7 @@ func (p *Painter) PixelScale() float32 {
 }
 
 func (p *Painter) SnapRect(rect graphics.Rectangle) graphics.Rectangle {
-	return pixelsnap.QueryRect(rect, p.transform, p.scale)
+	return pixelsnap.QueryRect(p.snapPolicy, rect, p.transform, p.scale)
 }
 
 func (p *Painter) SetTransform(t geometry.Transform) {
@@ -596,7 +599,7 @@ func (p *Painter) drawImage(rect graphics.Rectangle, img graphics.Image, snap bo
 	}
 	native.lastDrawFrame = p.frameID
 	if snap {
-		rect = pixelsnap.ImageForMode(p.snapMode, rect, native.width, native.height, p.transform, p.scale)
+		rect = pixelsnap.ImageForMode(p.snapPolicy, p.snapMode, rect, native.width, native.height, p.transform, p.scale)
 	}
 	p.drawImageHandle(rect, native.handle)
 }

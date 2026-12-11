@@ -16,19 +16,19 @@ type PresentationInvalidator interface {
 	InvalidatePresentation() error
 }
 
-// PixelSnapMode selects a local geometry alignment policy. Process-wide none
+// PixelSnapMode selects a local geometry alignment policy. A captured none policy
 // suppresses every mode. Antialiasing, filtering and font hinting are independent.
 type PixelSnapMode uint8
 
 const (
-	// PixelSnapAuto uses the primitive's default in process auto and preserves
-	// geometry in process custom or none.
+	// PixelSnapAuto uses the primitive's default under captured auto and preserves
+	// geometry under captured custom or none.
 	PixelSnapAuto PixelSnapMode = iota
 	// PixelSnapNone disables automatic snapping. SnapRect remains available
-	// unless the process policy is none.
+	// unless the captured policy is none.
 	PixelSnapNone
-	// PixelSnapPrefer requests supported alignment in process auto and custom,
-	// including scaled image origins. Process none still preserves geometry.
+	// PixelSnapPrefer requests supported alignment under captured auto and custom,
+	// including scaled image origins. Captured none still preserves geometry.
 	PixelSnapPrefer
 )
 
@@ -56,7 +56,7 @@ type Painter interface {
 	RenderImage(width, height int, scale float32, draw func()) (image.Image, error)
 	// Begin starts a frame with a surface size in physical pixels. scale is the
 	// number of physical pixels per DIP; subsequent drawing coordinates are DIP.
-	// Each frame starts in PixelSnapAuto, which follows the process policy.
+	// Each frame starts in PixelSnapAuto, which follows the captured policy.
 	Begin(width, height, scale float32)
 	End()
 	// SetClipRect replaces clipping in window-local DIP, independently of the
@@ -70,12 +70,13 @@ type Painter interface {
 	SetTransform(transform geometry.Transform)
 	// SetPixelSnap selects automatic device-grid alignment for rectangular
 	// primitives, axis-aligned lines, bitmap draws and text layout origins.
-	// Auto follows the process policy, None preserves geometry, and Prefer
+	// Auto follows the captured policy, None preserves geometry, and Prefer
 	// requests supported alignment.
-	// GOUI_PIXEL_SNAP is read once: auto enables primitive defaults, custom
+	// GOUI_PIXEL_SNAP is captured when this Painter is created. Later environment
+	// changes affect only new Painters. auto enables primitive defaults, custom
 	// requires Prefer for automatic primitive alignment, and none suppresses
 	// every local request. SnapRect is independent of this local mode and still
-	// aligns in process auto or custom; process none makes it return its input.
+	// aligns under captured auto or custom; captured none returns its input.
 	// Clip rounding, antialiasing, image filtering and font hinting are independent.
 	SetPixelSnap(mode PixelSnapMode)
 	// SnapRect returns the rectangle in local DIP using the same device-grid
@@ -83,7 +84,7 @@ type Painter interface {
 	// idempotent and independent of SetPixelSnap. Translation and positive
 	// uniform scale are supported, including the frame's device scale.
 	// Rectangle{Pos: point} aligns a point and retains zero width and height.
-	// Process-wide none and unsupported transforms return the original rectangle.
+	// Captured none and unsupported transforms return the original rectangle.
 	SnapRect(rect Rectangle) Rectangle
 	// PixelScale returns physical pixels per DIP for raster content. It
 	// includes the maximum stretch of the current transform and device scale.

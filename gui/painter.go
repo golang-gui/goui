@@ -52,9 +52,9 @@ type Painter interface {
 	SetTransform(matrix geometry.Transform)
 	// SetPixelSnap selects automatic device-grid alignment for rectangular
 	// primitives, axis-aligned lines, bitmap draws and text layout origins.
-	// Auto inherits the process policy, None preserves geometry, and Prefer
+	// Auto inherits the backend's captured policy, None preserves geometry, and Prefer
 	// requests supported alignment.
-	// Process custom requires Prefer; process none suppresses every request.
+	// Captured custom requires Prefer; captured none suppresses every request.
 	// This local setting does not control explicit SnapRect queries.
 	// Each callback starts with Auto; Save and Restore include this setting.
 	SetPixelSnap(mode PixelSnapMode)
@@ -63,7 +63,7 @@ type Painter interface {
 	// transform and device scale. The query is idempotent and independent of
 	// SetPixelSnap. Compound shapes can use the result as common geometry.
 	// Rectangle{Pos: point} queries an aligned point while retaining zero size.
-	// Process-wide none and unsupported transforms return the original rectangle.
+	// Captured none and unsupported transforms return the original rectangle.
 	SnapRect(rect geometry.Rectangle) geometry.Rectangle
 	FillRect(rect geometry.Rectangle, brush graphics.Brush)
 	FillRoundRect(rect geometry.Rectangle, radius float32, brush graphics.Brush)
