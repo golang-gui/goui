@@ -352,3 +352,7 @@ Use only the layers you need. `animation`, `layout`, `style`, `icon`, and `mlang
 GOUI is [MIT licensed](LICENSE). Dependencies retain their own licenses.
 
 The [logo](doc/logo/goui-mark.svg) retains attribution to the Go gopher by Renee French (CC BY 4.0).
+
+## Star History
+
+[![Star History Chart](https://api.star-history.com/chart?repos=golang-gui/goui&type=date&legend=bottom-right)](https://www.star-history.com/?repos=golang-gui%2Fgoui&type=date&legend=bottom-right)

@@ -348,3 +348,7 @@ platform  原生窗口、事件循环、输入、绘图与文字排版
 GOUI 使用 [MIT 许可证](../LICENSE)，依赖保留各自许可证。
 
 [Logo](logo/goui-mark.svg) 保留 Go gopher / Renee French / CC BY 4.0 的归属说明。
+
+## Star 历史记录
+
+[![Star History Chart](https://api.star-history.com/chart?repos=golang-gui/goui&type=date&legend=bottom-right)](https://www.star-history.com/?repos=golang-gui%2Fgoui&type=date&legend=bottom-right)
