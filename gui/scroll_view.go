@@ -2,6 +2,7 @@ package gui
 
 import (
 	"math"
+	"runtime"
 	"slices"
 	"time"
 
@@ -1169,7 +1170,7 @@ type scrollMotion struct {
 	kind           scrollMotionKind
 	from, target   geometry.Point
 	velocity       geometry.Point
-	duration       time.Duration
+	curve          touchInertiaCurve
 	started        time.Time
 	revision       uint64
 	root           Root
@@ -1314,15 +1315,14 @@ func (sv *ScrollView) advanceScrollMotion(now time.Time) {
 	revision := m.revision
 	duration := smoothWheelDuration
 	if m.kind == scrollMotionInertia {
-		duration = m.duration
+		duration = m.curve.duration
 	}
 	elapsed := max(time.Duration(0), now.Sub(m.started))
 	progress := min(1, float64(elapsed)/float64(duration))
 	t := animation.EaseOutCubic(progress)
 	next := geometry.Point{X: float32(float64(m.from.X) + (float64(m.target.X)-float64(m.from.X))*t), Y: float32(float64(m.from.Y) + (float64(m.target.Y)-float64(m.from.Y))*t)}
 	if m.kind == scrollMotionInertia {
-		seconds := min(elapsed, m.duration).Seconds()
-		distance := (1 - math.Exp(-scrollInertiaFriction*seconds)) / scrollInertiaFriction
+		distance := m.curve.distance(elapsed)
 		clampAxis := func(from, target, speed float32) float32 {
 			value := from + float32(float64(speed)*distance)
 			return min(max(from, target), max(min(from, target), value))
@@ -1529,7 +1529,6 @@ func (c *scrollTouchController) HandleEvent(ctx EventContext) {
 // Direct-touch motion is analytical in frame time. Sampling uses only native
 // pointer time; the two clock domains never need a shared epoch.
 const (
-	scrollInertiaFriction  = 6.0
 	scrollInertiaMinSpeed  = 40.0
 	scrollInertiaStopSpeed = 10.0
 	scrollInertiaMaxSpeed  = 8000.0
@@ -1549,11 +1548,11 @@ func (sv *ScrollView) startTouchInertia(velocity geometry.Point) {
 		velocity.Y = 0
 	}
 	speed := math.Max(math.Abs(float64(velocity.X)), math.Abs(float64(velocity.Y)))
-	if speed < scrollInertiaMinSpeed {
+	curve := newTouchInertiaCurve(runtime.GOOS, speed)
+	if curve.duration <= 0 {
 		return
 	}
-	duration := time.Duration(math.Log(speed/scrollInertiaStopSpeed) / scrollInertiaFriction * float64(time.Second))
-	distance := (1 - math.Exp(-scrollInertiaFriction*duration.Seconds())) / scrollInertiaFriction
+	distance := curve.distance(curve.duration)
 	target := geometry.Point{X: min(extent.Width, max(0, actual.X+float32(float64(velocity.X)*distance))), Y: min(extent.Height, max(0, actual.Y+float32(float64(velocity.Y)*distance)))}
 	if target == actual {
 		return
@@ -1561,7 +1560,7 @@ func (sv *ScrollView) startTouchInertia(velocity geometry.Point) {
 	sv.stopScrollMotion()
 	sv.cancelReveal()
 	m := &sv.motion
-	m.kind, m.root, m.from, m.target, m.velocity, m.duration, m.started = scrollMotionInertia, root, actual, target, velocity, duration, sv.scrollMotionNow()
+	m.kind, m.root, m.from, m.target, m.velocity, m.curve, m.started = scrollMotionInertia, root, actual, target, velocity, curve, sv.scrollMotionNow()
 	sv.connectScrollMotion()
 }
 

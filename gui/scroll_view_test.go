@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image/color"
 	"math"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -2443,6 +2444,163 @@ func flingScrollFixture(t *testing.T, sv *ScrollView, w *window) {
 	}
 }
 
+func TestTouchInertiaPlatformCurves(t *testing.T) {
+	// 固定参考值：Android 按 Flutter 3.29.0 ClampingScrollSimulation，
+	// iOS 按 0.998 的逐毫秒衰减率独立计算。时间窄化到纳秒的误差小于容差。
+	for _, tc := range []struct {
+		goos                       string
+		speed, seconds, at100, end float64
+	}{
+		{"android", 500, .2750714902987817, 38.227467332439716, 58.322296357213496},
+		{"android", 1000, .45823073446423984, 85.58069568672107, 194.31362127989584},
+		{"android", 3000, 1.0288999334662945, 280.43269885658776, 1308.9209669026377},
+		{"ios", 500, 1.9540548385546919, 45.31292539449359, 244.75491825156283},
+		{"ios", 1000, 2.3002817396041833, 90.62585078898718, 494.50483483479024},
+		{"ios", 3000, 2.8490383945085207, 271.8775523669615, 1493.5045011676998},
+		{"linux", 1000, .7675283643313486, 75.1980606509956, 165},
+		{"windows", 1000, .7675283643313486, 75.1980606509956, 165},
+		{"darwin", 1000, .7675283643313486, 75.1980606509956, 165},
+	} {
+		t.Run(fmt.Sprintf("%s/%g", tc.goos, tc.speed), func(t *testing.T) {
+			curve := newTouchInertiaCurve(tc.goos, tc.speed)
+			if math.Abs(curve.duration.Seconds()-tc.seconds) > 1e-9 {
+				t.Fatal("惯性持续时间偏离参考", curve.duration, tc.seconds)
+			}
+			if curve.distance(-time.Second) != 0 || curve.distance(0) != 0 {
+				t.Fatal("释放时刻产生位移")
+			}
+			for _, sample := range []struct {
+				at   time.Duration
+				want float64
+			}{{100 * time.Millisecond, tc.at100}, {curve.duration, tc.end}, {curve.duration + time.Second, tc.end}} {
+				if got := curve.distance(sample.at) * tc.speed; math.Abs(got-sample.want) > 1e-5 {
+					t.Fatal("惯性位移偏离独立参考", sample.at, got, sample.want)
+				}
+			}
+			var previous, previousStep float64
+			for at := time.Millisecond; at < curve.duration; at += time.Millisecond {
+				value := curve.distance(at) * tc.speed
+				step := value - previous
+				if step <= 0 || previousStep > 0 && step > previousStep+1e-9 {
+					t.Fatal("惯性反向或加速", at, step, previousStep)
+				}
+				previous, previousStep = value, step
+			}
+		})
+	}
+	for _, goos := range []string{"android", "ios", "linux"} {
+		for _, speed := range []float64{0, -100, 39.99, math.NaN(), math.Inf(1), math.Inf(-1)} {
+			curve := newTouchInertiaCurve(goos, speed)
+			if curve.duration != 0 || curve.distance(time.Second) != 0 {
+				t.Fatal("无效速度产生惯性", goos, speed, curve)
+			}
+		}
+		if newTouchInertiaCurve(goos, scrollInertiaMinSpeed).duration <= 0 {
+			t.Fatal("最小有效速度无法启动惯性", goos)
+		}
+	}
+	if curve := newTouchInertiaCurve("android", math.MaxFloat64); curve.duration != 0 {
+		t.Fatal("不可表示的持续时间发生溢出", curve)
+	}
+}
+
+func TestScrollViewTouchInertiaMobileCurvesAndCadence(t *testing.T) {
+	for _, tc := range []struct {
+		goos       string
+		at100, end float32
+	}{{"android", 85.58069568672107, 194.31362127989584}, {"ios", 90.62585078898718, 494.50483483479024}} {
+		for _, cadence := range []time.Duration{time.Second / 60, time.Second / 120, time.Second / 144, time.Second} {
+			t.Run(tc.goos+"/"+cadence.String(), func(t *testing.T) {
+				sv, w, _, advance := scrollMotionFixture(t)
+				flingScrollFixture(t, sv, w)
+				// 在真实分发产生的活动上选择另一平台的纯计算值，桌面也能验证
+				// 移动曲线与同一套帧、几何和边界管理的组合。终点采用独立参考。
+				sv.motion.curve = newTouchInertiaCurve(tc.goos, 1000)
+				sv.motion.target = geometry.Point{X: 30 + tc.end/2, Y: 60 + tc.end}
+				advance(100 * time.Millisecond)
+				if math.Abs(float64(sv.ScrollY()-(60+tc.at100))) > .001 || math.Abs(float64(sv.ScrollX()-(30+tc.at100/2))) > .001 {
+					t.Fatal("移动端曲线未保持释放初速与两轴相对方向", sv.ScrollX(), sv.ScrollY())
+				}
+				previous := sv.ScrollY()
+				for elapsed := 100 * time.Millisecond; elapsed < sv.motion.curve.duration; {
+					delta := min(cadence, sv.motion.curve.duration-elapsed)
+					advance(delta)
+					elapsed += delta
+					if sv.ScrollY() < previous || sv.Child().Rect().Y != -sv.ScrollY() || sv.vbar.value != sv.ScrollY() || sv.Child().Snapshot().Bounds.Y != -sv.ScrollY() {
+						t.Fatal("帧间隔改变方向或几何关系", elapsed, sv.ScrollY())
+					}
+					previous = sv.ScrollY()
+				}
+				if sv.motion.kind != scrollMotionIdle || sv.motion.frame != nil || math.Abs(float64(sv.ScrollY()-(60+tc.end))) > .001 {
+					t.Fatal("移动端惯性未到达截断终点并停止", sv.ScrollY(), sv.motion)
+				}
+			})
+		}
+	}
+}
+
+func TestScrollViewTouchInertiaMobileAxisBounds(t *testing.T) {
+	for _, tc := range []struct {
+		goos       string
+		at100, end float32
+	}{{"android", 85.58069568672107, 194.31362127989584}, {"ios", 90.62585078898718, 494.50483483479024}} {
+		t.Run(tc.goos, func(t *testing.T) {
+			sv, w, _, advance := scrollMotionFixture(t)
+			edge := sv.scrollRange().Width
+			sv.SetScrollX(edge - 40)
+			timedScrollTouch(t, w, 1, events.PointerDown, time.Second, 80, 80)
+			timedScrollTouch(t, w, 1, events.PointerMove, time.Second+20*time.Millisecond, 70, 60)
+			timedScrollTouch(t, w, 1, events.PointerMove, time.Second+40*time.Millisecond, 60, 40)
+			timedScrollTouch(t, w, 1, events.PointerUp, time.Second+60*time.Millisecond, 50, 20)
+			if sv.motion.kind != scrollMotionInertia || sv.ScrollX() != edge-10 {
+				t.Fatal("边界前释放没有产生惯性", sv.ScrollX(), sv.motion)
+			}
+			sv.motion.curve = newTouchInertiaCurve(tc.goos, 1000)
+			sv.motion.target = geometry.Point{X: edge, Y: 60 + tc.end}
+			advance(100 * time.Millisecond)
+			if sv.ScrollX() != edge || math.Abs(float64(sv.ScrollY()-(60+tc.at100))) > .001 {
+				t.Fatal("一轴到边界改变了另一轴曲线", sv.ScrollX(), sv.ScrollY())
+			}
+			content := sv.Child().(*mockWidget)
+			content.size.Width += 100
+			content.RequestLayout()
+			sv.Arrange(sv.Rect())
+			advance(sv.motion.curve.duration)
+			if sv.ScrollX() != edge || math.Abs(float64(sv.ScrollY()-(60+tc.end))) > .001 || sv.motion.kind != scrollMotionIdle {
+				t.Fatal("范围增长重放旧位移或改变另一轴终点", sv.ScrollX(), sv.ScrollY(), sv.motion)
+			}
+		})
+	}
+}
+
+func TestScrollViewTouchInertiaZoomCoordinates(t *testing.T) {
+	sv, w, _, advance := scrollMotionFixture(t)
+	w.SetWidget(nil)
+	zoom := NewZoom()
+	zoom.SetScale(2)
+	zoom.SetChild(sv)
+	w.SetWidget(zoom)
+	w.layoutContent()
+	timedScrollTouch(t, w, 1, events.PointerDown, time.Second, 80, 80)
+	timedScrollTouch(t, w, 1, events.PointerMove, time.Second+20*time.Millisecond, 80, 60)
+	timedScrollTouch(t, w, 1, events.PointerMove, time.Second+40*time.Millisecond, 80, 40)
+	timedScrollTouch(t, w, 1, events.PointerUp, time.Second+60*time.Millisecond, 80, 20)
+	if sv.ScrollY() != 30 || sv.motion.kind != scrollMotionInertia || sv.motion.velocity.Y != 500 {
+		t.Fatal("释放速度没有从窗口坐标转换到局部 DIP", sv.ScrollY(), sv.motion)
+	}
+	advance(100 * time.Millisecond)
+	want := float32(30 + 37.5990303254978)
+	switch runtime.GOOS {
+	case "android":
+		want = 30 + 38.227467332439716
+	case "ios":
+		want = 30 + 45.31292539449359
+	}
+	if math.Abs(float64(sv.ScrollY()-want)) > .001 || sv.Child().Rect().Y != -sv.ScrollY() || sv.Child().Snapshot().Bounds.Y != -2*sv.ScrollY() {
+		t.Fatal("惯性重复缩放或语义边界与布局不一致", sv.ScrollY(), want, sv.Child().Snapshot().Bounds)
+	}
+}
+
 func TestScrollViewTouchInertiaMotionAndCadence(t *testing.T) {
 	for _, cadence := range []time.Duration{time.Second / 60, time.Second / 120, time.Second / 144, time.Second} {
 		t.Run(cadence.String(), func(t *testing.T) {
@@ -2451,19 +2609,36 @@ func TestScrollViewTouchInertiaMotionAndCadence(t *testing.T) {
 				t.Fatal("默认未启用触摸惯性")
 			}
 			flingScrollFixture(t, sv, w)
-			duration := sv.motion.duration
+			duration := sv.motion.curve.duration
+			reference := func(seconds float64) float32 {
+				return float32(60 + 1000.0/6*(1-math.Exp(-6*seconds)))
+			}
+			wantEnd := float32(225)
+			switch runtime.GOOS {
+			case "android":
+				reference = func(seconds float64) float32 {
+					u := min(1, seconds/.45823073446423984)
+					return float32(60 + 194.31362127989584*(1-math.Pow(1-u, 2.3582018154259448)))
+				}
+				wantEnd = 60 + 194.31362127989584
+			case "ios":
+				reference = func(seconds float64) float32 {
+					return float32(60 + 1000/2.0020026706730794*(1-math.Pow(.998, 1000*seconds)))
+				}
+				wantEnd = 60 + 494.50483483479024
+			}
 			var previous float32 = 60
 			for elapsed := time.Duration(0); elapsed < duration; {
 				dt := min(cadence, duration-elapsed)
 				advance(dt)
 				elapsed += dt
-				want := float32(60 + 1000.0/6*(1-math.Exp(-6*elapsed.Seconds())))
+				want := reference(elapsed.Seconds())
 				if math.Abs(float64(sv.ScrollY()-want)) > .001 || sv.ScrollY() < previous || sv.Child().Rect().Y != -sv.ScrollY() || sv.vbar.value != sv.ScrollY() || sv.Child().Snapshot().Bounds.Y != -sv.ScrollY() {
 					t.Fatal("惯性不按真实时间／统一几何前进", elapsed, sv.ScrollY(), want)
 				}
 				previous = sv.ScrollY()
 			}
-			if sv.motion.kind != scrollMotionIdle || sv.motion.frame != nil || math.Abs(float64(sv.ScrollY()-225)) > .001 {
+			if sv.motion.kind != scrollMotionIdle || sv.motion.frame != nil || math.Abs(float64(sv.ScrollY()-wantEnd)) > .001 {
 				t.Fatal("惯性未终止或帧率改变总距离", sv.ScrollY(), sv.motion)
 			}
 		})

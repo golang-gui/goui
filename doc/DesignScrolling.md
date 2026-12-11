@@ -482,9 +482,17 @@ GOUI 的直接触摸惯性，不禁用系统交付的触控板 momentum。
   同时终止当前滚动手势，不能污染位置。重新获得足够有效样本后可恢复估算。
 - 连续相同位置至少50 ms，或释放前已没有近期移动时不甩动。两轴最大初速低于
   40 DIP/s不启动，向量速度上限8000 DIP/s；本阶段不把原生历史批次补成虚构样本。
-- 减速采用 `v(t)=v0*exp(-6*t)`、`p(t)=p0+v0/6*(1-exp(-6*t))`，t单位为秒。
-  按两轴最大初速下降到10 DIP/s的时刻有限终止，末帧精确到达截断目标；相同
-  经过时间与不同帧率产生相同距离。到边界独立停止对应轴，无弹性、吸附和回弹。
+- 减速采用 GUI 内的私有解析曲线，t 单位为秒，位置与速度使用 DIP 和 DIP/s。
+  释放时按平台预设与两轴最大初速确定曲线，后续只按真实经过时间求值：
+  Android 参考 Flutter 3.29.0 的 Android 风格近似，摩擦系数为0.015，速度在有限
+  时长内自然降到零，持续时间及距离随初速变化；iOS 参考正常减速率0.998，采用
+  `k=-1000*log(0.998)`、`v(t)=v0*exp(-k*t)`。其他平台的原始触摸保留 `k=6`
+  的指数预设。指数曲线在两轴最大速度下降到10 DIP/s时截断，末帧到达截断目标，
+  不跳到无限时间终点。参考常量直接作为 GUI 预设，不增加原生对象或运行时查询，
+  不承诺与系统逐帧一致，也不承诺每种初速都比旧预设滑得更久。
+- 两轴共用时间进度并保持各自初速比例；边界仅钳制对应轴，不按钳制后的终点
+  重新拉伸曲线。相同经过时间与不同帧率产生相同距离。到边界独立停止对应轴，
+  无弹性、吸附和回弹。
 - 惯性中再次 Touch Down 立即停止本视口运动并认领此接触，轻点只停止、不触发
   子项点击；继续移动可从当前实际位置拖动。之后新的普通轻点恢复正常点击。
   触摸控制器在捕获阶段加入现有竞争，仍由深度和既有竞争规则决定胜者，不修改
@@ -505,6 +513,11 @@ GOUI 的直接触摸惯性，不禁用系统交付的触控板 momentum。
   使用近期带时间位置历史；[滚动活动](https://github.com/flutter/flutter/blob/3.29.0/packages/flutter/lib/src/widgets/scroll_position_with_single_context.dart)
   区分直接拖动与释放后活动。GOUI采用相同职责边界，但仅实现私有运动状态与简单
   线性拟合，不引入其活动继承体系或完整 Physics API。
+- Flutter **3.29.0** 的 [ClampingScrollSimulation](https://github.com/flutter/flutter/blob/3.29.0/packages/flutter/lib/src/widgets/scroll_simulation.dart#L134)
+  参考 Android OverScroller，但为自身滚动协议调整速度曲线；GOUI采用其解析近似
+  作为 Android 预设。iOS 的正常减速率与指数求值还可对照 Compose Multiplatform
+  [固定源码快照](https://github.com/JetBrains/compose-multiplatform-core/blob/3a6372f1d11e9493032b9fe4e0a9b8658186586a/compose/foundation/foundation/src/iosMain/kotlin/androidx/compose/foundation/cupertino/CupertinoScrollDecayAnimationSpec.ios.kt#L33)。
+  这些是源码模型参考，不代表 GOUI 的真机手感已经通过验收。
 - Qt **6.8** [QScroller.handleInput](https://doc.qt.io/qt-6.8/qscroller.html#handleInput)
   的输入包含时间、位置与阶段。GOUI继续走现有 PointerEvent／手势竞争，不建立
   独立滚动输入通路。以上框架均不能证明本轮具体参数在物理设备上的手感。
