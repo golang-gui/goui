@@ -153,11 +153,50 @@ TextInput/TextView 不解释标记；共用文字格式构造可以读取新增�
 - Unmount 释放 TextLayout，保留 Widget 自身的源文字和解析值；Destroy 最终兜底。
 - Measure 不修改已有显示排版。同尺寸查询只读复用；不同尺寸查询创建临时排版，
   测量完成立即释放。尚无排版时首份测量对象可留给首次绘制，避免双重创建。
-- 四个固定槽位保存查询上限、未裁剪占用尺寸与首行 baseline，不保留行／Cluster
+- 四个固定槽位保存查询上限、未裁剪的取整期望尺寸与首行 baseline，不保留行／Cluster
   或第二个原生对象。字体／装饰、正文、换行／对齐变化与卸载清理；颜色变化保留。
   返回时仍应用当前 MinSize／MaxSize 和父约束，失败结果不缓存。
 - 显示排版只随实际尺寸更新，选择命中始终使用它。倍率／可见区域变化仍按 Painter
   原有缓存键处理，不增加全局缓存、TextLayout 克隆接口或 UI 特例。
+
+### 5.1 期望尺寸与连续布局
+
+`TextLayout.MeasureSize()` 返回当前排版的原始逻辑占用尺寸。Label 在向布局上报
+期望尺寸时，对整块文本的宽、高各执行一次 `ceil`，取整单位为 DIP，然后依次应用
+控件自身尺寸偏好和父级硬约束。原生高度非正时仍先使用字体行高回退，再取整。
+这项 GUI 策略统一适用于各文字后端，不在 DirectWrite、Pango、CoreText 中修改原生度量。
+
+例如文本占宽 37.25 DIP，Label 申请 38 DIP；左右各 14 DIP 的容器自然宽度为
+66 DIP。父级最多提供 37.5 DIP 内容宽度时，Label 仍服从 37.5 DIP 上限，最终分配
+不保证为整数。最小尺寸偏好同样可以包含小数，缓存命中也须重新应用当前约束。
+
+取整只作用于期望宽高，不逐字或逐行取整；baseline、字形 advance、行距、Cluster、
+选区与命中几何保留排版精度。实际 Arrange 的位置和尺寸原样传给显示排版；Snapshot
+报告实际分配。格式化文本也作为同一个排版整体测量，不分别取整各内联范围。
+空文本不因取整增加宽度，仍不报告 baseline。
+
+此策略与设备缩放、Painter PixelSnap 和绘制后端无关。容器分配、比例计算、滚动和
+动画继续使用连续 DIP；像素对齐属于绘制阶段。TextInput／TextView 的正文行位置与
+段落累计继续使用原始文字度量，不把 Label 的空间申请策略扩展为文档逐行取整。
+
+以下为固定版本的官方接口和源码行为，不代表跨框架视觉或性能实测：
+
+| 参考 | 布局与文本取舍 | GOUI 的采用边界 |
+| --- | --- | --- |
+| GTK 4.18.0 | [Widget.measure](https://docs.gtk.org/gtk4/method.Widget.measure.html) 使用整数逻辑尺寸；[GtkLabel](https://github.com/GNOME/gtk/blob/4.18.0/gtk/gtklabel.c#L1337) 用 PANGO_PIXELS_CEIL 上报最小、自然尺寸 | 采用文本空间申请的保守取整；保留 GOUI 的连续布局和原始 baseline |
+| Qt Widgets 6.8.3 | 控件几何以整数 QSize／QRect 为主；[QLabel 的 QTextControl 路径](https://github.com/qt/qtbase/blob/v6.8.3/src/widgets/widgets/qlabel.cpp#L554) 对测量宽高使用 qCeil | 采用文本期望宽高向上取整，不将所有控件几何改为整数 |
+| Qt Quick 6.8.3 | [Item 宽高支持 real](https://doc.qt.io/qt-6.8/qml-qtquick-item.html#width-prop)；[Text 部分字体行高度量](https://github.com/qt/qtdeclarative/blob/v6.8.3/src/quick/items/qquicktext.cpp#L458) 仍使用 qCeil | 采用连续布局与局部文本尺寸策略可以共存的分工，保留原生行距 |
+| Flutter 3.29.0 | 布局使用 double；[TextPainter](https://github.com/flutter/flutter/blob/3.29.0/packages/flutter/lib/src/painting/text_painter.dart#L414) 根据段落度量和约束计算内容宽度，允许小数尺寸 | 保留连续几何；GOUI 的 Label 选择保守申请整数 DIP 空间 |
+| Avalonia 11.3.9 | 布局使用 double，[UseLayoutRounding 默认开启](https://github.com/AvaloniaUI/Avalonia/blob/11.3.9/src/Avalonia.Base/Layout/Layoutable.cs#L130)；[TextBlock](https://github.com/AvaloniaUI/Avalonia/blob/11.3.9/src/Avalonia.Controls/TextBlock.cs#L740) 对含 padding 的测量尺寸按 scale 1 向上取整 | GOUI 在文本叶子上取整一次，设备像素对齐继续由 Painter 负责，不引入布局取整继承 |
+
+GOUI 为非整数文本尺寸每轴预留不足 1 DIP 的空间，接受自然尺寸、居中和换行临界点
+的少量变化；字号动画中的期望尺寸可能按整数 DIP 跳变。普通控件和容器不层层取整，
+避免将预留扩散为整个布局的量化。整数 DIP 在非整数设备缩放下也未必落在物理像素上，
+因此该策略不承担绘制清晰度保证。
+
+向上取整是保守的空间申请策略，不是任意浮点布局算术的正确性证明。整数临界值、
+小数 padding、多项累计和最终约束重测的一致性仍须单独审视；通用布局精度治理及
+[v0.9.0 float64 DIP 迁移](HiDPI.md#float64-dip-v090)保持独立范围。
 
 ## 6. UI 与语义
 
