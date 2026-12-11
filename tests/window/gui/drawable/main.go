@@ -8,13 +8,13 @@
 //
 // 操作与预期：
 //  1. 保持 Top：HUD 静止一秒后显示 0 FPS，完全裁出的动画不持续续帧。
-//  2. 点击 Indicators 或向下滚动：长条／圆形忙等待和缓存绘图持续变化，FPS 恢复。
+//  2. 点击 Indicators 或向下滚动：长条／圆形忙等待和自定义绘图持续变化，FPS 恢复。
 //  3. 点击 Top：忙等待开关保持开启；视口裁出后停止续帧。滚回自动恢复，不用重新开关。
 //  4. 点击 Update hidden probe：改变下方色块；它在视口之外时不请求绘制，滚回显示最新颜色。
 //  5. 点击 Capture probe：即使色块在屏幕之外，RenderWidget 仍得到非空图片，不启动续帧。
 //  6. 拖动窗口尺寸／滚动条，部分可见时继续绘制，完全裁出时跳过；关闭主窗口退出。
 //
-// 自动断言额外覆盖：初始无离屏 Paint／栅格生成、稳定离屏请求不转发、布局失效保留、
+// 自动断言额外覆盖：初始无离屏 Paint／绘图回调、稳定离屏请求不转发、布局失效保留、
 // 一 DIP 部分可见、RenderWidget 不发 Frame／AfterPaint、状态与 Snapshot.Visible 保持。
 // 先等待宿主空闲再记录静止基线，滚动后等待实际绘制条件；全程 30 秒超时。
 // FPS 是 CPU 完成间隔，不是 GPU／显示刷新率。副作用为一个窗口及终端输出，不写文件、
@@ -82,7 +82,6 @@ func newContent() *content {
 		c.generations++
 		p.FillRoundRect(geometry.Rectangle{Size: size}, 8, graphics.RGB(uint8(c.generations%150+50), 100, 180))
 	})
-	c.area.ConnectShouldDraw(func(redraw *bool) { *redraw = *redraw || c.continuous })
 	for _, child := range []gui.Widget{c.linear, c.circular, c.area, c.probe} {
 		c.WidgetBase.AddChild(c, child)
 	}

@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/gui"
@@ -177,14 +178,14 @@ func (i *wordmarkTestImage) Update(image.Image) error { return nil }
 func (i *wordmarkTestImage) Destroy()                 { i.destroyed = true }
 
 // 原生重绘可能早于排队的声明更新；旧回调也必须绘制当前内容版本。
-func TestCachedDrawingUsesCurrentGenerationBeforeRebuild(t *testing.T) {
+func TestDrawingAreaUsesCurrentGenerationBeforeRebuild(t *testing.T) {
 	d, err := newDemo()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.stopActivities()
 	ctx := new(drawingDeclarationContext)
-	view := d.graphics.cachedDrawing().(ui.WidgetView)
+	view := d.graphics.drawingArea().(ui.WidgetView)
 	box := view.Mount(ctx)
 	view.Update(ctx, box)
 	var declaration *ui.DrawingAreaView
@@ -201,13 +202,22 @@ func TestCachedDrawingUsesCurrentGenerationBeforeRebuild(t *testing.T) {
 	painter := new(drawingGenerationPainter)
 	for i, wantX := range []float32{100, 123.97128, 142.07355} {
 		if i > 0 {
-			d.graphics.regenerateDrawing()
+			d.graphics.changeDrawing()
 		}
 		// 不调用声明的 Update，复现重绘先于局部重建的顺序。数值为 200×100 DIP
 		// 区域内 phase=0／0.5／1 时圆心的独立期望，不比较两条实现路径。
 		area.DrawFunc()(painter, geometry.Size{Width: 200, Height: 100})
-		if math.Abs(float64(painter.center.X-wantX)) > 0.0001 || painter.center.Y != 50 || d.graphics.drawingDirty {
-			t.Fatalf("版本 %d 使用了旧绘制状态：center=%v wantX=%v dirty=%v", i, painter.center, wantX, d.graphics.drawingDirty)
+		if math.Abs(float64(painter.center.X-wantX)) > 0.0001 || painter.center.Y != 50 {
+			t.Fatalf("版本 %d 使用了旧绘制状态：center=%v wantX=%v", i, painter.center, wantX)
+		}
+	}
+	// 已暂停的演出保留累计相位，普通重绘不依赖真实时间，也不回到起点。
+	d.graphics.drawingElapsed = 500 * time.Millisecond
+	d.graphics.drawingStarted = time.Now().Add(-time.Hour)
+	for range 3 {
+		area.DrawFunc()(painter, geometry.Size{Width: 200, Height: 100})
+		if math.Abs(float64(painter.center.X-145.46487)) > .0001 {
+			t.Fatal("暂停后重绘改变了演出位置", painter.center)
 		}
 	}
 }
@@ -239,4 +249,4 @@ func (*drawingGenerationPainter) Restore()                                      
 func (*drawingGenerationPainter) SetClipRect(geometry.Rectangle)                       {}
 func (*drawingGenerationPainter) SetTransform(geometry.Transform)                      {}
 func (*drawingGenerationPainter) DrawRect(geometry.Rectangle, float32, graphics.Brush) {}
-func (*drawingGenerationPainter) ClearPath(graphics.Path)                              {}
+func (*drawingGenerationPainter) FillPath(graphics.Path, graphics.Brush)               {}

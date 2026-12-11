@@ -32,7 +32,7 @@ type graphicsDemo struct {
 	captureSize       geometry.Size
 	drawingGeneration ui.State[int]
 	drawingFrames     ui.State[bool]
-	drawingDirty      bool
+	drawingElapsed    time.Duration
 	frameConnection   signal.Handle
 	drawingStarted    time.Time
 }
@@ -86,7 +86,7 @@ func (d *graphicsDemo) view() ui.View {
 				}
 				d.host.result(resource.Offscreen(), err)
 			}), ui.Image(d.capture.Get()).ID("capture-preview").ContentSize(d.captureSize.Width, d.captureSize.Height).Visible(d.capture.Get() != nil).MaxHeight(190)),
-		d.cachedDrawing(),
+		d.drawingArea(),
 		section(resource.AnimationTitle(),
 			ui.HWrap(ui.Button(resource.Animate()).ID("animate").OnClick(d.animate), ui.Button(resource.Stop()).ID("stop-animation").OnClick(func() { d.motion.Stop(); d.busy.Set(false); d.host.report(resource.AnimationStopped()) }),
 				ui.Button(resource.Finish()).OnClick(d.motion.Finish),
@@ -290,14 +290,13 @@ func newGraphicsDemo(host *demo) *graphicsDemo {
 	return d
 }
 
-func (d *graphicsDemo) cachedDrawing() ui.View {
+func (d *graphicsDemo) drawingArea() ui.View {
 	generation := d.drawingGeneration.Get()
-	return section(resource.CachedDrawing(),
-		ui.Label(resource.CachedDrawingHint()).WrapMode(gui.WrapWordChar).Style(modern.MutedText),
+	return section(resource.DrawingAreaTitle(),
+		ui.Label(resource.DrawingAreaHint()).WrapMode(gui.WrapWordChar).Style(modern.MutedText),
 		ui.DrawingArea(func(p gui.Painter, size geometry.Size) {
-			d.drawingDirty = false
 			// Paint may precede the queued declaration update.
-			phase := float32(d.drawingGeneration.Peek()) * .5
+			phase := float32(d.drawingGeneration.Peek())*.5 + float32(d.drawingElapsed.Seconds())*2
 			if d.drawingFrames.Peek() {
 				phase += float32(time.Since(d.drawingStarted).Seconds()) * 2
 			}
@@ -309,19 +308,21 @@ func (d *graphicsDemo) cachedDrawing() ui.View {
 			p.SetTransform(geometry.Translate(size.Width*.65, size.Height/2).Rotate(phase * 30))
 			p.DrawRect(geometry.Rect(-25, -25, 50, 50), 3, graphics.RGB(240, 245, 255))
 			p.Restore()
-			p.ClearPath(graphics.MoveTo(size.Width-45, 16).LineTo(size.Width-16, 16).LineTo(size.Width-16, 45).Close())
-		}).ID("cached-drawing").MinHeight(150).MaxHeight(150).OnShouldDraw(func(redraw *bool) { *redraw = *redraw || d.drawingDirty || d.drawingFrames.Peek() }),
-		ui.HWrap(ui.Button(resource.RegenerateDrawing()).ID("drawing-regenerate").OnClick(d.regenerateDrawing),
+			p.FillPath(graphics.MoveTo(size.Width-45, 16).LineTo(size.Width-16, 16).LineTo(size.Width-16, 45).Close(), graphics.RGBA(240, 245, 255, 180))
+		}).ID("drawing-area").MinHeight(150).MaxHeight(150),
+		ui.HWrap(ui.Button(resource.ChangeDrawing()).ID("drawing-change").OnClick(d.changeDrawing),
 			wui.Switch(resource.DrawingFrames()).ID("drawing-frames").Checked(d.drawingFrames.Get()).OnChange(d.setDrawingFrames),
 			ui.Label(fmt.Sprintf(resource.DrawingGeneration(), generation)),
 		).Spacing(12).LineSpacing(8),
 	)
 }
-func (d *graphicsDemo) regenerateDrawing() {
-	d.drawingDirty = true
+func (d *graphicsDemo) changeDrawing() {
 	d.drawingGeneration.Set(d.drawingGeneration.Peek() + 1)
 }
 func (d *graphicsDemo) setDrawingFrames(on bool) {
+	if d.drawingFrames.Peek() && !d.drawingStarted.IsZero() {
+		d.drawingElapsed += time.Since(d.drawingStarted)
+	}
 	d.drawingFrames.Set(on)
 	if d.frameConnection != nil {
 		d.frameConnection.Disconnect()
@@ -336,11 +337,11 @@ func (d *graphicsDemo) setDrawingFrames(on bool) {
 		return
 	}
 	d.drawingStarted = time.Now()
-	area := d.host.app.FindWidget("main", "cached-drawing")
+	area := d.host.app.FindWidget("main", "drawing-area")
 	d.frameConnection = w.ConnectAfterPaint(func(gui.Painter, geometry.Rectangle) {
 		// Reacquire only if reconciliation replaced the borrowed widget.
 		if area == nil || area.Root() != w {
-			area = d.host.app.FindWidget("main", "cached-drawing")
+			area = d.host.app.FindWidget("main", "drawing-area")
 		}
 		if gui.IsDrawable(area) {
 			_ = w.RequestPaint()

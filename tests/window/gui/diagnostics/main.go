@@ -5,9 +5,9 @@
 // 后端可选 software / opengl，Windows 另可选 direct2d；倍率另验 2。
 // 默认自动断言并退出；自动模式应独占测试桌面，不并行操作其它窗口。
 // -auto=false 保留窗口用于手工操作或协议验证。
-// 初始：计数按钮、Popover 按钮、文字和带半透明色块的缓存 DrawingArea。
+// 初始：计数按钮、Popover 按钮、文字和带半透明色块的直接绘制 DrawingArea。
 // 自动检查：开启前后 RenderWidget 的预乘 RGBA 精确相等且非空；离屏不增加 FPS；
-// 主窗口及 Popover 均有完成帧；修改文字／DrawingArea 可观察到资源重建；
+// 主窗口及 Popover 均有完成帧；修改文字／DrawingArea 可观察到重新绘制，并显式更新图片；
 // 空闲时反复查询不增加帧，停止后结果冻结且后续正常绘制仍能完成。
 // 手工：点击 Increment／Popup，检查交互正常；可改变窗口尺寸和系统缩放。
 // 协议：-auto=false 并设 GOUI_DEV_ADDR=127.0.0.1:18765；对
@@ -153,7 +153,9 @@ func main() {
 		}
 	})
 	root.AddChild(sample)
+	drawingCalls := 0
 	draw := func(p gui.Painter, s geometry.Size) {
+		drawingCalls++
 		p.FillRoundRect(geometry.Rect(0, 0, s.Width, s.Height), 8, graphics.RGBA(100, 170, 80, 160))
 	}
 	area := gui.NewDrawingArea(draw)
@@ -200,10 +202,11 @@ func main() {
 			require(len(s.Roots) == 2 && s.Roots[0].Completed > 0 && s.Roots[1].Completed > 0, "popover frame missing")
 			label.SetText("Changed text rebuilds native layout")
 			area.SetDrawFunc(draw)
+			must(sample.image.Update(image.NewRGBA(image.Rect(0, 0, 1, 1))))
 			popup.Hide()
 		case 4:
 			s := capture.Snapshot()
-			require(s.Resources.LayoutsCreated > 0 && s.Resources.DrawingGenerations > 0 && s.Resources.ImagesUpdated > 0, "resource work unobserved")
+			require(s.Resources.LayoutsCreated > 0 && drawingCalls > 0 && s.Resources.ImagesUpdated > 0, "resource work unobserved")
 			idleFrames = total(s)
 		case 5, 6, 7, 8:
 			for range 100 {
