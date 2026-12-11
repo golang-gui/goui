@@ -18,6 +18,25 @@ func TestGetPreferScale(t *testing.T) {
 	if got := GetPreferScale(); got != 1.5 {
 		t.Fatal(got)
 	}
+	t.Setenv("GOUI_PLAT_SCALE", "2")
+	if got := GetPreferScale(); got != 2 {
+		t.Fatalf("getter 未实时读取更新后的环境：%g", got)
+	}
+}
+
+var preferScaleBenchmarkResult float32
+
+func BenchmarkGetPreferScale(b *testing.B) {
+	for _, value := range []string{"", "1.5", "invalid"} {
+		b.Run(value, func(b *testing.B) {
+			b.Setenv("GOUI_PLAT_SCALE", value)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				preferScaleBenchmarkResult = GetPreferScale()
+			}
+		})
+	}
 }
 
 func TestPixelSnapMode(t *testing.T) {

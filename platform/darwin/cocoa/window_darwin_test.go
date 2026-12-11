@@ -4,9 +4,32 @@ import (
 	"math"
 	"testing"
 
+	"github.com/golang-gui/goui/platform/common"
+	. "github.com/golang-gui/goui/platform/darwin/frameworks/appkit"
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/core_graphics"
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/foundation"
 )
+
+// 无覆盖时不访问 AppKit；运行中设置环境也不能改变已创建窗口的换算。
+func TestWindowScaleOverrideIsNotReadDuringConversion(t *testing.T) {
+	previous := windowMap
+	window := &Window{scaleOverride: 0}
+	windowMap = map[NSWindow]*Window{{}: window}
+	t.Cleanup(func() { windowMap = previous })
+	t.Setenv("GOUI_PLAT_SCALE", "3")
+	if got := window.pointsPerLogicalUnit(); got != 1 {
+		t.Fatalf("无覆盖窗口的 point 单位被环境改变：%g", got)
+	}
+	if got := pointsPerLogicalUnit(NSWindow{}); got != 1 {
+		t.Fatalf("事件换算重新读取了环境：%g", got)
+	}
+	if got := window.logicalContentSize(120, 80); got != (NSSize{Width: 120, Height: 80}) {
+		t.Fatalf("原生尺寸换算改变了窗口单位：%+v", got)
+	}
+	if got := common.GetPreferScale(); got != 3 {
+		t.Fatalf("common getter 应实时解析当前环境：%g", got)
+	}
+}
 
 // 只验证大小换算，不调用 AppKit 或连接桌面。
 func TestPopupSizeInPoints(t *testing.T) {

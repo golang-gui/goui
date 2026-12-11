@@ -266,6 +266,11 @@ These are usually unnecessary. Set them before launching the application for sta
 
 `GOUI_PLAT_SCALE=2` means 1 DIP maps to 2 physical pixels. It does not change the operating system's display settings or replace HiDPI testing on real devices.
 
+Applications may set `GOUI_PLAT_SCALE` in startup code before creating the application and native resources.
+Windows, macOS and mobile hosts capture the override when their Window is created; owned popups reuse it.
+Later environment changes affect new windows. Without an override, native DPI and backing-scale changes remain active.
+Linux/X11 retains its display-wide startup scale snapshot.
+
 Backend names are lowercase. An unset or unrecognized name uses the default:
 
 - **Windows:** Direct2D by default, falling back to OpenGL and then Software if initialization fails.

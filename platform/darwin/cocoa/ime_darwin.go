@@ -188,7 +188,7 @@ func imFirstRect(self NSView, r NSRange, actual uintptr) NSRect {
 	// Recompute screen coordinates on demand so the position stays correct
 	// after the window is dragged.
 	view := im.window.view
-	scale := pointsPerLogicalUnit(im.window.window)
+	scale := im.window.pointsPerLogicalUnit()
 	rect := im.caret
 	local := NSMakeRect(
 		CGFloat(rect.X)*scale,

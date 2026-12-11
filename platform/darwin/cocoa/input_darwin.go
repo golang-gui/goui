@@ -595,7 +595,7 @@ func directTouch(g NSGestureRecognizer, e NSEvent, kind events.EventType, phase 
 			continue
 		}
 		p := t.LocationInView(view)
-		scale := float32(pointsPerLogicalUnit(w.window))
+		scale := float32(w.pointsPerLogicalUnit())
 		value := events.PointerEvent{Timestamp: time.Duration(float64(e.Timestamp()) * float64(time.Second)), EventType: kind, Position: geometry.Point{X: float32(p.X) / scale, Y: float32(view.Bounds().Size.Height-p.Y) / scale}, Modifiers: modifiersFromFlags(e.ModifierFlags())}
 		key := uint64(t.Identity().ID)
 		if value, ok := w.touches.Update(key, value); ok {

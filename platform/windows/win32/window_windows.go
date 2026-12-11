@@ -53,6 +53,7 @@ type Window struct {
 	lastButtons       events.PointerButtons
 	lastModifiers     events.Modifiers
 	scale             float32      // cached logical-unit scale; updated on WM_SIZE
+	scaleOverride     float32      // captured at creation; 0 follows native DPI
 	inSizeMove        bool         // inside the modal move/resize loop
 	resizedInSizeMove bool         // whether that loop delivered an authoritative WM_SIZE
 	noActivate        bool         // popups: decline activation/focus on click (WM_MOUSEACTIVATE)
@@ -104,12 +105,13 @@ func newWindow(size geometry.Size, onEvent events.EventHandler, options common.W
 		}
 	}
 	win := &Window{
-		onEvent:     onEvent,
-		scale:       1,
-		style:       winapi.WS_OVERLAPPEDWINDOW,
-		exStyle:     windowExStyle(options),
-		state:       common.WindowStateUnknown,
-		transparent: options.Transparent,
+		onEvent:       onEvent,
+		scale:         1,
+		scaleOverride: common.GetPreferScale(),
+		style:         winapi.WS_OVERLAPPEDWINDOW,
+		exStyle:       windowExStyle(options),
+		state:         common.WindowStateUnknown,
+		transparent:   options.Transparent,
 	}
 	if options.Chrome == common.WindowChromeIntegrated {
 		win.topBorder = integratedTopBorder(build)
@@ -120,7 +122,7 @@ func newWindow(size geometry.Size, onEvent events.EventHandler, options common.W
 	// requests client size; each mode uses its own non-client calculation.
 	dpi := winapi.GetDpiForSystem()
 	scale := float32(dpi) / 96
-	if preferred := common.GetPreferScale(); preferred > 0 {
+	if preferred := win.scaleOverride; preferred > 0 {
 		scale = preferred
 	}
 	// The hidden overlapped HWND establishes default placement. Integrated's
@@ -373,8 +375,13 @@ func (w *Window) scaleFactor() float32 {
 // application override must take precedence in both native geometry requests
 // and the inverse conversion used by SizeEvent and pointer events.
 func hwndScale(hwnd winapi.HWND) float32 {
-	if scale := common.GetPreferScale(); scale > 0 {
-		return scale
+	if window := windowMap[hwnd]; window != nil {
+		if window.scaleOwner != nil {
+			return hwndScale(winapi.HWND(window.scaleOwner.NativeHandle()))
+		}
+		if window.scaleOverride > 0 {
+			return window.scaleOverride
+		}
 	}
 	dpi, err := winapi.GetDpiForWindow(hwnd)
 	if err != nil || dpi == 0 {

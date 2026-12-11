@@ -12,6 +12,7 @@
 | 原生窗口创建、绘制、状态和装饰 | [platform/window](platform/window/main.go) | `-scenario=basic/states/integrated/native`；平台差异及自动断言见入口 |
 | Windows 客户区尺寸、圆角和非客户区覆盖 | [platform/window_chrome](platform/window_chrome/main_windows.go) | Windows 10/11；`-auto` 隐藏几何，Windows 11 `-ncpaint` 可见首帧与原生像素断言；真实拖动、阴影及系统主题另行验收 |
 | 基础 Window owner 与 Popup Painter | [platform/popup](platform/popup/main.go) | 三平台；直接 Draw 和原生 Painter 各一帧，五秒超时 |
+| 缩放覆盖值的窗口生命周期与 Popup 单位 | [platform/scale_override](platform/scale_override/main.go) | 三平台；隐藏窗口、修改环境、新旧窗口及 owner Popup 的真实尺寸事件，五秒超时 |
 | 原生设置查询 | [platform/settings](platform/settings/README.md) | 桌面及移动；语言、明暗、合成；字体等字段独立处理不支持与读取失败 |
 | Settings 与应用选择 | [gui/settings](gui/settings/README.md)、[ui/settings](ui/settings/README.md) | 桌面窗口／移动 Surface；系统偏好更新、固定主题/语言、输入与身份保留 |
 | 透明 Surface 创建/两帧呈现及原生断言 | [platform/transparency](platform/transparency/main.go) | Software/OpenGL；Windows 另有 Direct2D；Linux ARGB visual/framebuffer，Windows 扩展样式 |

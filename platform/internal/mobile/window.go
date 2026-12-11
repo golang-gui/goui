@@ -22,6 +22,7 @@ type Window struct {
 	target                                       *surfaceTarget
 	state                                        common.SurfaceState
 	size                                         events.SizeEvent
+	scaleOverride                                float32
 	visible, destroyed, paintDirty, paintPending bool
 	paintEpoch                                   uint64
 }
@@ -49,7 +50,7 @@ func NewWindow(loop *EventLoop, handler events.EventHandler, host Host) (*Window
 	if host == nil {
 		return nil, fmt.Errorf("mobile: nil platform adapter")
 	}
-	w := &Window{loop: loop, handler: handler, native: host, paintDirty: true}
+	w := &Window{loop: loop, handler: handler, native: host, paintDirty: true, scaleOverride: common.GetPreferScale()}
 	w.source = &Source{window: w}
 	return w, nil
 }
@@ -226,7 +227,7 @@ func (w *Window) attach(target *surfaceTarget, width, height int32, scale float3
 		target.revoke()
 		return
 	}
-	if override := common.GetPreferScale(); override > 0 {
+	if override := w.scaleOverride; override > 0 {
 		scale = override
 	}
 	w.target, w.state = target, common.SurfaceState{Ready: true, Generation: target.generation}

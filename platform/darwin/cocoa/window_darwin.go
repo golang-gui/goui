@@ -35,6 +35,7 @@ type Window struct {
 	gestureExplicit   bool
 
 	window           NSWindow
+	scaleOverride    float32 // captured at creation; 0 follows native backing scale
 	delegate         NSWindowDelegate
 	view             NSView
 	trackingArea     NSTrackingArea
@@ -83,12 +84,13 @@ var _ common.WindowAppearance = (*Window)(nil)
 // it allocates the delegate/view, initializes the window with the given style
 // and rect, wires the content view and delegate, and registers it for event
 // routing. Callers apply role-specific setup (collection behavior / level).
-func newNativeWindow(onEvent events.EventHandler, class NSWindowClass, styleMask NSWindowStyleMask, rect NSRect, transparent bool) *Window {
+func newNativeWindow(onEvent events.EventHandler, class NSWindowClass, styleMask NSWindowStyleMask, rect NSRect, transparent bool, scaleOverride float32) *Window {
 	win := &Window{
-		onEvent:     onEvent,
-		state:       common.WindowStateUnknown,
-		transparent: transparent,
-		menuHost:    class == windowClass,
+		onEvent:       onEvent,
+		state:         common.WindowStateUnknown,
+		transparent:   transparent,
+		scaleOverride: scaleOverride,
+		menuHost:      class == windowClass,
 	}
 	AutoReleasePool(func() {
 		win.delegate = delegateClass.Alloc()
@@ -115,11 +117,11 @@ func newNativeWindow(onEvent events.EventHandler, class NSWindowClass, styleMask
 		if class == popupClass {
 			// Use this popup's backing scale before publishing its initial size.
 			// Ordinary windows retain their existing native sizing behavior.
-			win.window.SetContentSize(popupContentSize(win.window, float32(rect.Size.Width), float32(rect.Size.Height)))
-		} else if styleMask&NSWindowStyleMaskFullSizeContentView != 0 || pointsPerLogicalUnit(win.window) != 1 {
+			win.window.SetContentSize(win.popupContentSize(float32(rect.Size.Width), float32(rect.Size.Height)))
+		} else if styleMask&NSWindowStyleMaskFullSizeContentView != 0 || win.pointsPerLogicalUnit() != 1 {
 			// Full-size content includes the titlebar area. Set the content view
 			// size explicitly; do not add a guessed titlebar height to the request.
-			win.window.SetContentSize(logicalContentSize(win.window, float32(rect.Size.Width), float32(rect.Size.Height)))
+			win.window.SetContentSize(win.logicalContentSize(float32(rect.Size.Width), float32(rect.Size.Height)))
 		}
 		win.window.MakeFirstResponder(win.view.NSResponder)
 		win.window.SetDelegate(win.delegate)
@@ -148,7 +150,7 @@ func newWindow(size geometry.Size, onEvent events.EventHandler, options common.W
 	// and native minimization behavior; do not turn this window into a popup.
 
 	// newNativeWindow converts the requested logical content size to points.
-	win := newNativeWindow(onEvent, windowClass, styleMask, NSMakeRect(0, 0, CGFloat(size.Width), CGFloat(size.Height)), options.Transparent)
+	win := newNativeWindow(onEvent, windowClass, styleMask, NSMakeRect(0, 0, CGFloat(size.Width), CGFloat(size.Height)), options.Transparent, common.GetPreferScale())
 
 	AutoReleasePool(func() {
 		win.window.SetCollectionBehavior(NSWindowCollectionBehaviorManaged | NSWindowCollectionBehaviorFullScreenPrimary)
@@ -421,7 +423,7 @@ func (w *Window) SetMinSize(width, height float32) {
 	w.minWidth, w.minHeight = width, height
 	AutoReleasePool(func() {
 		// A zero size clears the constraint.
-		w.window.SetContentMinSize(logicalContentSize(w.window, width, height))
+		w.window.SetContentMinSize(w.logicalContentSize(width, height))
 	})
 }
 
@@ -595,13 +597,13 @@ func windowShouldClose(self NSWindowDelegate, sender NSWindow) bool {
 
 // makeSizeEvent builds a SizeEvent carrying both the logical size and
 // the physical (backing pixel) size of the view.
-func makeSizeEvent(view NSView) events.SizeEvent {
+func (w *Window) makeSizeEvent(view NSView) events.SizeEvent {
 	rect := view.Bounds()
 	fbRect := view.ConvertRectToBacking(rect)
 	// An override affects layout units, never the native drawable dimensions.
 	// Inventing backing sizes here makes glViewport extend beyond the actual
 	// surface and clips translated/scaled geometry out of the window.
-	if scale := common.GetPreferScale(); scale > 0 {
+	if scale := w.scaleOverride; scale > 0 {
 		return events.SizeEvent{
 			Width:       float32(fbRect.Size.Width) / scale,
 			Height:      float32(fbRect.Size.Height) / scale,
@@ -627,7 +629,7 @@ func windowDidResize(self NSWindowDelegate, notification NSNotification) {
 		if !window.window.Valid() {
 			return
 		}
-		window.emitEvent(makeSizeEvent(window.view))
+		window.emitEvent(window.makeSizeEvent(window.view))
 	}
 }
 
@@ -661,7 +663,7 @@ func viewDidChangeBackingProperties(self NSView) {
 		window.SetMinSize(window.minWidth, window.minHeight)
 		window.updateControlsPosition()
 		// Both the backing size and the point-to-logical conversion may change.
-		window.emitEvent(makeSizeEvent(self))
+		window.emitEvent(window.makeSizeEvent(self))
 	}
 }
 
@@ -681,7 +683,7 @@ func drawRect(self NSView, rect NSRect) {
 }
 
 func (w *Window) sendCreatedEvents() {
-	w.emitEvent(makeSizeEvent(w.view))
+	w.emitEvent(w.makeSizeEvent(w.view))
 }
 
 func (w *Window) drawImage(img graphics.Bitmap) (err error) {
@@ -760,7 +762,7 @@ func (w *Window) ControlsRect() (geometry.Rectangle, error) {
 	}
 	var result geometry.Rectangle
 	bounds := w.view.Bounds()
-	scale := pointsPerLogicalUnit(w.window)
+	scale := w.pointsPerLogicalUnit()
 	for _, kind := range [...]NSWindowButton{NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton} {
 		button := w.window.StandardWindowButton(kind)
 		if !button.Valid() || button.IsHiddenOrHasHiddenAncestor() {
@@ -841,7 +843,7 @@ func (w *Window) Position(relativeTo common.Window) (result geometry.Point, err 
 	AutoReleasePool(func() {
 		client := w.window.ContentRectForFrameRect(w.window.Frame())
 		content := reference.window.ContentRectForFrameRect(reference.window.Frame())
-		scale := pointsPerLogicalUnit(reference.window)
+		scale := reference.pointsPerLogicalUnit()
 		result = geometry.Point{
 			X: float32((client.Origin.X-content.Origin.X)/scale) - offset.X,
 			Y: float32((content.Origin.Y+content.Size.Height-client.Origin.Y-client.Size.Height)/scale) - offset.Y,
@@ -878,7 +880,7 @@ func (w *Window) SetPosition(relativeTo common.Window, position geometry.Point) 
 	}
 	AutoReleasePool(func() {
 		content := reference.window.ContentRectForFrameRect(reference.window.Frame())
-		scale := pointsPerLogicalUnit(reference.window)
+		scale := reference.pointsPerLogicalUnit()
 		native := w.window
 		native.Retain()
 		defer native.Release()
@@ -905,7 +907,7 @@ func (w *Window) WorkAreaAt(point geometry.Point) (result geometry.Rectangle, er
 	AutoReleasePool(func() {
 		// Use the same content origin and scale as Popup.SetPosition.
 		content := w.window.ContentRectForFrameRect(w.window.Frame())
-		scale := pointsPerLogicalUnit(w.window)
+		scale := w.pointsPerLogicalUnit()
 		toClient := func(r NSRect) geometry.Rectangle {
 			return geometry.Rect(float32((r.Origin.X-content.Origin.X)/scale),
 				float32((content.Origin.Y+content.Size.Height-r.Origin.Y-r.Size.Height)/scale),
@@ -1215,7 +1217,7 @@ func (w *Window) SetControlsPosition(position *geometry.Point) (err error) {
 			next.defaultHeight = controls.container.Frame().Size.Height
 		}
 		next.position = *position
-		origin := controlsPositionInPoints(next.position, pointsPerLogicalUnit(w.window))
+		origin := controlsPositionInPoints(next.position, w.pointsPerLogicalUnit())
 		height := max(next.defaultHeight, controls.bounds(w.view).Size.Height+2*origin.Y)
 		if err = controls.place(w.view, origin, height); err == nil {
 			w.controlsPosition = &next
@@ -1245,7 +1247,7 @@ func (w *Window) updateControlsPosition() {
 	// Keep the preference for the next native update; ControlsRect still reads
 	// the real buttons, never this stored value. Do not reposition from a getter.
 	if controls, err := w.nativeControls(); err == nil {
-		origin := controlsPositionInPoints(w.controlsPosition.position, pointsPerLogicalUnit(w.window))
+		origin := controlsPositionInPoints(w.controlsPosition.position, w.pointsPerLogicalUnit())
 		height := max(w.controlsPosition.defaultHeight, controls.bounds(w.view).Size.Height+2*origin.Y)
 		_ = controls.place(w.view, origin, height)
 	}
