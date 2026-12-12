@@ -206,9 +206,21 @@ Popover 在自己的 Root 边界维护私有内容倍率：将表面约束除以
 继续使用表面 DIP；AfterPaint 不继承内容倍率，RenderWidget 继续排除目标祖先倍率。
 文字、SVG 与图像缓存通过 Painter.PixelScale 获取包含设备 DPI 的实际绘制分辨率。
 
-`Popover.AnchorSize()` 和 `SharedPopover.AnchorSize()` 返回以浮层内容 DIP 表示的
-完整锚点显示尺寸，不创建表面；无锚点时返回零尺寸。适用于 DropDown 等跨 Root
-等宽约束。内容最大宽高、菜单 MaxHeight、Tooltip 的 360 DIP 上限均为内容局部 DIP；
+`gui.MapSize(from, to, size)` 将尺寸从一个 Widget 的局部布局坐标系映射到另一个，
+输入、输出均为 DIP。它累计祖先 Zoom 与 Root 内容倍率，不使用位置、设备 DPI、
+Painter.PixelScale 或 Paint 回调中的临时 Transform；Zoom 自身的倍率只影响子控件。
+适用于 DropDown 等跨 Root 等宽约束，尺寸关系仍由具体控件决定，Popover 不公开
+专用锚点尺寸查询或控件宽度策略。
+
+两个 Widget 应在同一布局树中（可以尚未挂载），或位于已关联到同一 Surface 的
+Root 中。普通 Popover 首次 Show 在隐藏内容测量前建立所属 Surface 和目标内容倍率，
+此时即可从内容 Measure 中调用，无需先 Arrange；共享浮层每次 Show 也先更新该上下文。
+首次 Show 前不预测跨 Root 关系；隐藏但保留的 Root 使用最后设置的内容倍率。
+查询只读取当前布局状态，不触发布局、不创建资源，也不计算未来 Show 的缩放策略。
+nil／已销毁 Widget、无关联坐标空间或非有限／溢出结果返回零尺寸及 false。
+调用方应明确处理映射失败，不回退到直接比较两个局部尺寸。调用属于 GUI 线程。
+
+内容最大宽高、菜单 MaxHeight、Tooltip 的 360 DIP 上限均为内容局部 DIP；
 真实工作区仍是表面 DIP，限制最终显示尺寸。
 
 宿主完成布局后使几何或倍率变化的关联可见浮层失效，父浮层完成布局后再更新子浮层。
@@ -222,6 +234,9 @@ Zoom 的应用应移除该重复缩放，或在源 Zoom 上关闭 ScalePopovers�
 默认关闭，而其 [Fluent ComboBox 模板](https://github.com/AvaloniaUI/Avalonia/blob/11.3.9/src/Avalonia.Themes.Fluent/Controls/ComboBox.xaml#L166)
 主动开启。GOUI 采用明确的浮层缩放边界与
 默认跟随 UI Zoom 的策略，允许文档 Zoom 单独排除；不引入完整 Transform 继承。
+坐标映射参考 [GTK4 Widget.compute_bounds](https://docs.gtk.org/gtk4/method.Widget.compute_bounds.html)
+与 [Qt Quick 6.10 Item.mapToItem](https://doc.qt.io/qt-6.10/qml-qtquick-item.html#mapToItem-method)
+的显式目标坐标系设计。GOUI 当前只提供已需要的布局尺寸映射，不扩展任意绘制变换映射。
 
 ### 7. clip 与 transform 的交互（重要）
 
