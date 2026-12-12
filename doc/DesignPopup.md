@@ -75,6 +75,12 @@ Native 使用已有 WorkAreaAt 查询和桌面边缘退避。Overlay 限制在 o
 所在 ScrollView 或容器的裁剪。owner 布局、尺寸、缩放及安全区变化后重新定位。
 像素对齐仍由 Painter 执行，不将绘制结果反馈到布局或滚动。
 
+Popover 的内容与外壳遵循锚点的关联 Zoom 策略，默认跟随；Native 和 Overlay
+使用同一缩放规则。`Zoom.SetScalePopovers(false)` 只排除该 Zoom 对浮层尺寸的
+贡献，定位仍按完整几何转换。浮层保持独立 Root，表面 DIP、设备 DPI 和
+AfterPaint 坐标不变；内容测量、绘制及输入在 GUI Root 边界统一换算。
+详见[关联浮层缩放](DesignTransform.md#62-关联浮层的缩放)。
+
 定位算法与原生查询细节见 [Popup 定位](DesignPopupPlacement.md)。
 
 ## 绘制
