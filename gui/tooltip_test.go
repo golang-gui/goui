@@ -426,6 +426,29 @@ func TestTooltipInsideModalPopoverUsesOwnerCoordinates(t *testing.T) {
 	}
 }
 
+func TestTooltipFollowsUIZoomAndExcludesDocumentZoom(t *testing.T) {
+	w, _, anchor, _, q, _ := tooltipFixture(t)
+	outer, document := NewZoom(), NewZoom()
+	outer.SetScale(1.25)
+	document.SetScale(2)
+	document.SetScalePopovers(false)
+	outer.SetChild(document)
+	document.SetChild(anchor)
+	w.SetWidget(outer)
+	outer.Arrange(geometry.Rect(10, 20, 300, 150))
+	anchor.Arrange(geometry.Rect(0, 0, 80, 20))
+	tooltipMove(t, w, 40, 40)
+	tooltipAdvance(t, q, tooltipDelay)
+	tip := w.tooltip.popup
+	if tip == nil || !tip.Visible() {
+		t.Fatal("缩放后未显示提示")
+	}
+	actual := testSharedCore(tip)
+	if actual.widgetScale() != 1.25 || actual.placementSnapshot.anchor != geometry.Rect(10, 20, 200, 50) {
+		t.Fatal("提示内容倍率与完整锚点几何混淆", actual.widgetScale(), actual.placementSnapshot.anchor)
+	}
+}
+
 func TestTooltipCloseCallbacksPreserveNewModalTarget(t *testing.T) {
 	w, _, a, _, q, _ := tooltipFixture(t)
 	tooltipMove(t, w, 40, 40)

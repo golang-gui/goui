@@ -11,6 +11,7 @@ import (
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/graphics/software"
+	"github.com/golang-gui/goui/style"
 )
 
 type zoomMeasuredWidget struct {
@@ -325,6 +326,225 @@ func TestZoomIMEAndPopoverCoordinates(t *testing.T) {
 	snapshot, err = p.queryPlacement()
 	if err != nil || snapshot.anchor != geometry.Rect(13, 26, 45, 30) {
 		t.Fatal("局部锚定区域未换算", snapshot.anchor, err)
+	}
+}
+
+func TestZoomPopoverScalePolicyAndAnchorSize(t *testing.T) {
+	setTestApplication(t, nil)
+	outer, document, anchor := NewZoom(), NewZoom(), newTestWidget()
+	outer.SetScale(1.25)
+	document.SetScale(2)
+	document.SetScalePopovers(false)
+	outer.SetChild(document)
+	document.SetChild(anchor)
+	win := testWindowWithSurface(&window{})
+	win.SetWidget(outer)
+	t.Cleanup(win.Destroy)
+	outer.Arrange(geometry.Rect(10, 20, 300, 150))
+	anchor.Arrange(geometry.Rect(0, 0, 80, 20))
+	p, shared := NewPopover(anchor, nil), NewSharedPopover(anchor)
+	t.Cleanup(p.Destroy)
+	t.Cleanup(shared.Destroy)
+	if !outer.ScalePopovers() || !new(Zoom).ScalePopovers() {
+		t.Fatal("默认或零值没有启用浮层缩放")
+	}
+	if anchorPopoverScale(anchor) != 1.25 || anchor.Snapshot().Bounds != geometry.Rect(10, 20, 200, 50) ||
+		p.AnchorSize() != (geometry.Size{Width: 160, Height: 40}) || shared.AnchorSize() != p.AnchorSize() {
+		t.Fatal("文档倍率没有只从浮层尺寸中排除", p.AnchorSize(), anchor.Snapshot())
+	}
+	document.SetScalePopovers(true)
+	if anchorPopoverScale(anchor) != 2.5 || p.AnchorSize() != anchor.Rect().Size {
+		t.Fatal("嵌套倍率没有组合或等宽基准重复缩放")
+	}
+	outer.SetScalePopovers(false)
+	if anchorPopoverScale(anchor) != 2 || p.AnchorSize() != (geometry.Size{Width: 100, Height: 25}) {
+		t.Fatal("排除外层倍率清除了内层倍率")
+	}
+	shared.SetAnchor(nil)
+	if shared.AnchorSize() != (geometry.Size{}) {
+		t.Fatal("空锚点仍返回旧尺寸")
+	}
+}
+
+func TestZoomPopoverLayoutPaintAndSurfaceInput(t *testing.T) {
+	p, _, _, app := placementFixture(t, geometry.Rect(0, 0, 1000, 800))
+	win, anchor := app.windows[0], p.anchor
+	win.SetWidget(nil)
+	z := NewZoom()
+	z.SetScale(1.5)
+	z.SetChild(anchor)
+	win.SetWidget(z)
+	z.Arrange(geometry.Rect(10, 20, 150, 60))
+	var pixelScale float32
+	leaf := newPainterTestWidget(func(draw Painter) {
+		pixelScale = draw.PixelScale()
+		draw.SetClipRect(geometry.Rect(4, 3, 12, 8))
+		draw.FillRect(geometry.Rect(0, 0, 40, 20), graphics.RGB(255, 0, 0))
+	})
+	leaf.SetMinSize(geometry.Size{Width: 40, Height: 20})
+	p.SetWidget(leaf)
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	settlePlacement(t, p)
+	backend := p.painter.(*recordingPainterBackend)
+	backend.fills = nil
+	p.pixelWidth, p.pixelHeight = p.width*2, p.height*2
+	var afterScale float32
+	var afterBounds geometry.Rectangle
+	p.ConnectAfterPaint(func(draw Painter, bounds geometry.Rectangle) {
+		afterScale, afterBounds = draw.PixelScale(), bounds
+	})
+	p.paint()
+	if leaf.Rect() != geometry.Rect(0, 0, 40, 20) || leaf.Snapshot().Bounds != geometry.Rect(0, 0, 60, 30) ||
+		pixelScale != 3 || p.frameScale() != 2 || afterScale != 2 || afterBounds != geometry.Rect(0, 0, 60, 30) {
+		t.Fatal("浮层缩放污染本地分配、DPI或AfterPaint", leaf.Rect(), leaf.Snapshot(), pixelScale, afterScale, afterBounds)
+	}
+	fill := backend.fills[len(backend.fills)-1]
+	if fill.transform != geometry.Scale(1.5, 1.5) || fill.clip != geometry.Rect(6, 4.5, 18, 12) || !IsDrawable(leaf) {
+		t.Fatal("绘制、结构裁剪或可见性没有使用统一映射", fill)
+	}
+	var local, raw geometry.Point
+	leaf.AddEventController(newRecordingController("popup", PhaseTarget, new([]string), func(ctx EventContext) {
+		if event, ok := ctx.Event().(events.PointerEvent); ok {
+			local, _ = ctx.Position()
+			raw = event.Position
+		}
+	}))
+	point := geometry.Point{X: 30, Y: 15}
+	if err := p.DispatchEvent(events.PointerEvent{EventType: events.PointerMove, Position: point}); err != nil {
+		t.Fatal(err)
+	}
+	if local != (geometry.Point{X: 20, Y: 10}) || raw != point || Pick(leaf, local) != leaf {
+		t.Fatal("输入被重复缩放或改写了原始事件", local, raw)
+	}
+	var delta float32
+	wheel := NewWheelEventController()
+	wheel.ConnectScroll(func(_ EventContext, info WheelInfo) { delta = info.DeltaY })
+	leaf.AddEventController(wheel)
+	if err := p.DispatchEvent(events.WheelEvent{Position: point, DeltaY: 15, Mode: events.WheelDeltaPixel}); err != nil || delta != 10 {
+		t.Fatal("浮层滚轮没有使用内容DIP", delta, err)
+	}
+}
+
+func TestZoomPopoverConstraintsAndLiveUpdate(t *testing.T) {
+	p, _, plat, app := placementFixture(t, geometry.Rect(0, 0, 100, 80))
+	win, anchor := app.windows[0], p.anchor
+	win.SetWidget(nil)
+	z := NewZoom()
+	z.SetScale(2)
+	z.SetChild(anchor)
+	win.SetWidget(z)
+	z.Arrange(geometry.Rect(0, 0, 80, 40))
+	leaf := &zoomMeasuredWidget{measurement: layout.Measured(geometry.Size{Width: 80, Height: 60})}
+	leaf.SetFocusable(true)
+	p.SetWidget(leaf)
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	settlePlacement(t, p)
+	if p.requestedSize != (geometry.Size{Width: 100, Height: 80}) || leaf.Rect().Size != (geometry.Size{Width: 50, Height: 40}) {
+		t.Fatal("工作区约束没有反向转换", p.requestedSize, leaf.Rect())
+	}
+	p.SetFocusedWidget(leaf)
+	native, backend := p.platformPopup, p.painter
+	closed := 0
+	p.ConnectClosed(func() { closed++ })
+	z.SetScale(.75)
+	z.Arrange(geometry.Rect(0, 0, 80, 40))
+	refreshAnchoredPopovers(win)
+	if !p.layoutDirty {
+		t.Fatal("宿主完成布局后没有使可见浮层失效")
+	}
+	settlePlacement(t, p)
+	if p.requestedSize != (geometry.Size{Width: 60, Height: 45}) || p.widgetScale() != .75 ||
+		p.platformPopup != native || p.painter != backend || len(plat.natives) != 1 || p.FocusedWidget() != leaf || closed != 0 {
+		t.Fatal("动态缩放未更新尺寸或重建了呈现/焦点", p.requestedSize, p.widgetScale(), closed)
+	}
+	z.SetScalePopovers(false)
+	refreshAnchoredPopovers(win)
+	settlePlacement(t, p)
+	if p.widgetScale() != 1 || p.requestedSize != (geometry.Size{Width: 80, Height: 60}) || p.FocusedWidget() != leaf || closed != 0 {
+		t.Fatal("可见期间切换关联策略没有保留内容和焦点", p.requestedSize, p.widgetScale())
+	}
+}
+
+func TestZoomPopoverScalesShellWithoutMutatingStyle(t *testing.T) {
+	p, _, _, app := placementFixture(t, geometry.Rect(0, 0, 1000, 800))
+	win, anchor := app.windows[0], p.anchor
+	win.SetWidget(nil)
+	z := NewZoom()
+	z.SetScale(2)
+	z.SetChild(anchor)
+	win.SetWidget(z)
+	z.Arrange(geometry.Rect(200, 200, 100, 50))
+	p.transparent = true
+	app.style = style.Sheet(style.Name("popover").Radius(8).BorderWidth(1.5).BorderColor(color.Black).
+		Shadow(style.Shadow{Color: color.Black, Offset: geometry.Point{X: 2, Y: 3}, BlurRadius: 4, SpreadRadius: 1}))
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	_, border, shadow := p.surfaceStyle()
+	radius, _ := border.CornerRadius()
+	width, _ := border.BorderWidth()
+	if radius != geometry.UniformCornerRadius(16) || width != 3 || shadow.Offset != (geometry.Point{X: 4, Y: 6}) ||
+		shadow.BlurRadius != 8 || shadow.SpreadRadius != 2 || p.requestedSize != (geometry.Size{Width: 90, Height: 70}) {
+		t.Fatal("浮层外壳或阴影分配没有统一缩放", radius, width, shadow, p.requestedSize)
+	}
+	original := p.resolvedStyle()
+	originalRadius, _ := original.CornerRadius()
+	originalWidth, _ := original.BorderWidth()
+	if originalRadius != geometry.UniformCornerRadius(8) || originalWidth != 1.5 {
+		t.Fatal("绘制修改了应用样式")
+	}
+}
+
+func TestZoomPopoverSoftwareAndStandaloneRendering(t *testing.T) {
+	for _, deviceScale := range []float32{1, 1.25, 2} {
+		t.Run(fmt.Sprint(deviceScale), func(t *testing.T) {
+			p, _, _, app := placementFixture(t, geometry.Rect(0, 0, 1000, 800))
+			app.windows[0].SetWidget(nil)
+			z := NewZoom()
+			z.SetScale(2)
+			z.SetChild(p.anchor)
+			app.windows[0].SetWidget(z)
+			z.Arrange(geometry.Rect(0, 0, 100, 60))
+			app.SetStyleSheet(style.Sheet(style.Name("popover").BackgroundColor(color.RGBA{})))
+			p.transparent = true
+			leaf := newPainterTestWidget(func(draw Painter) {
+				draw.FillRect(geometry.Rect(5, 4, 10, 8), graphics.RGB(255, 0, 0))
+			})
+			leaf.SetMinSize(geometry.Size{Width: 40, Height: 20})
+			p.SetWidget(leaf)
+			if err := p.Show(); err != nil {
+				t.Fatal(err)
+			}
+			out := new(transparentFrame)
+			backend, err := software.NewPainter(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.painter = backend
+			p.pixelWidth, p.pixelHeight = p.width*deviceScale, p.height*deviceScale
+			p.paint()
+			// 预乘sRGB；远离边缘的采样必须精确一致，不依赖平台字体金图。
+			for _, sample := range []struct {
+				x, y int
+				want color.RGBA
+			}{
+				{20, 12, color.RGBA{R: 255, A: 255}}, {8, 12, color.RGBA{}}, {32, 12, color.RGBA{}},
+			} {
+				got := color.RGBAModel.Convert(out.image.At(int(float32(sample.x)*deviceScale), int(float32(sample.y)*deviceScale))).(color.RGBA)
+				if got != sample.want {
+					t.Fatalf("设备倍率=%g，表面采样=(%d,%d)：%v，预期%v", deviceScale, sample.x, sample.y, got, sample.want)
+				}
+			}
+			image, err := RenderWidget(leaf, 1)
+			if err != nil || image.Bounds().Dx() != 40 || image.Bounds().Dy() != 20 ||
+				color.RGBAModel.Convert(image.At(6, 5)).(color.RGBA) != (color.RGBA{R: 255, A: 255}) {
+				t.Fatal("独立渲染继承了浮层或设备倍率", err)
+			}
+		})
 	}
 }
 

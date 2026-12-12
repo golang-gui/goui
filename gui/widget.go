@@ -783,6 +783,8 @@ func allocatedWidgetClip(widget Widget, clip geometry.Rectangle) (widgetOrigin, 
 	if parent := base.parentWidget; parent != nil {
 		origin, clip = allocatedWidgetClip(parent, clip)
 		origin = origin.forChildren(parent)
+	} else {
+		origin = rootWidgetOrigin(base.parentRoot)
 	}
 	if emptyRect(clip) {
 		return origin, clip

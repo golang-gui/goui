@@ -432,20 +432,32 @@ func (p *popover) resolvedStyle() style.Style {
 // surfaceStyle changes effective geometry, never the application's style sheet.
 func (p *popover) surfaceStyle() (style.Style, style.Style, graphics.BoxShadow) {
 	s := p.resolvedStyle()
+	scale := p.widgetScale()
 	radius, _ := s.CornerRadius()
+	radius = geometry.CornerRadius{TopLeft: radius.TopLeft * scale, TopRight: radius.TopRight * scale,
+		BottomRight: radius.BottomRight * scale, BottomLeft: radius.BottomLeft * scale}
 	radius = radius.Normalize(p.bodyRect().Size)
 	if !p.transparent {
 		radius = geometry.CornerRadius{}
 	}
 	width, _ := s.BorderWidth()
 	color, _ := s.BorderColor()
-	border := style.Name("").CornerRadius(radius).BorderWidth(normalizeLayoutValue(width)).BorderColor(color).BorderSides(styledBorderSides(s)).Style
+	border := style.Name("").CornerRadius(radius).BorderWidth(normalizeLayoutValue(width) * scale).BorderColor(color).BorderSides(styledBorderSides(s)).Style
 	var shadow graphics.BoxShadow
 	if p.transparent && p.insets != (popoverInsets{}) {
 		v, _ := s.Shadow()
+		v = scaledPopoverShadow(v, scale)
 		shadow = graphics.BoxShadow{Color: graphics.ColorOf(v.Color), Offset: v.Offset, BlurRadius: v.BlurRadius, SpreadRadius: v.SpreadRadius}
 	}
 	return s, border, shadow
+}
+
+func scaledPopoverShadow(shadow style.Shadow, scale float32) style.Shadow {
+	shadow.Offset.X *= scale
+	shadow.Offset.Y *= scale
+	shadow.BlurRadius *= scale
+	shadow.SpreadRadius *= scale
+	return shadow
 }
 
 func (p *popover) bodyRect() geometry.Rectangle {
@@ -475,9 +487,11 @@ func (p *popover) containsBody(point geometry.Point) bool {
 }
 func (p *popover) adjacentAnchor(row Widget, overlap, topInset float32) geometry.Rectangle {
 	body := p.bodyRect()
-	origin := absOrigin(row)
-	overlap = min(overlap, body.Width/2)
-	return geometry.Rect(body.X-origin.X+overlap, -topInset, max(0, body.Width-2*overlap), row.Rect().Height)
+	origin := widgetCoordinates(row)
+	scale := float32(origin.factor())
+	overlap = min(overlap*p.widgetScale(), body.Width/2)
+	left := origin.localPoint(body.Pos).X
+	return geometry.Rect(left+overlap/scale, -topInset, max(0, body.Width-2*overlap)/scale, row.Rect().Height)
 }
 
 type popoverFrame struct {
@@ -491,7 +505,8 @@ func (p *popover) frameGeometry() popoverFrame {
 	radius, _ := border.CornerRadius()
 	width, _ := border.BorderWidth()
 	body := p.bodyRect()
-	inset := popoverSafeInset(radius.Max(), width)
+	scale := p.widgetScale()
+	inset := popoverSafeInset(radius.Max()/scale, width/scale) * scale
 	return popoverFrame{background: background, border: border, shadow: shadow, body: body,
 		safe: geometry.Rect(body.X+inset, body.Y+inset, max(0, body.Width-2*inset), max(0, body.Height-2*inset))}
 }

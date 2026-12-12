@@ -2082,6 +2082,81 @@ func TestMenuSubmenuBodyOverlap(t *testing.T) {
 	}
 }
 
+func TestMenuSubmenuZoomGeometryAndPointer(t *testing.T) {
+	for _, scale := range []float32{.75, 1.5, 2} {
+		t.Run(fmt.Sprint(scale), func(t *testing.T) {
+			w, _, makePopup := transientFixture(t)
+			anchor := makePopup(nil).Anchor()
+			w.SetWidget(nil)
+			zoom := NewZoom()
+			zoom.SetScale(scale)
+			zoom.SetChild(anchor)
+			w.SetWidget(zoom)
+			zoom.Arrange(geometry.Rect(20, 20, 150, 50))
+			calls := 0
+			grand := NewMenu()
+			leaf := grand.Append("Leaf", func() { calls++ })
+			child := NewMenu()
+			branch := child.AppendSubmenu("More", grand)
+			model := NewMenu()
+			first := model.AppendSubmenu("Branch", child)
+			pm := NewPopoverMenu(anchor)
+			t.Cleanup(pm.Destroy)
+			pm.SetMenu(model)
+			if err := pm.ShowAt(geometry.Point{}); err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range []events.Key{events.KeyArrowDown, events.KeyArrowRight, events.KeyArrowRight} {
+				if err := pm.popover.DispatchEvent(shortcutPress(key, 0)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if pm.child == nil || pm.child.child == nil || len(w.Popovers()) != 3 {
+				t.Fatal("键盘没有打开三级菜单")
+			}
+			for layer := pm; layer != nil; layer = layer.child {
+				host := layer.nativeHost()
+				if host.widgetScale() != scale {
+					t.Fatal("级联菜单重复组合倍率", host.widgetScale(), scale)
+				}
+				if layer.child == nil {
+					continue
+				}
+				next := layer.child.nativeHost()
+				body, nextBody := host.bodyRect(), next.bodyRect()
+				overlap := host.requestedPosition.X + body.X + body.Width - next.requestedPosition.X - nextBody.X
+				if math.Abs(float64(overlap-4*scale)) > .001 {
+					t.Fatal("菜单主体重叠未使用内容DIP", overlap, scale)
+				}
+			}
+			parentRow := pm.rowFor(first).windowRect()
+			childRow := pm.child.rowFor(branch).windowRect()
+			if parentRow.Y+pm.nativeHost().requestedPosition.Y != childRow.Y+pm.child.nativeHost().requestedPosition.Y {
+				t.Fatal("子菜单首行没有对齐来源行")
+			}
+			zoom.SetScale(scale * 1.25)
+			zoom.Arrange(geometry.Rect(20, 20, 150, 50))
+			refreshAnchoredPopovers(w)
+			for layer := pm; layer != nil; layer = layer.child {
+				settlePlacement(t, layer.nativeHost())
+				if layer.nativeHost().widgetScale() != scale*1.25 {
+					t.Fatal("动态倍率没有逐层更新到已打开的菜单")
+				}
+			}
+			last := pm.child.child
+			point := last.rowFor(leaf).windowRect().Center()
+			for _, kind := range []events.EventType{events.PointerMove, events.PointerDown, events.PointerUp} {
+				if err := last.popover.DispatchEvent(events.PointerEvent{EventType: kind, Position: point, Button: events.PointerButtonLeft}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if calls != 1 || pm.Visible() || len(w.Popovers()) != 0 {
+				t.Fatal("缩放后的叶子项不能通过正常指针路径激活", calls)
+			}
+		})
+	}
+}
+
 func TestMenuSubmenuShadowCrossingKeepsLogicalHover(t *testing.T) {
 	for _, left := range []bool{false, true} {
 		t.Run(fmt.Sprint(left), func(t *testing.T) {
