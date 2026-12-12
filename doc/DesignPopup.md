@@ -135,6 +135,12 @@ type Popover interface {
     ConnectClosed(func()) signal.Handle
 }
 ```
+
+Popover 的内容与外壳遵循锚点的关联 Zoom 策略，默认跟随。
+`Zoom.SetScalePopovers(false)` 只排除该 Zoom 对浮层尺寸的贡献，定位仍按完整几何转换。
+浮层保持独立 Root，原生表面 DIP、设备 DPI 和 AfterPaint 坐标不变；内容测量约束、
+绘制及输入在 GUI Root 边界统一换算，详见[关联浮层缩放](DesignTransform.md#62-关联浮层的缩放)。
+
 - **通用浮动窗口**：`Modal` 决定相对 owner 的输入独占，不阻塞别的窗口；
   `AutoDismiss` 独立决定外部按下、Esc 和 owner 失去激活时是否请求关闭。两者
   默认 false，控件显式配置并处理 DismissRequest，决定 Show／Hide／Destroy。

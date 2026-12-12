@@ -308,6 +308,50 @@ func dropDownPopup(d *DropDown) *dropDownTestPopup {
 	return p
 }
 
+func TestDropDownPopupWidthAcrossZoomBoundaries(t *testing.T) {
+	d, _, _, _ := dropDownInput()
+	t.Cleanup(func() { d.SetModel(nil) })
+	outer, document := gui.NewZoom(), gui.NewZoom()
+	outer.SetScale(1.25)
+	document.SetScale(2)
+	outer.SetChild(document)
+	document.SetChild(d)
+	d.Arrange(geometry.Rect(0, 0, 180, 32))
+	dropDownPopup(d)
+	// 在同一逻辑树中提供两个独立坐标空间。真实Popover的隐藏测量和
+	// Root内容倍率由gui的MapSize回归及窗口用例验证，不在此模拟原生宿主。
+	root := gui.NewLinearBox(layout.DirectionHorizontal)
+	popupScale := gui.NewZoom()
+	popupScale.SetChild(d.content)
+	root.AddChild(outer)
+	root.AddChild(popupScale)
+	for _, tc := range []struct {
+		follows bool
+		scale   float32
+		want    float32
+	}{{true, 2.5, 180}, {false, 1.25, 360}} {
+		document.SetScalePopovers(tc.follows)
+		popupScale.SetScale(tc.scale)
+		if got := d.content.popupWidth(layout.Unbounded(), 0); got != tc.want {
+			t.Fatalf("文档影响浮层=%t，等宽约束=%g，预期%g", tc.follows, got, tc.want)
+		}
+		d.SetPopupMaxWidth(200)
+		if got := d.content.popupWidth(layout.Unbounded(), 0); got != min(tc.want, 200) {
+			t.Fatal("内容DIP上限未优先于锚点等宽约束", got)
+		}
+		d.SetPopupMaxWidth(0)
+		d.SetPopupMinWidth(400)
+		if got := d.content.popupWidth(layout.Loose(geometry.Size{Width: 150, Height: 100}), 0); got != 150 {
+			t.Fatal("父约束未优先于锚点及用户下限", got)
+		}
+		d.SetPopupMinWidth(0)
+	}
+	popupScale.SetChild(nil)
+	if got := d.content.popupWidth(layout.Unbounded(), 70); got != 70 {
+		t.Fatal("未知坐标关系退回了不可比较的锚点局部宽度", got)
+	}
+}
+
 func TestDropDownSelectionAndModel(t *testing.T) {
 	d, m, h, dispatch := dropDownInput()
 	if d.Selected() != -1 || !d.Enabled() || !d.Focusable() || d.Padding() != geometry.UniformInsets(6) || d.PopupMaxHeight() != 320 || d.Opened() {
@@ -474,7 +518,7 @@ func TestDropDownDelegateVirtualizationAndGeometry(t *testing.T) {
 	delegate := new(dropDownTestDelegate)
 	d.SetDelegate(delegate)
 	d.SetSelected(0)
-	d.content = newDropDownContent(d)
+	d.content = dropDownLayoutContent(d)
 	c := d.content
 	got := c.Measure(layout.Unbounded())
 	if got.Width != 180 || got.Height != 124 {
@@ -536,6 +580,16 @@ func dropDownVerticalBar(t *testing.T, c *dropDownContent) *gui.ScrollBar {
 	return nil
 }
 
+// 尺寸逻辑测试在共同的未挂载树中建立1:1布局坐标关系。
+// 独立Popover Root之间的倍率和隐藏测量由gui及窗口测试覆盖。
+func dropDownLayoutContent(d *DropDown) *dropDownContent {
+	c := newDropDownContent(d)
+	root := gui.NewLinearBox(layout.DirectionHorizontal)
+	root.AddChild(d)
+	root.AddChild(c)
+	return c
+}
+
 func settleDropDownPopup(t *testing.T, c *dropDownContent, constraint layout.Constraint) geometry.Size {
 	t.Helper()
 	for range 6 {
@@ -590,7 +644,7 @@ func TestDropDownPopupNaturalWidthAndLimits(t *testing.T) {
 			d.SetPopupMinWidth(tc.minWidth)
 			d.SetPopupMaxWidth(tc.maxWidth)
 			d.SetPopupMaxHeight(tc.maxHeight)
-			c := newDropDownContent(d)
+			c := dropDownLayoutContent(d)
 			d.content = c
 			if got := settleDropDownPopup(t, c, tc.constraint); got != tc.want {
 				t.Fatalf("尺寸=%v，期望=%v", got, tc.want)
@@ -630,7 +684,7 @@ func TestDropDownPopupWidthRemainsStableWhileScrolling(t *testing.T) {
 	delegate := new(varyingDropDownWidth)
 	d.SetDelegate(delegate)
 	d.SetPopupMaxHeight(96)
-	c := newDropDownContent(d)
+	c := dropDownLayoutContent(d)
 	d.content = c
 	initial := settleDropDownPopup(t, c, layout.Unbounded())
 	if initial.Width != 180 || delegate.setups > 20 || delegate.binds > 30 {
@@ -658,7 +712,7 @@ func TestDropDownPopupWidthTracksMeasuredContentChanges(t *testing.T) {
 	d, _, _, _ := dropDownInput()
 	defer d.SetModel(nil)
 	d.SetDelegate(new(dropDownTestDelegate))
-	c := newDropDownContent(d)
+	c := dropDownLayoutContent(d)
 	d.content = c
 	settleDropDownPopup(t, c, layout.Unbounded())
 	for _, widget := range c.list.Children() {
@@ -692,7 +746,7 @@ func TestDropDownPopupWidthRefinesRowsAfterFontSizeChange(t *testing.T) {
 	defer d.SetModel(nil)
 	d.SetModel(gui.NewSliceListModel(make([]DropDownItem, 5)))
 	d.SetDelegate(new(dropDownTestDelegate))
-	c := newDropDownContent(d)
+	c := dropDownLayoutContent(d)
 	d.content = c
 	settleDropDownPopup(t, c, layout.Unbounded())
 	for i, widget := range c.list.Children() {
@@ -778,7 +832,7 @@ func TestDropDownPopupMeasurePreservesAllocatedGeometry(t *testing.T) {
 			d.SetPopupMaxHeight(height)
 			delegate := new(dropDownTestDelegate)
 			d.SetDelegate(delegate)
-			c := newDropDownContent(d)
+			c := dropDownLayoutContent(d)
 			d.content = c
 			size := c.Measure(layout.Unbounded()).Size
 			c.Arrange(geometry.Rectangle{Size: size})
@@ -821,7 +875,7 @@ func TestDropDownPopupSizingAfterContentChanges(t *testing.T) {
 	model := gui.NewSliceListModel(make([]DropDownItem, 24))
 	d.SetModel(model)
 	d.SetDelegate(new(dropDownTestDelegate))
-	c := newDropDownContent(d)
+	c := dropDownLayoutContent(d)
 	d.content = c
 	layoutContent := func() geometry.Size {
 		t.Helper()
@@ -869,7 +923,7 @@ func TestDropDownPopupGutterPreservesWideContent(t *testing.T) {
 	// 显式限宽保留横向滚动验收；默认现在会按已测量内容扩宽。
 	d.SetPopupMaxWidth(180)
 	d.SetPopupMaxHeight(96)
-	c := newDropDownContent(d)
+	c := dropDownLayoutContent(d)
 	d.content = c
 	size := c.Measure(layout.Unbounded()).Size
 	c.Arrange(geometry.Rectangle{Size: size})
@@ -901,7 +955,7 @@ func TestDropDownPopupGutterPixels(t *testing.T) {
 		d.SetSelected(0)
 		d.Arrange(geometry.Rect(0, 0, 180, 32))
 		d.SetPopupMaxHeight(96)
-		c := newDropDownContent(d)
+		c := dropDownLayoutContent(d)
 		d.content = c
 		size := c.Measure(layout.Unbounded()).Size
 		c.Arrange(geometry.Rectangle{Size: size})

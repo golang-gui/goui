@@ -125,6 +125,57 @@ func TestSharedPopoverOwnsOnlyClientState(t *testing.T) {
 	}
 }
 
+func TestSharedPopoverRecomputesZoomForEachClient(t *testing.T) {
+	w, plat, makePopup := transientFixture(t)
+	root, a, b := newTestWidget(), newTestWidget(), newTestWidget()
+	first, second := NewZoom(), NewZoom()
+	first.SetScale(1.25)
+	second.SetScale(2)
+	second.SetScalePopovers(false)
+	first.SetChild(a)
+	second.SetChild(b)
+	root.AddChild(first)
+	root.AddChild(second)
+	w.SetWidget(root)
+	root.Arrange(geometry.Rect(0, 0, 800, 600))
+	first.Arrange(geometry.Rect(20, 20, 100, 40))
+	second.Arrange(geometry.Rect(200, 20, 100, 40))
+	p, q := makePopup(a), makePopup(b)
+	var native platform.Popup
+	for _, tc := range []struct {
+		client       *sharedPopover
+		scale, width float32
+	}{
+		{p, 1.25, 125}, {q, 1, 100}, {p, 1.25, 125},
+	} {
+		content := tc.client.Widget().(*popoverMeasureWidget)
+		measures := 0
+		content.onMeasure = func() {
+			anchor := tc.client.Anchor()
+			want := geometry.Size{Width: 80, Height: 32}
+			if tc.client == q {
+				want = geometry.Size{Width: 100, Height: 40}
+			}
+			if got, ok := MapSize(anchor, content, anchor.Rect().Size); !ok || got != want {
+				t.Fatal("共享宿主测量使用了前一客户端的坐标倍率", got, ok, want)
+			}
+			measures++
+		}
+		if err := tc.client.Show(); err != nil {
+			t.Fatal(err)
+		}
+		actual := testSharedCore(tc.client)
+		if native == nil {
+			native = actual.platformPopup
+		}
+		if measures == 0 || actual.widgetScale() != tc.scale || actual.requestedSize.Width != tc.width ||
+			actual.platformPopup != native || len(plat.natives) != 1 || actual.Widget() != tc.client.Widget() {
+			t.Fatal("共享缓存残留旧倍率或重建资源", actual.widgetScale(), actual.requestedSize)
+		}
+		tc.client.Hide()
+	}
+}
+
 func TestPopoverTargetsExpirePerShow(t *testing.T) {
 	w, _, newPopup := transientFixture(t)
 	p := newPopup(nil)

@@ -202,9 +202,11 @@ func (pm *PopoverMenu) openChild(item *MenuItem, keyboard bool) {
 	// Source row supplies vertical alignment. The parent body supplies horizontal
 	// edges: row padding must not accumulate at each cascade level.
 	body := host.bodyRect()
-	origin := absOrigin(row)
-	overlap := min(float32(menuSubmenuOverlap), body.Width/2)
-	area := geometry.Rect(body.X-origin.X+overlap, -pm.content.padding, max(0, body.Width-2*overlap), row.Rect().Height)
+	origin := widgetCoordinates(row)
+	scale := float32(origin.factor())
+	overlap := min(float32(menuSubmenuOverlap)*host.widgetScale(), body.Width/2)
+	left := origin.localPoint(body.Pos).X
+	area := geometry.Rect(left+overlap/scale, -pm.content.padding, max(0, body.Width-2*overlap)/scale, row.Rect().Height)
 	// The child's own padding is the same menu style and is measured before Show.
 	// Position its first row at the source row's top.
 	if child.popover == nil {
@@ -384,7 +386,7 @@ func (pm *PopoverMenu) filterEvent(e events.Event) bool {
 			if root.Visible() && root.epoch == epoch && picked.epoch == occurrence && picked.nativeHost() == p {
 				// An ancestor may already logically contain the pointer. In that
 				// case no new contains-enter is emitted for its menu controller.
-				picked.pointerEnter(subtractPoint(pointer.Position, absOrigin(picked.content)))
+				picked.pointerEnter(widgetCoordinates(picked.content).localPoint(pointer.Position))
 			}
 			return true
 		}
@@ -534,15 +536,14 @@ func (pm *PopoverMenu) seedPointer() {
 		if parent == nil {
 			return
 		}
-		origin := absOrigin(pm.parent.content)
-		point = geometry.Point{X: pm.parent.pointer.X + origin.X + parent.requestedPosition.X, Y: pm.parent.pointer.Y + origin.Y + parent.requestedPosition.Y}
+		point = widgetCoordinates(pm.parent.content).child(pm.parent.pointer).point()
+		point = point.Add(parent.requestedPosition)
 	} else if owner := surfaceCore(host.owner); owner != nil && owner.cursorInside {
 		point = owner.cursorPosition
 	} else {
 		return
 	}
-	origin := absOrigin(pm.content)
-	pm.pointer = geometry.Point{X: point.X - host.requestedPosition.X - origin.X, Y: point.Y - host.requestedPosition.Y - origin.Y}
+	pm.pointer = widgetCoordinates(pm.content).localPoint(subtractPoint(point, host.requestedPosition))
 	pm.pointerValid = true
 }
 
@@ -737,6 +738,10 @@ func (pm *PopoverMenu) movingTowardChild(previous, current geometry.Point) bool 
 	if host == nil || child == nil {
 		return false
 	}
+	// Pointer intent uses content-local positions; the destination body uses
+	// native surface DIP. Project both samples before testing the corridor.
+	origin := widgetCoordinates(pm.content)
+	previous, current = origin.child(previous).point(), origin.child(current).point()
 	body := child.bodyRect()
 	left := child.requestedPosition.X + body.X - host.requestedPosition.X
 	right := left + body.Width

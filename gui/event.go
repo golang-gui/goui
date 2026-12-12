@@ -837,6 +837,11 @@ func hitTest(widget Widget, point geometry.Point) Widget {
 		return nil
 	}
 	parent := widgetParentOrigin(widget.base())
+	if widget.Parent() == nil {
+		// Root input is already in native surface DIP, while its Widget tree
+		// may have a separate content scale.
+		return pickWidget(widget, float64(point.X), float64(point.Y), parent.child(widget.Rect().Pos))
+	}
 	offset := parent.point()
 	return pickWidget(widget, float64(offset.X)+float64(point.X)*parent.factor(), float64(offset.Y)+float64(point.Y)*parent.factor(), parent.child(widget.Rect().Pos))
 }

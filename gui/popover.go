@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"slices"
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/core/signal"
@@ -34,6 +35,8 @@ const (
 // for menus, detached toolbars and tooltips. Modal controls owner input
 // exclusivity; AutoDismiss enables standard dismissal requests independently.
 // The control handles those requests and drives Show/Hide/Destroy.
+// Content and shell follow the anchor's associated Zoom scales. A Zoom with
+// ScalePopovers disabled contributes to positioning but not to popover size.
 //
 // A Popover belongs to its anchor's Surface: the native surface is created on
 // Show, retained across anchor unmounts, and released when its current owner
@@ -213,6 +216,7 @@ type popover struct {
 	positionValid             bool
 	placementSnapshot         popoverPlacementSnapshot
 	placementSnapshotValid    bool
+	anchorGeometry            popoverAnchorGeometry
 	workAreaUnsupportedLogged bool
 	lifecycle                 uint64 // invalidates in-flight native/measurement callbacks
 	releasing                 bool
@@ -924,13 +928,25 @@ func (p *popover) measureAndSize() {
 func (p *popover) updateNaturalSize() error {
 	epoch, widget := p.lifecycle, p.Widget()
 	placement, position := p.placement, p.position
+	anchor := currentPopoverAnchorGeometry(p.anchor)
+	scale := anchor.scale
+	if !(scale > 0) || !finitePopup(scale) {
+		return fmt.Errorf("popover: invalid anchor zoom scale")
+	}
 	snapshot, err := p.queryPlacement()
 	if err != nil {
 		return err
 	}
+	previousScale, committed := p.contentScale, false
+	p.contentScale = scale
+	defer func() {
+		if !committed {
+			p.contentScale = previousScale
+		}
+	}()
 	size := geometry.Size{Width: 1, Height: 1}
 	if widget != nil {
-		size = measureWidget(widget, layout.Unbounded()).Size
+		size = scaleSize(measureWidget(widget, layout.Unbounded()).Size, scale)
 	}
 	if !finitePopup(size.Width) || !finitePopup(size.Height) {
 		return fmt.Errorf("popover: non-finite content size")
@@ -938,10 +954,11 @@ func (p *popover) updateNaturalSize() error {
 	size.Width, size.Height = max(1, size.Width), max(1, size.Height)
 	s := p.resolvedStyle()
 	shadow, _ := s.Shadow()
+	shadow = scaledPopoverShadow(shadow, scale)
 	radius, _ := s.CornerRadius()
 	insets := popoverInsets{}
 	if p.transparent {
-		insets = popoverShadowInsets(size, radius.Max(), shadow)
+		insets = popoverShadowInsets(size, radius.Max()*scale, shadow)
 	}
 	if snapshot.constrained {
 		limit, err := snapshot.bodyLimit()
@@ -951,7 +968,7 @@ func (p *popover) updateNaturalSize() error {
 		if size.Width > limit.Width || size.Height > limit.Height {
 			c := layout.Loose(limit)
 			if widget != nil {
-				size = measureWidget(widget, c).Size
+				size = scaleSize(measureWidget(widget, zoomConstraint(c, scale)).Size, scale)
 			}
 			if !finitePopup(size.Width) || !finitePopup(size.Height) {
 				return fmt.Errorf("popover: non-finite constrained content size")
@@ -975,12 +992,16 @@ func (p *popover) updateNaturalSize() error {
 	if p.placement != placement || (placement == PopoverPlacementPoint && p.position != position) {
 		return fmt.Errorf("popover: placement changed during layout")
 	}
+	if currentPopoverAnchorGeometry(p.anchor) != anchor {
+		return fmt.Errorf("popover: anchor geometry changed during layout")
+	}
 	if p.owner != nil {
 		if win, ok := anchorSurface(p.anchor); !ok || win != p.owner {
 			return fmt.Errorf("popover: anchor moved during layout")
 		}
 	}
 	p.placementSnapshot, p.placementSnapshotValid, p.insets = snapshot, true, insets
+	p.anchorGeometry, committed = anchor, true
 	desired := geometry.Size{Width: width, Height: height}
 	changed := p.requestedSize != desired
 	p.requestedSize = desired // before SetSize: it may synchronously send SizeEvent
@@ -1138,6 +1159,7 @@ func (p *popover) paint() {
 	}
 	if laidOut {
 		p.refreshDragMotion(p)
+		refreshAnchoredPopovers(p)
 	}
 	if p.destroyed {
 		return
@@ -1152,7 +1174,8 @@ func (p *popover) paint() {
 	radius, _ := border.CornerRadius()
 	width, _ := border.BorderWidth()
 	body := p.bodyRect()
-	inset := popoverSafeInset(radius.Max(), width)
+	scale := p.widgetScale()
+	inset := popoverSafeInset(radius.Max()/scale, width/scale) * scale
 	safe := geometry.Rect(body.X+inset, body.Y+inset, max(0, body.Width-2*inset), max(0, body.Height-2*inset))
 	p.drawSurfaceFrame(p.widget, background, border, body, safe, shadow, nil)
 }
@@ -1180,7 +1203,7 @@ func (p *popover) layoutPopup() error {
 	}
 	epoch := p.lifecycle
 	if p.widget != nil {
-		body := p.bodyRect()
+		body := scaleRectangle(p.bodyRect(), 1/p.widgetScale())
 		measureWidget(p.widget, layout.Tight(body.Size))
 		p.widget.Arrange(body)
 	}
@@ -1199,6 +1222,42 @@ func (p *popover) requestLayout() {
 
 func (p *popover) requestPaint() error {
 	return p.rootBase.requestPaint(p.platformPopup)
+}
+
+// Popover dependencies follow anchor Roots, not the ownership of native
+// resources. Refresh after each host's completed layout, parent before child.
+func refreshAnchoredPopovers(host Root) {
+	widget := host.Widget()
+	if widget == nil {
+		return
+	}
+	surface, ok := anchorSurface(widget)
+	if !ok {
+		return
+	}
+	owner := surfaceCore(surface)
+	if owner == nil || owner.destroyed {
+		return
+	}
+	for _, popup := range slices.Clone(owner.popovers) {
+		if popup.Visible() && popup.anchor != nil && popup.anchor.Root() == host &&
+			popup.anchorGeometry != currentPopoverAnchorGeometry(popup.anchor) {
+			popup.RequestLayout()
+		}
+	}
+}
+
+type popoverAnchorGeometry struct {
+	origin widgetOrigin
+	size   geometry.Size
+	scale  float32
+}
+
+func currentPopoverAnchorGeometry(anchor Widget) popoverAnchorGeometry {
+	if anchor == nil {
+		return popoverAnchorGeometry{scale: 1}
+	}
+	return popoverAnchorGeometry{widgetCoordinates(anchor), anchor.Rect().Size, anchorPopoverScale(anchor)}
 }
 
 // anchorSurface resolves the presentation host, following visible Popover owners.
@@ -1283,20 +1342,32 @@ func (p *popover) resolvedStyle() style.Style {
 // surfaceStyle changes effective geometry, never the application's style sheet.
 func (p *popover) surfaceStyle() (style.Style, style.Style, graphics.BoxShadow) {
 	s := p.resolvedStyle()
+	scale := p.widgetScale()
 	radius, _ := s.CornerRadius()
+	radius = geometry.CornerRadius{TopLeft: radius.TopLeft * scale, TopRight: radius.TopRight * scale,
+		BottomRight: radius.BottomRight * scale, BottomLeft: radius.BottomLeft * scale}
 	radius = radius.Normalize(p.bodyRect().Size)
 	if !p.transparent {
 		radius = geometry.CornerRadius{}
 	}
 	width, _ := s.BorderWidth()
 	color, _ := s.BorderColor()
-	border := style.Name("").CornerRadius(radius).BorderWidth(normalizeLayoutValue(width)).BorderColor(color).BorderSides(styledBorderSides(s)).Style
+	border := style.Name("").CornerRadius(radius).BorderWidth(normalizeLayoutValue(width) * scale).BorderColor(color).BorderSides(styledBorderSides(s)).Style
 	var shadow graphics.BoxShadow
 	if p.transparent && p.insets != (popoverInsets{}) {
 		v, _ := s.Shadow()
+		v = scaledPopoverShadow(v, scale)
 		shadow = graphics.BoxShadow{Color: graphics.ColorOf(v.Color), Offset: v.Offset, BlurRadius: v.BlurRadius, SpreadRadius: v.SpreadRadius}
 	}
 	return s, border, shadow
+}
+
+func scaledPopoverShadow(shadow style.Shadow, scale float32) style.Shadow {
+	shadow.Offset.X *= scale
+	shadow.Offset.Y *= scale
+	shadow.BlurRadius *= scale
+	shadow.SpreadRadius *= scale
+	return shadow
 }
 
 func (p *popover) bodyRect() geometry.Rectangle {

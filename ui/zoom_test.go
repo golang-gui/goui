@@ -9,9 +9,9 @@ import (
 func TestZoomReconciliation(t *testing.T) {
 	root := newRoot()
 	t.Cleanup(root.unmountHost)
-	z := root.update(Zoom(Label("first")).Scale(1.25)).(*gui.Zoom)
+	z := root.update(Zoom(Label("first")).Scale(1.25).ScalePopovers(false)).(*gui.Zoom)
 	child := z.Child().(*gui.Label)
-	if z.Scale() != 1.25 {
+	if z.Scale() != 1.25 || z.ScalePopovers() {
 		t.Fatal("声明倍率没有应用")
 	}
 	got := root.update(Zoom(nil).Child(Label("second")).Scale(2).Name("zoom"))
@@ -19,7 +19,7 @@ func TestZoomReconciliation(t *testing.T) {
 		t.Fatal("子控件或通用属性协调失败")
 	}
 	root.update(Zoom(Label("third")))
-	if z.Scale() != 1 || z.Child() != child {
+	if z.Scale() != 1 || !z.ScalePopovers() || z.Child() != child {
 		t.Fatal("省略倍率没有恢复1或重建了子控件")
 	}
 	root.update(Zoom(Button("replacement")))
