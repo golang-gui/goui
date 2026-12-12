@@ -187,9 +187,9 @@ func (c *dropDownContent) measureWidth() (float32, bool) {
 }
 
 func (c *dropDownContent) popupWidth(constraint layout.Constraint, natural float32) float32 {
-	anchorWidth := c.owner.Rect().Width
-	if c.owner.popup != nil {
-		anchorWidth = c.owner.popup.AnchorSize().Width
+	anchorWidth := float32(0)
+	if anchorSize, ok := gui.MapSize(c.owner, c, c.owner.Rect().Size); ok {
+		anchorWidth = anchorSize.Width
 	}
 	width := max(anchorWidth, c.owner.popupMinWidth, natural)
 	if c.owner.popupMaxWidth > 0 {

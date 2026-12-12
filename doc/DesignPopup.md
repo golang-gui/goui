@@ -127,7 +127,6 @@ type Popover interface {
     Visible() bool
     SetWidget(Widget)
     Anchor() Widget; SetAnchor(Widget)
-    AnchorSize() geometry.Size                               // 锚点显示尺寸，以浮层内容 DIP 表示
     Position() geometry.Point; SetPosition(geometry.Point)   // 相对 anchor 原点
     Modal() bool; SetModal(bool)                             // 是否独占 owner 输入，默认 false
     AutoDismiss() bool; SetAutoDismiss(bool)                 // 标准自动关闭请求，默认 false

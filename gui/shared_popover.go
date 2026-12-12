@@ -18,9 +18,6 @@ var ErrPopoverSuperseded = errors.New("popover: show request superseded")
 // It is not a Root and owns no native resources. All methods use the GUI thread.
 type SharedPopover interface {
 	Anchor() Widget
-	// AnchorSize reports the displayed anchor size in this client's content DIP,
-	// without borrowing the cached popover or creating native resources.
-	AnchorSize() geometry.Size
 	// SetAnchor ends this occurrence and configures the next Show.
 	// Moving between Surfaces selects their separate cached popovers.
 	SetAnchor(Widget)
@@ -74,7 +71,6 @@ type sharedPopover struct {
 }
 
 func (p *sharedPopover) Anchor() Widget              { return p.anchor }
-func (p *sharedPopover) AnchorSize() geometry.Size   { return popoverAnchorSize(p.anchor) }
 func (p *sharedPopover) Widget() Widget              { return liveRoot(p.widget) }
 func (p *sharedPopover) StyleName() string           { return p.styleName }
 func (p *sharedPopover) Placement() PopoverPlacement { return p.placement }

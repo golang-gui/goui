@@ -54,10 +54,6 @@ type Popover interface {
 	SetWidget(Widget)
 
 	Anchor() Widget
-	// AnchorSize returns the complete displayed anchor size expressed in this
-	// popover's content DIP, following the associated Zoom policy.
-	// The query creates no surface; an absent anchor returns a zero size.
-	AnchorSize() geometry.Size
 	// SetAnchor ends the current occurrence and configures the next Show.
 	// It retains native resources until Show resolves the next owner.
 	SetAnchor(Widget)
@@ -276,7 +272,6 @@ func (p *popover) ownsModalInput() bool {
 
 func (p *popover) Visible() bool               { return !p.destroyed && p.visible }
 func (p *popover) Anchor() Widget              { return p.anchor }
-func (p *popover) AnchorSize() geometry.Size   { return popoverAnchorSize(p.anchor) }
 func (p *popover) Position() geometry.Point    { return p.position }
 func (p *popover) Placement() PopoverPlacement { return p.placement }
 func (p *popover) Modal() bool                 { return p.modal }
@@ -1263,17 +1258,6 @@ func currentPopoverAnchorGeometry(anchor Widget) popoverAnchorGeometry {
 		return popoverAnchorGeometry{scale: 1}
 	}
 	return popoverAnchorGeometry{widgetCoordinates(anchor), anchor.Rect().Size, anchorPopoverScale(anchor)}
-}
-
-func popoverAnchorSize(anchor Widget) geometry.Size {
-	if anchor == nil {
-		return geometry.Size{}
-	}
-	scale := anchorPopoverScale(anchor)
-	if !(scale > 0) || !finitePopup(scale) {
-		return geometry.Size{}
-	}
-	return scaleSize(anchor.Rect().Size, float32(widgetCoordinates(anchor).factor()/float64(scale)))
 }
 
 // anchorSurface resolves the presentation host, following visible Popover owners.

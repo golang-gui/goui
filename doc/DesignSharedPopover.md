@@ -22,7 +22,9 @@ Window 与普通 Popover 的私有共享子槽各缓存一个普通 `*popover`�
 构造、SetAnchor 不创建原生资源，锚点可为 nil 或尚未挂载，Show 校验并返回失败。
 其他内容、样式、位置、Placement、Modal、AutoDismiss、输入和信号接口保持原有用途。
 
-`AnchorSize()` 返回浮层内容 DIP 下的完整锚点显示尺寸，查询不创建原生资源。
+跨控件尺寸关系使用 `gui.MapSize(from, to, size)`，Popover 不提供专用锚点尺寸查询。
+共享客户端的内容在 Show 中挂载到实际 Root，隐藏测量前先建立所属 Surface 和内容倍率，
+因此 Measure 可直接映射到自身坐标系；查询只读取当前上下文，不预测下次 Show 的倍率。
 普通与共享 Popover 都按锚点的关联 Zoom 策略缩放内容和外壳；缓存每次 Show
 重新解析倍率，不把上一客户端的倍率带给下一客户端。倍率变化保留实际 Root、
 Popup、Painter 和当前内容，重新测量、分配和定位。详见
