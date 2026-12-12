@@ -68,6 +68,7 @@ type rootBase struct {
 	height         float32 // logical (DIP)
 	pixelWidth     float32 // physical (backing) pixels
 	pixelHeight    float32 // physical (backing) pixels
+	contentScale   float32 // positive uniform Widget-to-surface scale; zero means 1
 	stateStyles    map[Widget]stateMeasurement
 	layoutDirty    bool
 	paintDirty     bool
@@ -160,7 +161,11 @@ func (b *rootBase) paintFrame(content Widget, background style.Style) {
 		return
 	}
 	defer b.endFrame()
+	laidOut := b.layoutDirty
 	b.layoutFrame(content)
+	if laidOut && content != nil && content.Root() != nil {
+		refreshAnchoredPopovers(content.Root())
+	}
 	b.drawFrame(content, background)
 }
 
@@ -214,6 +219,13 @@ func (b *rootBase) frameScale() float32 {
 		return b.pixelWidth / b.width
 	}
 	return 1
+}
+
+func (b *rootBase) widgetScale() float32 {
+	if b.contentScale == 0 {
+		return 1
+	}
+	return b.contentScale
 }
 
 func (b *rootBase) drawDecoratedFrame(content Widget, background, border style.Style, inset float32, decorations ...Widget) {

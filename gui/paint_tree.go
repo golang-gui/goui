@@ -18,6 +18,8 @@ func (t paintTree) draw(widget Widget, clip geometry.Rectangle) {
 		// A standalone rendering starts at the root's own origin.
 		pos := widget.Rect().Pos
 		origin.x, origin.y = -float64(pos.X), -float64(pos.Y)
+	} else if widget != nil {
+		origin = widgetParentOrigin(widget.base())
 	}
 	t.paint(widget, origin, clip)
 }

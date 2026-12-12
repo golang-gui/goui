@@ -49,9 +49,30 @@ func widgetCoordinates(widget Widget) widgetOrigin {
 func widgetParentOrigin(base *WidgetBase) widgetOrigin {
 	parent := base.parentWidget
 	if parent == nil {
-		return widgetOrigin{}
+		return rootWidgetOrigin(base.parentRoot)
 	}
 	return widgetCoordinates(parent).forChildren(parent)
+}
+
+// A host's content scale is separate from its native DIP and device scale.
+func rootWidgetOrigin(root Root) widgetOrigin {
+	if host, ok := root.(interface{ rootState() *rootBase }); ok {
+		return widgetOrigin{scale: float64(host.rootState().contentScale)}
+	}
+	return widgetOrigin{}
+}
+
+func anchorPopoverScale(anchor Widget) float32 {
+	if anchor == nil {
+		return 1
+	}
+	scale := rootWidgetOrigin(anchor.Root()).factor()
+	for parent := anchor.Parent(); parent != nil; parent = parent.Parent() {
+		if zoom, ok := parent.(*Zoom); ok && zoom.ScalePopovers() {
+			scale *= float64(zoom.Scale())
+		}
+	}
+	return float32(scale)
 }
 
 // Transform before intersecting. Keeping each extent separate from a distant
