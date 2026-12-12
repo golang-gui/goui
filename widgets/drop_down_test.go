@@ -308,6 +308,31 @@ func dropDownPopup(d *DropDown) *dropDownTestPopup {
 	return p
 }
 
+func TestDropDownPopupWidthAcrossZoomBoundaries(t *testing.T) {
+	d, _, _, _ := dropDownInput()
+	outer, document := gui.NewZoom(), gui.NewZoom()
+	outer.SetScale(1.25)
+	document.SetScale(2)
+	outer.SetChild(document)
+	document.SetChild(d)
+	d.Arrange(geometry.Rect(0, 0, 180, 32))
+	dropDownPopup(d)
+	for _, tc := range []struct {
+		follows bool
+		want    float32
+	}{{true, 180}, {false, 360}} {
+		document.SetScalePopovers(tc.follows)
+		if got := d.content.popupWidth(layout.Unbounded(), 0); got != tc.want {
+			t.Fatalf("文档影响浮层=%t，等宽约束=%g，预期%g", tc.follows, got, tc.want)
+		}
+		d.SetPopupMaxWidth(200)
+		if got := d.content.popupWidth(layout.Unbounded(), 0); got != min(tc.want, 200) {
+			t.Fatal("内容DIP上限未优先于锚点等宽约束", got)
+		}
+		d.SetPopupMaxWidth(0)
+	}
+}
+
 func TestDropDownSelectionAndModel(t *testing.T) {
 	d, m, h, dispatch := dropDownInput()
 	if d.Selected() != -1 || !d.Enabled() || !d.Focusable() || d.Padding() != geometry.UniformInsets(6) || d.PopupMaxHeight() != 320 || d.Opened() {
