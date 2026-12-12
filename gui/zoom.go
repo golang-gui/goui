@@ -19,10 +19,11 @@ import (
 // converted at this boundary.
 type Zoom struct {
 	WidgetBase
-	child        Widget
-	scale        float32
-	reveal       signal.Signal1[geometry.Rectangle]
-	revealHandle signal.Handle
+	child            Widget
+	scale            float32
+	unscaledPopovers bool
+	reveal           signal.Signal1[geometry.Rectangle]
+	revealHandle     signal.Handle
 }
 
 // NewZoom creates a transparent single-child container at scale 1.
@@ -63,6 +64,20 @@ func (z *Zoom) Scale() float32 {
 		return 1
 	}
 	return z.scale
+}
+
+// ScalePopovers reports whether this Zoom contributes its scale to popovers
+// anchored in its child subtree. The default is true, including the zero value.
+// Disabling it preserves outer UI zooms and does not change anchor positioning.
+func (z *Zoom) ScalePopovers() bool { return !z.unscaledPopovers }
+
+// SetScalePopovers controls associated menus, tooltips and other popovers.
+// Disable it for document or canvas zooms whose floating UI should keep its size.
+func (z *Zoom) SetScalePopovers(enabled bool) {
+	if !z.destroyed && z.ScalePopovers() != enabled {
+		z.unscaledPopovers = !enabled
+		z.RequestLayout()
+	}
 }
 
 // SetScale changes the layout scale. Nonpositive or non-finite values restore 1.

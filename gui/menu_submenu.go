@@ -380,7 +380,7 @@ func (pm *PopoverMenu) filterEvent(e events.Event) bool {
 			if root.Visible() && root.epoch == epoch && picked.epoch == occurrence && picked.popoverHost() == p {
 				// An ancestor may already logically contain the pointer. In that
 				// case no new contains-enter is emitted for its menu controller.
-				picked.pointerEnter(subtractPoint(pointer.Position, absOrigin(picked.content)))
+				picked.pointerEnter(widgetCoordinates(picked.content).localPoint(pointer.Position))
 			}
 			return true
 		}
@@ -530,16 +530,13 @@ func (pm *PopoverMenu) seedPointer() {
 		if parent == nil {
 			return
 		}
-		origin := absOrigin(pm.parent.content)
-		point = parent.toOwner(geometry.Point{X: pm.parent.pointer.X + origin.X, Y: pm.parent.pointer.Y + origin.Y})
+		point = parent.toOwner(widgetCoordinates(pm.parent.content).child(pm.parent.pointer).point())
 	} else if owner := surfaceCore(host.owner); owner != nil && owner.cursorInside {
 		point = owner.cursorPosition
 	} else {
 		return
 	}
-	origin := absOrigin(pm.content)
-	point = host.fromOwner(point)
-	pm.pointer = geometry.Point{X: point.X - origin.X, Y: point.Y - origin.Y}
+	pm.pointer = widgetCoordinates(pm.content).localPoint(host.fromOwner(point))
 	pm.pointerValid = true
 }
 
@@ -731,6 +728,9 @@ func (pm *PopoverMenu) movingTowardChild(previous, current geometry.Point) bool 
 	if host == nil || child == nil {
 		return false
 	}
+	// Pointer intent is content-local; compare it in the host surface DIP.
+	origin := widgetCoordinates(pm.content)
+	previous, current = origin.child(previous).point(), origin.child(current).point()
 	body := child.bodyInOwner()
 	point := host.fromOwner(body.Pos)
 	left := point.X
