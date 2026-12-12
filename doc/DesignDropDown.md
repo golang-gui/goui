@@ -42,6 +42,12 @@ Placement / SetPlacement，DropDown 打开时确保使用 PopoverPlacementBottom
 SetPosition 只保存点坐标，不隐式改变定位策略；MenuButton 共用 Bottom，
 PopoverMenu.ShowAt 显式请求 Point。详见当前 [Popover 定位接口与实现](../gui/popover.go)。
 
+内容和外壳统一遵循关联 Zoom 策略。跨 Root 等宽通过 SharedPopover.AnchorSize
+获取浮层内容 DIP 下的锚点显示尺寸，不直接比较不同 Root 的局部分配。
+PopupMinWidth／PopupMaxWidth／PopupMaxHeight 使用浮层内容局部 DIP；工作区
+限制最终表面尺寸。源文档 Zoom 排除浮层缩放时，列表仍至少与显示后的控件等宽，
+但显式上限及工作区约束继续优先。
+
 SetDelegate 复用 ListItemDelegate，默认构建行和收起内容；SetSelectedDelegate
 单独覆盖收起内容。两处创建独立 Widget，不共享或重挂同一实例。UI Item 返回
 View，SelectedItem 覆盖收起展示，复用 BuildContext.UpdateChildren，不为此修改
