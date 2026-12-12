@@ -329,7 +329,7 @@ func TestZoomIMEAndPopoverCoordinates(t *testing.T) {
 	}
 }
 
-func TestZoomPopoverScalePolicyAndAnchorSize(t *testing.T) {
+func TestZoomPopoverScalePolicy(t *testing.T) {
 	setTestApplication(t, nil)
 	outer, document, anchor := NewZoom(), NewZoom(), newTestWidget()
 	outer.SetScale(1.25)
@@ -342,27 +342,176 @@ func TestZoomPopoverScalePolicyAndAnchorSize(t *testing.T) {
 	t.Cleanup(win.Destroy)
 	outer.Arrange(geometry.Rect(10, 20, 300, 150))
 	anchor.Arrange(geometry.Rect(0, 0, 80, 20))
-	p, shared := NewPopover(anchor, nil), NewSharedPopover(anchor)
-	t.Cleanup(p.Destroy)
-	t.Cleanup(shared.Destroy)
 	if !outer.ScalePopovers() || !new(Zoom).ScalePopovers() {
 		t.Fatal("默认或零值没有启用浮层缩放")
 	}
-	if anchorPopoverScale(anchor) != 1.25 || anchor.Snapshot().Bounds != geometry.Rect(10, 20, 200, 50) ||
-		p.AnchorSize() != (geometry.Size{Width: 160, Height: 40}) || shared.AnchorSize() != p.AnchorSize() {
-		t.Fatal("文档倍率没有只从浮层尺寸中排除", p.AnchorSize(), anchor.Snapshot())
+	if anchorPopoverScale(anchor) != 1.25 || anchor.Snapshot().Bounds != geometry.Rect(10, 20, 200, 50) {
+		t.Fatal("文档倍率没有只从浮层尺寸中排除", anchor.Snapshot())
 	}
 	document.SetScalePopovers(true)
-	if anchorPopoverScale(anchor) != 2.5 || p.AnchorSize() != anchor.Rect().Size {
-		t.Fatal("嵌套倍率没有组合或等宽基准重复缩放")
+	if anchorPopoverScale(anchor) != 2.5 {
+		t.Fatal("嵌套倍率没有组合")
 	}
 	outer.SetScalePopovers(false)
-	if anchorPopoverScale(anchor) != 2 || p.AnchorSize() != (geometry.Size{Width: 100, Height: 25}) {
+	if anchorPopoverScale(anchor) != 2 {
 		t.Fatal("排除外层倍率清除了内层倍率")
 	}
-	shared.SetAnchor(nil)
-	if shared.AnchorSize() != (geometry.Size{}) {
-		t.Fatal("空锚点仍返回旧尺寸")
+	if anchorPopoverScale(nil) != 1 {
+		t.Fatal("空锚点的倍率不是1")
+	}
+}
+
+func TestMapSizeWithinLayoutTree(t *testing.T) {
+	setTestApplication(t, nil)
+	root, from, to := newTestWidget(), newTestWidget(), newTestWidget()
+	outer, source, target := NewZoom(), NewZoom(), NewZoom()
+	outer.SetScale(1.25)
+	source.SetScale(2)
+	target.SetScale(.5)
+	source.SetChild(from)
+	target.SetChild(to)
+	root.AddChild(source)
+	root.AddChild(target)
+	outer.SetChild(root)
+	for _, mounted := range []bool{false, true} {
+		if mounted {
+			win := testWindowWithSurface(&window{surfaceBase: surfaceBase{rootBase: rootBase{contentScale: 1.5, width: 100, pixelWidth: 300}}})
+			win.SetWidget(outer)
+			t.Cleanup(win.Destroy)
+			// 平移、尺寸分配和设备DPI不应改变同一布局树中的尺寸映射。
+			from.Arrange(geometry.Rect(100000, -90000, 17, 23))
+			to.Arrange(geometry.Rect(-12000, 13000, 19, 29))
+		}
+		for _, tc := range []struct {
+			from, to Widget
+			size     geometry.Size
+			want     geometry.Size
+		}{
+			{from, to, geometry.Size{Width: 8, Height: 5}, geometry.Size{Width: 32, Height: 20}},
+			{to, from, geometry.Size{Width: 32, Height: 20}, geometry.Size{Width: 8, Height: 5}},
+			{from, source, geometry.Size{Width: 8, Height: 5}, geometry.Size{Width: 16, Height: 10}},
+			{source, target, geometry.Size{Width: 8, Height: 5}, geometry.Size{Width: 8, Height: 5}},
+			{from, from, geometry.Size{Width: 8, Height: 5}, geometry.Size{Width: 8, Height: 5}},
+			{from, to, geometry.Size{}, geometry.Size{}},
+		} {
+			if got, ok := MapSize(tc.from, tc.to, tc.size); !ok || got != tc.want {
+				t.Fatalf("已挂载=%t，映射结果=%v/%t，预期=%v", mounted, got, ok, tc.want)
+			}
+		}
+	}
+}
+
+func TestMapSizeRejectsUnavailableSpacesAndNonFiniteResults(t *testing.T) {
+	setTestApplication(t, nil)
+	from, to, other := newTestWidget(), newTestWidget(), newTestWidget()
+	source := NewZoom()
+	source.SetScale(2)
+	source.SetChild(from)
+	root := newTestWidget()
+	root.AddChild(source)
+	root.AddChild(to)
+	destroyed := newTestWidget()
+	destroyed.base().destroy(destroyed)
+	for _, tc := range []struct {
+		from, to Widget
+		size     geometry.Size
+	}{
+		{nil, to, geometry.Size{}}, {from, nil, geometry.Size{}},
+		{from, other, geometry.Size{}}, {destroyed, destroyed, geometry.Size{}},
+		{from, to, geometry.Size{Width: float32(math.NaN())}},
+		{from, to, geometry.Size{Height: float32(math.Inf(1))}},
+		{from, to, geometry.Size{Width: math.MaxFloat32}},
+	} {
+		if got, ok := MapSize(tc.from, tc.to, tc.size); ok || got != (geometry.Size{}) {
+			t.Fatal("无有效映射仍返回尺寸", got, ok)
+		}
+	}
+	first, second := testWindowWithSurface(&window{}), testWindowWithSurface(&window{})
+	first.SetWidget(root)
+	second.SetWidget(other)
+	t.Cleanup(first.Destroy)
+	t.Cleanup(second.Destroy)
+	if got, ok := MapSize(from, other, geometry.Size{Width: 8, Height: 5}); ok || got != (geometry.Size{}) {
+		t.Fatal("不同Surface间仍允许映射", got, ok)
+	}
+}
+
+func TestMapSizeDuringPopoverMeasurement(t *testing.T) {
+	p, _, plat, app := placementFixture(t, geometry.Rect(0, 0, 1000, 800))
+	anchor, win := p.anchor, app.windows[0]
+	win.SetWidget(nil)
+	outer, document := NewZoom(), NewZoom()
+	outer.SetScale(1.25)
+	document.SetScale(2)
+	outer.SetChild(document)
+	document.SetChild(anchor)
+	win.SetWidget(outer)
+	outer.Arrange(geometry.Rect(10, 20, 200, 50))
+	content := new(zoomMeasuredWidget)
+	p.SetWidget(content)
+	if got, ok := MapSize(anchor, content, anchor.Rect().Size); ok || got != (geometry.Size{}) || len(plat.created) != 0 {
+		t.Fatal("查询提前关联未知Root或创建资源", got, ok)
+	}
+	var previous geometry.Size
+	for _, tc := range []struct {
+		outer, document bool
+		want            geometry.Size
+	}{
+		{true, false, geometry.Size{Width: 160, Height: 40}},
+		{true, true, geometry.Size{Width: 80, Height: 20}},
+		{false, true, geometry.Size{Width: 100, Height: 25}},
+	} {
+		outer.SetScalePopovers(tc.outer)
+		document.SetScalePopovers(tc.document)
+		if previous.Width > 0 {
+			if got, ok := MapSize(anchor, content, anchor.Rect().Size); !ok || got != previous {
+				t.Fatal("查询预测了下次Show的策略而非使用当前Root倍率", got, ok, previous)
+			}
+		}
+		measures := 0
+		content.onMeasure = func() {
+			mapped, ok := MapSize(anchor, content, anchor.Rect().Size)
+			if !ok || mapped != tc.want {
+				t.Fatal("隐藏测量没有使用当前目标Root的倍率", mapped, ok, tc.want)
+			}
+			content.measurement = layout.Measured(mapped)
+			measures++
+		}
+		if err := p.Show(); err != nil {
+			t.Fatal(err)
+		}
+		if measures == 0 || p.requestedSize != (geometry.Size{Width: 200, Height: 50}) {
+			t.Fatal("跨Root等宽重复缩放或未在Show中测量", measures, p.requestedSize)
+		}
+		p.pixelWidth = p.width * 3
+		win.width, win.pixelWidth = 500, 1000
+		if got, ok := MapSize(content, anchor, tc.want); !ok || got != anchor.Rect().Size {
+			t.Fatal("反向映射不能还原尺寸", got, ok)
+		}
+		p.Hide()
+		if got, ok := MapSize(anchor, content, anchor.Rect().Size); !ok || got != tc.want {
+			t.Fatal("隐藏使已建立的布局映射失效", got, ok)
+		}
+		previous = tc.want
+	}
+	if len(plat.created) != 1 {
+		t.Fatal("尺寸映射或重新Show重建了原生资源", len(plat.created))
+	}
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	childPopup := NewPopover(content, nil)
+	t.Cleanup(childPopup.Destroy)
+	zoom, child := NewZoom(), newTestWidget()
+	zoom.SetScale(2)
+	child.SetMinSize(geometry.Size{Width: 20, Height: 10})
+	zoom.SetChild(child)
+	childPopup.SetWidget(zoom)
+	if err := childPopup.Show(); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := MapSize(anchor, child, anchor.Rect().Size); !ok || got != (geometry.Size{Width: 50, Height: 12.5}) {
+		t.Fatal("级联Root或目标子树Zoom重复计入倍率", got, ok)
 	}
 }
 

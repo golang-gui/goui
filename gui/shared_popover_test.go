@@ -148,6 +148,19 @@ func TestSharedPopoverRecomputesZoomForEachClient(t *testing.T) {
 	}{
 		{p, 1.25, 125}, {q, 1, 100}, {p, 1.25, 125},
 	} {
+		content := tc.client.Widget().(*popoverMeasureWidget)
+		measures := 0
+		content.onMeasure = func() {
+			anchor := tc.client.Anchor()
+			want := geometry.Size{Width: 80, Height: 32}
+			if tc.client == q {
+				want = geometry.Size{Width: 100, Height: 40}
+			}
+			if got, ok := MapSize(anchor, content, anchor.Rect().Size); !ok || got != want {
+				t.Fatal("共享宿主测量使用了前一客户端的坐标倍率", got, ok, want)
+			}
+			measures++
+		}
 		if err := tc.client.Show(); err != nil {
 			t.Fatal(err)
 		}
@@ -155,7 +168,7 @@ func TestSharedPopoverRecomputesZoomForEachClient(t *testing.T) {
 		if native == nil {
 			native = actual.platformPopup
 		}
-		if actual.widgetScale() != tc.scale || actual.requestedSize.Width != tc.width ||
+		if measures == 0 || actual.widgetScale() != tc.scale || actual.requestedSize.Width != tc.width ||
 			actual.platformPopup != native || len(plat.natives) != 1 || actual.Widget() != tc.client.Widget() {
 			t.Fatal("共享缓存残留旧倍率或重建资源", actual.widgetScale(), actual.requestedSize)
 		}
