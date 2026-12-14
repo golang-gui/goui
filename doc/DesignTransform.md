@@ -53,12 +53,22 @@ func Rotate(degrees float32) Transform  // 角度制，用户友好
 ```
 
 `Rotate` 使用角度制，正值 = 顺时针（屏幕坐标系 X 向右、Y 向下）。
-例如 `Rotate(90)` 将 `(1, 0)` 变为 `(0, 1)`，与使用弧度的
-`gui.TransformInfo.Rotation` 正方向一致：
+例如 `Rotate(90)` 将 `(1, 0)` 变为 `(0, 1)`。公开的 `Rotate` / `Rotation`
+统一使用度，`gui.TransformInfo.Rotation` 可直接传给 `Rotate`：
 ```
 | cos -sin |
 | sin  cos |
 ```
+
+`events.NativeGestureEvent.Rotation` 是顺时针增量度数，
+`gui.TransformInfo.Rotation` 和 `ui.TransformInfo.Rotation` 是累计顺时针度数；
+累计值允许超过正负 360 度。`Path.ArcTo.xRotate` 同样使用度。
+三角函数和手势角度展开在内部使用弧度，不提供公开弧度接口。
+
+迁移原先的弧度事件值时，移除消费端的 `Rotation * 180 / math.Pi`，
+绘制直接使用 `geometry.Rotate(info.Rotation)`，文字也直接显示 `Rotation` 的度数。
+自行构造 `NativeGestureEvent` 时传入度数；原有 `Rotate` 和 `ArcTo` 调用保持原单位。
+使用三角函数时，可自行通过 `Rotation * math.Pi / 180` 转换为弧度。
 
 ### 3. 方法与链式语义
 

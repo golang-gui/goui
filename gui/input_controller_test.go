@@ -2084,7 +2084,7 @@ func TestTransformScaleRotationAndCancel(t *testing.T) {
 	c.ConnectCanceled(func(GestureCancelReason) { cancels++ })
 	transformInput(t, win, events.PointerDown, transformPoint(90, 100), transformPoint(130, 100))
 	transformInput(t, win, events.PointerMove, transformPoint(110, 60), transformPoint(110, 140))
-	if math.Abs(float64(last.Scale-2)) > 1e-5 || math.Abs(float64(last.Rotation)-math.Pi/2) > 1e-5 || last.Translation != (geometry.Point{}) {
+	if math.Abs(float64(last.Scale-2)) > 1e-5 || math.Abs(float64(last.Rotation)-90) > 1e-5 || last.Translation != (geometry.Point{}) {
 		t.Fatal("缩放旋转计算错误", last)
 	}
 	touchInput(t, win, 1, events.PointerCancel, 110, 60)
@@ -2105,8 +2105,10 @@ func TestTransformRotationMapsContactsToScreenPositions(t *testing.T) {
 		targets [2]geometry.Point
 		marker  geometry.Point
 	}{
-		{"顺时针", math.Pi / 2, [2]geometry.Point{{X: 120, Y: 65}, {X: 120, Y: 145}}, geometry.Point{X: 130, Y: 75}},
-		{"逆时针", -math.Pi / 2, [2]geometry.Point{{X: 120, Y: 145}, {X: 120, Y: 65}}, geometry.Point{X: 110, Y: 135}},
+		{"顺时针", 90, [2]geometry.Point{{X: 120, Y: 65}, {X: 120, Y: 145}}, geometry.Point{X: 130, Y: 75}},
+		{"逆时针", -90, [2]geometry.Point{{X: 120, Y: 145}, {X: 120, Y: 65}}, geometry.Point{X: 110, Y: 135}},
+		{"顺时针30度", 30, [2]geometry.Point{{X: 85.35898, Y: 85}, {X: 154.64102, Y: 125}}, geometry.Point{X: 99.01924, Y: 81.339745}},
+		{"逆时针30度", -30, [2]geometry.Point{{X: 85.35898, Y: 125}, {X: 154.64102, Y: 85}}, geometry.Point{X: 89.01924, Y: 111.339745}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			win, child, _ := inputInfoFixture(t)
@@ -2122,7 +2124,7 @@ func TestTransformRotationMapsContactsToScreenPositions(t *testing.T) {
 				t.Fatalf("手势值错误：updates=%d info=%+v", updates, info)
 			}
 			transform := geometry.Translate(110+info.Translation.X, 100+info.Translation.Y).
-				Rotate(info.Rotation*180/math.Pi).Scale(info.Scale, info.Scale).Translate(-110, -100)
+				Rotate(info.Rotation).Scale(info.Scale, info.Scale).Translate(-110, -100)
 			points := append(starts[:], geometry.Point{X: 95, Y: 95})
 			wants := append(tc.targets[:], tc.marker)
 			for i, point := range points {
@@ -2136,6 +2138,90 @@ func TestTransformRotationMapsContactsToScreenPositions(t *testing.T) {
 				t.Fatal("抬起后手势没有结束")
 			}
 		})
+	}
+}
+
+// 半径40 DIP的旋转弧长在10度时小于8 DIP，在12度时大于8 DIP；只启用旋转。
+// 坐标直接给出，避免阈值预期与被测角度转换共享实现。
+func TestTransformRotationDegreeThreshold(t *testing.T) {
+	for _, sign := range []float32{1, -1} {
+		t.Run(fmt.Sprint(sign), func(t *testing.T) {
+			win, child, _ := inputInfoFixture(t)
+			c := NewTransformEventController()
+			c.SetOperations(TransformRotate)
+			child.AddEventController(c)
+			var last TransformInfo
+			c.ConnectUpdate(func(_ EventContext, i TransformInfo) { last = i })
+			transformInput(t, win, events.PointerDown, transformPoint(70, 100), transformPoint(150, 100))
+			transformInput(t, win, events.PointerMove, transformPoint(110-39.39231, 100-sign*6.945927), transformPoint(110+39.39231, 100+sign*6.945927))
+			if c.Active() {
+				t.Fatal("10度旋转尚未达到8 DIP阈值却已识别")
+			}
+			points := []geometry.Point{transformPoint(110-39.125904, 100-sign*8.316468), transformPoint(110+39.125904, 100+sign*8.316468)}
+			transformInput(t, win, events.PointerMove, points...)
+			if !c.Active() || math.Abs(float64(last.Rotation-sign*12)) > 1e-4 {
+				t.Fatalf("12度旋转未识别或未按度报告：active=%v info=%+v", c.Active(), last)
+			}
+			transformInput(t, win, events.PointerUp, points...)
+		})
+	}
+}
+
+func TestTransformRotationDegreesSurviveMembershipChanges(t *testing.T) {
+	for _, sign := range []float32{1, -1} {
+		t.Run(fmt.Sprint(sign), func(t *testing.T) {
+			win, child, _ := inputInfoFixture(t)
+			c := NewTransformEventController()
+			child.AddEventController(c)
+			var last TransformInfo
+			c.ConnectUpdate(func(_ EventContext, i TransformInfo) { last = i })
+			check := func(want float32, touches int) {
+				t.Helper()
+				if math.Abs(float64(last.Rotation-want)) > 1e-4 || last.Touches != touches || last.Translation != (geometry.Point{}) || math.Abs(float64(last.Scale-1)) > 1e-5 {
+					t.Fatalf("增减触点后累计角度/变换错误，期望%v度/%d指，得到%+v", want, touches, last)
+				}
+			}
+			transformInput(t, win, events.PointerDown, transformPoint(70, 100), transformPoint(150, 100))
+			transformInput(t, win, events.PointerMove, transformPoint(110, 100-sign*40), transformPoint(110, 100+sign*40))
+			check(sign*90, 2)
+			touchInput(t, win, 3, events.PointerDown, 110, 100)
+			check(sign*90, 3)
+			transformInput(t, win, events.PointerMove, transformPoint(150, 100), transformPoint(70, 100), transformPoint(110, 100))
+			check(sign*180, 3)
+			touchInput(t, win, 3, events.PointerUp, 110, 100)
+			transformInput(t, win, events.PointerMove, transformPoint(110, 100+sign*40), transformPoint(110, 100-sign*40))
+			check(sign*270, 2)
+			points := []geometry.Point{transformPoint(110-39.39231, 100-sign*6.945927), transformPoint(110+39.39231, 100+sign*6.945927)}
+			transformInput(t, win, events.PointerMove, points...)
+			check(sign*370, 2)
+			transformInput(t, win, events.PointerUp, points...)
+		})
+	}
+}
+
+// 原生事件使用增量度，GUI输出累计度；结束消息中的最后增量仍须应用。
+func TestTransformNativeRotationDegreesAccumulate(t *testing.T) {
+	win, child, _ := inputInfoFixture(t)
+	c := NewTransformEventController()
+	c.SetOperations(TransformRotate)
+	child.AddEventController(c)
+	var rotations []float32
+	var ended TransformInfo
+	c.ConnectUpdate(func(_ EventContext, i TransformInfo) { rotations = append(rotations, i.Rotation) })
+	c.ConnectEnd(func(_ EventContext, i TransformInfo) { ended = i })
+	for _, e := range []events.NativeGestureEvent{
+		{ID: 1, Phase: events.GestureBegin, Scale: 1},
+		{ID: 1, Phase: events.GestureUpdate, Scale: 1, Rotation: 15},
+		{ID: 1, Phase: events.GestureUpdate, Scale: 1, Rotation: 30},
+		{ID: 1, Phase: events.GestureEnd, Scale: 1, Rotation: -5},
+	} {
+		e.Position = transformPoint(110, 100)
+		if err := win.DispatchEvent(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(rotations, []float32{15, 45, 40}) || ended.Rotation != 40 || c.Active() {
+		t.Fatalf("原生增量角度累计或结束错误：updates=%v end=%+v", rotations, ended)
 	}
 }
 
@@ -2194,7 +2280,7 @@ func TestTransformNativeIndirectRouting(t *testing.T) {
 		e := events.NativeGestureEvent{Source: events.GestureSourceTouchpad, ID: 7, Phase: phase, Position: transformPoint(x, 80), Scale: 1}
 		if phase == events.GestureUpdate {
 			e.Scale = 1.2
-			e.Rotation = .1
+			e.Rotation = 10
 			e.Delta = transformPoint(2, 3)
 		}
 		if err := win.DispatchEvent(e); err != nil {
@@ -2205,7 +2291,7 @@ func TestTransformNativeIndirectRouting(t *testing.T) {
 	send(events.GestureUpdate, 700)
 	send(events.GestureUpdate, 700)
 	send(events.GestureEnd, 700)
-	if len(updates) != 2 || ends != 1 || math.Abs(float64(updates[1].Scale-1.44)) > 1e-5 || updates[1].Translation != transformPoint(4, 6) || updates[1].Source != TransformTouchpad || len(win.dispatcher.nativeGestures) != 0 {
+	if len(updates) != 2 || ends != 1 || math.Abs(float64(updates[1].Scale-1.44)) > 1e-5 || updates[1].Translation != transformPoint(4, 6) || updates[1].Source != TransformTouchpad || updates[0].Rotation != 10 || updates[1].Rotation != 20 || len(win.dispatcher.nativeGestures) != 0 {
 		t.Fatal("原生间接手势路由或生命周期错误", updates, ends)
 	}
 }
@@ -2221,8 +2307,8 @@ func TestTransformRotationUnwrapAndCoincidentPoints(t *testing.T) {
 		dx, dy := float32(40*math.Cos(a)), float32(40*math.Sin(a))
 		transformInput(t, win, events.PointerMove, transformPoint(110-dx, 100-dy), transformPoint(110+dx, 100+dy))
 	}
-	if math.Abs(float64(last.Rotation)-370*math.Pi/180) > 1e-4 {
-		t.Fatal("角度跨越π时跳变", last)
+	if math.Abs(float64(last.Rotation)-370) > 1e-4 {
+		t.Fatal("角度跨越180度时跳变", last)
 	}
 	transformInput(t, win, events.PointerUp, transformPoint(70, 100), transformPoint(150, 100))
 	transformInput(t, win, events.PointerDown, transformPoint(100, 100), transformPoint(100, 100))
@@ -2323,7 +2409,7 @@ func TestNativeTransformAppliesFinalSample(t *testing.T) {
 	c.ConnectEnd(func(_ EventContext, i TransformInfo) { ends++; result = i })
 	for _, e := range []events.NativeGestureEvent{
 		{ID: 3, Phase: events.GestureBegin, Position: transformPoint(70, 80), Scale: 1},
-		{ID: 3, Phase: events.GestureUpdate, Position: transformPoint(70, 80), Scale: 1, Rotation: .3},
+		{ID: 3, Phase: events.GestureUpdate, Position: transformPoint(70, 80), Scale: 1, Rotation: 30},
 		{ID: 3, Phase: events.GestureUpdate, Position: transformPoint(70, 80), Scale: 2},
 		{ID: 3, Phase: events.GestureEnd, Position: transformPoint(70, 80), Scale: 1.5},
 	} {

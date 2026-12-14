@@ -333,7 +333,7 @@ const (
 
 // NativeGestureEvent reports an OS-recognized manipulation. Delta is
 // host-local DIP, Scale is an incremental factor (identity 1), and Rotation is
-// incremental radians clockwise in the host's downward-positive coordinates.
+// incremental degrees clockwise in the host's downward-positive coordinates.
 // Position is the native window anchor, never a fabricated touchpad contact.
 // Fingers is zero when the system does not report a contact count.
 type NativeGestureEvent struct {

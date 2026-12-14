@@ -142,7 +142,7 @@ Touch 不改变鼠标 hover/cursor；观察者可按 ID 处理多接触，Click/
 
 TransformEventController 使用 ConnectBegin/Update/End/Canceled 与 TransformInfo。
 Position 是控件局部中心，Translation 是从起点累计的宿主 DIP，Scale 从 1 开始，
-Rotation 是累计顺时针弧度；Touches=0 表示原生手势未报告指数量。Source 保留
+Rotation 是累计顺时针角度（度）；Touches=0 表示原生手势未报告指数量。Source 保留
 Touch/Touchpad/System，不将来源未知的原生手势标作触控板。选择 Operations
 决定哪些分量可以识别和更新；不相关的原生分量不应触发认领。
 

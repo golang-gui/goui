@@ -1,7 +1,6 @@
 package cocoa
 
 import (
-	"math"
 	"time"
 
 	"github.com/golang-gui/goui/core/geometry"
@@ -666,7 +665,7 @@ func (w *Window) finishNativeGesture(phase events.GesturePhase, point geometry.P
 	w.emitEvent(events.NativeGestureEvent{Source: events.GestureSourceTouchpad, ID: w.gestureID, Phase: phase, Position: point, Scale: 1})
 }
 func magnify(v NSView, e NSEvent) { emitNativeTransform(v, e, float32(1+e.Magnification()), 0) }
-func rotate(v NSView, e NSEvent)  { emitNativeTransform(v, e, 1, float32(-e.Rotation()*math.Pi/180)) }
+func rotate(v NSView, e NSEvent)  { emitNativeTransform(v, e, 1, float32(-e.Rotation())) }
 func emitNativeTransform(v NSView, e NSEvent, scale, rotation float32) {
 	w := windowForView(v)
 	if w == nil {

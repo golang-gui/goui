@@ -469,10 +469,22 @@ func (w *Window) cancelTouches() {
 // WM_GESTURE is a separate OS-recognized stream. Direct PT_TOUCH contacts are
 // consumed before DefWindowProc, so they do not also arrive through this path.
 type legacyGesture struct {
-	active          bool
-	id              uint64
-	distance, angle float64
-	point           geometry.Point
+	active                 bool
+	id                     uint64
+	distance, angleRadians float64
+	point                  geometry.Point
+}
+
+// WM_GESTURE encodes an angle in [-2*pi, 2*pi]. Keep the baseline in
+// radians for wrap handling and report clockwise degree deltas to callers.
+func (g *legacyGesture) updateRotation(argument uint64, initial bool) float32 {
+	angleRadians := (float64(uint16(argument))/65535*4 - 2) * math.Pi
+	var degrees float32
+	if !initial {
+		degrees = float32(-math.Remainder(angleRadians-g.angleRadians, 2*math.Pi) * 180 / math.Pi)
+	}
+	g.angleRadians = angleRadians
+	return degrees
 }
 
 func (w *Window) endNativeGesture(phase events.GesturePhase) {
@@ -524,11 +536,7 @@ func (w *Window) handleNativeGesture(handle winapi.HANDLE) bool {
 			e.Delta = geometry.Point{X: position.X - w.nativeGesture.point.X, Y: position.Y - w.nativeGesture.point.Y}
 		}
 	case 5:
-		angle := (float64(uint16(info.UllArguments))/65535*4 - 2) * math.Pi
-		if !initial {
-			e.Rotation = float32(-math.Remainder(angle-w.nativeGesture.angle, 2*math.Pi))
-		}
-		w.nativeGesture.angle = angle
+		e.Rotation = w.nativeGesture.updateRotation(info.UllArguments, initial)
 	}
 	w.nativeGesture.point = position
 	if !initial {

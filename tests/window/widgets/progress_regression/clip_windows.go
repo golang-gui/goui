@@ -84,7 +84,7 @@ func renderNativeArcs(s *clipScene, bounds image.Rectangle) image.Image {
 		path := nativeArcGeometry(factory, radius, true, check)
 		context.FillGeometry(&path.Geometry, &brush.Brush, nil)
 		path.Release()
-		// 与公开角度约定相同的float32弧度；独立构造绕圆心的原生行向量矩阵。
+		// 将度数转换为float32弧度；独立构造绕圆心的原生行向量矩阵。
 		rad := -float32(s.angle) * math.Pi / 180
 		c, sn := float32(math.Cos(float64(rad))), float32(math.Sin(float64(rad)))
 		matrix = d2d1.Matrix3x2F{M11: c, M12: -sn, M21: sn, M22: c,

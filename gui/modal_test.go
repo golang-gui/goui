@@ -336,7 +336,7 @@ func TestModalTransforms(t *testing.T) {
 					e := events.NativeGestureEvent{Source: events.GestureSourceTouchpad, ID: 7, Phase: phase,
 						Position: geometry.Point{X: 120, Y: 70}, Scale: 1}
 					if phase == events.GestureUpdate {
-						e.Scale, e.Rotation = 2, .5
+						e.Scale, e.Rotation = 2, 30
 					}
 					if err := w.DispatchEvent(e); err != nil {
 						t.Fatal(err)
@@ -347,9 +347,9 @@ func TestModalTransforms(t *testing.T) {
 				transformInput(t, w, events.PointerMove, geometry.Point{X: 150, Y: 10}, geometry.Point{X: 150, Y: 130})
 				transformInput(t, w, events.PointerUp, geometry.Point{X: 150, Y: 10}, geometry.Point{X: 150, Y: 130})
 			}
-			rotation := float32(math.Pi / 2)
+			rotation := float32(90)
 			if native {
-				rotation = .5
+				rotation = 30
 			}
 			if begins != 1 || ends != 1 || canceled != 0 || math.Abs(float64(info.Scale-2)) > 1e-5 || math.Abs(float64(info.Rotation-rotation)) > 1e-5 || c.Active() || len(w.dispatcher.touches) != 0 || len(w.dispatcher.nativeGestures) != 0 {
 				t.Fatal("模态内变换或结束清理错误", begins, ends, canceled, info)

@@ -29,7 +29,8 @@ const (
 
 // TransformInfo reports a similarity transform from this gesture's beginning.
 // Position is the current widget-local focal point; Translation is accumulated
-// host-local DIP, Scale starts at 1, and Rotation is continuous clockwise radians.
+// host-local DIP, Scale starts at 1, and Rotation is continuous clockwise degrees.
+// Rotation accumulates through complete turns without wrapping.
 // Touches is zero for an indirect gesture with an unknown native contact count.
 type TransformInfo struct {
 	Position        geometry.Point
@@ -50,18 +51,18 @@ type transformContact struct {
 // use SetMinTouches(1) for a canvas that also owns one-finger panning.
 type TransformEventController struct {
 	EventControllerBase
-	operations          TransformOperations
-	minTouches          int
-	contacts            map[PointerID]*transformContact
-	native              *GestureParticipation
-	nativeID            uint64
-	context             *eventContext
-	active, stopping    bool
-	generation          uint64
-	base, info, pending TransformInfo
-	angle, unwrapped    float64
-	begin, update, end  signal.Signal2[inputNotification, TransformInfo]
-	canceled            signal.Signal1[GestureCancelReason]
+	operations                     TransformOperations
+	minTouches                     int
+	contacts                       map[PointerID]*transformContact
+	native                         *GestureParticipation
+	nativeID                       uint64
+	context                        *eventContext
+	active, stopping               bool
+	generation                     uint64
+	base, info, pending            TransformInfo
+	angleRadians, unwrappedRadians float64
+	begin, update, end             signal.Signal2[inputNotification, TransformInfo]
+	canceled                       signal.Signal1[GestureCancelReason]
 }
 
 func NewTransformEventController() *TransformEventController {
@@ -225,7 +226,7 @@ func (c *TransformEventController) PointerFrameFinished(ctx EventContext) {
 }
 func (c *TransformEventController) rebase() {
 	c.base = c.info
-	c.angle, c.unwrapped = 0, 0
+	c.angleRadians, c.unwrappedRadians = 0, 0
 	for _, p := range c.contacts {
 		p.reference = p.position
 	}
@@ -268,12 +269,12 @@ func (c *TransformEventController) calculate(ctx EventContext) TransformInfo {
 		if c.operations&TransformScale != 0 {
 			info.Scale = c.base.Scale * float32(math.Hypot(dot, cross)/denominator)
 		}
-		angle := math.Atan2(cross, dot)
-		delta := math.Remainder(angle-c.angle, 2*math.Pi)
-		c.unwrapped += delta
-		c.angle = angle
+		angleRadians := math.Atan2(cross, dot)
+		deltaRadians := math.Remainder(angleRadians-c.angleRadians, 2*math.Pi)
+		c.unwrappedRadians += deltaRadians
+		c.angleRadians = angleRadians
 		if c.operations&TransformRotate != 0 {
-			info.Rotation = c.base.Rotation + float32(c.unwrapped)
+			info.Rotation = c.base.Rotation + float32(c.unwrappedRadians*180/math.Pi)
 		}
 	} else {
 		info.Scale, info.Rotation = c.info.Scale, c.info.Rotation
@@ -297,7 +298,8 @@ func (c *TransformEventController) recognized(info TransformInfo) bool {
 	if c.operations&TransformScale != 0 && math.Abs(float64(info.Scale/c.base.Scale-1))*radius > float64(gestureTouchDistance) {
 		return true
 	}
-	return c.operations&TransformRotate != 0 && math.Abs(float64(info.Rotation-c.base.Rotation))*radius > float64(gestureTouchDistance)
+	rotationRadians := float64(info.Rotation-c.base.Rotation) * math.Pi / 180
+	return c.operations&TransformRotate != 0 && math.Abs(rotationRadians)*radius > float64(gestureTouchDistance)
 }
 func (c *TransformEventController) flush() {
 	ctx := c.context
