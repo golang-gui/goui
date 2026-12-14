@@ -3,6 +3,9 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"math"
 	"os"
 	"path/filepath"
@@ -24,7 +27,9 @@ import (
 // 整个页面通过 ContentBox 退让，状态、画布与 Reset 共用建议摆放区域。
 // 增减手指不跳变，切换应用取消且不回滚已应用的图形。普通鼠标仍可操作 Reset。
 // -auto 使用正常分发的采样包断言两指合成变换；-native 使用系统触摸注入（Windows）。
-// 输入到达不等待绘制；自动退出前等待变换后的下一帧。30秒上限。
+// 顺时针90度放大两倍，再逆时针90度缩小恢复；两次都等待下一帧，
+// 用RenderWidget采样红点的独立预期位置并保存PNG。30秒上限。
+// 手工：初始红点在中心左上；顺时针转90度后应在右上，反向旋转应跟随。
 // 报告目录 transform.json 含实际后端、控件边界、手势值和生命周期计数。
 // 副作用：自己的窗口、报告和 PixelSnap 选择文件；原生注入只面向本窗口。
 // 首页的像素对齐按钮保存下次进程启动的策略；关闭或创建 stop 正常退出。
@@ -54,7 +59,8 @@ type transformScenario struct {
 	auto, native                                              bool
 	deadline                                                  time.Time
 	baseline, current                                         geometry.Transform
-	scale, angle                                              float32
+	scale, angle, pixelScale                                  float32
+	pixelChecks, lastUpdates                                  int
 }
 
 func runTransformScenario(dir string, auto, native bool, preference *pixelSnapPreference) {
@@ -138,6 +144,7 @@ func (a *transformScenario) guiContent() gui.Widget {
 	return box
 }
 func (a *transformScenario) draw(p gui.Painter, size geometry.Size) {
+	a.pixelScale = p.PixelScale()
 	p.FillRect(geometry.Rect(0, 0, size.Width, size.Height), graphics.RGB(238, 240, 244))
 	p.SetTransform(geometry.Translate(size.Width/2, size.Height/2).Multiply(a.current))
 	p.FillRoundRect(geometry.Rect(-55, -35, 110, 70), 8, graphics.RGB(40, 115, 210))
@@ -292,8 +299,34 @@ func (a *transformScenario) tick() {
 			}
 		case 4:
 			if a.frames > 0 {
+				a.checkMarker(geometry.Point{X: 30, Y: -70}, "clockwise")
+				a.lastUpdates = a.updates
+				a.input(bounds, 3)
+				a.stage = 5
+			}
+		case 5:
+			if a.downs >= 4 {
+				a.input(bounds, 4)
+				a.stage = 6
+			}
+		case 6:
+			if a.updates > a.lastUpdates {
+				require(math.Abs(float64(a.info.Scale-.5)) < .001 && math.Abs(float64(a.info.Rotation)+math.Pi/2) < .001 && a.begins == 2, "逆时针组合变换错误")
+				a.input(bounds, 5)
+				a.stage = 7
+			}
+		case 7:
+			if a.ends == 2 && a.ups == 4 {
+				a.stage = 8
+				a.frames = 0
+				a.area.RequestPaint()
+			}
+		case 8:
+			if a.frames > 0 {
+				a.checkMarker(geometry.Point{X: -35, Y: -15}, "counterclockwise")
+				require(a.cancels == 0 && a.pixelChecks == 2, "旋转验收没有完成或意外取消")
 				a.save()
-				fmt.Println("TRANSFORM PASS", viewMode, a.backend, "native", a.native)
+				fmt.Println("TRANSFORM PASS", viewMode, a.backend, "native", a.native, "clockwise/counterclockwise pixels", a.pixelChecks)
 				a.complete()
 				return
 			}
@@ -306,14 +339,12 @@ func (a *transformScenario) input(bounds geometry.Rectangle, stage int) {
 		must(nativeTransformInput(a.host, bounds, stage))
 		return
 	}
-	center := bounds.Center()
-	points := []geometry.Point{{X: center.X - 40, Y: center.Y}, {X: center.X + 40, Y: center.Y}}
+	points := transformContacts(bounds, stage)
 	kind := events.PointerDown
-	if stage > 0 {
+	if stage%3 == 1 {
 		kind = events.PointerMove
-		points = []geometry.Point{{X: center.X, Y: center.Y - 80}, {X: center.X, Y: center.Y + 80}}
 	}
-	if stage == 2 {
+	if stage%3 == 2 {
 		kind = events.PointerUp
 	}
 	var changes []events.PointerEvent
@@ -322,8 +353,49 @@ func (a *transformScenario) input(bounds geometry.Rectangle, stage int) {
 	}
 	must(a.host.DispatchEvent(events.PointerFrameEvent{Points: changes}))
 }
+
+// 第二次手势从第一次终点反向返回；两次使用相同触点身份。
+func transformContacts(bounds geometry.Rectangle, stage int) []geometry.Point {
+	center := bounds.Center()
+	if stage >= 1 && stage <= 3 {
+		return []geometry.Point{{X: center.X, Y: center.Y - 80}, {X: center.X, Y: center.Y + 80}}
+	}
+	return []geometry.Point{{X: center.X - 40, Y: center.Y}, {X: center.X + 40, Y: center.Y}}
+}
+
+// 在红点内部采样8位预乘RGBA；离开抗锯齿边缘，颜色转换仅允许1级量化误差。
+// 预期偏移直接给出，不通过Rotate或当前矩阵推导；RenderWidget使用实际宿主后端，
+// 在Timer中执行，既有桌面帧完成条件不能替代这里的绘制方向断言。
+func (a *transformScenario) checkMarker(offset geometry.Point, name string) {
+	got := a.current.TransformPoint(geometry.Point{X: -35, Y: -15})
+	require(math.Abs(float64(got.X-offset.X)) < .001 && math.Abs(float64(got.Y-offset.Y)) < .001, name+"定位点矩阵方向错误")
+	require(a.pixelScale > 0, "没有有效的绘制倍率")
+	img, err := gui.RenderWidget(a.area, a.pixelScale)
+	must(err)
+	size := a.area.Rect().Size
+	point := image.Pt(int(math.Floor(float64((size.Width/2+offset.X)*a.pixelScale))), int(math.Floor(float64((size.Height/2+offset.Y)*a.pixelScale))))
+	require(point.In(img.Bounds()), "定位点像素超出画布")
+	pixel := color.RGBAModel.Convert(img.At(point.X, point.Y)).(color.RGBA)
+	require(absChannel(pixel.R, 230) <= 1 && absChannel(pixel.G, 65) <= 1 && absChannel(pixel.B, 65) <= 1 && pixel.A == 255, fmt.Sprintf("%s红点绘制方向错误：像素%v得到%v", name, point, pixel))
+	file, err := os.Create(filepath.Join(a.dir, "transform-"+name+".png"))
+	must(err)
+	err = png.Encode(file, img)
+	closeErr := file.Close()
+	must(err)
+	must(closeErr)
+	a.pixelChecks++
+}
+
+func absChannel(a, b uint8) int {
+	d := int(a) - int(b)
+	if d < 0 {
+		return -d
+	}
+	return d
+}
+
 func (a *transformScenario) save() {
-	data, err := json.MarshalIndent(map[string]any{"pid": os.Getpid(), "view": viewMode, "painter": painterName, "backend": a.backend, "pixelSnap": pixelSnapPolicy(), "nextPixelSnap": a.pixelSnap.next.Get(), "pixelSnapOverride": a.pixelSnap.overridden, "bounds": a.area.Snapshot().Bounds, "begins": a.begins, "updates": a.updates, "ends": a.ends, "cancels": a.cancels, "down": a.downs, "up": a.ups, "info": a.info, "stage": a.stage, "frames": a.frames}, "", "  ")
+	data, err := json.MarshalIndent(map[string]any{"pid": os.Getpid(), "view": viewMode, "painter": painterName, "backend": a.backend, "pixelSnap": pixelSnapPolicy(), "nextPixelSnap": a.pixelSnap.next.Get(), "pixelSnapOverride": a.pixelSnap.overridden, "bounds": a.area.Snapshot().Bounds, "begins": a.begins, "updates": a.updates, "ends": a.ends, "cancels": a.cancels, "down": a.downs, "up": a.ups, "info": a.info, "stage": a.stage, "frames": a.frames, "pixelChecks": a.pixelChecks}, "", "  ")
 	must(err)
 	must(os.WriteFile(filepath.Join(a.dir, "transform.json"), data, 0600))
 }
