@@ -412,3 +412,22 @@ func TestScrollTargetSubtreeTransferPreservesConnection(t *testing.T) {
 		t.Fatal("整棵子树移交破坏既有关联")
 	}
 }
+
+func TestScrollViewInertiaParamsUpdateAndRestore(t *testing.T) {
+	r := newRoot()
+	defer r.update(nil)
+	sv := r.update(ScrollView(Label("content"))).(*gui.ScrollView)
+	child := sv.Child()
+	defaults := ScrollInertiaParams{VelocityScale: 1, DecelerationScale: 1}
+	if sv.InertiaParams() != defaults {
+		t.Fatal("默认倍率错误")
+	}
+	params := ScrollInertiaParams{VelocityScale: .85, DecelerationScale: .35}
+	if r.update(ScrollView(Label("content")).InertiaParams(params)) != sv || sv.Child() != child || sv.InertiaParams() != params {
+		t.Fatal("声明未更新倍率或重建了列表")
+	}
+	r.update(ScrollView(Label("content")))
+	if sv.InertiaParams() != defaults || sv.Child() != child {
+		t.Fatal("省略配置没有恢复默认或重建了列表")
+	}
+}
