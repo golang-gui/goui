@@ -23,7 +23,8 @@
 // 状态与普通按钮共用一行，启动配置只放在首页；横屏时列表占据主要可用高度。
 // 旋转后状态栏、普通按钮和滚动视口仍在建议区域内；上下滑动可到达列表首尾。
 // 操作及预期：轻点 Tap 仅抬起后计数；从 Tap/输入框上纵向滑动只滚动，不点击、
-// 不改变选区；Switch 横向拖动切换、纵向滑动滚动。两指分别操作不同控件互不覆盖。
+// 不改变选区；Switch 横向拖动切换、纵向滑动滚动。Slider 横向拖动实时调值，
+// 纵向滑动只滚动不改值，轻点轨道抬起后跳转；两指分别操作不同控件互不覆盖。
 // 快速触摸滑动不出现按钮按压色；按住约100ms显示按压色，再滑动立即撤销。
 // 两类按钮的短轻点都立即执行点击并保留短暂可见反馈；鼠标按压与键盘激活仍即时处理。
 // 按住时切后台应撤销按压，恢复后旧接触不能激活，新的触摸仍可用。
@@ -156,6 +157,7 @@ type scenario struct {
 	observationFrameHandle          signal.Handle
 	deadline                        time.Time
 	value                           ui.State[[2]int]
+	sliderValue                     ui.State[float32]
 }
 
 func main() {
@@ -266,7 +268,7 @@ func main() {
 }
 
 func newScenario(dir string, auto, motion, native, fractional, dark bool, preference *pixelSnapPreference) *scenario {
-	return &scenario{dir: dir, pixelSnap: preference, auto: auto, motionAuto: motion, nativeMotion: native, fractional: fractional, dark: dark, deadline: time.Now().Add(20 * time.Second), value: ui.MakeState([2]int{})}
+	return &scenario{dir: dir, pixelSnap: preference, auto: auto, motionAuto: motion, nativeMotion: native, fractional: fractional, dark: dark, deadline: time.Now().Add(20 * time.Second), value: ui.MakeState([2]int{}), sliderValue: ui.MakeState(float32(.5))}
 }
 
 func (a *scenario) afterPaint(p gui.Painter) {
@@ -360,7 +362,16 @@ func (a *scenario) guiContent() gui.Widget {
 	toggle.SetID("switch")
 	toggle.SetChild(gui.NewLabel("Horizontal switch / vertical scroll"))
 	toggle.SetMinSize(geometry.Size{Height: 40})
-	controls := []gui.Widget{input, button, toggle}
+	sliderLabel := gui.NewLabel(fmt.Sprintf("Slider %.2f / horizontal adjust / vertical scroll", a.sliderValue.Get()))
+	slider := widgets.NewSlider()
+	slider.SetID("slider")
+	slider.SetMinSize(geometry.Size{Height: 48})
+	slider.SetValue(a.sliderValue.Get())
+	slider.ConnectChange(func(value float32) {
+		a.sliderValue.Set(value)
+		sliderLabel.SetText(fmt.Sprintf("Slider %.2f / horizontal adjust / vertical scroll", value))
+	})
+	controls := []gui.Widget{input, button, toggle, sliderLabel, slider}
 	if !a.fractional {
 		for _, control := range controls {
 			content.AddChild(control)
@@ -395,6 +406,11 @@ func (a *scenario) guiContent() gui.Widget {
 }
 func (a *scenario) uiContent() ui.View {
 	controls := []ui.View{ui.TextInput().ID("editor").Text("Touch to focus; slide to scroll").MinSize(0, 40), ui.Button("Tap").ID("action").MinSize(0, 48).OnClick(a.tapped), wui.Switch("Horizontal switch / vertical scroll").ID("switch").MinSize(0, 40)}
+	controls = append(controls, ui.Build(func() ui.View {
+		value := a.sliderValue.Get()
+		return ui.VBox(ui.Label(fmt.Sprintf("Slider %.2f / horizontal adjust / vertical scroll", value)),
+			wui.Slider().ID("slider").Value(value).MinSize(0, 48).OnChange(a.sliderValue.Set)).CrossAlign(layout.CrossStretch)
+	}))
 	var children []ui.View
 	if !a.fractional {
 		children = append(children, controls...)

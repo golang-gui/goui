@@ -70,6 +70,7 @@
 | DnD 声明式重建、回调更新、禁用及移除/恢复绑定 | [ui/dragdrop](ui/dragdrop/main.go) | 三平台；窗口显示信号计数、最后接收值及 FAIL 数，退出检查失败 |
 | 标签页基础交互、栏内排序、样式与键盘焦点 | [widgets/tabs](widgets/tabs/main.go) | 三平台桌面；Integrated、Modern/兜底样式；F6 只读焦点观测；人工或 Computer Use 观察 |
 | 两态开关、水平拖动、动画及声明协调 | [widgets/switch](widgets/switch/main.go) | 三平台；Modern/显式兜底，Software/OpenGL、Windows 另可 Direct2D；1x/2x；包含取消、子按钮、重建及 Timer 清理断言 |
+| Slider 单值调节、键鼠和触摸竞争 | [widgets/slider](widgets/slider/main.go) | 三平台桌面；Basic/Modern、1x/2x；`-auto` 检查步进、滚动、重建和取消，真实触摸另用 touch 入口 |
 | 已获胜本地拖动接管原生 DnD | [gui/drag_handoff](gui/drag_handoff/main.go) | 三平台；接受、Esc、未接受、本地拖动、短点击；对象身份及一次终态断言 |
 | 命令式标签跨窗口移交与取消 | [widgets/tab_transfer](widgets/tab_transfer/main.go) | 默认连续体验推开占位、源标签隐藏、单标签转移；`-expect accepted` 等严格模式自动断言；编辑页步骤见 editor.go |
 | 命令式标签拖出创建新窗口 | [widgets/tab_detach](widgets/tab_detach/main.go) | 默认连续体验；单标签仅移入已有窗口，不新建；`-expect detached` 等严格模式检查准备、定位、移交及失败保留 |
