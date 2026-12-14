@@ -276,6 +276,10 @@ func (a *transformScenario) tick() {
 	}
 	if a.auto && a.frames > 0 && a.host.Focused() {
 		bounds := a.area.Snapshot().Bounds
+		// 首次绘制可能早于原生客户区尺寸到达；等待画布完成最小布局后再注入触点。
+		if bounds.Width < 160 || bounds.Height < 160 {
+			return
+		}
 		switch a.stage {
 		case 0:
 			a.input(bounds, 0)
