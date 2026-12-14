@@ -171,8 +171,8 @@ Windows 交互桌面可追加 `-native`，改由 InitializeTouchInjection/Inject
 
 `go run ./tests/window/gui/touch -motion -painter opengl`（可加 `-ui`）通过正常
 DispatchEvent输入验证滚轮中间帧、触摸释放后继续滚动、再次轻点停止而不激活行。
-合成触摸先验证960 DIP/s释放速度对应的平台参考终点，再开始第二次甩动检查轻点
-接管；报告 `naturalStopVerified=true` 表示自然停止位置已校验。原生注入保留实际
+合成触摸先验证1200 DIP/s末端速度对应的平台参考终点，重复Up位置不降低速度；
+再开始第二次甩动检查轻点接管；报告 `naturalStopVerified=true` 表示自然停止位置已校验。原生注入保留实际
 采样时间，不套用合成速度的精确终点断言，报告该字段为false。
 成功输出 `MOTION PASS` 并退出；等待有效布局／焦点／位置，20秒超时非零退出。
 普通自动场景仍使用未知时间，保留“没有足够采样则不产生惯性”的原有竞争断言。
@@ -183,7 +183,7 @@ Windows追加 `-native -painter direct2d`，以系统Touch Injection取得真实
 拖动、禁用／隐藏与内容替换。键鼠应继续可用，系统触控板momentum不受本地
 TouchInertia开关影响。滚轮平滑用例明确设置40 DIP步长，避免系统字体差异改变目标。
 
-Android 使用参考 Flutter 的 Android 风格解析曲线，iOS 使用正常减速率0.998对应
+Android 使用参考 Android 15 OverScroller 的连续样条曲线，iOS 使用正常减速率0.998对应
 的指数曲线；桌面原始触摸保留原有预设。真机分别检查轻推、普通滑动、快速甩动，
 关注释放时是否急刹、减速是否自然及再次接管是否跟手；不以所有滑动都持续更久
 作为通过条件。系统已有momentum的输入不会再叠加本地惯性。

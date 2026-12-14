@@ -679,14 +679,15 @@ func (a *scenario) exerciseMotion() {
 			require(a.nativeSamples >= 4 && a.sampledTime > 0, "原生触摸缺少采样时间")
 		}
 		if !a.nativeMotion && !a.naturalStopVerified {
-			// 固定输入的释放速度为960 DIP/s，释放位置为90 DIP。
+			// 固定输入的最后运动速度为1200 DIP/s，释放位置为90 DIP。
+			// Up重复最后位置，不应把速度压低为包含停留时间的平均速度。
 			// 终点来自独立参考，不根据等待时长猜测惯性已经结束。
-			want := float32(248.33333333333334)
+			want := float32(288.33333333333337)
 			switch runtime.GOOS {
 			case "android":
-				want = 271.0178330545349
+				want = 356.67547544069333
 			case "ios":
-				want = 564.524841508132
+				want = 684.4048014680811
 			}
 			require(scroll.ScrollY() <= want+.001, "惯性越过平台参考终点")
 			if math.Abs(float64(scroll.ScrollY()-want)) > .001 {

@@ -9,7 +9,7 @@ import (
 // seconds. Both axes share a clock; clipping one axis never retimes the other.
 type touchInertiaCurve struct {
 	duration  time.Duration
-	decayRate float64 // zero selects the finite Android-style curve
+	decayRate float64 // zero selects the Android spline
 }
 
 const androidFlingDecelerationRate = 2.3582018154259448 // log(0.78) / log(0.9)
@@ -22,15 +22,15 @@ func newTouchInertiaCurve(goos string, speed float64) touchInertiaCurve {
 	var seconds float64
 	switch goos {
 	case "android":
-		// Flutter 3.29.0's ClampingScrollSimulation approximates OverScroller
-		// with an analytical curve. These coefficients use logical pixels;
-		// device density must not be applied a second time.
-		// https://github.com/flutter/flutter/blob/3.29.0/packages/flutter/lib/src/widgets/scroll_simulation.dart#L134
+		// Android 15's OverScroller uses a cubic spline with velocity-dependent
+		// duration and distance. Express its coefficients in DIP so device
+		// density is not applied a second time.
+		// https://android.googlesource.com/platform/frameworks/base/+/android-15.0.0_r1/core/java/android/widget/OverScroller.java#583
 		const friction = 0.015
 		const inflexion = 0.35
 		const physicalCoefficient = 9.80665 * 39.37 * 160 * 0.84
 		referenceVelocity := friction * physicalCoefficient / inflexion
-		seconds = androidFlingDecelerationRate * inflexion * math.Pow(speed/referenceVelocity, 1/(androidFlingDecelerationRate-1))
+		seconds = math.Pow(speed/referenceVelocity, 1/(androidFlingDecelerationRate-1))
 		curve.decayRate = 0
 	case "ios":
 		// UIScrollView's normal deceleration rate is 0.998 per millisecond.
@@ -55,5 +55,21 @@ func (c touchInertiaCurve) distance(elapsed time.Duration) float64 {
 		return -math.Expm1(-c.decayRate*seconds) / c.decayRate
 	}
 	u := seconds / c.duration.Seconds()
-	return c.duration.Seconds() / androidFlingDecelerationRate * -math.Expm1(androidFlingDecelerationRate*math.Log1p(-u))
+	if u <= 0 {
+		return 0
+	}
+	if u >= 1 {
+		return 0.35 * c.duration.Seconds()
+	}
+	// OverScroller's control points are (0.175, 0.5) and (0.35, 1).
+	// Their time coordinate is x(q) = 0.525q + 0.475q^3, with a strictly
+	// positive derivative. Starting at 1, Newton's method converges from
+	// above; eight iterations resolve the entire [0,1] interval. Evaluate
+	// the continuous spline instead of quantizing time into a lookup table.
+	q := 1.0
+	for range 8 {
+		q -= (q*(0.525+0.475*q*q) - u) / (0.525 + 1.425*q*q)
+	}
+	position := q * (1.5 - 0.5*q*q)
+	return 0.35 * c.duration.Seconds() * position
 }
