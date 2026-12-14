@@ -35,7 +35,7 @@ type surfaceTestApplication struct {
 	failure error
 }
 
-func (a *surfaceTestApplication) NewSurface() (gui.Surface, error) {
+func (a *surfaceTestApplication) NewSurface(*gui.SurfaceOptions) (gui.Surface, error) {
 	if a.failure != nil {
 		return nil, a.failure
 	}

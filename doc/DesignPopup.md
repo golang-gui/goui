@@ -42,14 +42,38 @@ type PopoverOptions struct {
 `NewPopover(anchor, options)` 复制配置，nil 使用 Auto 和不透明外壳；构造不创建
 呈现资源。承载没有运行时 setter，非法枚举由 Show 返回错误。
 
-- Auto 优先使用原生 Popup，仅在原生 Popup 创建明确返回 ErrUnsupported 时采用
-  Overlay。当前桌面默认 Native，Android/iOS 默认 Overlay。
-- Native 必须使用原生 Popup；不支持、暂不可用和普通错误均如实返回。
+宿主在创建时指定默认偏好：
+
+```go
+host, err := app.NewSurface(&gui.SurfaceOptions{
+    PopoverPresentation: gui.PopoverPresentationOverlay,
+})
+window, err := app.NewWindow(&gui.WindowOptions{
+    PopoverPresentation: gui.PopoverPresentationNative,
+})
+```
+
+两种 Options 的零值和 nil 均为 Auto。NewWindow 的 Auto 优先 Native；NewSurface
+的 Auto 使用 Overlay，对应当前桌面管理窗口与 Android/iOS 系统宿主的默认体验。
+默认偏好属于 GUI 创建策略，不作为 platform 的 Popup 能力声明。配置复制后固定，
+系统绘制目标重建不改变它；不提供运行时 setter，也不预创建 Popup 探测能力。
+NewSurface 的配置在公开领取逻辑宿主时写入，非法配置不消耗领取机会。
+
+- 独立 Popover 的 Auto 使用 owner 的默认偏好；显式 Native/Overlay 覆盖该默认值。
+- Native 表达优先原生，不表示强制原生。原生 Popup 或其专用 Painter 创建返回
+  ErrUnsupported / ErrUnavailable 时，独立浮层可采用 Overlay。
 - Overlay 在 owner 的绘制目标中呈现，不创建原生 Popup 或额外 Painter。
-- 原生 Painter 创建失败、普通显示失败、布局失败不触发 Overlay 降级。
+- 普通原生创建错误、布局、定位、安全区查询、Show 和首帧错误仍返回，不触发降级。
+  已取消、销毁或迁移的操作不能借降级恢复。Overlay 也失败时保留两次失败原因。
 - 嵌套 Auto 沿用父 Popover 的实际承载；显式冲突返回不支持。同一嵌套链不混用承载。
+  已显示 Native 父层的子层创建失败时返回错误，不降级到会被父窗口遮挡的 owner
+  Overlay，也不迁移已展开的整条链。
 - 独立 Native 和 Overlay Popover 可以共存；原生窗口位于 owner 表面之上，不承诺
   跨原生目标按打开顺序交错排序。
+
+实际承载仍在首次 Show 时创建。Hide 后复用现有资源，已降级的资源不在每次 Show
+重新探测 Native；释放后重建时重新按偏好选择。跨 Surface 迁移会重建资源，Auto
+使用新 owner 的默认值，不额外维护能力缓存或按模式区分共享槽。
 
 SharedPopover 保持 `NewSharedPopover(anchor)`，不增加每个菜单／下拉的承载开关。
 位于 Overlay Popover 内的菜单和下拉自然复用 Overlay 路径。普通 Popover 不占用共享槽。

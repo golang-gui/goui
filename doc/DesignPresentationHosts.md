@@ -430,7 +430,7 @@ if err != nil {
     return err
 }
 app.ConnectActivate(func() {
-    host, err := app.NewSurface()
+    host, err := app.NewSurface(nil)
     if err != nil {
         // Handle the startup error and request Quit as appropriate.
         app.Quit()
@@ -441,6 +441,11 @@ app.ConnectActivate(func() {
 })
 return app.Run()
 ```
+
+NewSurface 接受独立的 SurfaceOptions；nil / 零值保持默认策略。SurfaceOptions 和
+WindowOptions 均可在创建时指定 PopoverPresentation。Auto 在系统 Surface 使用
+Overlay，在管理 Window 优先 Native；Native 是可降级的偏好。配置不会随原生目标
+替换而改变。选择顺序、嵌套约束及错误边界见 [Popover](DesignPopup.md#承载选择)。
 
 NewSurface 不接受 WindowOptions，不调用 Show，也不在没有系统宿主的桌面平台
 合成窗口；重复领取同一个存活宿主返回不支持。领取可以早于原生绘制目标就绪，

@@ -130,7 +130,7 @@ func (a *app) createSurface(view SurfaceView) (*hostMount, error) {
 	if a.gui == nil {
 		return nil, gui.ErrAppNil
 	}
-	host, err := a.gui.NewSurface()
+	host, err := a.gui.NewSurface(nil)
 	if err != nil {
 		return nil, err
 	}

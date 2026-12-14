@@ -85,7 +85,7 @@ func runTransformScenario(dir string, auto, native bool, preference *pixelSnapPr
 	app.ConnectActivate(func() {
 		var host gui.Surface
 		if mobile() {
-			host, err = app.NewSurface()
+			host, err = app.NewSurface(nil)
 		} else {
 			host, err = app.NewWindow(&gui.WindowOptions{Size: geometry.Size{Width: 640, Height: 560}})
 		}

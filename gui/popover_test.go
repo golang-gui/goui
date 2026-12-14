@@ -2702,16 +2702,30 @@ func (w *overlayPaintWidget) Paint(p Painter) {
 
 type overlayFactoryPlatform struct {
 	*placementPlatform
-	failure  error
-	requests int
+	failure        error
+	painterFailure error
+	onPopup        func()
+	requests       int
+	painterCalls   int
 }
 
 func (p *overlayFactoryPlatform) NewPopup(owner platform.Window, size geometry.Size, handler platform.EventHandler, options platform.PopupOptions) (platform.Popup, error) {
 	p.requests++
+	if p.onPopup != nil {
+		p.onPopup()
+	}
 	if p.failure != nil {
 		return nil, p.failure
 	}
 	return p.placementPlatform.NewPopup(owner, size, handler, options)
+}
+
+func (p *overlayFactoryPlatform) NewPainter(surface platform.Surface) (graphics.Painter, error) {
+	p.painterCalls++
+	if p.painterFailure != nil {
+		return nil, p.painterFailure
+	}
+	return p.placementPlatform.NewPainter(surface)
 }
 
 func overlayFixture(t *testing.T, scale float32) (*window, *popover, *transparentFrame, *overlayFactoryPlatform) {
@@ -2859,22 +2873,24 @@ func TestPopoverOverlayInputCaptureAndOutsideDismiss(t *testing.T) {
 	}
 }
 
-func TestPopoverAutoFallsBackOnlyForUnsupportedPopup(t *testing.T) {
-	for _, failure := range []error{platform.ErrUnsupported, platform.ErrUnavailable, errors.New("native failure")} {
-		t.Run(failure.Error(), func(t *testing.T) {
-			w, p, _, plat := overlayFixture(t, 1)
-			p.requestedPresentation = PopoverPresentationAuto
-			plat.failure = failure
-			err := p.Show()
-			if errors.Is(failure, platform.ErrUnsupported) {
-				if err != nil || p.presentationMode != PopoverPresentationOverlay || !p.Visible() {
-					t.Fatal("未采用窗口内呈现", err)
+func TestPopoverNativePreferenceFallsBackForUnavailablePopup(t *testing.T) {
+	for _, mode := range []PopoverPresentation{PopoverPresentationAuto, PopoverPresentationNative} {
+		for _, failure := range []error{platform.ErrUnsupported, platform.ErrUnavailable, errors.New("native failure")} {
+			t.Run(fmt.Sprint(mode)+"/"+failure.Error(), func(t *testing.T) {
+				w, p, _, plat := overlayFixture(t, 1)
+				p.requestedPresentation = mode
+				plat.failure = failure
+				err := p.Show()
+				if errors.Is(failure, platform.ErrUnsupported) || errors.Is(failure, platform.ErrUnavailable) {
+					if err != nil || p.presentationMode != PopoverPresentationOverlay || !p.Visible() {
+						t.Fatal("未采用窗口内呈现", err)
+					}
+					w.paint()
+				} else if !errors.Is(err, failure) || p.Visible() {
+					t.Fatal("普通原生故障被错误降级", err)
 				}
-				w.paint()
-			} else if !errors.Is(err, failure) || p.Visible() {
-				t.Fatal("原生失败被错误降级", err)
-			}
-		})
+			})
+		}
 	}
 }
 
@@ -3013,16 +3029,11 @@ func TestPopoverOverlayNestedMenuKeepsPresentationIndependent(t *testing.T) {
 	}
 }
 
-func TestPopoverExplicitPresentationRejectsUnsupportedAndInvalidModes(t *testing.T) {
-	for _, mode := range []PopoverPresentation{PopoverPresentationNative, PopoverPresentation(255)} {
-		t.Run(fmt.Sprint(mode), func(t *testing.T) {
-			_, p, _, plat := overlayFixture(t, 1)
-			p.requestedPresentation = mode
-			plat.failure = platform.ErrUnsupported
-			if err := p.Show(); err == nil || p.Visible() {
-				t.Fatal("无效/不支持请求被当成成功", err)
-			}
-		})
+func TestPopoverRejectsInvalidPresentationBeforeResourceCreation(t *testing.T) {
+	_, p, _, plat := overlayFixture(t, 1)
+	p.requestedPresentation = PopoverPresentation(255)
+	if err := p.Show(); err == nil || p.Visible() || plat.requests != 0 {
+		t.Fatal("非法承载请求创建了资源或被当成成功", err)
 	}
 }
 
@@ -3409,5 +3420,134 @@ func TestOverlayPopoverUsesOwnerCursor(t *testing.T) {
 	p.Destroy()
 	if cursor.destroyed != 0 {
 		t.Fatal("Overlay 释放了 owner Cursor")
+	}
+}
+
+func TestPopoverUsesHostDefaultAndExplicitPreference(t *testing.T) {
+	for _, hostMode := range []PopoverPresentation{PopoverPresentationNative, PopoverPresentationOverlay} {
+		for _, ownMode := range []PopoverPresentation{PopoverPresentationAuto, PopoverPresentationNative, PopoverPresentationOverlay} {
+			t.Run(fmt.Sprintf("host=%d/popover=%d", hostMode, ownMode), func(t *testing.T) {
+				w, p, _, plat := overlayFixture(t, 1)
+				w.defaultPopoverPresentation, p.requestedPresentation = hostMode, ownMode
+				want := ownMode
+				if want == PopoverPresentationAuto {
+					want = hostMode
+				}
+				if err := p.Show(); err != nil {
+					t.Fatal(err)
+				}
+				if p.presentationMode != want || (want == PopoverPresentationNative) != (plat.requests == 1) {
+					t.Fatal("宿主默认值或独立 Popover 显式覆盖无效")
+				}
+				p.Hide()
+				if err := p.Show(); err != nil || plat.requests > 1 {
+					t.Fatal("重开没有复用已选资源", err)
+				}
+			})
+		}
+	}
+}
+
+func TestPopoverPainterCapabilityFallbackCleansNativeResources(t *testing.T) {
+	for _, failure := range []error{platform.ErrUnsupported, platform.ErrUnavailable, errors.New("painter failure")} {
+		t.Run(failure.Error(), func(t *testing.T) {
+			w, p, _, plat := overlayFixture(t, 1)
+			p.requestedPresentation, p.transparent = PopoverPresentationNative, true
+			plat.painterFailure = failure
+			err := p.Show()
+			if len(plat.natives) != 1 || !plat.natives[0].destroyed {
+				t.Fatal("失败 Painter 的原生 Popup 没有清理")
+			}
+			if errors.Is(failure, platform.ErrUnsupported) || errors.Is(failure, platform.ErrUnavailable) {
+				if err != nil || !p.Visible() || p.presentationMode != PopoverPresentationOverlay || !p.Transparent() {
+					t.Fatal("Painter 能力不足未保留透明意图并降级", err)
+				}
+				plat.natives[0].handler(events.SizeEvent{Width: 999, Height: 999})
+				plat.natives[0].handler(events.DestroyEvent{})
+				if !p.Visible() || p.width == 999 {
+					t.Fatal("失败候选回调污染了 Overlay")
+				}
+				w.paint()
+			} else if !errors.Is(err, failure) || p.Visible() {
+				t.Fatal("普通 Painter 故障被忽略", err)
+			}
+		})
+	}
+}
+
+func TestPopoverCapabilityFallbackDoesNotReviveCancelledOperation(t *testing.T) {
+	for _, cancel := range []string{"hide", "destroy", "owner", "anchor"} {
+		t.Run(cancel, func(t *testing.T) {
+			w, p, _, plat := overlayFixture(t, 1)
+			p.requestedPresentation = PopoverPresentationNative
+			plat.failure = platform.ErrUnavailable
+			plat.onPopup = func() {
+				switch cancel {
+				case "hide":
+					p.Hide()
+				case "destroy":
+					p.Destroy()
+				case "owner":
+					w.Destroy()
+				case "anchor":
+					p.anchor = NewButton()
+				}
+			}
+			if err := p.Show(); err == nil || p.Visible() || len(w.overlays) != 0 || plat.requests != 1 {
+				t.Fatal("已失效的创建被降级恢复", err)
+			}
+		})
+	}
+}
+
+func TestPopoverFallbackRetainsBothFailureCauses(t *testing.T) {
+	w, p, _, plat := overlayFixture(t, 1)
+	p.requestedPresentation = PopoverPresentationNative
+	plat.failure = platform.ErrUnsupported
+	w.width, w.height = 0, 0
+	if err := p.Show(); !errors.Is(err, platform.ErrUnsupported) || !errors.Is(err, platform.ErrUnavailable) || p.Visible() {
+		t.Fatal("没有保留原生和 Overlay 的失败原因", err)
+	}
+}
+
+func TestPopoverNestedNativeFailureDoesNotMixPresentations(t *testing.T) {
+	w, parent, _, plat := overlayFixture(t, 1)
+	w.defaultPopoverPresentation = PopoverPresentationOverlay
+	parent.requestedPresentation = PopoverPresentationNative
+	anchor := NewButton()
+	parent.SetWidget(anchor)
+	if err := parent.Show(); err != nil {
+		t.Fatal(err)
+	}
+	child := NewPopover(anchor, nil).(*popover)
+	t.Cleanup(child.Destroy)
+	child.SetWidget(NewButton())
+	plat.failure = platform.ErrUnsupported
+	if err := child.Show(); !errors.Is(err, platform.ErrUnsupported) || child.Visible() || !parent.Visible() || len(w.overlays) != 0 {
+		t.Fatal("Native 子层失败混入了 owner Overlay", err)
+	}
+}
+
+func TestPopoverAutoUsesNewOwnerDefaultAfterMigration(t *testing.T) {
+	w, p, _, plat := overlayFixture(t, 1)
+	w.defaultPopoverPresentation, p.requestedPresentation = PopoverPresentationOverlay, PopoverPresentationAuto
+	original := p.anchor
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	p.Hide()
+	next := testWindowWithSurface(&window{surfaceBase: surfaceBase{platformWindow: &desktopTestWindow{}, defaultPopoverPresentation: PopoverPresentationNative}})
+	t.Cleanup(next.Destroy)
+	anchor := NewButton()
+	next.SetWidget(anchor)
+	anchor.Arrange(geometry.Rect(20, 20, 20, 10))
+	p.SetAnchor(anchor)
+	if err := p.Show(); err != nil || p.presentationMode != PopoverPresentationNative || p.owner != next || plat.requests != 1 {
+		t.Fatal("迁移后沿用了旧宿主偏好", err)
+	}
+	p.Hide()
+	p.SetAnchor(original)
+	if err := p.Show(); err != nil || p.presentationMode != PopoverPresentationOverlay || p.owner != w || !plat.natives[0].destroyed {
+		t.Fatal("迁回时未重建为原宿主偏好", err)
 	}
 }

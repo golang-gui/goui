@@ -36,6 +36,9 @@ func requestedPresentation(p *popover) PopoverPresentation {
 			return parent.presentationMode
 		}
 	}
+	if owner := surfaceCore(p.owner); owner != nil && owner.defaultPopoverPresentation != PopoverPresentationAuto {
+		return owner.defaultPopoverPresentation
+	}
 	return PopoverPresentationNative
 }
 
@@ -55,35 +58,55 @@ func newPopoverPresentation(p *popover, win Surface) (popoverPresentation, platf
 	if p.presentationMode == PopoverPresentationOverlay {
 		return newOverlayPopoverPresentation(p, win)
 	}
+	epoch := p.lifecycle
+	current := func() bool {
+		owner, mounted := anchorSurface(p.anchor)
+		core := surfaceCore(win)
+		return !p.destroyed && p.lifecycle == epoch && mounted && owner == win &&
+			(core == nil || !core.destroyed) && (p.app == nil || !p.app.quitting.Load())
+	}
 	n, err := newNativePopoverPresentation(p, win)
 	transparent := p.transparent
-	if err != nil && p.preferOpaqueNative && transparent && (errors.Is(err, platform.ErrUnsupported) || errors.Is(err, platform.ErrUnavailable)) {
-		var creation *popoverCreationError
-		if errors.As(err, &creation) {
-			p.transparent = false
-			if err = p.updateNaturalSize(); err != nil {
-				return nil, nil, nil, err
-			}
-			n, err = newNativePopoverPresentation(p, win)
+	if err != nil && p.preferOpaqueNative && transparent && nativeCreationUnavailable(err) && current() {
+		p.transparent = false
+		if err = p.updateNaturalSize(); err != nil {
+			return nil, nil, nil, err
 		}
+		if !current() {
+			return nil, nil, nil, ErrPopoverSuperseded
+		}
+		n, err = newNativePopoverPresentation(p, win)
 	}
 	if err == nil {
 		return n, n.popup, n.painter, nil
 	}
-	var creation *popoverCreationError
 	nested := false
 	if p.anchor != nil {
 		_, nested = p.anchor.Root().(*popover)
 	}
-	if !nested && p.requestedPresentation == PopoverPresentationAuto && errors.Is(err, platform.ErrUnsupported) && errors.As(err, &creation) && creation.popup {
+	if !nested && nativeCreationUnavailable(err) && current() {
+		nativeErr := err
 		p.transparent = transparent
 		p.presentationMode = PopoverPresentationOverlay
 		if err := p.updateNaturalSize(); err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, errors.Join(nativeErr, err)
 		}
-		return newOverlayPopoverPresentation(p, win)
+		if !current() {
+			return nil, nil, nil, errors.Join(nativeErr, ErrPopoverSuperseded)
+		}
+		presentation, surface, painter, err := newOverlayPopoverPresentation(p, win)
+		if err != nil {
+			return nil, nil, nil, errors.Join(nativeErr, fmt.Errorf("create overlay popover: %w", err))
+		}
+		return presentation, surface, painter, nil
 	}
 	return nil, nil, nil, err
+}
+
+func nativeCreationUnavailable(err error) bool {
+	var creation *popoverCreationError
+	return errors.As(err, &creation) &&
+		(errors.Is(err, platform.ErrUnsupported) || errors.Is(err, platform.ErrUnavailable))
 }
 
 // An overlay borrows the owner's actual drawing target. It has no native
@@ -355,6 +378,11 @@ func newNativePopoverPresentation(p *popover, win Surface) (*nativePopoverPresen
 	epoch := p.lifecycle
 	p.surfaceEpoch++
 	surfaceEpoch := p.surfaceEpoch
+	invalidate := func() {
+		if p.surfaceEpoch == surfaceEpoch {
+			p.surfaceEpoch++
+		}
+	}
 	nativeApp := p.app
 	pp, err := App.Platform().NewPopup(win.PlatformWindow(), p.requestedSize, func(event events.Event) {
 		// A source result belongs to the application session even if its popup
@@ -370,20 +398,24 @@ func newNativePopoverPresentation(p *popover, win Surface) (*nativePopoverPresen
 		}
 	}, platform.PopupOptions{Transparent: p.transparent})
 	if err != nil {
-		return nil, &popoverCreationError{error: fmt.Errorf("create platform popup: %w", err), popup: true}
+		invalidate()
+		return nil, &popoverCreationError{error: fmt.Errorf("create platform popup: %w", err)}
 	}
 	currentOwner, mounted := anchorSurface(p.anchor)
 	if p.lifecycle != epoch || p.destroyed || !mounted || currentOwner != win || surfaceCore(win) != nil && surfaceCore(win).destroyed {
+		invalidate()
 		pp.Destroy()
 		return nil, fmt.Errorf("popover: released during creation")
 	}
 	painter, err := App.Platform().NewPainter(pp)
 	if err != nil {
+		invalidate()
 		pp.Destroy()
 		return nil, &popoverCreationError{error: fmt.Errorf("create popover painter: %w", err)}
 	}
 	currentOwner, mounted = anchorSurface(p.anchor)
 	if p.lifecycle != epoch || p.destroyed || !mounted || currentOwner != win || surfaceCore(win) != nil && surfaceCore(win).destroyed {
+		invalidate()
 		painter.Destroy()
 		pp.Destroy()
 		return nil, fmt.Errorf("popover: released during painter creation")
@@ -391,6 +423,7 @@ func newNativePopoverPresentation(p *popover, win Surface) (*nativePopoverPresen
 	cursor, _ := App.Platform().NewCursor(pp)
 	currentOwner, mounted = anchorSurface(p.anchor)
 	if p.lifecycle != epoch || p.destroyed || !mounted || currentOwner != win || surfaceCore(win) != nil && surfaceCore(win).destroyed {
+		invalidate()
 		if cursor != nil {
 			cursor.Destroy()
 		}

@@ -163,15 +163,15 @@ func TestSurfaceApplicationEnumeration(t *testing.T) {
 func TestSurfaceClaimAndShutdown(t *testing.T) {
 	app := &application{servicesReady: true, windowSource: &activationTestSource{}}
 	app.systemSurface = newSystemSurface(app)
-	first, err := app.NewSurface()
+	first, err := app.NewSurface(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = app.NewSurface(); err != platform.ErrUnsupported {
+	if _, err = app.NewSurface(nil); err != platform.ErrUnsupported {
 		t.Fatalf("重复领取没有返回不支持：%v", err)
 	}
 	first.Destroy()
-	second, err := app.NewSurface()
+	second, err := app.NewSurface(nil)
 	if err != nil || second == first {
 		t.Fatalf("显式销毁后未重新创建逻辑宿主：%v", err)
 	}
@@ -193,6 +193,8 @@ func TestSurfacePopoverUsesCommonOwner(t *testing.T) {
 	host.SetWidget(anchor)
 	anchor.Arrange(geometry.Rect(20, 20, 40, 30))
 	app.systemSurface = host
+	// 验证系统宿主仍可显式请求 Native，不以窗口管理接口推断 Popup 能力。
+	p.requestedPresentation = PopoverPresentationNative
 	p.anchor = anchor
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
@@ -241,7 +243,7 @@ func TestSurfacePainterFailure(t *testing.T) {
 			core := newSystemSurface(app)
 			app.systemSurface = core
 			core.platformWindow, core.surface = native, native
-			host, err := app.NewSurface()
+			host, err := app.NewSurface(nil)
 			if immediate {
 				if !errors.Is(err, failure) || app.quitting.Load() || native.destroyed != 1 {
 					t.Fatalf("同步失败未返回或错误退出：%v", err)
@@ -262,4 +264,41 @@ func TestSurfacePainterFailure(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSurfacePopoverPresentationCreationOptions(t *testing.T) {
+	for _, mode := range []PopoverPresentation{PopoverPresentationAuto, PopoverPresentationNative, PopoverPresentationOverlay} {
+		t.Run(fmt.Sprint(mode), func(t *testing.T) {
+			app := &application{servicesReady: true, windowSource: &activationTestSource{}}
+			app.systemSurface = newSystemSurface(app)
+			options := SurfaceOptions{PopoverPresentation: mode}
+			host, err := app.NewSurface(&options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(host.Destroy)
+			want := mode
+			if want == PopoverPresentationAuto {
+				want = PopoverPresentationOverlay
+			}
+			if surfaceCore(host).defaultPopoverPresentation != want || options.PopoverPresentation != mode {
+				t.Fatal("未在领取时固定默认偏好，或修改了调用者的配置")
+			}
+			options.PopoverPresentation = PopoverPresentation(255)
+			_ = host.DispatchEvent(events.SurfaceEvent{State: platform.SurfaceState{Ready: false, Generation: 2}})
+			if surfaceCore(host).defaultPopoverPresentation != want {
+				t.Fatal("调用者修改配置或目标失效改变了宿主偏好")
+			}
+		})
+	}
+	app := &application{servicesReady: true, windowSource: &activationTestSource{}}
+	app.systemSurface = newSystemSurface(app)
+	if host, err := app.NewSurface(&SurfaceOptions{PopoverPresentation: 255}); err == nil || host != nil || app.systemSurface.claimed {
+		t.Fatal("非法配置消耗了系统宿主")
+	}
+	host, err := app.NewSurface(nil)
+	if err != nil || surfaceCore(host).defaultPopoverPresentation != PopoverPresentationOverlay {
+		t.Fatal("非法配置后未能以默认偏好领取宿主", err)
+	}
+	host.Destroy()
 }

@@ -907,7 +907,7 @@ func TestRunBuildAndUnmountUseActivationThread(t *testing.T) {
 	}
 }
 
-func (a *windowTestApplication) NewSurface() (gui.Surface, error) {
+func (a *windowTestApplication) NewSurface(*gui.SurfaceOptions) (gui.Surface, error) {
 	return nil, platform.ErrUnsupported
 }
 func (a *windowTestApplication) Surfaces() []gui.Surface {

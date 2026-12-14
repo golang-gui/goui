@@ -531,7 +531,9 @@ func TestCanceledQueuedCallDoesNotExecute(t *testing.T) {
 	}
 }
 
-func (a *testApplication) NewSurface() (gui.Surface, error) { return nil, platform.ErrUnsupported }
+func (a *testApplication) NewSurface(*gui.SurfaceOptions) (gui.Surface, error) {
+	return nil, platform.ErrUnsupported
+}
 func (a *testApplication) Surfaces() []gui.Surface {
 	var result []gui.Surface
 	for _, w := range a.Windows() {

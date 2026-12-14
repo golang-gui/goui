@@ -41,7 +41,7 @@ type Application interface {
 	// NewSurface adopts the system-provided main host after Activate. It may
 	// precede native geometry or a drawable. Only one live system Surface is
 	// supported; backends without WindowSource return ErrUnsupported.
-	NewSurface() (Surface, error)
+	NewSurface(options *SurfaceOptions) (Surface, error)
 	NewWindow(options *WindowOptions) (Window, error)
 	// NewTimer creates an inactive timer permanently bound to this application.
 	// Creation does not register a task or allocate waiting resources. Call on
@@ -451,12 +451,22 @@ func (a *application) acceptSystemWindow(native platform.Window) platform.EventH
 	s.bind(native)
 	return s.onEvent
 }
-func (a *application) NewSurface() (Surface, error) {
+func (a *application) NewSurface(options *SurfaceOptions) (Surface, error) {
 	if a.quitting.Load() {
 		return nil, platform.ErrUnavailable
 	}
 	if !a.servicesReady {
 		return nil, ErrAppNotReady
+	}
+	opt := SurfaceOptions{}
+	if options != nil {
+		opt = *options
+	}
+	if err := opt.Validate(); err != nil {
+		return nil, err
+	}
+	if opt.PopoverPresentation == PopoverPresentationAuto {
+		opt.PopoverPresentation = PopoverPresentationOverlay
 	}
 	if a.windowSource == nil {
 		return nil, platform.ErrUnsupported
@@ -473,6 +483,7 @@ func (a *application) NewSurface() (Surface, error) {
 			return nil, err
 		}
 	}
+	s.defaultPopoverPresentation = opt.PopoverPresentation
 	s.claimed = true
 	if err := s.ensurePainter(); err != nil {
 		s.Destroy()

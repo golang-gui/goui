@@ -715,3 +715,36 @@ func TestOwnerDestroyReleasesOrdinaryPopoverChildCache(t *testing.T) {
 		t.Fatal("原生所有者销毁没有释放普通弹层持有的子缓存")
 	}
 }
+
+func TestSharedPopoverCapabilityFallbackRetainsTransparencyAndReuse(t *testing.T) {
+	for _, stage := range []string{"popup", "painter"} {
+		t.Run(stage, func(t *testing.T) {
+			w, base, _, plat := overlayFixture(t, 1)
+			w.defaultPopoverPresentation = PopoverPresentationNative
+			if stage == "popup" {
+				plat.failure = platform.ErrUnsupported
+			} else {
+				plat.painterFailure = platform.ErrUnavailable
+			}
+			p := NewSharedPopover(base.anchor)
+			t.Cleanup(p.Destroy)
+			p.SetWidget(&overlayPaintWidget{size: geometry.Size{Width: 60, Height: 40}})
+			if err := p.Show(); err != nil {
+				t.Fatal(err)
+			}
+			core := testSharedCore(p)
+			if core.presentationMode != PopoverPresentationOverlay || !core.Transparent() || plat.requests != 2 {
+				t.Fatal("透明、不透明 Native 协商后未保留透明意图降级")
+			}
+			for _, native := range plat.natives {
+				if !native.destroyed {
+					t.Fatal("失败候选没有释放")
+				}
+			}
+			p.Hide()
+			if err := p.Show(); err != nil || testSharedCore(p) != core || plat.requests != 2 {
+				t.Fatal("重开时重复探测 Native 或替换共享槽", err)
+			}
+		})
+	}
+}

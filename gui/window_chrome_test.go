@@ -1144,3 +1144,34 @@ func TestChromeReattachedHeaderRequiresArrange(t *testing.T) {
 		t.Fatal("重新布局后未恢复 HeaderBar 命中")
 	}
 }
+
+func TestWindowPopoverPresentationCreationOptions(t *testing.T) {
+	for _, mode := range []PopoverPresentation{PopoverPresentationAuto, PopoverPresentationNative, PopoverPresentationOverlay} {
+		t.Run(fmt.Sprint(mode), func(t *testing.T) {
+			plat := &chromeTestPlatform{native: &chromeTestWindow{}}
+			app := &application{servicesReady: true, platform: plat}
+			options := WindowOptions{PopoverPresentation: mode}
+			host, err := app.NewWindow(&options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := mode
+			if want == PopoverPresentationAuto {
+				want = PopoverPresentationNative
+			}
+			if surfaceCore(host).defaultPopoverPresentation != want || options.PopoverPresentation != mode {
+				t.Fatal("创建偏好没有固定，或修改了调用者配置")
+			}
+			options.PopoverPresentation = PopoverPresentation(255)
+			if surfaceCore(host).defaultPopoverPresentation != want {
+				t.Fatal("调用者修改影响了宿主配置")
+			}
+			host.Destroy()
+		})
+	}
+	plat := &chromeTestPlatform{native: &chromeTestWindow{}}
+	app := &application{servicesReady: true, platform: plat}
+	if host, err := app.NewWindow(&WindowOptions{PopoverPresentation: 255}); err == nil || host != nil || plat.created != 0 {
+		t.Fatal("非法呈现配置分配了原生窗口")
+	}
+}
