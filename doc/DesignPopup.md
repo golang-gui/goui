@@ -75,6 +75,10 @@ NewSurface 的配置在公开领取逻辑宿主时写入，非法配置不消耗
 重新探测 Native；释放后重建时重新按偏好选择。跨 Surface 迁移会重建资源，Auto
 使用新 owner 的默认值，不额外维护能力缓存或按模式区分共享槽。
 
+UI 提供 WindowView.PopoverPresentation 与 SurfaceView.PopoverPresentation，类型和
+常量复用 GUI。相同 ID 的重建必须保持创建配置；修改时在更新内容前返回错误，
+使用新的宿主 ID 才采用新配置，不隐式关闭浮层或重建宿主。
+
 SharedPopover 保持 `NewSharedPopover(anchor)`，不增加每个菜单／下拉的承载开关。
 位于 Overlay Popover 内的菜单和下拉自然复用 Overlay 路径。普通 Popover 不占用共享槽。
 

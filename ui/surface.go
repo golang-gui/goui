@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"slices"
 
 	"github.com/golang-gui/goui/core/geometry"
@@ -12,6 +13,7 @@ import (
 // window-management requests. Rebuilds with the same ID retain its GUI host.
 type SurfaceView struct {
 	id           string
+	options      gui.SurfaceOptions
 	content      View
 	commands     []*CommandDecl
 	shortcuts    []*ShortcutDecl
@@ -24,6 +26,22 @@ type SurfaceView struct {
 func Surface(id string) SurfaceView { return SurfaceView{id: id} }
 
 func (SurfaceView) rootView() {}
+
+type PopoverPresentation = gui.PopoverPresentation
+
+const (
+	PopoverPresentationAuto    = gui.PopoverPresentationAuto
+	PopoverPresentationNative  = gui.PopoverPresentationNative
+	PopoverPresentationOverlay = gui.PopoverPresentationOverlay
+)
+
+// PopoverPresentation sets the creation-only default for Auto popovers.
+// Auto uses Overlay for a system host. Native falls back to Overlay when native
+// resource creation is unsupported or unavailable.
+func (v SurfaceView) PopoverPresentation(mode PopoverPresentation) SurfaceView {
+	v.options.PopoverPresentation = mode
+	return v
+}
 
 // Content sets the root widget declaration.
 func (v SurfaceView) Content(content View) SurfaceView { v.content = content; return v }
@@ -106,6 +124,14 @@ func (m *hostMount) update(view SurfaceView) {
 	}
 }
 
+func (m *hostMount) updateSurface(view SurfaceView) error {
+	if view.options != m.view.options {
+		return fmt.Errorf("surface %q: PopoverPresentation is creation-only; use a new surface ID to change it", view.id)
+	}
+	m.update(view)
+	return nil
+}
+
 func (m *hostMount) destroy() {
 	if m.destroying {
 		return
@@ -130,7 +156,7 @@ func (a *app) createSurface(view SurfaceView) (*hostMount, error) {
 	if a.gui == nil {
 		return nil, gui.ErrAppNil
 	}
-	host, err := a.gui.NewSurface(nil)
+	host, err := a.gui.NewSurface(&view.options)
 	if err != nil {
 		return nil, err
 	}
