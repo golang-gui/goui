@@ -596,7 +596,7 @@ func TestZoomPopoverConstraintsAndLiveUpdate(t *testing.T) {
 		t.Fatal("工作区约束没有反向转换", p.requestedSize, leaf.Rect())
 	}
 	p.SetFocusedWidget(leaf)
-	native, backend := p.platformPopup, p.painter
+	native, backend := testPopoverPopup(p), p.painter
 	closed := 0
 	p.ConnectClosed(func() { closed++ })
 	z.SetScale(.75)
@@ -607,7 +607,7 @@ func TestZoomPopoverConstraintsAndLiveUpdate(t *testing.T) {
 	}
 	settlePlacement(t, p)
 	if p.requestedSize != (geometry.Size{Width: 60, Height: 45}) || p.widgetScale() != .75 ||
-		p.platformPopup != native || p.painter != backend || len(plat.natives) != 1 || p.FocusedWidget() != leaf || closed != 0 {
+		testPopoverPopup(p) != native || p.painter != backend || len(plat.natives) != 1 || p.FocusedWidget() != leaf || closed != 0 {
 		t.Fatal("动态缩放未更新尺寸或重建了呈现/焦点", p.requestedSize, p.widgetScale(), closed)
 	}
 	z.SetScalePopovers(false)
