@@ -44,6 +44,7 @@ type touchLauncher struct {
 	pixelSnap               *pixelSnapPreference
 	active                  *touchFeature
 	scenario                *scenario
+	tuner                   *inertiaTuner
 	transform               *transformScenario
 	backend, notice, result string
 	scale                   float32
@@ -56,6 +57,14 @@ type touchLauncher struct {
 
 func runLauncher(dir string, settings launcherSettings, auto bool, settingsErr error, preference *pixelSnapPreference) {
 	l := &touchLauncher{dir: dir, settings: settings, pixelSnap: preference, auto: auto, deadline: time.Now().Add(90 * time.Second), liveText: ui.MakeState("正在读取绘制状态…")}
+	l.tuner = newInertiaTuner(dir, func() {
+		if l.scenario != nil && l.scenario.tuner != nil && l.host != nil {
+			if scroll, ok := gui.FindWidget(l.host, "scroll").(*gui.ScrollView); ok {
+				scroll.SetInertiaParams(l.tuner.current())
+			}
+		}
+		l.app.RequestUpdate()
+	})
 	if settingsErr != nil {
 		l.notice = "读取启动设置失败，使用本次默认值：" + settingsErr.Error()
 	}
@@ -87,12 +96,29 @@ func (l *touchLauncher) content() ui.View {
 			content = imperativeContent(l.scenario.guiContent)
 		}
 	}
-	children := []ui.View{
-		ui.HBox(
-			ui.Button("返回首页").ID("launcher-back").MinSize(0, 48).OnClick(func() { l.app.Post(l.back) }),
-			ui.Label(l.active.title+" · "+l.settings.View).WrapMode(gui.WrapWordChar).MainWeight(1),
-		).Spacing(8),
+	header := []ui.View{
+		ui.Button("返回首页").ID("launcher-back").MinSize(0, 48).OnClick(func() { l.app.Post(l.back) }),
+		ui.Label(l.active.title + " · " + l.settings.View).WrapMode(gui.WrapWordChar).MainWeight(1),
 	}
+	if l.scenario != nil && l.scenario.tuner != nil {
+		header = append(header, ui.Button("手感 "+l.tuner.slotName()).ID("tuning-toggle").MinSize(0, 48).OnClick(func() { l.tuner.expanded = true; l.app.RequestUpdate() }))
+		diagnosticText := "诊断关"
+		if l.tuner.diagnostic.enabled {
+			diagnosticText = "诊断开"
+		}
+		header = append(header, ui.Button(diagnosticText).ID("scroll-diagnostics-toggle").MinSize(0, 48).OnClick(func() {
+			d := &l.tuner.diagnostic
+			d.enabled = !d.enabled
+			if !d.enabled {
+				d.finish("关闭（冻结）")
+				d.release()
+			}
+			l.app.RequestUpdate()
+		}))
+		// 被覆盖的列表保留几何和运动；配置期间Tab不进入下层内容。
+		content = ui.Overlay(ui.Modify(content).CanContainFocus(!l.tuner.expanded), ui.OverlayItem(l.tuner.panel()).Fill(true))
+	}
+	children := []ui.View{ui.HBox(header...).Spacing(8)}
 	if l.result != "" {
 		children = append(children, ui.Label(l.result).ID("launcher-result"))
 	}
@@ -182,6 +208,12 @@ func (l *touchLauncher) begin(feature touchFeature) {
 	} else {
 		l.scenario = newScenario(l.dir, feature.auto, feature.motion, false, feature.fractional, l.settings.Dark, l.pixelSnap)
 		l.scenario.capture, l.scenario.onComplete = l.capture, complete
+		if feature.id == "touch" && !l.auto {
+			l.scenario.tuner = l.tuner
+			l.tuner.expanded = false
+			l.tuner.pad = -1
+			l.tuner.syncText()
+		}
 	}
 	l.app.RequestUpdate()
 }
@@ -236,6 +268,9 @@ func (l *touchLauncher) tick() {
 		l.app.Quit()
 		return
 	}
+	if l.scenario != nil && l.scenario.deferScrollReports(time.Now()) {
+		return
+	}
 	for _, root := range l.capture.Snapshot().Roots {
 		if root.ID == "main" {
 			l.backend = root.Backend
@@ -259,7 +294,7 @@ func (l *touchLauncher) save() {
 	if l.active != nil {
 		active = l.active.id
 	}
-	data, err := json.MarshalIndent(map[string]any{"backend": l.backend, "scale": l.scale, "settings": l.settings, "active": active, "notice": l.notice, "result": l.result, "verified": l.verified, "step": l.step, "snapshot": l.host.Snapshot()}, "", "  ")
+	data, err := json.MarshalIndent(map[string]any{"backend": l.backend, "scale": l.scale, "settings": l.settings, "active": active, "notice": l.notice, "result": l.result, "verified": l.verified, "step": l.step, "snapshot": l.host.Snapshot(), "inertiaTuning": l.tuner.settings, "tuningExpanded": l.tuner.expanded, "tuningPad": l.tuner.pad}, "", "  ")
 	must(err)
 	path := filepath.Join(l.dir, "launcher.json")
 	must(os.WriteFile(path+".tmp", data, 0600))

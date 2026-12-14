@@ -8,6 +8,14 @@
 // -pixel-snap auto/custom/none 在创建应用前设置环境，GUI/UI 与移动端使用相同路径。
 // 首页集中显示下次启动的后端、缩放与像素对齐设置；启动参数、环境、保存选择依次优先。
 // 有启动覆盖时选择按钮禁用，保存不改变当前绘制，须终止进程后重启。
+// 基础触摸页右上角“手感 A/B”展开普通Overlay调试面板；滑杆、加减或数值输入调整
+// 初速与阻力倍率；移动端点击数值打开自带数字面板，确认并应用；桌面用TextInput。
+// 参数从下次甩动生效，不改写当前运动。
+// 拖动时提示文字变化不改变滑杆宽度；配置区固定保留滚动条占位。
+// A默认1/1，B初始0.85/0.35；切换互不覆盖，恢复默认只影响当前组，保存后重启保留。
+// “收起并试滑”保留列表与偏移；横屏配置区可滚动，收起后仍保留大面积滚动视口。
+// 测试列表中间轻推、普通滑动、快速甩动后再打开面板，查看观测时长、距离和速度图。
+// 自动回归使用默认参数，不读取手工配置；删除inertia.json恢复两组默认设置。
 // 基础触摸页：Tap 0、Outside 0、滚动容器外的普通按钮、输入框、Tap、Switch 和行按钮。
 // 页面由 ContentBox 按四边建议区域摆放，内部保留8 DIP间距；列表共64项 Row 00—63。
 // 状态与普通按钮共用一行，启动配置只放在首页；横屏时列表占据主要可用高度。
@@ -137,6 +145,13 @@ type scenario struct {
 	shutdown                        signal.Handle
 	observed                        gui.Widget
 	inputObserver                   *observer
+	scrollTrace                     *scrollTrace
+	reportAfter                     time.Time
+	reportOffset                    geometry.Point
+	tuner                           *inertiaTuner
+	observationFrame                time.Time
+	observationReal                 time.Time
+	observationFrameHandle          signal.Handle
 	deadline                        time.Time
 	value                           ui.State[[2]int]
 }
@@ -151,6 +166,8 @@ func main() {
 	fractional := flag.Bool("fractional", false, "小数行高和连续位移绘制验收")
 	motion := flag.Bool("motion", false, "验证平滑滚轮、触摸惯性和轻点接管后退出")
 	launcher := flag.Bool("launcher", false, "显示功能首页；与-auto组合验证入口切换")
+	flag.BoolVar(&scrollTraceEnabled, "trace-scroll", scrollTraceDefault == "true", "在内存记录最近一次触摸，静止后写出轨迹")
+	flag.BoolVar(&liveScrollReports, "live-scroll-reports", liveScrollReportsDefault == "true", "滚动中实时生成完整报告，仅用于采集开销对照")
 	pixelSnap := flag.String("pixel-snap", "", "启动像素对齐策略 auto/custom/none（优先于环境和保存的选择）")
 	flag.Parse()
 	if *pixelSnap != "" && !validPixelSnap(*pixelSnap) {
@@ -253,6 +270,30 @@ func newScenario(dir string, auto, motion, native, fractional, dark bool, prefer
 func (a *scenario) afterPaint(p gui.Painter) {
 	a.frames++
 	a.fractionalScale = p.PixelScale()
+	a.traceScrollFrame()
+	if a.tuner != nil {
+		if scroll, ok := gui.FindWidget(a.host, "scroll").(*gui.ScrollView); ok {
+			a.tuner.frame(scroll.ScrollY(), a.observationFrame)
+			d := &a.tuner.diagnostic
+			if d.enabled {
+				if d.layoutChanged(scroll) || d.bounds.Width == 0 {
+					if d.bounds.Width > 0 {
+						d.finish("视口改变（冻结）")
+					}
+					b := scroll.Snapshot().Bounds
+					v := scroll.ScrollGeometry().Viewport
+					d.bounds = geometry.Rect(b.X+v.X, b.Y+v.Y, v.Width, v.Height)
+				}
+				if !d.active {
+					d.scale = a.fractionalScale
+				}
+				d.frame(a.observationFrame, a.observationReal, scroll.ScrollY(), a.fractionalScale)
+				if !a.tuner.expanded {
+					d.draw(p, scroll.ScrollY())
+				}
+			}
+		}
+	}
 	if button := gui.FindWidget(a.host, "action"); button != nil && button.State().Has(style.Pressed) {
 		a.feedbackPainted = true
 		if a.stage == 1 && a.count == 1 {
@@ -340,6 +381,7 @@ func (a *scenario) guiContent() gui.Widget {
 	}
 	scroll := gui.NewScrollView()
 	scroll.SetID("scroll")
+	scroll.SetInertiaParams(a.inertiaParams())
 	scroll.SetDirection(gui.ScrollVertical)
 	scroll.SetChild(content)
 	scroll.SetMainWeight(1)
@@ -367,12 +409,18 @@ func (a *scenario) uiContent() ui.View {
 		ui.Build(func() ui.View { return ui.Label(a.statusText()).ID("status").MainWeight(1) }),
 		ui.Button("Tap outside").ID("plain-action").MinSize(0, 48).OnClick(a.plainTapped),
 	).Spacing(8).ID("touch-header")
-	page := ui.VBox(header, ui.ScrollView(ui.VBox(children...).Spacing(12).Paddings(padding).CrossAlign(layout.CrossStretch)).Direction(ui.ScrollVertical).ID("scroll")).Spacing(6).CrossAlign(layout.CrossStretch).Padding(8).ID("page")
+	page := ui.VBox(header, ui.ScrollView(ui.VBox(children...).Spacing(12).Paddings(padding).CrossAlign(layout.CrossStretch)).Direction(ui.ScrollVertical).InertiaParams(a.inertiaParams()).ID("scroll")).Spacing(6).CrossAlign(layout.CrossStretch).Padding(8).ID("page")
 	return ui.ContentBox(page).ID("safe-area")
 }
 func (a *scenario) start(app gui.Application, host gui.Surface) {
 	require(host != nil, "没有呈现宿主")
 	a.app, a.host = app, host
+	if scrollTraceEnabled {
+		a.scrollTrace = &scrollTrace{points: make([]scrollTracePoint, 0, 4096)}
+	}
+	if a.tuner != nil || scrollTraceEnabled {
+		a.observationFrameHandle = host.ConnectFrame(func(now time.Time) { a.observationFrame, a.observationReal = now, time.Now() })
+	}
 	if a.capture == nil {
 		var err error
 		a.capture, err = diagnostics.Start(app, diagnostics.Options{})
@@ -397,6 +445,16 @@ func (a *scenario) close() {
 		return
 	}
 	a.stopped = true
+	if a.observationFrameHandle != nil {
+		a.observationFrameHandle.Disconnect()
+	}
+	if a.tuner != nil {
+		a.tuner.motion.active = false
+		a.tuner.motion.tracking = false
+		a.tuner.diagnostic.finish("离开页面（冻结）")
+		a.tuner.diagnostic.release()
+		a.tuner.updateSummary()
+	}
 	if a.timer != nil {
 		a.timer.Stop()
 	}
@@ -406,6 +464,7 @@ func (a *scenario) close() {
 	if a.observed != nil {
 		a.observed.RemoveEventController(a.inputObserver)
 	}
+	a.closeScrollTrace()
 	a.save()
 	if a.ownsCapture {
 		a.capture.Stop()
@@ -415,6 +474,7 @@ func (a *scenario) close() {
 func (a *scenario) complete() {
 	a.finished = true
 	a.timer.Stop()
+	a.writeScrollTrace()
 	a.save()
 	if a.onComplete != nil {
 		a.onComplete()
@@ -430,6 +490,17 @@ type observer struct {
 
 func (o *observer) HandleEvent(ctx gui.EventContext) {
 	if e, ok := ctx.Event().(events.PointerEvent); ok && e.PointerType == events.PointerTypeTouch {
+		o.owner.traceInput(e)
+		if a := o.owner; a.tuner != nil && e.EventType != events.PointerMove {
+			// 在本次输入分发完成后读取最终偏移，避免把Up末次拖动计入惯性首帧。
+			a.app.Post(func() {
+				if !a.stopped {
+					if scroll, ok := gui.FindWidget(a.host, "scroll").(*gui.ScrollView); ok {
+						a.tuner.input(e, scroll)
+					}
+				}
+			})
+		}
 		if o.owner.motionAuto && o.owner.nativeMotion {
 			fmt.Printf("MOTION native type=%v time=%s pos=%v\n", e.EventType, e.Timestamp, e.Position)
 		}
@@ -453,6 +524,23 @@ func (a *scenario) touch(id gui.PointerID, kind events.EventType, p geometry.Poi
 func (a *scenario) tick() {
 	if a.stopped || a.finished {
 		return
+	}
+	if a.tuner != nil {
+		a.tuner.settle(time.Now())
+		a.tuner.diagnostic.poll(time.Now(), a.capture, a.host)
+	}
+	a.flushScrollTrace()
+	if a.deferScrollReports(time.Now()) {
+		return
+	}
+	if a.tuner != nil {
+		before := a.tuner.summary.Peek()
+		a.tuner.updateSummary()
+		if a.tuner.expanded && before != a.tuner.summary.Peek() {
+			if graph := gui.FindWidget(a.host, "tuning-graph"); graph != nil {
+				graph.RequestPaint()
+			}
+		}
 	}
 	if _, err := os.Stat(filepath.Join(a.dir, "stop")); err == nil {
 		a.app.Quit()
@@ -559,6 +647,9 @@ func (a *scenario) exercise() {
 	}
 }
 func (a *scenario) save() {
+	if a.tuner != nil {
+		a.tuner.diagnostic.save(a.dir)
+	}
 	if a.host == nil {
 		return
 	}
@@ -570,6 +661,7 @@ func (a *scenario) save() {
 	}
 	scroll := float32(0)
 	maxScroll := float32(0)
+	params := gui.ScrollInertiaParams{VelocityScale: 1, DecelerationScale: 1}
 	selection := gui.TextSelection{}
 	checked := false
 	pressed := false
@@ -577,6 +669,7 @@ func (a *scenario) save() {
 	if w := gui.FindWidget(a.host, "scroll"); w != nil {
 		scroll = w.(*gui.ScrollView).ScrollY()
 		maxScroll = w.Snapshot().MaxScrollY
+		params = w.(*gui.ScrollView).InertiaParams()
 	}
 	if w := gui.FindWidget(a.host, "editor"); w != nil {
 		selection = w.(*gui.TextInput).Selection()
@@ -590,7 +683,7 @@ func (a *scenario) save() {
 	if w := gui.FindWidget(a.host, "plain-action"); w != nil {
 		plainPressed = w.Snapshot().Pressed
 	}
-	data, err := json.MarshalIndent(map[string]any{"pid": os.Getpid(), "focused": a.host.Focused(), "view": viewMode, "painter": painterName, "backend": a.backend, "pixelSnap": pixelSnapPolicy(), "nextPixelSnap": a.pixelSnap.next.Get(), "pixelSnapOverride": a.pixelSnap.overridden, "auto": a.auto || a.motionAuto, "motion": a.motionAuto, "naturalStopVerified": a.naturalStopVerified, "fractional": a.fractional, "fractionalPixelChecks": a.fractionalPixelChecks, "stage": a.stage, "sampleTime": a.sampledTime.String(), "samples": a.nativeSamples, "verified": a.verified, "stopped": a.stopped, "count": a.count, "plainCount": a.plainCount, "rows": a.rows, "rowCount": rowCount, "frames": a.frames, "down": a.down, "up": a.up, "cancel": a.cancel, "bounds": bounds, "scroll": scroll, "maxScroll": maxScroll, "selection": selection, "checked": checked, "pressed": pressed, "plainPressed": plainPressed, "feedbackPainted": a.feedbackPainted, "tapFeedbackPainted": a.tapFeedbackPainted, "plainFeedbackPainted": a.plainFeedbackPainted, "visible": a.host.Visible()}, "", "  ")
+	data, err := json.MarshalIndent(map[string]any{"pid": os.Getpid(), "focused": a.host.Focused(), "view": viewMode, "painter": painterName, "backend": a.backend, "pixelSnap": pixelSnapPolicy(), "nextPixelSnap": a.pixelSnap.next.Get(), "pixelSnapOverride": a.pixelSnap.overridden, "auto": a.auto || a.motionAuto, "motion": a.motionAuto, "naturalStopVerified": a.naturalStopVerified, "fractional": a.fractional, "fractionalPixelChecks": a.fractionalPixelChecks, "stage": a.stage, "sampleTime": a.sampledTime.String(), "samples": a.nativeSamples, "verified": a.verified, "stopped": a.stopped, "count": a.count, "plainCount": a.plainCount, "rows": a.rows, "rowCount": rowCount, "frames": a.frames, "down": a.down, "up": a.up, "cancel": a.cancel, "bounds": bounds, "scroll": scroll, "maxScroll": maxScroll, "selection": selection, "checked": checked, "pressed": pressed, "plainPressed": plainPressed, "feedbackPainted": a.feedbackPainted, "tapFeedbackPainted": a.tapFeedbackPainted, "plainFeedbackPainted": a.plainFeedbackPainted, "visible": a.host.Visible(), "inertiaParams": params, "inertiaObservation": a.inertiaObservation(), "scrollDiagnostics": a.scrollDiagnosticReport()}, "", "  ")
 	must(err)
 	path := filepath.Join(a.dir, "touch.json")
 	must(os.WriteFile(path+".tmp", data, 0600))
@@ -837,4 +930,25 @@ func (a *scenario) compareFractionalPixels(row gui.Widget) {
 		}
 	}
 	a.fractionalPixelChecks++
+}
+
+func (a *scenario) inertiaParams() gui.ScrollInertiaParams {
+	if a.tuner != nil {
+		return a.tuner.current()
+	}
+	return gui.ScrollInertiaParams{}
+}
+
+func (a *scenario) inertiaObservation() map[string]any {
+	if a.tuner != nil {
+		return a.tuner.observation()
+	}
+	return nil
+}
+
+func (a *scenario) scrollDiagnosticReport() any {
+	if a.tuner != nil {
+		return a.tuner.diagnostic.report()
+	}
+	return nil
 }
