@@ -1,20 +1,23 @@
 // Popover 的原生与窗口内呈现验证，不依赖 DevServer。
 // 环境：桌面窗口系统或 Android/iOS 宿主；记录实际后端、缩放和窗口管理器。
 // 启动：go run ./tests/window/gui/popover；-auto 通过正常 DispatchEvent 验证后退出。
-// -presentation overlay|native 选择自动模式；-scale 1.25 缩放锚点并验证关联浮层。
-// 初始：两种呈现的打开按钮、背景点击计数，窗口内面板含菜单、DropDown、输入框。
+// -host-presentation auto|native|overlay 设置宿主默认偏好；
+// -presentation auto|overlay|native 选择自动验证的面板偏好；-scale 1.25 验证关联缩放。
+// 初始：Auto/Overlay/Native 面板按钮、顶层菜单和 DropDown，面板内也有菜单、下拉和输入框。
 // 操作与预期：
-//  1. 打开 Overlay：内容完整，圆角和阴影不清空背景；菜单及下拉继续在窗口内打开。
+//  1. 先打开顶层菜单、下拉与 Auto 面板：桌面宿主 Auto/Native 使用原生 Popup，
+//     Overlay 宿主全部在客户区内呈现；悬停打开按钮可检查 Tooltip 的同一默认偏好。
+//     再打开 Overlay：内容完整，圆角和阴影不清空背景；菜单及下拉继续在窗口内打开。
 //  2. 点击面板按钮只增加面板计数；展开级联菜单，触摸选择和滚动不触发鼠标悬停切换。
 //  3. 菜单/下拉按 Escape 关闭后，父面板仍保持模态；点面板外关闭，不触发背景按钮。
 //  4. 重复打开/关闭、移动并缩放窗口、把窗口靠近屏幕边缘：浮层不超出可用区域。
 //  5. 桌面打开 Native：内容与 Overlay 一致，独立原生承载不抢 owner 焦点；
-//     移动端 Native 返回真实不支持错误。切换承载通过重新打开，不在显示中切换。
+//     移动端 Native 能力不可用时降级为 Overlay。切换承载通过重新打开，不在显示中切换。
 //     鼠标移到 TextInput 应为 I-beam；拖选越过面板边缘时保持，释放后恢复悬停形状。
 //     关闭重开后再次检查。Direct2D 透明表面的灰度 AA 可与不透明 owner 的 ClearType 不同。
 //  6. 面板显示时隐藏或销毁宿主：无残留浮层；移动端后台恢复后可重新打开。
 //
-// 自动预期：布局完成再推进；内部点击、嵌套菜单、下拉、Escape、外部关闭、重开和
+// 自动预期：布局完成再推进；顶层菜单/下拉、内部点击、嵌套菜单、Escape、外部关闭、重开和
 // 旧 PopoverTarget 失效均有断言；15 秒超时退出失败。PASS 后退出。
 // 副作用：只创建本程序宿主及原生 Popup，不改系统配置或外部文件。
 // 复位：重新启动。退出：关闭窗口；移动端由系统管理宿主生命周期。
@@ -48,55 +51,51 @@ func require(ok bool, message string) {
 }
 
 type scenario struct {
-	app                             gui.Application
-	host                            gui.Surface
-	popup                           gui.Popover
-	anchor, action, menu            *gui.Button
-	menuButton                      *gui.MenuButton
-	drop                            *widgets.DropDown
-	status                          *gui.Label
-	count, background, frames, step int
-	auto                            bool
-	timer                           *gui.Timer
-	deadline                        time.Time
-	old                             gui.PopoverTarget
-	body                            gui.Widget
-	presentation                    gui.PopoverPresentation
-	scale                           float32
+	app                                       gui.Application
+	host                                      gui.Surface
+	popup                                     gui.Popover
+	anchor, action, menu                      *gui.Button
+	menuButton, defaultMenu                   *gui.MenuButton
+	drop, defaultDrop                         *widgets.DropDown
+	status                                    *gui.Label
+	count, background, frames, step           int
+	auto                                      bool
+	timer                                     *gui.Timer
+	deadline                                  time.Time
+	old                                       gui.PopoverTarget
+	body                                      gui.Widget
+	presentation, requested, hostPresentation gui.PopoverPresentation
+	scale                                     float32
 }
 
 func main() {
 	auto := flag.Bool("auto", false, "自动派发普通输入并退出")
-	presentation := flag.String("presentation", "overlay", "自动验证的承载：overlay 或 native")
+	presentation := flag.String("presentation", "auto", "自动验证的面板偏好：auto、overlay 或 native")
+	hostPresentation := flag.String("host-presentation", "auto", "宿主默认偏好：auto、overlay 或 native")
 	scale := flag.Float64("scale", 1, "锚点及关联浮层缩放倍率")
 	flag.Parse()
-	mode := gui.PopoverPresentationOverlay
-	if *presentation == "native" {
-		mode = gui.PopoverPresentationNative
-	} else if *presentation != "overlay" {
-		log.Fatal("presentation 必须是 overlay 或 native")
-	}
+	mode, hostMode := parsePresentation(*presentation), parsePresentation(*hostPresentation)
 	if !(float32(*scale) > 0) || math.IsInf(float64(float32(*scale)), 0) {
 		log.Fatal("scale 必须是有限正数")
 	}
 	app, err := gui.NewApplication("org.golanggui.PopoverPresentations")
 	must(err)
-	s := &scenario{app: app, auto: *auto, deadline: time.Now().Add(15 * time.Second), presentation: mode, scale: float32(*scale)}
+	s := &scenario{app: app, auto: *auto, deadline: time.Now().Add(15 * time.Second), requested: mode, hostPresentation: hostMode, scale: float32(*scale)}
 	app.SetStyleSheet(modern.Sheet(modern.Options{}))
 	app.ConnectActivate(func() {
 		if s.host != nil {
 			return
 		}
 		if runtime.GOOS == "android" || runtime.GOOS == "ios" {
-			s.host, err = app.NewSurface(nil)
+			s.host, err = app.NewSurface(&gui.SurfaceOptions{PopoverPresentation: hostMode})
 		} else {
-			s.host, err = app.NewWindow(&gui.WindowOptions{Size: geometry.Size{Width: 760, Height: 650}})
+			s.host, err = app.NewWindow(&gui.WindowOptions{Size: geometry.Size{Width: 760, Height: 650}, PopoverPresentation: hostMode})
 		}
 		must(err)
 		s.build()
 		s.host.ConnectAfterPaint(func(gui.Painter, geometry.Rectangle) { s.frames++ })
 		if w, ok := s.host.(gui.Window); ok {
-			must(w.SetTitle("GOUI Popover | Native and Overlay"))
+			must(w.SetTitle("GOUI Popover | Host " + *hostPresentation))
 			must(w.Show())
 		}
 		if s.auto {
@@ -106,6 +105,34 @@ func main() {
 		}
 	})
 	must(app.Run())
+}
+
+func parsePresentation(value string) gui.PopoverPresentation {
+	switch value {
+	case "auto":
+		return gui.PopoverPresentationAuto
+	case "native":
+		return gui.PopoverPresentationNative
+	case "overlay":
+		return gui.PopoverPresentationOverlay
+	default:
+		log.Fatal("presentation 必须是 auto、overlay 或 native")
+	}
+	return gui.PopoverPresentationAuto
+}
+
+// 仅用于自动输入的目标选择；承载选择由 GUI 完成，不由用例修改。
+func (s *scenario) expectedPresentation(mode gui.PopoverPresentation) gui.PopoverPresentation {
+	if mode == gui.PopoverPresentationAuto {
+		mode = s.hostPresentation
+	}
+	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		return gui.PopoverPresentationOverlay
+	}
+	if mode == gui.PopoverPresentationAuto {
+		return gui.PopoverPresentationNative
+	}
+	return mode
 }
 
 func button(text string, fn func()) *gui.Button {
@@ -121,9 +148,25 @@ func (s *scenario) build() {
 	root.SetCrossAlign(layout.CrossStart)
 	root.AddChild(gui.NewLabel("Popover presentations: shared behavior, different backing"))
 	s.status = gui.NewLabel("Open a panel; its menus and lists use the same presentation.")
-	s.anchor = button("Open Overlay", func() { s.open(gui.PopoverPresentationOverlay) })
+	s.anchor = button("Open Auto (host default)", func() { s.open(gui.PopoverPresentationAuto) })
+	s.anchor.SetTooltip("Auto popovers and shared controls use this host's default preference.")
 	root.AddChild(s.anchor)
+	root.AddChild(button("Open Overlay", func() { s.open(gui.PopoverPresentationOverlay) }))
 	root.AddChild(button("Open Native", func() { s.open(gui.PopoverPresentationNative) }))
+	shared := gui.NewLinearBox(layout.DirectionHorizontal)
+	shared.SetSpacing(12)
+	s.defaultMenu = gui.NewMenuButton()
+	s.defaultMenu.SetFocusOnPointer(true)
+	s.defaultMenu.SetChild(gui.NewLabel("Host default menu"))
+	s.defaultMenu.SetMenu(gui.NewSliceListModel([]*gui.MenuItem{gui.NewMenuItem("Default action", func() { s.count++; s.update() })}))
+	s.defaultMenu.ConnectOpenError(func(err error) { log.Fatal(err) })
+	shared.AddChild(s.defaultMenu)
+	s.defaultDrop = widgets.NewDropDown()
+	s.defaultDrop.SetModel(gui.NewSliceListModel([]widgets.DropDownItem{{Text: "Host first"}, {Text: "Host second"}, {Text: "Host third"}}))
+	s.defaultDrop.SetSelected(0)
+	s.defaultDrop.ConnectOpenError(func(err error) { log.Fatal(err) })
+	shared.AddChild(s.defaultDrop)
+	root.AddChild(shared)
 	root.AddChild(button("Background action", func() { s.background++; s.update() }))
 	root.AddChild(gui.NewLabel("Outside presses dismiss the modal panel without clicking the background."))
 	root.AddChild(s.status)
@@ -185,7 +228,7 @@ func (s *scenario) open(mode gui.PopoverPresentation) {
 		s.status.SetText(err.Error())
 		return
 	}
-	s.presentation = mode
+	s.presentation = s.expectedPresentation(mode)
 	s.update()
 }
 func (s *scenario) update() {
@@ -217,14 +260,40 @@ func (s *scenario) escape() {
 	must(s.host.DispatchEvent(events.KeyEvent{EventType: events.KeyDown, Key: events.KeyEscape}))
 }
 func (s *scenario) tick() {
-	require(time.Now().Before(s.deadline), fmt.Sprintf("等待布局/状态超时：step=%d frames=%d", s.step, s.frames))
+	require(time.Now().Before(s.deadline), fmt.Sprintf("等待布局/状态超时：step=%d frames=%d focused=%t menu=%t popovers=%d menuBounds=%v", s.step, s.frames, s.host.Focused(), s.defaultMenu.Opened(), len(s.host.Popovers()), s.defaultMenu.Snapshot().Bounds))
 	if s.frames == 0 {
+		return
+	}
+	if s.step == 0 && !s.host.Focused() {
+		return
+	}
+	// 等待共享控件到达显式指定的宿主留白，再使用快照坐标派发输入。
+	if s.step == 0 && math.Abs(float64(s.defaultMenu.Snapshot().Bounds.X-24*s.scale)) > .001 {
 		return
 	}
 	switch s.step {
 	case 0:
-		s.open(s.presentation)
+		point := s.defaultMenu.Snapshot().Bounds.Center()
+		s.tap(point)
+		require(s.defaultMenu.Opened(), fmt.Sprintf("顶层菜单触摸未打开：point=%v bounds=%v focused=%t frames=%d", point, s.defaultMenu.Snapshot().Bounds, s.host.Focused(), s.frames))
 	case 1:
+		if !s.defaultMenu.Opened() || len(s.host.Popovers()) != 1 {
+			return
+		}
+		s.escape()
+		require(!s.defaultMenu.Opened(), "顶层菜单 Escape 未关闭")
+		s.tap(s.defaultDrop.Snapshot().Bounds.Center())
+	case 2:
+		if !s.defaultDrop.Opened() || len(s.host.Popovers()) != 1 {
+			return
+		}
+		for _, key := range []events.Key{events.KeyArrowDown, events.KeyEnter} {
+			must(s.host.DispatchEvent(events.KeyEvent{EventType: events.KeyDown, Key: key}))
+		}
+	case 3:
+		require(!s.defaultDrop.Opened() && s.defaultDrop.Selected() == 1 && len(s.host.Popovers()) == 0, "顶层下拉确认错误")
+		s.open(s.requested)
+	case 4:
 		if s.body.Rect().Width <= 0 || s.action.Rect().Height <= 0 {
 			return
 		}
@@ -234,7 +303,7 @@ func (s *scenario) tick() {
 		require(s.count == 1 && s.background == 0, "面板触摸未独立路由")
 		s.old = s.host.Popovers()[0]
 		s.tapWidget(s.menuButton)
-	case 2:
+	case 5:
 		if len(s.host.Popovers()) != 2 {
 			return
 		}
@@ -242,35 +311,35 @@ func (s *scenario) tick() {
 		for _, key := range []events.Key{events.KeyArrowDown, events.KeyArrowDown, events.KeyArrowRight} {
 			must(s.host.DispatchEvent(events.KeyEvent{EventType: events.KeyDown, Key: key}))
 		}
-	case 3:
+	case 6:
 		if len(s.host.Popovers()) != 3 {
 			return
 		}
 		s.escape()
-	case 4:
+	case 7:
 		require(s.menuButton.Opened() && len(s.host.Popovers()) == 2, "Escape 未逐层返回父菜单")
 		s.escape()
-	case 5:
+	case 8:
 		require(!s.menuButton.Opened() && s.popup.Visible(), "Escape 关闭了错误的层")
 		s.tapWidget(s.drop)
-	case 6:
+	case 9:
 		if !s.drop.Opened() || len(s.host.Popovers()) != 2 {
 			return
 		}
 		s.escape()
-	case 7:
+	case 10:
 		require(!s.drop.Opened() && s.popup.Visible(), "下拉关闭破坏父层")
 		s.tap(geometry.Point{X: 700, Y: 600})
 		require(!s.popup.Visible() && s.background == 0 && !s.old.Visible(), "外部关闭穿透或旧目标仍有效")
-		s.open(s.presentation)
-	case 8:
+		s.open(s.requested)
+	case 11:
 		if s.body.Rect().Width <= 0 {
 			return
 		}
 		require(s.popup.Visible() && len(s.host.Popovers()) == 1, "重开丢失呈现")
 		s.popup.Hide()
 		s.timer.Stop()
-		log.Printf("POPOVER PRESENTATION PASS mode=%v scale=%g frames=%d panel=%d background=%d", s.presentation, s.scale, s.frames, s.count, s.background)
+		log.Printf("POPOVER PRESENTATION PASS host=%v requested=%v expected=%v scale=%g frames=%d panel=%d background=%d", s.hostPresentation, s.requested, s.presentation, s.scale, s.frames, s.count, s.background)
 		s.app.Quit()
 	}
 	s.step++
