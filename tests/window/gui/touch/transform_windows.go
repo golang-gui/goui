@@ -17,14 +17,12 @@ func injectTransformTouch(host gui.Surface, bounds geometry.Rectangle, stage int
 		}
 		winapi.SetForegroundWindow(hwnd)
 	}
-	center := bounds.Center()
-	points := []geometry.Point{{X: center.X - 40, Y: center.Y}, {X: center.X + 40, Y: center.Y}}
+	points := transformContacts(bounds, stage)
 	flags := uint32(winapi.POINTER_FLAG_DOWN | winapi.POINTER_FLAG_INCONTACT | 2)
-	if stage > 0 {
+	if stage%3 == 1 {
 		flags = winapi.POINTER_FLAG_UPDATE | winapi.POINTER_FLAG_INCONTACT | 2
-		points = []geometry.Point{{X: center.X, Y: center.Y - 80}, {X: center.X, Y: center.Y + 80}}
 	}
-	if stage == 2 {
+	if stage%3 == 2 {
 		flags = winapi.POINTER_FLAG_UP
 	}
 	var rect winapi.RECT

@@ -220,9 +220,14 @@ GUI/UI画布按剩余空间伸缩，横屏时Reset仍应完整可见并可点击
 `-ui` 与 GUI 使用同一场景、同一控制器契约；视觉效果必须与报告值相符。
 
 `-auto` 使用 PointerFrameEvent 经正常分发：两指按下，从水平 80 DIP 间距变为
-垂直 160 DIP，断言只 Begin 一次、Scale=2、Rotation=π/2、End 一次；等待最终
-绘制帧后输出 TRANSFORM PASS。报告 `transform.json` 包含后端、画布边界、来源、
-手指数量及生命周期计数。30 秒超时，未就绪不会无限等待。
+垂直 160 DIP，断言 Scale=2、Rotation=π/2；等待下一帧后，使用当前后端的
+`RenderWidget` 检查红点从中心偏移 `(-35,-15)` 到 `(30,-70)`。
+随后从该触点位置反向恢复，断言 Scale=0.5、Rotation=-π/2，红点回到原位。
+两次手势各 Begin/End 一次、无 Cancel，并完成两次像素检查，才输出 TRANSFORM PASS。
+预期位置直接给出，不用旋转构造函数生成。保存 `transform-clockwise.png`、
+`transform-counterclockwise.png` 供复核；报告 `transform.json` 包含后端、画布边界、
+来源、手指数量、生命周期计数和 `pixelChecks=2`。30 秒超时，未就绪不会无限等待。
+这些断言验证事件到当前后端的离屏绘制方向，桌面呈现和物理触摸仍须另行观察。
 
 Windows 交互桌面可追加 `-native`，改由 InitializeTouchInjection/InjectTouchInput
 发送真实系统消息；它不同于物理屏幕验收。不要在无交互桌面的服务会话运行此
