@@ -28,6 +28,6 @@ func sliderRules() []style.Rule {
 		style.Name("slider").Part("thumb").State(style.Pressed).BackgroundColor(color.RGBA{R: 235, G: 235, B: 235, A: 255}).BorderColor(color.RGBA{R: 160, G: 160, B: 165, A: 255}),
 		style.Name("slider").Part("thumb").State(style.Disabled).BackgroundColor(color.RGBA{R: 244, G: 244, B: 246, A: 255}).BorderColor(disabled),
 		style.Name("slider").Part("focus").BorderWidth(0),
-		style.Name("slider").Part("focus").State(style.FocusVisible).BorderColor(accent).BorderWidth(2),
+		style.Name("slider").Part("focus").State(style.FocusVisible).BorderColor(accent).BorderWidth(3),
 	)
 }
