@@ -80,7 +80,7 @@ func (l *touchLauncher) exercise() {
 			if !a.finished {
 				return
 			}
-			require(a.ends == 1 && !a.timer.Active(), "变换自动校验未结束")
+			require(a.ends == 2 && a.pixelChecks == 2 && !a.timer.Active(), "双向变换及像素自动校验未结束")
 		} else {
 			if l.phase == 0 {
 				bounds := a.area.Snapshot().Bounds
