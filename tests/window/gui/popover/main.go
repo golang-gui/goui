@@ -14,10 +14,11 @@
 //  5. 桌面打开 Native：内容与 Overlay 一致，独立原生承载不抢 owner 焦点；
 //     移动端 Native 能力不可用时降级为 Overlay。切换承载通过重新打开，不在显示中切换。
 //     鼠标移到 TextInput 应为 I-beam；拖选越过面板边缘时保持，释放后恢复悬停形状。
+//     右键输入框：Select All 应全选，Delete 应清空，Ctrl/Cmd+Z 应恢复；父面板和焦点保持。
 //     关闭重开后再次检查。Direct2D 透明表面的灰度 AA 可与不透明 owner 的 ClearType 不同。
 //  6. 面板显示时隐藏或销毁宿主：无残留浮层；移动端后台恢复后可重新打开。
 //
-// 自动预期：布局完成再推进；顶层菜单/下拉、内部点击、嵌套菜单、Escape、外部关闭、重开和
+// 自动预期：布局完成再推进；顶层菜单/下拉、级联动作、编辑菜单全选/删除/撤销、Escape、外部关闭、重开和
 // 旧 PopoverTarget 失效均有断言；15 秒超时退出失败。PASS 后退出。
 // 副作用：只创建本程序宿主及原生 Popup，不改系统配置或外部文件。
 // 复位：重新启动。退出：关闭窗口；移动端由系统管理宿主生命周期。
@@ -50,6 +51,8 @@ func require(ok bool, message string) {
 	}
 }
 
+const panelText = "Logical focus stays inside this Root"
+
 type scenario struct {
 	app                                       gui.Application
 	host                                      gui.Surface
@@ -58,6 +61,7 @@ type scenario struct {
 	menuButton, defaultMenu                   *gui.MenuButton
 	drop, defaultDrop                         *widgets.DropDown
 	status                                    *gui.Label
+	input                                     *gui.TextInput
 	count, background, frames, step           int
 	auto                                      bool
 	timer                                     *gui.Timer
@@ -214,9 +218,9 @@ func (s *scenario) open(mode gui.PopoverPresentation) {
 	s.drop.SetSelected(0)
 	s.drop.ConnectOpenError(func(err error) { log.Fatal(err) })
 	body.AddChild(s.drop)
-	input := gui.NewTextInput()
-	input.SetText("Logical focus stays inside this Root")
-	body.AddChild(input)
+	s.input = gui.NewTextInput()
+	s.input.SetText(panelText)
+	body.AddChild(s.input)
 	body.AddChild(button("Close panel", p.Hide))
 	p.SetWidget(body)
 	p.ConnectDismissRequest(p.Hide)
@@ -257,8 +261,12 @@ func (s *scenario) tapTarget(target interface{ DispatchEvent(events.Event) error
 	}
 }
 func (s *scenario) escape() {
-	must(s.host.DispatchEvent(events.KeyEvent{EventType: events.KeyDown, Key: events.KeyEscape}))
+	s.key(events.KeyEscape, 0)
 }
+func (s *scenario) key(key events.Key, modifiers events.Modifiers) {
+	must(s.host.DispatchEvent(events.KeyEvent{EventType: events.KeyDown, Key: key, Modifiers: modifiers}))
+}
+
 func (s *scenario) tick() {
 	require(time.Now().Before(s.deadline), fmt.Sprintf("等待布局/状态超时：step=%d frames=%d focused=%t menu=%t popovers=%d menuBounds=%v", s.step, s.frames, s.host.Focused(), s.defaultMenu.Opened(), len(s.host.Popovers()), s.defaultMenu.Snapshot().Bounds))
 	if s.frames == 0 {
@@ -321,6 +329,11 @@ func (s *scenario) tick() {
 		s.escape()
 	case 8:
 		require(!s.menuButton.Opened() && s.popup.Visible(), "Escape 关闭了错误的层")
+		s.tapWidget(s.menuButton)
+		for _, key := range []events.Key{events.KeyHome, events.KeyArrowDown, events.KeyArrowRight, events.KeyHome, events.KeyEnter} {
+			s.key(key, 0)
+		}
+		require(s.count == 2 && !s.menuButton.Opened() && s.popup.Visible() && len(s.host.Popovers()) == 1, "级联菜单动作未执行或破坏父层")
 		s.tapWidget(s.drop)
 	case 9:
 		if !s.drop.Opened() || len(s.host.Popovers()) != 2 {
@@ -329,17 +342,42 @@ func (s *scenario) tick() {
 		s.escape()
 	case 10:
 		require(!s.drop.Opened() && s.popup.Visible(), "下拉关闭破坏父层")
+		s.tapWidget(s.input)
+		s.key(events.KeyHome, 0)
+		s.key(events.KeyF10, events.ModifierShift)
+	case 11:
+		if len(s.host.Popovers()) != 2 {
+			return
+		}
+		s.key(events.KeyEnd, 0)
+		s.key(events.KeyEnter, 0)
+	case 12:
+		require(s.input.Selection() == (gui.TextSelection{Anchor: 0, Caret: len(panelText)}) && s.input.Focused() && s.popup.Visible() && len(s.host.Popovers()) == 1, "编辑菜单 Select All 未执行或丢失父层焦点")
+		s.key(events.KeyF10, events.ModifierShift)
+	case 13:
+		if len(s.host.Popovers()) != 2 {
+			return
+		}
+		for _, key := range []events.Key{events.KeyEnd, events.KeyArrowUp, events.KeyEnter} {
+			s.key(key, 0)
+		}
+	case 14:
+		require(s.input.Text() == "" && s.input.Selection() == (gui.TextSelection{}) && s.input.Focused() && s.popup.Visible() && len(s.host.Popovers()) == 1, "编辑菜单 Delete 未执行或丢失父层焦点")
+		primary, _ := gui.ModPrimary.Resolve()
+		s.key(events.KeyZ, primary)
+	case 15:
+		require(s.input.Text() == panelText && s.input.Selection() == (gui.TextSelection{Anchor: 0, Caret: len(panelText)}) && s.input.Focused(), "菜单删除未保持原子撤销或编辑焦点")
 		s.tap(geometry.Point{X: 700, Y: 600})
 		require(!s.popup.Visible() && s.background == 0 && !s.old.Visible(), "外部关闭穿透或旧目标仍有效")
 		s.open(s.requested)
-	case 11:
+	case 16:
 		if s.body.Rect().Width <= 0 {
 			return
 		}
 		require(s.popup.Visible() && len(s.host.Popovers()) == 1, "重开丢失呈现")
 		s.popup.Hide()
 		s.timer.Stop()
-		log.Printf("POPOVER PRESENTATION PASS host=%v requested=%v expected=%v scale=%g frames=%d panel=%d background=%d", s.hostPresentation, s.requested, s.presentation, s.scale, s.frames, s.count, s.background)
+		log.Printf("POPOVER PRESENTATION PASS host=%v requested=%v expected=%v scale=%g frames=%d panel=%d background=%d context=SelectAll,Delete,Undo", s.hostPresentation, s.requested, s.presentation, s.scale, s.frames, s.count, s.background)
 		s.app.Quit()
 	}
 	s.step++
