@@ -541,8 +541,8 @@ func (a *app) reconcileBatch(declaration rootDeclaration, jobs []nodeUpdate, ful
 			if err != nil {
 				return err
 			}
-		} else {
-			system.update(*declaration.surface)
+		} else if err := system.updateSurface(*declaration.surface); err != nil {
+			return err
 		}
 	}
 
@@ -632,7 +632,7 @@ func (m *windowMount) connect() {
 
 func (m *windowMount) update(view WindowView) error {
 	if view.options != m.view.options {
-		return fmt.Errorf("window %q: Size, Chrome, Transparent, SkipTaskbar, Center and NoKeepRunning are creation-only; use a new window ID to change them", view.id)
+		return fmt.Errorf("window %q: Size, Chrome, Transparent, SkipTaskbar, Center, NoKeepRunning and PopoverPresentation are creation-only; use a new window ID to change them", view.id)
 	}
 	if err := m.applyWindowProperties(view); err != nil {
 		return err

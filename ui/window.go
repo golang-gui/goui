@@ -74,6 +74,14 @@ func (w WindowView) Chrome(chrome WindowChromeMode) WindowView {
 	return w
 }
 
+// PopoverPresentation sets the creation-only default for Auto popovers.
+// Auto and Native prefer a native popup, with an Overlay fallback when native
+// resource creation is unsupported or unavailable.
+func (w WindowView) PopoverPresentation(mode PopoverPresentation) WindowView {
+	w.options.PopoverPresentation = mode
+	return w
+}
+
 // Appearance requests a native window appearance before first Show and on
 // updates of this window ID. Removing the declaration restores System. An
 // undeclared window keeps its native default. Unsupported hosts keep their

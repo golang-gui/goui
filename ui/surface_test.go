@@ -32,10 +32,18 @@ func (s *surfaceTestHost) Destroy() {
 type surfaceTestApplication struct {
 	*windowTestApplication
 	hosts   []*surfaceTestHost
+	options []gui.SurfaceOptions
 	failure error
 }
 
-func (a *surfaceTestApplication) NewSurface(*gui.SurfaceOptions) (gui.Surface, error) {
+func (a *surfaceTestApplication) NewSurface(request *gui.SurfaceOptions) (gui.Surface, error) {
+	var options gui.SurfaceOptions
+	if request != nil {
+		options = *request
+	}
+	if err := options.Validate(); err != nil {
+		return nil, err
+	}
 	if a.failure != nil {
 		return nil, a.failure
 	}
@@ -45,6 +53,7 @@ func (a *surfaceTestApplication) NewSurface(*gui.SurfaceOptions) (gui.Surface, e
 		}
 	}
 	host := newSurfaceTestHost()
+	a.options = append(a.options, options)
 	a.hosts = append(a.hosts, host)
 	return host, nil
 }
@@ -134,6 +143,7 @@ func TestSurfaceRejectsInvalidOrUnsupportedDeclarations(t *testing.T) {
 		failure, want error
 	}{
 		{name: "empty", view: Surface(""), want: ErrSurfaceIDEmpty},
+		{name: "invalid presentation", view: Surface("main").PopoverPresentation(PopoverPresentation(255))},
 		{name: "shared ID", view: Root().Surface(Surface("same")).Windows(Window("same"))},
 		{name: "unsupported", view: Surface("main"), failure: platform.ErrUnsupported, want: platform.ErrUnsupported},
 	} {
@@ -346,5 +356,45 @@ func TestSurfaceCoordinatorFindsCommonRoots(t *testing.T) {
 	fromSurface := &Coordinator{owner: windowContentNode(a.surface.root)}
 	if found := fromSurface.find(target); found == nil || found.root != a.windows["other"].root {
 		t.Fatal("从系统 Surface 协调时遗漏管理窗口子树")
+	}
+}
+
+func TestHostPopoverPresentationCreationOnly(t *testing.T) {
+	for _, kind := range []string{"Surface", "Window"} {
+		t.Run(kind, func(t *testing.T) {
+			id, text := "main", "first"
+			mode := PopoverPresentationOverlay
+			a, fake := surfaceApp(t, func() RootView {
+				content := Label(text).ID("content")
+				if kind == "Surface" {
+					return Surface(id).PopoverPresentation(mode).Content(content)
+				}
+				return Window(id).PopoverPresentation(mode).Content(content)
+			})
+			lastMode := func() PopoverPresentation {
+				if kind == "Surface" {
+					return fake.options[len(fake.options)-1].PopoverPresentation
+				}
+				return fake.windowTestApplication.options[len(fake.windowTestApplication.options)-1].PopoverPresentation
+			}
+			first := a.FindSurface(id)
+			if first == nil || lastMode() != mode {
+				t.Fatal("创建选项未传递到 GUI")
+			}
+			if err := a.rebuild(); err != nil || a.FindSurface(id) != first {
+				t.Fatal("相同声明没有保留宿主", err)
+			}
+			mode, text = PopoverPresentationNative, "changed"
+			if err := a.rebuild(); err == nil {
+				t.Fatal("相同 ID 修改创建偏好未返回错误")
+			}
+			if a.FindSurface(id) != first || a.FindWidget(id, "content").(*gui.Label).Text() != "first" {
+				t.Fatal("拒绝变更时更新了内容或替换了宿主")
+			}
+			id = "replacement"
+			if err := a.rebuild(); err != nil || a.FindSurface(id) == first || lastMode() != mode {
+				t.Fatal("新 ID 未采用新配置", err)
+			}
+		})
 	}
 }
