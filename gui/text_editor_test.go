@@ -208,57 +208,84 @@ func editorMenuClick(t *testing.T, pm *PopoverMenu, label string) {
 }
 
 func TestTextEditorContextMenuCommands(t *testing.T) {
-	for _, singleLine := range []bool{false, true} {
-		for _, command := range []string{"Undo", "Redo", "Cut", "Copy", "Paste", "Delete", "Select All"} {
-			t.Run(fmt.Sprintf("single=%t/%s", singleLine, command), func(t *testing.T) {
-				editor, win, _, clip := newEditorMenuFixture(t, singleLine)
-				editor.setSelectionValue(TextSelection{Anchor: 1, Caret: 4})
-				if command == "Undo" || command == "Redo" {
-					editor.im.emitCommit(IMCommit{Text: "XY"})
-					if command == "Redo" {
+	for _, host := range []string{"window", "native-popover", "overlay-popover"} {
+		for _, singleLine := range []bool{false, true} {
+			for _, command := range []string{"Undo", "Redo", "Cut", "Copy", "Paste", "Delete", "Select All"} {
+				t.Run(fmt.Sprintf("%s/single=%t/%s", host, singleLine, command), func(t *testing.T) {
+					editor, win, _, clip := newEditorMenuFixture(t, singleLine)
+					var parent *popover
+					var expectedModal ModalTarget
+					var focusHost EventTarget = win
+					if host != "window" {
+						win.width, win.height, win.pixelWidth, win.pixelHeight = 800, 600, 800, 600
+						win.surface, win.painter = win.platformWindow, &recordingPainterBackend{}
+						anchor := NewButton()
+						win.SetWidget(anchor)
+						anchor.Arrange(geometry.Rect(20, 20, 40, 30))
+						mode := PopoverPresentationNative
+						if host == "overlay-popover" {
+							mode = PopoverPresentationOverlay
+						}
+						parent = NewPopover(anchor, &PopoverOptions{Presentation: mode}).(*popover)
+						t.Cleanup(parent.Destroy)
+						parent.SetModal(true)
+						parent.SetWidget(editor.owner)
+						if err := parent.Show(); err != nil {
+							t.Fatal(err)
+						}
+						if !parent.SetFocusedWidget(editor.owner) {
+							t.Fatal("父 Popover 无法聚焦编辑器")
+						}
+						focusHost, expectedModal = parent, parent
+					}
+					editor.setSelectionValue(TextSelection{Anchor: 1, Caret: 4})
+					if command == "Undo" || command == "Redo" {
+						editor.im.emitCommit(IMCommit{Text: "XY"})
+						if command == "Redo" {
+							editorKey(t, win, events.KeyZ, textCommandModifier())
+						}
+					}
+					pm := editorMenuOpen(t, editor, win)
+					if clip.pending != nil {
+						t.Fatal("opening a context menu read clipboard text")
+					}
+					editorMenuClick(t, pm, command)
+					if pm.Visible() || win.modalTarget != expectedModal || focusHost.FocusedWidget() != editor.owner || parent != nil && !parent.Visible() {
+						t.Fatal("activation did not dismiss modal menu and retain editor focus")
+					}
+					want := "abcdef"
+					switch command {
+					case "Cut", "Delete":
+						want = "aef"
+					case "Redo":
+						want = "aXYef"
+					case "Paste":
+						if clip.pending == nil {
+							t.Fatal("paste did not request clipboard")
+						}
+						clip.pending("X\nY", nil)
+						want = "aX\nYef"
+						if singleLine {
+							want = "aX Yef"
+						}
+					}
+					if got := editor.model.Text(); got != want {
+						t.Fatalf("text=%q, want %q", got, want)
+					}
+					if (command == "Cut" || command == "Copy") && clip.text != "bcd" {
+						t.Fatalf("clipboard=%q, want bcd", clip.text)
+					}
+					if command == "Select All" && editor.selection != (TextSelection{Anchor: 0, Caret: 6}) {
+						t.Fatal("menu did not select all")
+					}
+					if command == "Cut" || command == "Delete" || command == "Paste" {
 						editorKey(t, win, events.KeyZ, textCommandModifier())
+						if editor.model.Text() != "abcdef" || editor.selection != (TextSelection{Anchor: 1, Caret: 4}) {
+							t.Fatal("menu operation was not one undoable edit with selection restore")
+						}
 					}
-				}
-				pm := editorMenuOpen(t, editor, win)
-				if clip.pending != nil {
-					t.Fatal("opening a context menu read clipboard text")
-				}
-				editorMenuClick(t, pm, command)
-				if pm.Visible() || win.modalTarget != nil || win.FocusedWidget() != editor.owner {
-					t.Fatal("activation did not dismiss modal menu and retain editor focus")
-				}
-				want := "abcdef"
-				switch command {
-				case "Cut", "Delete":
-					want = "aef"
-				case "Redo":
-					want = "aXYef"
-				case "Paste":
-					if clip.pending == nil {
-						t.Fatal("paste did not request clipboard")
-					}
-					clip.pending("X\nY", nil)
-					want = "aX\nYef"
-					if singleLine {
-						want = "aX Yef"
-					}
-				}
-				if got := editor.model.Text(); got != want {
-					t.Fatalf("text=%q, want %q", got, want)
-				}
-				if (command == "Cut" || command == "Copy") && clip.text != "bcd" {
-					t.Fatalf("clipboard=%q, want bcd", clip.text)
-				}
-				if command == "Select All" && editor.selection != (TextSelection{Anchor: 0, Caret: 6}) {
-					t.Fatal("menu did not select all")
-				}
-				if command == "Cut" || command == "Delete" || command == "Paste" {
-					editorKey(t, win, events.KeyZ, textCommandModifier())
-					if editor.model.Text() != "abcdef" || editor.selection != (TextSelection{Anchor: 1, Caret: 4}) {
-						t.Fatal("menu operation was not one undoable edit with selection restore")
-					}
-				}
-			})
+				})
+			}
 		}
 	}
 }

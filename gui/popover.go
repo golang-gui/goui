@@ -421,23 +421,25 @@ func (p *popover) becomeModalTarget() {
 func (p *popover) resignModalTarget() {
 	if owner := surfaceCore(p.owner); owner != nil {
 		if owner.modalTarget == p {
-			var restore ModalTarget
-			for anchor := p.anchor; anchor != nil; {
-				parent, ok := anchor.Root().(*popover)
-				if !ok || parent == p {
-					break
-				}
-				if parent.Visible() && parent.modal && parent.owner == p.owner {
-					restore = parent
-					break
-				}
-				anchor = parent.anchor
-			}
-			owner.SetModalTarget(restore)
+			owner.SetModalTarget(p.parentModalTarget())
 		}
 	} else if p.owner != nil {
 		p.owner.SetModalTarget(nil)
 	}
+}
+
+func (p *popover) parentModalTarget() ModalTarget {
+	for anchor := p.anchor; anchor != nil; {
+		parent, ok := anchor.Root().(*popover)
+		if !ok || parent == p {
+			break
+		}
+		if parent.Visible() && parent.modal && parent.owner == p.owner {
+			return parent
+		}
+		anchor = parent.anchor
+	}
+	return nil
 }
 
 // DispatchEvent routes an event the owner window forwards (keyboard nav, since

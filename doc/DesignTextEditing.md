@@ -462,8 +462,10 @@ TextView、TextInput 在私有 textEditor 中共用 PopoverMenu，不在 UI 层�
 - 打开前取消预编辑并停止拖选，未提交文本不进入正文或撤销历史；一次剪切、粘贴
   或菜单删除是一条原子编辑，沿用既有选区恢复与异步粘贴过期保护。
   单独按复制快捷键仍保留组合：复制已提交选区，不能用临时投影排版校正模型偏移。
-- PopoverMenu 先 Hide、解除模态再执行操作；编辑焦点保留，Escape、外部点击及
-  失焦沿既有窗口模态路由关闭。替换模型或卸载主动 Hide，原生资源仍由 Popover 的
+- PopoverMenu 先关闭自身菜单链、恢复外层输入上下文，再执行操作。编辑器位于
+  模态 Popover 中时，父层继续保持模态和编辑焦点；关闭回调销毁、隐藏、重开或
+  替换该上下文时，所选旧动作取消。Escape、外部点击及失焦沿既有模态路由关闭。
+  替换模型或卸载主动 Hide，原生资源仍由 Popover 的
   anchor-unmount / window-destroy 连接释放。菜单动作校验模型、挂载代次及菜单模型
   身份，避免关闭回调中的卸载、替换或重开使旧动作编辑新文档。
 - Snapshot 复用文本编辑状态和菜单 RoleMenu / RoleMenuItem；禁用项无 ActionClick。

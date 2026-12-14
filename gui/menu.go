@@ -372,6 +372,11 @@ func (pm *PopoverMenu) activate(mi *MenuItem) {
 		return
 	}
 	root := pm.rootMenu()
+	anchor := root.anchor
+	var anchorRoot Root
+	if anchor != nil {
+		anchorRoot = anchor.Root()
+	}
 	// Release modal input before invoking user code. A close callback can replace
 	// or disable the operation; never dispatch the old click to a new target.
 	action, command, revision, model := mi.Action(), mi.Command(), mi.revision, pm.model
@@ -387,6 +392,12 @@ func (pm *PopoverMenu) activate(mi *MenuItem) {
 	if owner != nil {
 		shown = owner.popoversShown
 	}
+	// Closing the menu may restore an enclosing modal popover. Capture that
+	// expected context before callbacks can hide, replace or reopen it.
+	var restoredModal ModalTarget
+	if popup := root.popoverHost(); popup != nil {
+		restoredModal = popup.parentModalTarget()
+	}
 	type ancestorSource struct {
 		model    MenuModel
 		item     *MenuItem
@@ -399,7 +410,10 @@ func (pm *PopoverMenu) activate(mi *MenuItem) {
 	}
 	activationRevision := root.activationRevision
 	root.Hide()
-	if owner != nil && (owner.destroyed || owner.popoversShown != shown || owner.modalTarget != nil) || root.destroyed || root.anchor != nil && root.anchor.base().destroyed {
+	if owner != nil && (owner.destroyed || owner.popoversShown != shown || owner.modalTarget != restoredModal) || root.destroyed || root.anchor != anchor {
+		return
+	}
+	if anchor != nil && (anchor.base().destroyed || anchor.Root() != anchorRoot || !modalWidgetAllowed(anchor)) {
 		return
 	}
 	// Closing may clear the presenters' models and hide them repeatedly. Validate

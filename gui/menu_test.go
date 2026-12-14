@@ -390,6 +390,146 @@ func TestPopoverMenuCleanupStillRejectsStaleActivation(t *testing.T) {
 	}
 }
 
+// 菜单结束后恢复父 Popover，仍应执行已选动作，并保留父层输入边界。
+func modalPopoverMenuFixture(t *testing.T, mode PopoverPresentation) (*window, *popover, *PopoverMenu) {
+	t.Helper()
+	w, parent, _, _ := overlayFixture(t, 1)
+	w.app.timers = newTimerTestQueue(t).s
+	parent.requestedPresentation = mode
+	parent.SetModal(true)
+	anchor := NewButton()
+	parent.SetWidget(anchor)
+	if err := parent.Show(); err != nil {
+		t.Fatal(err)
+	}
+	parent.SetFocusedWidget(anchor)
+	pm := NewPopoverMenu(anchor)
+	t.Cleanup(pm.Destroy)
+	return w, parent, pm
+}
+
+func TestPopoverMenuActivationRestoresEnclosingModalPopover(t *testing.T) {
+	for _, mode := range []PopoverPresentation{PopoverPresentationNative, PopoverPresentationOverlay} {
+		for _, nested := range []bool{false, true} {
+			for _, command := range []bool{false, true} {
+				for _, input := range []string{"mouse", "keyboard", "modeless-mouse"} {
+					t.Run(fmt.Sprintf("%d/nested=%t/command=%t/%s", mode, nested, command, input), func(t *testing.T) {
+						w, parent, pm := modalPopoverMenuFixture(t, mode)
+						pm.SetModal(input != "modeless-mouse")
+						calls := 0
+						run := func() {
+							calls++
+							if pm.Visible() || !parent.Visible() || len(w.Popovers()) != 1 || w.modalTarget != parent {
+								t.Fatal("执行动作前没有恢复原父层的模态上下文")
+							}
+						}
+						leaf := NewMenuItem("Run", run)
+						if command {
+							c := NewCommand()
+							c.ConnectActivate(run)
+							leaf.SetCommand(c)
+						}
+						model := NewMenu()
+						if nested {
+							branch := model.Append("Branch", nil)
+							branch.SetSubmenu(NewSliceListModel([]*MenuItem{leaf}))
+						} else {
+							model.appendItem(leaf)
+						}
+						pm.SetMenu(model)
+						if err := pm.ShowAt(geometry.Point{}); err != nil {
+							t.Fatal(err)
+						}
+						pm.ConnectClosed(func() { pm.SetMenu(nil); pm.Hide() })
+						key := func(k events.Key) {
+							t.Helper()
+							if err := w.DispatchEvent(shortcutPress(k, 0)); err != nil {
+								t.Fatal(err)
+							}
+						}
+						click := func(menu *PopoverMenu, item *MenuItem) {
+							t.Helper()
+							point := menu.rowFor(item).windowRect().Center()
+							for _, kind := range []events.EventType{events.PointerDown, events.PointerUp} {
+								if err := menu.popover.DispatchEvent(events.PointerEvent{EventType: kind, Position: point, Button: events.PointerButtonLeft}); err != nil {
+									t.Fatal(err)
+								}
+							}
+						}
+						target := pm
+						if input == "keyboard" {
+							key(events.KeyHome)
+							if nested {
+								key(events.KeyArrowRight)
+								target = pm.child
+							}
+							key(events.KeyEnter)
+						} else {
+							if nested {
+								click(pm, model.ItemAt(0))
+								target = pm.child
+							}
+							if target == nil {
+								t.Fatal("子菜单没有打开")
+							}
+							click(target, leaf)
+						}
+						if calls != 1 || target.Visible() || !parent.Visible() || w.modalTarget != parent {
+							t.Fatal("父模态浮层使菜单动作丢失或重复执行", calls)
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+func TestPopoverMenuRestoredContextStillRejectsStaleActivation(t *testing.T) {
+	for _, change := range []string{"hide-parent", "destroy-parent", "reopen-parent", "replace-modal", "replace-parent-content", "block-input", "new-popup"} {
+		t.Run(change, func(t *testing.T) {
+			w, parent, pm := modalPopoverMenuFixture(t, PopoverPresentationOverlay)
+			calls := 0
+			model := NewMenu()
+			item := model.Append("Run", func() { calls++ })
+			pm.SetMenu(model)
+			if err := pm.ShowAt(geometry.Point{}); err != nil {
+				t.Fatal(err)
+			}
+			pm.ConnectClosed(func() {
+				switch change {
+				case "hide-parent":
+					parent.Hide()
+				case "destroy-parent":
+					parent.Destroy()
+				case "reopen-parent":
+					parent.Hide()
+					if err := parent.Show(); err != nil {
+						t.Fatal(err)
+					}
+				case "replace-modal":
+					w.SetModalTarget(&modalLegacyTarget{})
+				case "replace-parent-content":
+					parent.SetWidget(NewButton())
+				case "block-input":
+					blockModalInput(w)
+				case "new-popup":
+					other := NewPopover(parent.anchor, &PopoverOptions{Presentation: PopoverPresentationOverlay})
+					t.Cleanup(other.Destroy)
+					other.SetWidget(NewButton())
+					if err := other.Show(); err != nil {
+						t.Fatal(err)
+					}
+					other.Hide()
+				}
+			})
+			pm.activate(item)
+			if calls != 0 {
+				t.Fatal("上下文已替换后仍执行旧动作", change)
+			}
+		})
+	}
+}
+
 func TestPopoverMenuVisibleFalseBeforeShow(t *testing.T) {
 	m := NewMenu()
 	m.Append("Copy", func() {})
