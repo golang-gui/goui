@@ -90,9 +90,15 @@ DirectComposition 解除旧 Visual 内容并 Commit/WaitForCommitCompletion，�
 后重新挂接；Software 转发其原生上传呈现失效。后端不感知 SharedPopover 或抢占。
 不以等待、坐标补偿、反复重绘或重建原生窗口代替资源与呈现正确性。
 
-Native 创建阶段保留透明能力协商，仅相应创建失败允许尝试不透明配置。明确不支持
-原生 Popup 时 Auto 可以采用 Overlay，并恢复原透明意图；布局、定位、Painter 创建
-和普通 Show 错误不触发 Overlay 降级。Overlay 不创建原生资源，首帧由 owner 帧完成。
+SharedPopover 的 Auto 使用所属 Surface 的创建默认值；嵌套时沿用父 Popover 的
+实际承载，不向菜单、DropDown 或 Tooltip 增加单独配置。
+
+Native 创建阶段保留透明能力协商。Popup 或其 Painter 创建返回 ErrUnsupported /
+ErrUnavailable 时，先尝试不透明 Native；仍不可用时，独立浮层可降级为 Overlay，
+恢复原透明意图，并按 owner 客户区及安全区重新测量定位。失败候选的回调先失效，
+再释放原生资源。普通创建错误、布局、定位和 Show 错误不触发降级；已显示 Native
+父层的子层也不单独降级。Overlay 不创建原生资源，首帧由 owner 帧完成。
+资源继续复用至释放，不新增承载策略缓存或每次 Show 的 Native 探测。
 
 ## 隐藏期间的失效与原生通知
 

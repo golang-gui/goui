@@ -88,7 +88,7 @@ func main() {
 			return
 		}
 		if runtime.GOOS == "android" || runtime.GOOS == "ios" {
-			s.host, err = app.NewSurface()
+			s.host, err = app.NewSurface(nil)
 		} else {
 			s.host, err = app.NewWindow(&gui.WindowOptions{Size: geometry.Size{Width: 760, Height: 650}})
 		}

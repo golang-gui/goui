@@ -1036,8 +1036,10 @@ func (w *testWindow) ConnectAfterPaint(fn func(gui.Painter, geometry.Rectangle))
 	return w.afterPaint.Connect(fn)
 }
 
-func (a *testApplication) NewSurface() (gui.Surface, error) { return nil, platform.ErrUnsupported }
-func (a *testApplication) Surfaces() []gui.Surface          { return nil }
+func (a *testApplication) NewSurface(*gui.SurfaceOptions) (gui.Surface, error) {
+	return nil, platform.ErrUnsupported
+}
+func (a *testApplication) Surfaces() []gui.Surface { return nil }
 
 func (w *testWindow) Visible() bool { return w.shows > 0 && !w.destroyed }
 

@@ -11,6 +11,18 @@ import (
 	"github.com/golang-gui/goui/style"
 )
 
+// SurfaceOptions contains immutable preferences for a system-provided host.
+type SurfaceOptions struct {
+	// PopoverPresentation selects the default for independent Auto popovers.
+	// Auto uses Overlay. Native prefers a native popup and falls back to Overlay
+	// when native resource creation is unsupported or unavailable.
+	PopoverPresentation PopoverPresentation
+}
+
+func (o SurfaceOptions) Validate() error {
+	return validatePopoverPresentation(o.PopoverPresentation)
+}
+
 // Surface owns a logical presentation host and its Widget tree. It observes
 // native geometry, focus and lifecycle without requesting window management.
 // Calls belong to the UI thread. Losing a drawing target does not end its life.
@@ -95,6 +107,8 @@ type surface struct{ surfaceBase }
 // management and decoration. host preserves public Root identity in composition.
 type surfaceBase struct {
 	rootBase
+	defaultPopoverPresentation PopoverPresentation
+
 	host           Surface
 	claimed        bool
 	visible        bool
@@ -147,7 +161,7 @@ func surfaceCore(root Root) *surfaceBase {
 }
 func (w *surfaceBase) managed() *window { host, _ := w.host.(*window); return host }
 func newSystemSurface(app *application) *surface {
-	s := &surface{surfaceBase: surfaceBase{rootBase: rootBase{app: app, layoutDirty: true, paintDirty: true, frameSuspended: true}}}
+	s := &surface{surfaceBase: surfaceBase{defaultPopoverPresentation: PopoverPresentationOverlay, rootBase: rootBase{app: app, layoutDirty: true, paintDirty: true, frameSuspended: true}}}
 	s.host = s
 	return s
 }

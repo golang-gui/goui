@@ -31,8 +31,12 @@ const (
 // Size requests client-area DIP; layout always uses the actual client size,
 // not the requested extent.
 type WindowOptions struct {
-	Size   geometry.Size
-	Chrome WindowChromeMode
+	// PopoverPresentation selects the default for independent Auto popovers.
+	// Auto and Native prefer a native popup, with an Overlay fallback when
+	// native resource creation is unsupported or unavailable. This is creation-only.
+	PopoverPresentation PopoverPresentation
+	Size                geometry.Size
+	Chrome              WindowChromeMode
 	// Center requests initial client-area centering in this window's work area,
 	// using the normalized initial Size. It is applied while creating the hidden
 	// window, not on Show. A later SetPosition overrides it; native window-manager
@@ -66,6 +70,9 @@ var defaultWindowOptions = WindowOptions{
 }
 
 func (o WindowOptions) Validate() error {
+	if err := validatePopoverPresentation(o.PopoverPresentation); err != nil {
+		return err
+	}
 	for _, v := range []float32{o.Size.Width, o.Size.Height} {
 		if v < 0 || math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
 			return fmt.Errorf("invalid initial window size: %v", o.Size)
@@ -78,6 +85,9 @@ func (o WindowOptions) Validate() error {
 }
 
 func (o WindowOptions) normalized() WindowOptions {
+	if o.PopoverPresentation == PopoverPresentationAuto {
+		o.PopoverPresentation = PopoverPresentationNative
+	}
 	defaults := defaultWindowOptions
 	if o.Size.Width == 0 {
 		o.Size.Width = defaults.Size.Width

@@ -225,7 +225,7 @@ func main() {
 		app.ConnectActivate(func() {
 			var host gui.Surface
 			if mobile() {
-				host, err = app.NewSurface()
+				host, err = app.NewSurface(nil)
 			} else {
 				host, err = app.NewWindow(&gui.WindowOptions{Size: geometry.Size{Width: 420, Height: 680}})
 			}

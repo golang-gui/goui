@@ -83,7 +83,7 @@ func (a *application) start() {
 	a.checkThread()
 	a.activations++
 	var err error
-	a.host, err = a.app.NewSurface()
+	a.host, err = a.app.NewSurface(nil)
 	must(err)
 	a.deliveries++
 	if _, managed := a.host.(gui.Window); managed {

@@ -62,7 +62,7 @@ func main() {
 	var refresh func()
 	app.ConnectActivate(func() {
 		if runtime.GOOS == "android" || runtime.GOOS == "ios" {
-			host, err = app.NewSurface()
+			host, err = app.NewSurface(nil)
 		} else {
 			var w gui.Window
 			w, err = app.NewWindow(&gui.WindowOptions{Size: geometry.Size{Width: 480, Height: 360}})

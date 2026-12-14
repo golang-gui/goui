@@ -114,24 +114,33 @@ type Popover interface {
 	ConnectClosed(func()) signal.Handle
 }
 
-// PopoverPresentation selects the backing used by a floating Root.
+// PopoverPresentation selects a presentation preference for a floating Root.
 type PopoverPresentation uint8
 
 const (
-	// PopoverPresentationAuto uses native popup support, or an owner overlay when unsupported.
+	// PopoverPresentationAuto uses the parent popover backing or the owner host default.
 	PopoverPresentationAuto PopoverPresentation = iota
-	// PopoverPresentationNative requires an independent native popup surface.
+	// PopoverPresentationNative prefers an independent native popup surface.
+	// Unsupported or unavailable native resource creation falls back to Overlay
+	// for independent popovers. Nested popovers keep their parent's backing.
 	PopoverPresentationNative
 	// PopoverPresentationOverlay draws in the owner's surface and stays within its client bounds.
 	PopoverPresentationOverlay
 )
 
-// PopoverOptions configures an immutable presentation independently of its owner.
+// PopoverOptions configures an immutable presentation preference.
 type PopoverOptions struct {
-	// Presentation is fixed for this Popover. The zero value selects Auto.
+	// Presentation overrides the owner default. The zero value selects Auto.
 	Presentation PopoverPresentation
 	// Transparent enables rounded shells and shadows. Native requires alpha support.
 	Transparent bool
+}
+
+func validatePopoverPresentation(mode PopoverPresentation) error {
+	if mode > PopoverPresentationOverlay {
+		return fmt.Errorf("invalid popover presentation: %d", mode)
+	}
+	return nil
 }
 
 // NewPopover copies options (nil means opaque). It holds no native resources
@@ -754,7 +763,6 @@ func (p *popover) resetInput() {
 // with an opaque configuration; native Show failures are not retried.
 type popoverCreationError struct {
 	error
-	popup bool
 }
 
 func (e *popoverCreationError) Unwrap() error { return e.error }

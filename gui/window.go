@@ -143,7 +143,7 @@ type window struct {
 
 func newWindow(app *application, options WindowOptions) (*window, error) {
 	win := &window{
-		surfaceBase:   surfaceBase{rootBase: rootBase{app: app, layoutDirty: true, paintDirty: true, frameSuspended: true, transparent: options.Transparent}},
+		surfaceBase:   surfaceBase{defaultPopoverPresentation: options.PopoverPresentation, rootBase: rootBase{app: app, layoutDirty: true, paintDirty: true, frameSuspended: true, transparent: options.Transparent}},
 		noKeepRunning: options.NoKeepRunning,
 	}
 
