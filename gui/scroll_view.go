@@ -100,6 +100,7 @@ type ScrollView struct {
 	lineHeight       float32 // WheelDeltaStep distance; 0 = default text line height
 	smoothWheel      bool
 	touchInertia     bool
+	inertiaParams    ScrollInertiaParams
 	motion           scrollMotion
 	touch            *scrollTouchController
 	wheel            *WheelEventController
@@ -181,7 +182,7 @@ func (sv *ScrollView) setScrollBarOptions(bar *ScrollBar, current *ScrollBarOpti
 // NewScrollView creates a viewport with MainWeight 1 so it shares a linear
 // parent's remaining space. SetMainWeight(0) opts out of that allocation.
 func NewScrollView() *ScrollView {
-	sv := &ScrollView{dragAutoScroll: true, touchInertia: true}
+	sv := &ScrollView{dragAutoScroll: true, touchInertia: true, inertiaParams: (ScrollInertiaParams{}).normalized()}
 	sv.hOptions, sv.vOptions = (ScrollBarOptions{}).normalized(), (ScrollBarOptions{}).normalized()
 	sv.SetMainWeight(1)
 
@@ -1181,6 +1182,17 @@ type scrollMotion struct {
 // It is initially true and does not control momentum delivered by the OS.
 func (sv *ScrollView) TouchInertia() bool { return sv.touchInertia }
 
+// InertiaParams returns the normalized local inertia configuration.
+func (sv *ScrollView) InertiaParams() ScrollInertiaParams { return sv.inertiaParams }
+
+// SetInertiaParams configures subsequent releases. An active movement
+// retains its captured velocity and curve; the current position is unchanged.
+func (sv *ScrollView) SetInertiaParams(params ScrollInertiaParams) {
+	if !sv.destroyed {
+		sv.inertiaParams = params.normalized()
+	}
+}
+
 // SetTouchInertia changes direct-touch release behavior. Disabling it stops
 // local inertia immediately without moving the current scroll position.
 func (sv *ScrollView) SetTouchInertia(enabled bool) {
@@ -1540,6 +1552,12 @@ func (sv *ScrollView) startTouchInertia(velocity geometry.Point) {
 	if !sv.TouchInertia() || !sv.scrollMotionAllowed(root) {
 		return
 	}
+	x := float64(velocity.X) * float64(sv.inertiaParams.VelocityScale)
+	y := float64(velocity.Y) * float64(sv.inertiaParams.VelocityScale)
+	if speed := math.Hypot(x, y); speed > scrollInertiaMaxSpeed {
+		x, y = x/speed*scrollInertiaMaxSpeed, y/speed*scrollInertiaMaxSpeed
+	}
+	velocity = geometry.Point{X: float32(x), Y: float32(y)}
 	actual := geometry.Point{X: sv.scrollX, Y: sv.scrollY}
 	extent := sv.scrollRange()
 	if actual.X <= 0 && velocity.X < 0 || actual.X >= extent.Width && velocity.X > 0 {
@@ -1549,7 +1567,7 @@ func (sv *ScrollView) startTouchInertia(velocity geometry.Point) {
 		velocity.Y = 0
 	}
 	speed := math.Max(math.Abs(float64(velocity.X)), math.Abs(float64(velocity.Y)))
-	curve := newTouchInertiaCurve(runtime.GOOS, speed)
+	curve := newTouchInertiaCurve(runtime.GOOS, speed, float64(sv.inertiaParams.DecelerationScale))
 	if curve.duration <= 0 {
 		return
 	}

@@ -474,6 +474,15 @@ Windows 当前消费毫秒时间，不引入 QPC 校准；仅提供 PerformanceC
 `.TouchInertia(bool)`，省略时恢复 true。TableView 同样转发。关闭它只停止或禁止
 GOUI 的直接触摸惯性，不禁用系统交付的触控板 momentum。
 
+`ScrollView.InertiaParams()`／`SetInertiaParams(gui.ScrollInertiaParams)`
+配置可在运行时修改的本地惯性参数；声明式使用 `.InertiaParams(ui.ScrollInertiaParams{...})`。
+`VelocityScale` 调整估算后的释放初速，结果再次受8000 DIP/s向量上限及40 DIP/s
+启动门槛约束；`DecelerationScale` 乘以 Android 预设摩擦系数或 iOS／桌面预设的
+指数衰减率。两项默认均为1，零值、负数与非有限值分别恢复1；声明式省略恢复默认。
+降低阻力可延长尾段与距离，降低初速也会缩短运动，不是独立的持续时间开关。
+参数在每次正常释放时捕获，后续配置变化不改写正在进行的运动，不影响直接跟手、
+滚轮平滑、系统原生momentum、取消与边界规则。不增加独立Physics继承体系。
+
 - 仅正常获胜的直接触摸滚动在 Up 后估算速度。Cancel、失败竞争、缺少有效时间
   或不足采样不启动惯性。Up 完成最后实际位置更新后结束原手势；后续活动不保留
   指针捕获、不伪造 Move、不向父视口交接速度。
