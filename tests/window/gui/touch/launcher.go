@@ -38,6 +38,11 @@ type touchLauncher struct {
 	app                     ui.App
 	host                    gui.Surface
 	capture                 *diagnostics.Capture
+	hud                     *diagnostics.HUD
+	hudTarget               gui.Widget
+	hudLayout               widgetLayoutStamp
+	hudViewport             geometry.Rectangle
+	hudPosition             geometry.Point
 	timer                   *gui.Timer
 	dir                     string
 	settings                launcherSettings
@@ -116,7 +121,7 @@ func (l *touchLauncher) content() ui.View {
 			l.app.RequestUpdate()
 		}))
 		// 被覆盖的列表保留几何和运动；配置期间Tab不进入下层内容。
-		content = ui.Overlay(ui.Modify(content).CanContainFocus(!l.tuner.expanded), ui.OverlayItem(l.tuner.panel()).Fill(true))
+		content = ui.Overlay(ui.Modify(content).CanContainFocus(!l.tuner.expanded), ui.OverlayItem(l.tuner.panel(l.hudControl("tuning-hud-toggle").MainWeight(1))).Fill(true))
 	}
 	children := []ui.View{ui.HBox(header...).Spacing(8)}
 	if l.result != "" {
@@ -138,6 +143,7 @@ func (l *touchLauncher) home() ui.View {
 	children := []ui.View{
 		ui.Label("GOUI 触摸测试"),
 		ui.Build(func() ui.View { return ui.Label(l.liveText.Get()) }),
+		l.hudControl("launcher-hud-toggle"),
 		ui.Button("实现："+view+"（切换）").ID("launcher-view").MinSize(0, 48).OnClick(func() {
 			if l.settings.View == "gui" {
 				l.settings.View = "ui"
@@ -244,11 +250,13 @@ func (l *touchLauncher) afterPaint(p gui.Painter, _ geometry.Rectangle) {
 		var err error
 		l.capture, err = diagnostics.Start(gui.App, diagnostics.Options{})
 		must(err)
+		l.app.RequestUpdate() // 首帧后启用HUD入口。
 		l.timer = gui.App.NewTimer()
 		l.timer.ConnectTimeout(l.tick)
 		must(l.timer.Start(50 * time.Millisecond))
-		gui.App.ConnectShutdown(func() { l.closeSession(); l.timer.Stop(); l.capture.Stop() })
+		gui.App.ConnectShutdown(func() { l.closeSession(); l.hideHUD(); l.timer.Stop(); l.capture.Stop() })
 	}
+	l.positionHUD()
 	if a := l.scenario; a != nil && gui.FindWidget(l.host, "action") != nil {
 		if a.host == nil {
 			a.start(gui.App, l.host)
@@ -294,7 +302,7 @@ func (l *touchLauncher) save() {
 	if l.active != nil {
 		active = l.active.id
 	}
-	data, err := json.MarshalIndent(map[string]any{"backend": l.backend, "scale": l.scale, "settings": l.settings, "active": active, "notice": l.notice, "result": l.result, "verified": l.verified, "step": l.step, "snapshot": l.host.Snapshot(), "inertiaTuning": l.tuner.settings, "tuningExpanded": l.tuner.expanded, "tuningPad": l.tuner.pad}, "", "  ")
+	data, err := json.MarshalIndent(map[string]any{"backend": l.backend, "scale": l.scale, "settings": l.settings, "active": active, "notice": l.notice, "result": l.result, "verified": l.verified, "step": l.step, "snapshot": l.host.Snapshot(), "inertiaTuning": l.tuner.settings, "tuningExpanded": l.tuner.expanded, "hudEnabled": l.hud != nil, "hudPosition": l.hudPosition, "tuningPad": l.tuner.pad}, "", "  ")
 	must(err)
 	path := filepath.Join(l.dir, "launcher.json")
 	must(os.WriteFile(path+".tmp", data, 0600))
@@ -315,3 +323,72 @@ func imperativeContent(build func() gui.Widget) *imperativeTouchView {
 func (v *imperativeTouchView) Mount(ui.BuildContext) gui.Widget  { return v.build() }
 func (*imperativeTouchView) Update(ui.BuildContext, gui.Widget)  {}
 func (*imperativeTouchView) Unmount(ui.BuildContext, gui.Widget) {}
+
+// 标准HUD与滚动图表分别控制，共用应用级Capture，不改变列表或惯性参数。
+func (l *touchLauncher) hudControl(id string) *ui.ButtonView {
+	text := "HUD：关"
+	if l.hud != nil {
+		text = "HUD：开"
+	}
+	return ui.Button(text).ID(id).MinSize(0, 44).Enabled(l.capture != nil && l.host != nil).OnClick(l.toggleHUD)
+}
+func (l *touchLauncher) hideHUD() {
+	if l.hud != nil {
+		l.hud.Destroy()
+		l.hud = nil
+	}
+	l.hudTarget = nil
+	l.hudLayout = widgetLayoutStamp{}
+	l.hudViewport = geometry.Rectangle{}
+	l.hudPosition = geometry.Point{}
+}
+func (l *touchLauncher) toggleHUD() {
+	if l.capture == nil || l.host == nil {
+		return
+	}
+	if l.hud != nil {
+		l.hideHUD()
+	} else {
+		h, err := l.capture.ShowHUD(l.host)
+		if err != nil {
+			l.notice = "HUD开启失败：" + err.Error()
+			l.tuner.notice.Set(l.notice)
+		} else {
+			l.hud = h
+			l.positionHUD()
+		}
+	}
+	l.app.RequestUpdate()
+}
+func (l *touchLauncher) positionHUD() {
+	if l.hud == nil || l.host == nil {
+		return
+	}
+	var target gui.Widget
+	for _, id := range []string{"scroll", "canvas", "launcher-scroll"} {
+		if target = gui.FindWidget(l.host, id); target != nil {
+			break
+		}
+	}
+	if target == nil {
+		return
+	}
+	var viewport geometry.Rectangle
+	if scroll, ok := target.(*gui.ScrollView); ok {
+		viewport = scroll.ScrollGeometry().Viewport
+	} else {
+		viewport = geometry.Rectangle{Size: target.Rect().Size}
+	}
+	if target != l.hudTarget {
+		l.hudTarget = target
+		l.hudLayout = widgetLayoutStamp{}
+	}
+	changed := l.hudLayout.changed(target)
+	if !changed && viewport == l.hudViewport {
+		return
+	}
+	l.hudViewport = viewport
+	bounds := target.Snapshot().Bounds
+	l.hudPosition = geometry.Point{X: bounds.X + viewport.X + 12, Y: bounds.Y + viewport.Y + 12}
+	l.hud.SetPosition(l.hudPosition)
+}
