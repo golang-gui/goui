@@ -52,10 +52,12 @@ func Scale(sx, sy float32) Transform
 func Rotate(degrees float32) Transform  // 角度制，用户友好
 ```
 
-`Rotate` 正值 = 顺时针（屏幕坐标系 Y 向下）：
+`Rotate` 使用角度制，正值 = 顺时针（屏幕坐标系 X 向右、Y 向下）。
+例如 `Rotate(90)` 将 `(1, 0)` 变为 `(0, 1)`，与使用弧度的
+`gui.TransformInfo.Rotation` 正方向一致：
 ```
-|  cos  sin |
-| -sin  cos |
+| cos -sin |
+| sin  cos |
 ```
 
 ### 3. 方法与链式语义
@@ -64,7 +66,7 @@ func Rotate(degrees float32) Transform  // 角度制，用户友好
 // Multiply 返回 t * o（标准矩阵乘法，先应用 o，再应用 t）。
 func (t Transform) Multiply(o Transform) Transform
 
-// 链式方法在局部空间应用：先执行 t，再执行本次变换。
+// 链式方法返回 t * 本次变换：先应用本次变换，再应用 t。
 // 返回新值，不修改 t（Go 值语义）。
 func (t Transform) Translate(dx, dy float32) Transform
 func (t Transform) Scale(sx, sy float32) Transform
