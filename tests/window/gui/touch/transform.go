@@ -160,8 +160,8 @@ func (a *transformScenario) update(_ gui.EventContext, i gui.TransformInfo) {
 	a.info = i
 	a.scale = i.Scale
 	a.angle = i.Rotation
-	a.current = geometry.Translate(i.Translation.X, i.Translation.Y).Multiply(geometry.Rotate(i.Rotation * 180 / math.Pi)).Multiply(geometry.Scale(i.Scale, i.Scale)).Multiply(a.baseline)
-	text := fmt.Sprintf("Scale %.3f  Rotation %.1f°  Fingers %d  Updates %d", i.Scale, i.Rotation*180/math.Pi, i.Touches, a.updates)
+	a.current = geometry.Translate(i.Translation.X, i.Translation.Y).Multiply(geometry.Rotate(i.Rotation)).Multiply(geometry.Scale(i.Scale, i.Scale)).Multiply(a.baseline)
+	text := fmt.Sprintf("Scale %.3f  Rotation %.1f°  Fingers %d  Updates %d", i.Scale, i.Rotation, i.Touches, a.updates)
 	if a.status != nil {
 		a.status.SetText(text)
 	} else {
@@ -291,7 +291,7 @@ func (a *transformScenario) tick() {
 			}
 		case 2:
 			if a.updates > 0 {
-				require(math.Abs(float64(a.info.Scale-2)) < 0.001 && math.Abs(float64(a.info.Rotation)-math.Pi/2) < 0.001 && a.begins == 1, "原生/合成组合变换错误")
+				require(math.Abs(float64(a.info.Scale-2)) < 0.001 && math.Abs(float64(a.info.Rotation)-90) < 0.001 && a.begins == 1, "原生/合成组合变换错误")
 				a.input(bounds, 2)
 				a.stage = 3
 			}
@@ -315,7 +315,7 @@ func (a *transformScenario) tick() {
 			}
 		case 6:
 			if a.updates > a.lastUpdates {
-				require(math.Abs(float64(a.info.Scale-.5)) < .001 && math.Abs(float64(a.info.Rotation)+math.Pi/2) < .001 && a.begins == 2, "逆时针组合变换错误")
+				require(math.Abs(float64(a.info.Scale-.5)) < .001 && math.Abs(float64(a.info.Rotation)+90) < .001 && a.begins == 2, "逆时针组合变换错误")
 				a.input(bounds, 5)
 				a.stage = 7
 			}

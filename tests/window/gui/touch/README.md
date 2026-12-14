@@ -219,10 +219,12 @@ go run ./tests/window/gui/touch -transform -auto -ui -painter opengl
 GUI/UI画布按剩余空间伸缩，横屏时Reset仍应完整可见并可点击。
 `-ui` 与 GUI 使用同一场景、同一控制器契约；视觉效果必须与报告值相符。
 
-`-auto` 使用 PointerFrameEvent 经正常分发：两指按下，从水平 80 DIP 间距变为
-垂直 160 DIP，断言 Scale=2、Rotation=π/2；等待下一帧后，使用当前后端的
+`Rotation` 使用度，画布直接将它传给 `geometry.Rotate`。
+`-auto` 先等待画布获得有效尺寸，再使用 PointerFrameEvent 经正常分发：
+两指按下，从水平 80 DIP 间距变为
+垂直 160 DIP，断言 Scale=2、Rotation=90°；等待下一帧后，使用当前后端的
 `RenderWidget` 检查红点从中心偏移 `(-35,-15)` 到 `(30,-70)`。
-随后从该触点位置反向恢复，断言 Scale=0.5、Rotation=-π/2，红点回到原位。
+随后从该触点位置反向恢复，断言 Scale=0.5、Rotation=-90°，红点回到原位。
 两次手势各 Begin/End 一次、无 Cancel，并完成两次像素检查，才输出 TRANSFORM PASS。
 预期位置直接给出，不用旋转构造函数生成。保存 `transform-clockwise.png`、
 `transform-counterclockwise.png` 供复核；报告 `transform.json` 包含后端、画布边界、
