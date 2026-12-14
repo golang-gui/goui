@@ -164,7 +164,7 @@ func (t *inertiaTuner) reset() {
 	t.changed()
 	t.notice.Set("当前组已恢复初速 1.00、阻力 1.00；点击保存后持久保留。")
 }
-func (t *inertiaTuner) panel() ui.View {
+func (t *inertiaTuner) panel(extra ...ui.View) ui.View {
 	o := t.current()
 	row := func(name, id string, velocity bool, value, low, high float32, text *ui.State[string]) ui.View {
 		return ui.VBox(ui.Label(name), ui.HBox(
@@ -178,6 +178,7 @@ func (t *inertiaTuner) panel() ui.View {
 		ui.Button("选择 A").ID("tuning-a").MainWeight(1).MinSize(0, 44).OnClick(func() { t.selectSlot(0) }),
 		ui.Button("选择 B").ID("tuning-b").MainWeight(1).MinSize(0, 44).OnClick(func() { t.selectSlot(1) }),
 	}
+	slots = append(slots, extra...)
 	controls := ui.VBox(
 		ui.HBox(slots...).Spacing(8),
 		row("初速倍率 · 降低可减弱松手时的冲劲", "tuning-velocity", true, o.VelocityScale, .25, 1.5, &t.velocityText),
