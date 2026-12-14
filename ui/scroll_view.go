@@ -7,6 +7,7 @@ import (
 type ScrollDirection = gui.ScrollDirection
 type ScrollBarOptions = gui.ScrollBarOptions
 type ScrollBarPolicy = gui.ScrollBarPolicy
+type ScrollInertiaParams = gui.ScrollInertiaParams
 
 const (
 	ScrollBoth       = gui.ScrollBoth
@@ -28,6 +29,7 @@ type ScrollViewView struct {
 	dragAutoScroll bool
 	smoothWheel    bool
 	touchInertia   bool
+	inertiaParams  ScrollInertiaParams
 	hScrollBar     ScrollBarOptions
 	vScrollBar     ScrollBarOptions
 }
@@ -51,6 +53,13 @@ func (v *ScrollViewView) DragAutoScroll(enabled bool) *ScrollViewView {
 // TouchInertia controls local direct-touch deceleration. Omission restores true.
 func (v *ScrollViewView) TouchInertia(enabled bool) *ScrollViewView {
 	v.touchInertia = enabled
+	return v
+}
+
+// InertiaParams configures subsequent direct-touch releases. Omission
+// restores the platform preset with unit velocity and deceleration scales.
+func (v *ScrollViewView) InertiaParams(params ScrollInertiaParams) *ScrollViewView {
+	v.inertiaParams = params
 	return v
 }
 
@@ -97,6 +106,7 @@ func (v *ScrollViewView) Update(ctx BuildContext, widget gui.Widget) {
 	widget.(*gui.ScrollView).SetDragAutoScroll(v.dragAutoScroll)
 	widget.(*gui.ScrollView).SetSmoothWheel(v.smoothWheel)
 	widget.(*gui.ScrollView).SetTouchInertia(v.touchInertia)
+	widget.(*gui.ScrollView).SetInertiaParams(v.inertiaParams)
 	widget.(*gui.ScrollView).SetHScrollBarOptions(v.hScrollBar)
 	widget.(*gui.ScrollView).SetVScrollBarOptions(v.vScrollBar)
 	ctx.UpdateChild(widget.(*gui.ScrollView), v.child)
