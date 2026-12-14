@@ -2,6 +2,7 @@ package win32
 
 import (
 	"fmt"
+	"math"
 	"runtime"
 	"testing"
 
@@ -159,5 +160,33 @@ func TestWindowsSidedModifiers(t *testing.T) {
 				t.Fatalf("VK=%x key/location=%v/%v", vk, key, location)
 			}
 		}
+	}
+}
+
+// 原生编码覆盖720度、65535级；两个采样分别舍入，角度差最多误差一个量化步长。
+// 编码样本独立给出，检查方向、度单位、首帧基准和跨半圈的最短增量。
+func TestNativeGestureRotationDegrees(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		start, end uint64
+		want       float32
+	}{
+		{"顺时针90度", 32768, 24576, 90},
+		{"逆时针90度", 24576, 32768, -90},
+		{"跨半圈逆时针20度", 48241, 17294, -20},
+		{"跨半圈顺时针20度", 17294, 48241, 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var state legacyGesture
+			if got := state.updateRotation(tc.start, true); got != 0 {
+				t.Fatalf("首帧应仅建立基准，得到%v", got)
+			}
+			if got := state.updateRotation(tc.end, false); math.Abs(float64(got-tc.want)) > 720.0/65535 {
+				t.Fatalf("原生旋转增量=%v度，期望%v度", got, tc.want)
+			}
+			if got := state.updateRotation(tc.end, false); got != 0 {
+				t.Fatalf("重复角度采样产生增量%v", got)
+			}
+		})
 	}
 }

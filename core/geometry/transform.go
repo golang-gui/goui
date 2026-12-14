@@ -62,6 +62,7 @@ func (t Transform) Scale(sx, sy float32) Transform {
 }
 
 // Rotate returns a new transform with rotation applied in local space after t.
+// The angle is in degrees, positive clockwise in downward-positive coordinates.
 func (t Transform) Rotate(degrees float32) Transform {
 	return t.Multiply(Rotate(degrees))
 }

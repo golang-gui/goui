@@ -191,7 +191,7 @@ func (p *Platform) handleXInput(event *xlib.Event) bool {
 		} else {
 			w.nativePinches[e.SourceID] = session
 		}
-		w.emitEvent(events.NativeGestureEvent{Source: events.GestureSourceTouchpad, ID: session.id, Phase: phase, Position: geometry.Point{X: float32(e.EventX) / scale, Y: float32(e.EventY) / scale}, Delta: geometry.Point{X: float32(e.DeltaX) / scale, Y: float32(e.DeltaY) / scale}, Scale: factor, Rotation: float32(e.DeltaAngle * math.Pi / 180), Fingers: int(e.Detail), Modifiers: modifiersFromState(uint32(e.Mods.Effective))})
+		w.emitEvent(events.NativeGestureEvent{Source: events.GestureSourceTouchpad, ID: session.id, Phase: phase, Position: geometry.Point{X: float32(e.EventX) / scale, Y: float32(e.EventY) / scale}, Delta: geometry.Point{X: float32(e.DeltaX) / scale, Y: float32(e.DeltaY) / scale}, Scale: factor, Rotation: float32(e.DeltaAngle), Fingers: int(e.Detail), Modifiers: modifiersFromState(uint32(e.Mods.Effective))})
 
 	default:
 		p.display.FreeEventData(cookie)

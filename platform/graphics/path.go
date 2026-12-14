@@ -60,6 +60,10 @@ func (p Path) LineTo(x, y float32) Path {
 	return p
 }
 
+// ArcTo appends an SVG-style elliptical arc ending at (x, y).
+// xRotate is the clockwise rotation of the ellipse axes in degrees.
+// large and sweep are 0/1 flags: large selects the larger arc, and sweep
+// selects clockwise (1) or counterclockwise (0) traversal.
 func (p Path) ArcTo(rx, ry, xRotate, large, sweep, x, y float32) Path {
 	p.data = append(p.data, float32(PathArcTo), rx, ry, xRotate, large, sweep, x, y)
 	return p

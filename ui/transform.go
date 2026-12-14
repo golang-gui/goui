@@ -5,6 +5,7 @@ import (
 	"github.com/golang-gui/goui/gui"
 )
 
+// TransformInfo shares gui.TransformInfo, including accumulated clockwise degrees.
 type TransformInfo = gui.TransformInfo
 type TransformOperations = gui.TransformOperations
 type TransformSource = gui.TransformSource

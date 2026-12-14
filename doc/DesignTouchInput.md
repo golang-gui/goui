@@ -233,8 +233,9 @@ Android AInputQueue 和 UIKit 回调都归属原生 UI 主线程。先提取原�
   外推为该扩展已支持。
 - X11：探测 XI 2.2，多点触摸只订阅直接触摸的 slave device；不抢占间接设备的
   原有指针路径。服务器按触摸选择优先于鼠标模拟的规则交付。XI 2.4 可额外
-  交付 Pinch 的位移、累计倍率及增量角度；在边界转换成 DIP、倍率增量和顺时针
-  弧度。设备撤销、禁用或 attachment 变化取消相应流；重新选择后不复活旧 ID。
+  交付 Pinch 的位移、累计倍率及顺时针增量度数；位移在边界转换成 DIP，
+  累计倍率转换为倍率增量，旋转角保留度单位。设备撤销、禁用或 attachment 变化
+  取消相应流；重新选择后不复活旧 ID。
   Cookie 内存复制完成并释放后才执行应用回调。当前不包含 Wayland 后端。
 - AppKit：直接触摸通过内容 View 上的自定义 NSGestureRecognizer 接入，使用
   NSTouch.identity 与直接触摸的 locationInView；不将 normalizedPosition 的
@@ -245,7 +246,7 @@ Android AInputQueue 和 UIKit 回调都归属原生 UI 主线程。先提取原�
   旧系统忽略该声明，保留原有鼠标/滚轮行为。
 
 NativeGestureEvent 保留来源：Touch、Touchpad 或 System（系统未说明设备）。
-Scale 为增量倍率，Rotation 为顺时针增量弧度，Delta 为宿主局部 DIP；未知手指
+Scale 为增量倍率，Rotation 为顺时针增量角度（度），Delta 为宿主局部 DIP；未知手指
 数为 0，Position 是系统给出的窗口锚点，不是伪造的触控板接触位置。支持原生
 识别不等于支持读取该设备的全部原始触点。原生输入仍由 Window/Surface.DispatchEvent
 进入控制器，不直接执行业务动作。
@@ -253,7 +254,7 @@ Scale 为增量倍率，Rotation 为顺时针增量弧度，Delta 为宿主局�
 原生依据：[WM_POINTERDOWN](https://learn.microsoft.com/en-us/windows/win32/inputmsg/wm-pointerdown)、
 [GetPointerFrameInfo](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getpointerframeinfo)、
 [WM_GESTURE](https://learn.microsoft.com/en-us/windows/win32/wintouch/windows-touch-gestures-overview)、
-[XInput2](https://www.x.org/releases/current/doc/inputproto/XI2proto.txt)、
+[XInput2](https://gitlab.freedesktop.org/xorg/proto/xorgproto/-/raw/master/specs/XI2proto.txt)、
 [AppKit TN3212（2026-06-08）](https://developer.apple.com/documentation/technotes/tn3212-adopting-gesture-recognizers-for-sidecar-touch-support)。
 以上是文档契约，运行结果单独记录在 Plan。
 
@@ -282,10 +283,11 @@ TransformEventController 统一识别平移、缩放和旋转，避免同一次�
 
 ConnectBegin/Update/End/Canceled 沿用现有信号模式。TransformInfo 的 Position
 为当前局部中心；Translation 为从手势起点累计的宿主 DIP，Scale 从 1 开始，
-Rotation 为累计顺时针弧度。识别器不替应用修改 Widget、布局或 Painter 状态。
+Rotation 为累计顺时针角度（度）。识别器不替应用修改 Widget、布局或 Painter 状态。
 
 以全部参与触点拟合相似变换；增减手指时重新建立几何基准，保留累计结果；
-角度跨越 ±π 连续展开。重合点的退化几何不产生 NaN/Inf，保留最近有效的
+内部以弧度连续展开，累计角度跨越 ±180 度和整圈时保持连续。
+重合点的退化几何不产生 NaN/Inf，保留最近有效的
 倍率和角度，几何恢复后重新建立基准。必要接触取消、控件失效或选项改变会
 取消整个识别；正常减少到 MinTouches 以下产生一次 End，其余旧接触不变成点击。
 
