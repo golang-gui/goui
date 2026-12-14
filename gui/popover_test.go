@@ -3206,6 +3206,83 @@ func TestPopoverOverlayComposesZoomWithTargetOriginAndClip(t *testing.T) {
 	}
 }
 
+func TestPopoverOverlayFollowsAnchorZoomAndKeepsFrameCoordinates(t *testing.T) {
+	for _, deviceScale := range []float32{1, 1.5, 2} {
+		t.Run(fmt.Sprint(deviceScale), func(t *testing.T) {
+			w, p, out, plat := overlayFixture(t, deviceScale)
+			root := w.Widget()
+			w.SetWidget(nil)
+			zoom := NewZoom()
+			zoom.SetScale(1.5)
+			zoom.SetChild(root)
+			w.SetWidget(zoom)
+			zoom.Arrange(geometry.Rect(0, 0, 200, 140))
+			var pixelScale, afterScale float32
+			var afterBounds geometry.Rectangle
+			leaf := &overlayPaintWidget{size: geometry.Size{Width: 40, Height: 20}}
+			leaf.paint = func(draw Painter) {
+				pixelScale = draw.PixelScale()
+				draw.SetPixelSnap(PixelSnapNone)
+				draw.FillRect(geometry.Rect(4, 3, 12, 8), graphics.RGB(0, 255, 0))
+			}
+			leaf.SetFocusable(true)
+			var local, raw geometry.Point
+			leaf.AddEventController(newRecordingController("overlay-zoom", PhaseTarget, new([]string), func(ctx EventContext) {
+				if event, ok := ctx.Event().(events.PointerEvent); ok {
+					local, _ = ctx.Position()
+					raw = event.Position
+				}
+			}))
+			p.SetWidget(leaf)
+			p.ConnectAfterPaint(func(draw Painter, bounds geometry.Rectangle) {
+				afterScale, afterBounds = draw.PixelScale(), bounds
+			})
+			if err := p.Show(); err != nil {
+				t.Fatal(err)
+			}
+			w.paint()
+			if p.requestedPosition != (geometry.Point{X: 30, Y: 45}) || p.requestedSize != (geometry.Size{Width: 60, Height: 30}) ||
+				leaf.Rect() != geometry.Rect(0, 0, 40, 20) || leaf.Snapshot().Bounds != geometry.Rect(0, 0, 60, 30) ||
+				pixelScale != 1.5*deviceScale || afterScale != deviceScale || afterBounds != geometry.Rect(0, 0, 60, 30) {
+				t.Fatal("锚点缩放、内容坐标与目标DPI混淆", p.requestedPosition, p.requestedSize, leaf.Rect(), leaf.Snapshot(), pixelScale, afterScale, afterBounds)
+			}
+			// 预乘sRGB原色；采样在完整内部像素，无AA边界，无容差。
+			// 内容矩形经1.5倍缩放后加浮层位移(30,45)，覆盖(36,49.5)-(54,61.5)。
+			for _, sample := range []struct {
+				x, y float32
+				want color.RGBA
+			}{{40, 54, color.RGBA{G: 255, A: 255}}, {34, 54, color.RGBA{B: 255, A: 255}}, {15, 15, color.RGBA{R: 255, A: 255}}} {
+				got := color.RGBAModel.Convert(out.image.At(int(sample.x*deviceScale), int(sample.y*deviceScale))).(color.RGBA)
+				if got != sample.want {
+					t.Fatalf("设备倍率%g，采样(%g,%g)=%v，预期%v", deviceScale, sample.x, sample.y, got, sample.want)
+				}
+			}
+			if err := w.DispatchEvent(events.PointerEvent{EventType: events.PointerMove, Position: geometry.Point{X: 60, Y: 60}}); err != nil {
+				t.Fatal(err)
+			}
+			if local != (geometry.Point{X: 20, Y: 10}) || raw != (geometry.Point{X: 30, Y: 15}) {
+				t.Fatal("owner位移或内容倍率重复应用到输入", local, raw)
+			}
+			if size, ok := MapSize(p.anchor, leaf, p.anchor.Rect().Size); !ok || size != (geometry.Size{Width: 20, Height: 10}) {
+				t.Fatal("Overlay跨Root尺寸映射丢失共同坐标空间", size, ok)
+			}
+			p.SetFocusedWidget(leaf)
+			presentation, backend := p.presentation, p.painter
+			zoom.SetScale(.75)
+			w.paint()
+			if p.widgetScale() != .75 || p.requestedSize != (geometry.Size{Width: 30, Height: 15}) ||
+				p.presentation != presentation || p.painter != backend || p.FocusedWidget() != leaf {
+				t.Fatal("动态缩放丢失分配、呈现或焦点", p.widgetScale(), p.requestedSize)
+			}
+			zoom.SetScalePopovers(false)
+			w.paint()
+			if p.widgetScale() != 1 || p.requestedSize != (geometry.Size{Width: 40, Height: 20}) || plat.requests != 0 {
+				t.Fatal("关闭关联缩放改变承载或保留旧倍率", p.widgetScale(), p.requestedSize, plat.requests)
+			}
+		})
+	}
+}
+
 type popoverCursorRecorder struct {
 	shape     platform.CursorShape
 	destroyed int

@@ -166,10 +166,10 @@ func TestSharedPopoverRecomputesZoomForEachClient(t *testing.T) {
 		}
 		actual := testSharedCore(tc.client)
 		if native == nil {
-			native = actual.platformPopup
+			native = testPopoverPopup(actual)
 		}
 		if measures == 0 || actual.widgetScale() != tc.scale || actual.requestedSize.Width != tc.width ||
-			actual.platformPopup != native || len(plat.natives) != 1 || actual.Widget() != tc.client.Widget() {
+			testPopoverPopup(actual) != native || len(plat.natives) != 1 || actual.Widget() != tc.client.Widget() {
 			t.Fatal("共享缓存残留旧倍率或重建资源", actual.widgetScale(), actual.requestedSize)
 		}
 		tc.client.Hide()
