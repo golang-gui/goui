@@ -3,6 +3,7 @@
 // tests/window/gui/touch 的 Slider 在移动设备验收，合成触摸不代表原生触屏通过。
 // 启动：go run ./tests/window/widgets/slider；-auto 自动断言后退出，
 // -fallback 使用 Basic 外观；-dark 使用深色 Modern；GOUI_PLAT_PAINTER=software/opengl，Windows 可 direct2d。
+// -focus 在首次绘制后通过正常 Shift+Tab 分发聚焦连续滑块，便于比较键盘焦点外观。
 // GOUI_PLAT_SCALE=2 请求 2x；-destroy-on-change 验证回调销毁后的通知失效。
 // 外观：18 DIP 浅色手柄与细描边；顶部 Button/Switch/TextInput 同屏比较，
 // 连续/离散滑块采用紧凑设置行，滚动区域保留 48 DIP 触摸操作厚度。
@@ -14,7 +15,8 @@
 // 5. 鼠标滚轮滚动下方列表，不调 Slider；触摸在 Slider 上横拖改值、纵拖滚动。
 // 6. Dark 切换主题；Disable 禁用前三项，数值保留；Reset 恢复值并启用。
 // 7. Rebuild 不改值；拖动过程也持续重建，滑块应继续跟随。F6/Check 断言语义、
-// 值、控件身份和结束计数；1x/2x 检查圆形、焦点圈和轨道连接处无可见缝隙。
+// 值、控件身份和结束计数；1x/2x 检查 Tab 只将手柄边缘改为 3 DIP 焦点描边，
+// 外径/圆心不变且没有额外外圈；Home/End 处保持完整，鼠标聚焦恢复普通边缘。
 // 副作用：窗口及终端日志，不操作系统设置或剪贴板。复位：Reset；退出：关闭窗口。
 // 关闭验证已记录控件均销毁并输出 DESTROY PASS；自动条件等待上限 20 秒。
 package main
@@ -50,6 +52,7 @@ func main() {
 	auto := flag.Bool("auto", false, "自动断言后退出")
 	fallback := flag.Bool("fallback", false, "使用 Basic 外观")
 	darkMode := flag.Bool("dark", false, "使用深色 Modern 外观")
+	focus := flag.Bool("focus", false, "启动时通过 Shift+Tab 聚焦连续滑块")
 	destroy := flag.Bool("destroy-on-change", false, "首次变化时销毁窗口")
 	flag.Parse()
 	values := map[string]float32{"continuous": 0, "discrete": 6, "vertical": 50, "scroll-slider": .5}
@@ -61,6 +64,8 @@ func main() {
 	rowClicks := 0
 	var timer *gui.Timer
 	var frames, stage, observedFrame int
+	var focusQueued bool
+	var readyBounds geometry.Rectangle
 	deadline := time.Now().Add(20 * time.Second)
 	var changeFrom float32
 	must(ui.Run("org.golanggui.Slider", func(app ui.App) ui.RootView {
@@ -122,6 +127,17 @@ func main() {
 		}
 		after := func(gui.Painter, geometry.Rectangle) {
 			frames++
+			if *focus && !focusQueued {
+				focusQueued = true
+				app.Post(func() {
+					w := win()
+					w.SetFocusedWidget(gui.FindWidget(w, "discrete"))
+					must(w.DispatchEvent(events.KeyEvent{EventType: events.KeyDown, Key: events.KeyTab, Modifiers: events.ModifierShift}))
+					must(w.DispatchEvent(events.KeyEvent{EventType: events.KeyUp, Key: events.KeyTab, Modifiers: events.ModifierShift}))
+					require(gui.FindWidget(w, "continuous").FocusVisible(), "Shift+Tab 未建立滑块焦点")
+					fmt.Println("FOCUS PASS")
+				})
+			}
 			if !*auto || timer != nil {
 				return
 			}
@@ -135,6 +151,15 @@ func main() {
 				if s := gui.FindWidget(win(), "continuous"); s == nil || s.Rect().Width < 100 {
 					return
 				}
+				if stage == 0 {
+					bounds := gui.FindWidget(win(), "continuous").Snapshot().Bounds
+					// 原生激活及重排可能晚于首次绘制；两帧几何一致且宿主获得焦点后再输入。
+					if !win().Focused() || readyBounds != bounds {
+						readyBounds = bounds
+						must(win().RequestPaint())
+						return
+					}
+				}
 				scroll := gui.FindWidget(win(), "scroll").(*gui.ScrollView)
 				switch stage {
 				case 0:
@@ -142,7 +167,7 @@ func main() {
 					pointer(events.PointerDown, point("continuous", .5), false)
 					pointer(events.PointerMove, point("continuous", .75), false)
 					changeFrom = values["continuous"]
-					require(math.Abs(float64(changeFrom-.5)) < .001, "鼠标拖动未实时更新")
+					require(math.Abs(float64(changeFrom-.5)) < .001, fmt.Sprintf("鼠标拖动值 %.6f，预期 0.5，bounds=%v，frames=%d", changeFrom, gui.FindWidget(win(), "continuous").Snapshot().Bounds, frames))
 				case 1:
 					require(previous["continuous"] == gui.FindWidget(win(), "continuous"), "拖动重建替换控件")
 					pointer(events.PointerMove, point("continuous", 1), false)
