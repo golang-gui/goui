@@ -55,7 +55,7 @@ func TestSliderStyles(t *testing.T) {
 			width, _ := s.BorderWidth()
 			want := float32(0)
 			if state == style.FocusVisible {
-				want = 2
+				want = 3
 			}
 			if width != want {
 				t.Fatal("焦点提示错误", state, width)

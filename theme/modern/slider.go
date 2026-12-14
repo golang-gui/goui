@@ -36,6 +36,6 @@ func sliderRules(p palette, accent, focus color.RGBA, dark bool) []style.Rule {
 		style.Name("slider").Part("thumb").State(style.Pressed).BackgroundColor(mix(thumb, black, .08)).BorderColor(mix(edge, black, .16)),
 		style.Name("slider").Part("thumb").State(style.Disabled).BackgroundColor(mix(thumb, p.window, .65)).BorderColor(mix(p.window, p.text, .20)),
 		style.Name("slider").Part("focus").BorderWidth(0),
-		style.Name("slider").Part("focus").State(style.FocusVisible).BorderColor(focus).BorderWidth(2),
+		style.Name("slider").Part("focus").State(style.FocusVisible).BorderColor(focus).BorderWidth(3),
 	)
 }

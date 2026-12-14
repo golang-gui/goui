@@ -413,23 +413,20 @@ func (s *Slider) Paint(p gui.Painter) {
 	if bg, ok := appearance.BackgroundColor(); ok && bg != nil {
 		p.FillEllipse(center, radius, radius, graphics.ColorOf(bg))
 	}
-	width, _ := appearance.BorderWidth()
-	width = min(max(0, width), radius)
-	if edge, ok := appearance.BorderColor(); ok && edge != nil && width > 0 {
-		p.DrawEllipse(center, radius-width/2, radius-width/2, width, graphics.ColorOf(edge))
-	}
+	outline := appearance
 	if s.FocusVisible() {
 		focus := gui.ResolveWidgetStyle(s, name, "focus", state|style.FocusVisible)
-		width, _ = focus.BorderWidth()
+		width, _ := focus.BorderWidth()
 		if edge, ok := focus.BorderColor(); ok && edge != nil && width > 0 {
-			// Include the stroke's outer half at both endpoints and in tight
-			// allocations; the structural clip must not truncate the circle.
-			clearance := min(center.X, s.Rect().Width-center.X, center.Y, s.Rect().Height-center.Y)
-			r := min(radius+3, clearance-width/2)
-			if r > 0 {
-				p.DrawEllipse(center, r, r, width, graphics.ColorOf(edge))
-			}
+			outline = focus
 		}
+	}
+	// Focus replaces the ordinary outline inside the same outer circle.
+	// Drawing one outline also avoids compositing two antialiased strokes.
+	width, _ := outline.BorderWidth()
+	width = min(max(0, width), radius)
+	if edge, ok := outline.BorderColor(); ok && edge != nil && width > 0 {
+		p.DrawEllipse(center, radius-width/2, radius-width/2, width, graphics.ColorOf(edge))
 	}
 }
 

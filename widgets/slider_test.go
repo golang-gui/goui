@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"image/color"
@@ -438,67 +439,115 @@ func TestSliderLayoutSnapshotAndPixels(t *testing.T) {
 }
 
 func TestSliderFocusFitsEndpoints(t *testing.T) {
-	// 使用惰性呈现宿主及正常 Tab 输入，不创建原生窗口。透明底上的绿色焦点圈
-	// 为预乘 sRGB RGBA8；独立检查每个非透明像素都在逻辑分配区域内。
+	// 使用惰性宿主及正常 Tab/指针输入，不创建原生窗口。透明底，预乘 sRGB RGBA8。
+	// 红色为普通描边，绿色为焦点描边；焦点应替换普通描边且位于原 18 DIP 手柄内。
 	old := gui.App
 	gui.App = &separatorApp{}
 	t.Cleanup(func() { gui.App = old })
 	for _, scale := range []float32{1, 1.25, 2} {
 		for _, vertical := range []bool{false, true} {
-			for _, value := range []float32{0, 1} {
-				s := NewSlider()
-				s.SetValue(value)
-				scope := gui.NewStyleScope()
-				scope.SetStyleSheet(style.Sheet(
-					style.Name("slider").Part("track").BackgroundColor(color.Transparent).BorderWidth(0),
-					style.Name("slider").Part("fill").BackgroundColor(color.Transparent).BorderWidth(0),
-					style.Name("slider").Part("thumb").BackgroundColor(color.Transparent).BorderWidth(0),
-					style.Name("slider").Part("focus").State(style.FocusVisible).BorderColor(color.RGBA{G: 255, A: 255}).BorderWidth(2),
-				))
-				scope.SetChild(s)
-				host := gui.NewPopover(nil, nil)
-				host.SetWidget(scope)
-				size := geometry.Size{Width: 128, Height: 32}
-				if vertical {
-					s.SetOrientation(layout.DirectionVertical)
-					size.Width, size.Height = size.Height, size.Width
-				}
-				scope.Arrange(geometry.Rectangle{Size: size})
-				s.Arrange(geometry.Rectangle{Size: size})
-				if err := host.DispatchEvent(events.KeyEvent{EventType: events.KeyDown, Key: events.KeyTab}); err != nil {
-					t.Fatal(err)
-				}
-				if !s.FocusVisible() {
-					t.Fatal("Tab 未建立键盘焦点")
-				}
-				out := new(progressPixelSurface)
-				p, err := software.NewPainter(out)
-				if err != nil {
-					t.Fatal(err)
-				}
-				p.Begin(180*scale, 180*scale, scale)
-				p.Clear(graphics.Color{})
-				// 宽松 clip 不会掩盖越界几何；真实树遍历会按控件边界裁剪。
-				p.SetClipRect(geometry.Rect(0, 0, 180, 180))
-				p.SetTransform(geometry.Translate(20, 20))
-				s.Paint(checkPixelPainter{native: p})
-				p.End()
-				p.Destroy()
-				host.Destroy()
-				painted := 0
-				for y := 0; y < out.pixels.Bounds().Dy(); y++ {
-					for x := 0; x < out.pixels.Bounds().Dx(); x++ {
-						if out.pixels.RGBAAt(x, y).A == 0 {
-							continue
-						}
-						painted++
-						if float32(x) < 20*scale || float32(y) < 20*scale || float32(x+1) > (20+size.Width)*scale || float32(y+1) > (20+size.Height)*scale {
-							t.Fatalf("焦点圈越界 scale=%g vertical=%v value=%g pixel=(%d,%d)", scale, vertical, value, x, y)
+			for _, value := range []float32{0, .5, 1} {
+				for _, body := range []color.RGBA{{R: 255, G: 255, B: 255, A: 255}, {R: 236, G: 236, B: 238, A: 255}} {
+					s := NewSlider()
+					s.SetValue(value)
+					scope := gui.NewStyleScope()
+					scope.SetStyleSheet(style.Sheet(
+						style.Name("slider").Part("track").BackgroundColor(color.Transparent).BorderWidth(0),
+						style.Name("slider").Part("fill").BackgroundColor(color.Transparent).BorderWidth(0),
+						style.Name("slider").Part("thumb").BackgroundColor(body).BorderColor(color.RGBA{R: 255, A: 255}).BorderWidth(1),
+						style.Name("slider").Part("focus").State(style.FocusVisible).BorderColor(color.RGBA{G: 255, A: 255}).BorderWidth(3),
+					))
+					scope.SetChild(s)
+					host := gui.NewPopover(nil, nil)
+					t.Cleanup(host.Destroy)
+					host.SetWidget(scope)
+					size := geometry.Size{Width: 128, Height: 32}
+					if vertical {
+						s.SetOrientation(layout.DirectionVertical)
+						size.Width, size.Height = size.Height, size.Width
+					}
+					scope.Arrange(geometry.Rectangle{Size: size})
+					s.Arrange(geometry.Rectangle{Size: size})
+					out := new(progressPixelSurface)
+					p, err := software.NewPainter(out)
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(p.Destroy)
+					draw := func() {
+						p.Begin(180*scale, 180*scale, scale)
+						p.Clear(graphics.Color{})
+						// 宽松 clip 不会掩盖越界几何；真实树遍历会按控件边界裁剪。
+						p.SetClipRect(geometry.Rect(0, 0, 180, 180))
+						p.SetTransform(geometry.Translate(20, 20))
+						s.Paint(checkPixelPainter{native: p})
+						p.End()
+					}
+					draw()
+					normal := append([]byte(nil), out.pixels.Pix...)
+					if err := host.DispatchEvent(events.KeyEvent{EventType: events.KeyDown, Key: events.KeyTab}); err != nil {
+						t.Fatal(err)
+					}
+					if !s.FocusVisible() {
+						t.Fatal("Tab 未建立键盘焦点")
+					}
+					draw()
+					// 固定输入对应的独立几何预期：128 DIP 主轴，两端 14 DIP，半径 9 DIP。
+					center := geometry.Point{X: 14 + 100*value, Y: 16}
+					if vertical {
+						center = geometry.Point{X: 16, Y: 128 - (14 + 100*value)}
+					}
+					left := int(math.Floor(float64((20 + center.X - 9) * scale)))
+					right := int(math.Ceil(float64((20 + center.X + 9) * scale)))
+					top := int(math.Floor(float64((20 + center.Y - 9) * scale)))
+					bottom := int(math.Ceil(float64((20 + center.Y + 9) * scale)))
+					painted, green := 0, 0
+					for y := 0; y < out.pixels.Bounds().Dy(); y++ {
+						for x := 0; x < out.pixels.Bounds().Dx(); x++ {
+							c := out.pixels.RGBAAt(x, y)
+							if c.A == 0 {
+								continue
+							}
+							painted++
+							if float32(x) < 20*scale || float32(y) < 20*scale || float32(x+1) > (20+size.Width)*scale || float32(y+1) > (20+size.Height)*scale {
+								t.Fatalf("焦点圈越界 scale=%g vertical=%v value=%g pixel=(%d,%d)", scale, vertical, value, x, y)
+							}
+							if x < left || x >= right || y < top || y >= bottom {
+								t.Fatalf("焦点扩大了手柄：scale=%g vertical=%v value=%g pixel=(%d,%d)", scale, vertical, value, x, y)
+							}
+							// 白/灰白表面和绿色焦点不应产生 R>B；允许一个字节舍入。
+							if int(c.R) > int(c.B)+1 {
+								t.Fatal("焦点叠加了普通红色描边", c)
+							}
+							if int(c.G) > int(c.R)+8 && int(c.G) > int(c.B)+8 {
+								green++
+							}
 						}
 					}
-				}
-				if painted < 40 {
-					t.Fatal("焦点圈没有绘制")
+					if painted < 40 || green < 20 {
+						t.Fatal("手柄或焦点描边没有绘制")
+					}
+					if got := out.pixels.RGBAAt(int((20+center.X)*scale), int((20+center.Y)*scale)); got != body {
+						t.Fatal("焦点改变了手柄表面", got, body)
+					}
+					for _, kind := range []events.EventType{events.PointerDown, events.PointerUp} {
+						buttons := events.PointerButtonLeftDown
+						if kind == events.PointerUp {
+							buttons = 0
+						}
+						if err := host.DispatchEvent(events.PointerEvent{EventType: kind, Position: center, Button: events.PointerButtonLeft, Buttons: buttons}); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if s.FocusVisible() || s.Value() != value {
+						t.Fatal("鼠标聚焦保留键盘提示或移动手柄")
+					}
+					draw()
+					if !bytes.Equal(normal, out.pixels.Pix) {
+						t.Fatal("鼠标聚焦没有恢复普通手柄轮廓")
+					}
+					p.Destroy()
+					host.Destroy()
 				}
 			}
 		}
