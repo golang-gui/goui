@@ -16,6 +16,7 @@ const (
 	RoleRadioButton  gui.Role = "radiobutton"
 	RoleToggleButton gui.Role = "togglebutton"
 	RoleSwitch       gui.Role = "switch"
+	RoleSlider       gui.Role = "slider"
 	RoleComboBox     gui.Role = "combobox"
 	RoleListBox      gui.Role = "listbox"
 	RoleOption       gui.Role = "option"

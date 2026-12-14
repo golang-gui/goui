@@ -344,6 +344,7 @@ func builtInRules(options Options) []style.Rule {
 	}
 	rules = append(rules, checkButtonRules(p, accent, tabFocus)...)
 	rules = append(rules, switchRules(p, accent, tabFocus)...)
+	rules = append(rules, sliderRules(p, accent, tabFocus, options.Dark)...)
 	rules = append(rules, listRowRules(p, accent, options.FontFamily, size)...)
 	rules = append(rules, dropDownRules(p, tabFocus, options.FontFamily, size)...)
 	base := style.Sheet(rules...)
