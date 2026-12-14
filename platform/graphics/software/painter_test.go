@@ -258,8 +258,9 @@ func TestPainterRotatesRectGeometryInsteadOfBoundingBox(t *testing.T) {
 	painter.FillRect(graphics.Rect(0, 0, 20, 10), graphics.RGB(255, 0, 0))
 	painter.End()
 
-	assertColorNear(t, d.result.At(60, 46), color.RGBA{R: 255, A: 255}, 1)
-	assertColorNear(t, d.result.At(70, 37), color.RGBA{A: 255}, 1)
+	// 顺时针45度后，局部(10,4)约落在(54,60)，局部(23,5)约落在(63,70)。
+	assertColorNear(t, d.result.At(54, 60), color.RGBA{R: 255, A: 255}, 1)
+	assertColorNear(t, d.result.At(63, 70), color.RGBA{A: 255}, 1)
 }
 
 func TestStrokePrimitivesApplyWidthBeforeBuildingPath(t *testing.T) {
@@ -445,6 +446,44 @@ func TestDrawTextLayoutDefersFrameInvalidationAndSupportsMultiplePainters(t *tes
 	layout.Destroy()
 	if len(first.images) != 0 || len(second.images) != 0 {
 		t.Fatalf("layout destroy cache sizes = %d, %d, want 0, 0", len(first.images), len(second.images))
+	}
+}
+
+// 在预乘RGBA图像内部采样两个不对称标记；远离边缘，整数90度无需抗锯齿容差。
+func TestPainterRotationFollowsScreenDirection(t *testing.T) {
+	for _, scale := range []float32{1, 2} {
+		for _, tc := range []struct {
+			degrees    float32
+			red, green image.Point
+		}{
+			{90, image.Pt(32, 42), image.Pt(44, 32)},
+			{-90, image.Pt(32, 22), image.Pt(20, 32)},
+		} {
+			t.Run(fmt.Sprintf("scale=%g/degrees=%g", scale, tc.degrees), func(t *testing.T) {
+				p, err := NewPainter(&testDrawer{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer p.Destroy()
+				img, err := p.RenderImage(int(80*scale), int(80*scale), scale, func() {
+					p.Clear(graphics.Color{})
+					p.SetTransform(geometry.Translate(32, 32).Rotate(tc.degrees))
+					p.SetClipRect(graphics.Rect(10, 10, 50, 50))
+					p.FillRect(graphics.Rect(8, -2, 4, 4), graphics.RGBA(255, 0, 0, 128))
+					p.FillRect(graphics.Rect(-2, -14, 4, 4), graphics.RGB(0, 255, 0))
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, sample := range []struct {
+					point image.Point
+					want  color.RGBA
+				}{{tc.red, color.RGBA{R: 128, A: 128}}, {tc.green, color.RGBA{G: 255, A: 255}}} {
+					x, y := int(float32(sample.point.X)*scale), int(float32(sample.point.Y)*scale)
+					assertColorNear(t, img.At(x, y), sample.want, 0)
+				}
+			})
+		}
 	}
 }
 
@@ -983,9 +1022,9 @@ func TestBoxShadowCompositionClipTransformAndHiDPI(t *testing.T) {
 			Color: graphics.RGBA(0, 255, 0, 255), BlurRadius: 1,
 		})
 	})
-	// Local (4,-2) rotates clockwise to (-2,-4), translates to (8,6),
-	// then scales to device pixel (16,12).
-	assertAlphaRange(t, img.At(16, 12), 240, 255)
+	// 局部(4,-2)顺时针旋转到(2,4)，平移到(12,14)，
+	// 再缩放到设备像素(24,28)。
+	assertAlphaRange(t, img.At(24, 28), 240, 255)
 	assertAlphaRange(t, img.At(5, 5), 0, 2)
 
 	img = renderPainter(t, 50, 30, 1, geometry.Translate(5, 5).Scale(2, 1), graphics.Rectangle{}, func(p graphics.Painter) {
@@ -1979,7 +2018,7 @@ func TestClearPathCoverageAndState(t *testing.T) {
 func TestClearPathTransformAndClip(t *testing.T) {
 	for _, transform := range []geometry.Transform{
 		geometry.Translate(8, 8),
-		geometry.Translate(8, 16).Rotate(90),
+		geometry.Translate(16, 8).Rotate(90),
 		geometry.Translate(8, 8).Scale(2, .5),
 	} {
 		p, err := NewPainter(&testDrawer{})

@@ -383,8 +383,8 @@ func (a *clipArc) Paint(p gui.Painter) {
 	radius := a.Rect().Width / 2
 	track := a.scene.trackColor()
 	p.FillPath(qualityRingPath(radius, radius-4, true), graphics.RGB(track.R, track.G, track.B))
-	// 面积参考从顶部向右递增，显式按仿射矩阵的旋转方向换算。
-	p.SetTransform(geometry.Translate(radius, radius).Multiply(geometry.Rotate(-float32(a.scene.angle))).Multiply(geometry.Translate(-radius, -radius)))
+	// 面积参考从顶部向右递增，与屏幕坐标中的正角度顺时针旋转一致。
+	p.SetTransform(geometry.Translate(radius, radius).Multiply(geometry.Rotate(float32(a.scene.angle))).Multiply(geometry.Translate(-radius, -radius)))
 	p.FillPath(qualityRingPath(radius, radius-4, false), graphics.RGBA(69, 128, 217, a.alpha))
 }
 
@@ -486,7 +486,7 @@ type clipEdge struct {
 
 func (e *clipEdge) Paint(p gui.Painter) {
 	// 凹轮廓进入通用填充路径；用普通Painter变换旋转，保持结构裁剪不变。
-	p.SetTransform(geometry.Translate(44, 36).Multiply(geometry.Rotate(-float32(e.scene.angle + e.offset))).Multiply(geometry.Translate(-44, -36)))
+	p.SetTransform(geometry.Translate(44, 36).Multiply(geometry.Rotate(float32(e.scene.angle + e.offset))).Multiply(geometry.Translate(-44, -36)))
 	path := graphics.MoveTo(24, 20).LineTo(64, 20).LineTo(64, 52).LineTo(48, 52).LineTo(48, 36).LineTo(24, 36).Close()
 	p.FillPath(path, graphics.RGBA(180, 60, 220, 128))
 }

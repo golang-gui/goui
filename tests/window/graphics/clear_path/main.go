@@ -233,7 +233,7 @@ func checkPixels(p graphics.Painter) error {
 		if err := pixelNear(winding, 10, 10, color.RGBA{}, 0); err != nil {
 			return fmt.Errorf("nonzero winding: %w", err)
 		}
-		for _, transform := range []geometry.Transform{geometry.Translate(8, 8), geometry.Translate(8, 16).Rotate(90), geometry.Translate(8, 8).Scale(2, .5)} {
+		for _, transform := range []geometry.Transform{geometry.Translate(8, 8), geometry.Translate(16, 8).Rotate(90), geometry.Translate(8, 8).Scale(2, .5)} {
 			result, err := p.RenderImage(40, 40, 1, func() {
 				p.Clear(graphics.RGB(80, 120, 200))
 				p.SetTransform(transform)

@@ -2096,6 +2096,49 @@ func TestTransformScaleRotationAndCancel(t *testing.T) {
 		t.Fatal("取消重复通知")
 	}
 }
+
+// 同时验证手势角度与绘图矩阵的衔接，终点为独立给定的屏幕坐标。
+func TestTransformRotationMapsContactsToScreenPositions(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		angle   float64
+		targets [2]geometry.Point
+		marker  geometry.Point
+	}{
+		{"顺时针", math.Pi / 2, [2]geometry.Point{{X: 120, Y: 65}, {X: 120, Y: 145}}, geometry.Point{X: 130, Y: 75}},
+		{"逆时针", -math.Pi / 2, [2]geometry.Point{{X: 120, Y: 145}, {X: 120, Y: 65}}, geometry.Point{X: 110, Y: 135}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			win, child, _ := inputInfoFixture(t)
+			c := NewTransformEventController()
+			child.AddEventController(c)
+			var info TransformInfo
+			updates := 0
+			c.ConnectUpdate(func(_ EventContext, i TransformInfo) { info = i; updates++ })
+			starts := [2]geometry.Point{{X: 90, Y: 100}, {X: 130, Y: 100}}
+			transformInput(t, win, events.PointerDown, starts[:]...)
+			transformInput(t, win, events.PointerMove, tc.targets[:]...)
+			if updates != 1 || math.Abs(float64(info.Rotation)-tc.angle) > 1e-5 || math.Abs(float64(info.Scale-2)) > 1e-5 || info.Translation != transformPoint(10, 5) {
+				t.Fatalf("手势值错误：updates=%d info=%+v", updates, info)
+			}
+			transform := geometry.Translate(110+info.Translation.X, 100+info.Translation.Y).
+				Rotate(info.Rotation*180/math.Pi).Scale(info.Scale, info.Scale).Translate(-110, -100)
+			points := append(starts[:], geometry.Point{X: 95, Y: 95})
+			wants := append(tc.targets[:], tc.marker)
+			for i, point := range points {
+				got, want := transform.TransformPoint(point), wants[i]
+				if math.Abs(float64(got.X-want.X)) > 1e-4 || math.Abs(float64(got.Y-want.Y)) > 1e-4 {
+					t.Fatalf("第%d个触点/标记跟随方向错误：得到%v，期望%v", i, got, want)
+				}
+			}
+			transformInput(t, win, events.PointerUp, tc.targets[:]...)
+			if c.Active() {
+				t.Fatal("抬起后手势没有结束")
+			}
+		})
+	}
+}
+
 func TestTransformSinglePanAndLayout(t *testing.T) {
 	win, child, _ := inputInfoFixture(t)
 	c := NewTransformEventController()
