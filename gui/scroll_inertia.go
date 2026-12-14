@@ -5,6 +5,27 @@ import (
 	"time"
 )
 
+// ScrollInertiaParams adjusts locally simulated scroll inertia. Zero,
+// negative and non-finite fields restore 1. Changes apply to the next release;
+// they do not affect direct dragging, wheel target transitions or OS-delivered momentum.
+type ScrollInertiaParams struct {
+	// VelocityScale multiplies the estimated release velocity. The result is
+	// checked against the start threshold and limited again to the maximum speed.
+	VelocityScale float32
+	// DecelerationScale multiplies the platform preset's friction (Android)
+	// or exponential decay rate (iOS and desktop). Smaller values coast longer.
+	DecelerationScale float32
+}
+
+func (o ScrollInertiaParams) normalized() ScrollInertiaParams {
+	for _, value := range []*float32{&o.VelocityScale, &o.DecelerationScale} {
+		if *value <= 0 || math.IsNaN(float64(*value)) || math.IsInf(float64(*value), 0) {
+			*value = 1
+		}
+	}
+	return o
+}
+
 // touchInertiaCurve describes displacement per unit of initial velocity, in
 // seconds. Both axes share a clock; clipping one axis never retimes the other.
 type touchInertiaCurve struct {
@@ -14,11 +35,11 @@ type touchInertiaCurve struct {
 
 const androidFlingDecelerationRate = 2.3582018154259448 // log(0.78) / log(0.9)
 
-func newTouchInertiaCurve(goos string, speed float64) touchInertiaCurve {
+func newTouchInertiaCurve(goos string, speed, decelerationScale float64) touchInertiaCurve {
 	if speed < scrollInertiaMinSpeed || math.IsNaN(speed) || math.IsInf(speed, 0) {
 		return touchInertiaCurve{}
 	}
-	curve := touchInertiaCurve{decayRate: 6}
+	curve := touchInertiaCurve{decayRate: 6 * decelerationScale}
 	var seconds float64
 	switch goos {
 	case "android":
@@ -29,12 +50,12 @@ func newTouchInertiaCurve(goos string, speed float64) touchInertiaCurve {
 		const friction = 0.015
 		const inflexion = 0.35
 		const physicalCoefficient = 9.80665 * 39.37 * 160 * 0.84
-		referenceVelocity := friction * physicalCoefficient / inflexion
+		referenceVelocity := friction * decelerationScale * physicalCoefficient / inflexion
 		seconds = math.Pow(speed/referenceVelocity, 1/(androidFlingDecelerationRate-1))
 		curve.decayRate = 0
 	case "ios":
 		// UIScrollView's normal deceleration rate is 0.998 per millisecond.
-		curve.decayRate = -1000 * math.Log(0.998)
+		curve.decayRate = -1000 * math.Log(0.998) * decelerationScale
 	}
 	if curve.decayRate != 0 {
 		seconds = math.Log(speed/scrollInertiaStopSpeed) / curve.decayRate

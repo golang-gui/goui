@@ -2462,7 +2462,7 @@ func TestTouchInertiaPlatformCurves(t *testing.T) {
 		{"darwin", 1000, .7675283643313486, 75.1980606509956, 165},
 	} {
 		t.Run(fmt.Sprintf("%s/%g", tc.goos, tc.speed), func(t *testing.T) {
-			curve := newTouchInertiaCurve(tc.goos, tc.speed)
+			curve := newTouchInertiaCurve(tc.goos, tc.speed, 1)
 			if math.Abs(curve.duration.Seconds()-tc.seconds) > 1e-9 {
 				t.Fatal("惯性持续时间偏离参考", curve.duration, tc.seconds)
 			}
@@ -2490,23 +2490,23 @@ func TestTouchInertiaPlatformCurves(t *testing.T) {
 	}
 	for _, goos := range []string{"android", "ios", "linux"} {
 		for _, speed := range []float64{0, -100, 39.99, math.NaN(), math.Inf(1), math.Inf(-1)} {
-			curve := newTouchInertiaCurve(goos, speed)
+			curve := newTouchInertiaCurve(goos, speed, 1)
 			if curve.duration != 0 || curve.distance(time.Second) != 0 {
 				t.Fatal("无效速度产生惯性", goos, speed, curve)
 			}
 		}
-		if newTouchInertiaCurve(goos, scrollInertiaMinSpeed).duration <= 0 {
+		if newTouchInertiaCurve(goos, scrollInertiaMinSpeed, 1).duration <= 0 {
 			t.Fatal("最小有效速度无法启动惯性", goos)
 		}
 	}
-	if curve := newTouchInertiaCurve("android", math.MaxFloat64); curve.duration != 0 {
+	if curve := newTouchInertiaCurve("android", math.MaxFloat64, 1); curve.duration != 0 {
 		t.Fatal("不可表示的持续时间发生溢出", curve)
 	}
 }
 
 func TestTouchInertiaAndroidTail(t *testing.T) {
 	// Android 15 控制点独立高精度二分参考，保留释放后400–550 ms的低速尾段。
-	curve := newTouchInertiaCurve("android", 1000)
+	curve := newTouchInertiaCurve("android", 1000, 1)
 	for _, sample := range []struct {
 		milliseconds int
 		want         float64
@@ -2540,7 +2540,7 @@ func TestScrollViewTouchInertiaMobileCurvesAndCadence(t *testing.T) {
 				flingScrollFixture(t, sv, w)
 				// 在真实分发产生的活动上选择另一平台的纯计算值，桌面也能验证
 				// 移动曲线与同一套帧、几何和边界管理的组合。终点采用独立参考。
-				sv.motion.curve = newTouchInertiaCurve(tc.goos, 1000)
+				sv.motion.curve = newTouchInertiaCurve(tc.goos, 1000, 1)
 				sv.motion.target = geometry.Point{X: 30 + tc.end/2, Y: 60 + tc.end}
 				advance(100 * time.Millisecond)
 				if math.Abs(float64(sv.ScrollY()-(60+tc.at100))) > .001 || math.Abs(float64(sv.ScrollX()-(30+tc.at100/2))) > .001 {
@@ -2580,7 +2580,7 @@ func TestScrollViewTouchInertiaMobileAxisBounds(t *testing.T) {
 			if sv.motion.kind != scrollMotionInertia || sv.ScrollX() != edge-10 {
 				t.Fatal("边界前释放没有产生惯性", sv.ScrollX(), sv.motion)
 			}
-			sv.motion.curve = newTouchInertiaCurve(tc.goos, 1000)
+			sv.motion.curve = newTouchInertiaCurve(tc.goos, 1000, 1)
 			sv.motion.target = geometry.Point{X: edge, Y: 60 + tc.end}
 			advance(100 * time.Millisecond)
 			if sv.ScrollX() != edge || math.Abs(float64(sv.ScrollY()-(60+tc.at100))) > .001 {
@@ -3381,5 +3381,106 @@ func TestScrollViewNativeWheelCancellation(t *testing.T) {
 				t.Fatal("取消后新序列不能开始", s.ScrollY(), before)
 			}
 		})
+	}
+}
+
+func TestScrollViewInertiaParams(t *testing.T) {
+	defaults := ScrollInertiaParams{VelocityScale: 1, DecelerationScale: 1}
+	sv := NewScrollView()
+	if sv.InertiaParams() != defaults {
+		t.Fatal("惯性倍率默认值错误", sv.InertiaParams())
+	}
+	for _, invalid := range []float32{0, -1, float32(math.NaN()), float32(math.Inf(1)), float32(math.Inf(-1))} {
+		sv.SetInertiaParams(ScrollInertiaParams{VelocityScale: invalid, DecelerationScale: .35})
+		if sv.InertiaParams() != (ScrollInertiaParams{VelocityScale: 1, DecelerationScale: .35}) {
+			t.Fatal("非法初速没有独立恢复默认")
+		}
+		sv.SetInertiaParams(ScrollInertiaParams{VelocityScale: .85, DecelerationScale: invalid})
+		if sv.InertiaParams() != (ScrollInertiaParams{VelocityScale: .85, DecelerationScale: 1}) {
+			t.Fatal("非法阻力没有独立恢复默认")
+		}
+	}
+	sv.SetInertiaParams(ScrollInertiaParams{})
+	if sv.InertiaParams() != defaults {
+		t.Fatal("零值配置没有恢复默认")
+	}
+}
+
+func TestTouchInertiaDecelerationScale(t *testing.T) {
+	for _, goos := range []string{"android", "ios", "linux", "windows", "darwin"} {
+		t.Run(goos, func(t *testing.T) {
+			original := newTouchInertiaCurve(goos, 1000, 1)
+			coast := newTouchInertiaCurve(goos, 1000, .5)
+			ratio := 2.0
+			if goos == "android" {
+				ratio = math.Pow(2, 1/(androidFlingDecelerationRate-1))
+			}
+			if math.Abs(coast.duration.Seconds()-ratio*original.duration.Seconds()) > 3e-9 {
+				t.Fatal("阻力没有按平台模型延长时长", original, coast)
+			}
+			if math.Abs(coast.distance(coast.duration)-ratio*original.distance(original.duration)) > 1e-8 {
+				t.Fatal("阻力缩放没有保持模型的距离关系")
+			}
+			// 单独改变阻力不改变释放初速；1微秒内的位移应接近 v0*dt。
+			if displacement := 1000 * coast.distance(time.Microsecond); math.Abs(displacement-.001) > 1e-7 {
+				t.Fatal("修改阻力导致释放初速跳变", displacement)
+			}
+		})
+	}
+}
+
+func TestScrollViewInertiaParamsApplyOnNextRelease(t *testing.T) {
+	sv, w, _, advance := scrollMotionFixture(t)
+	flingScrollFixture(t, sv, w)
+	before := sv.motion
+	options := ScrollInertiaParams{VelocityScale: .5, DecelerationScale: .25}
+	sv.SetInertiaParams(options)
+	if sv.motion.kind != before.kind || sv.motion.velocity != before.velocity || sv.motion.curve != before.curve || sv.motion.target != before.target || sv.motion.revision != before.revision || sv.ScrollY() != 60 {
+		t.Fatal("配置变更重置或改写了当前运动")
+	}
+	advance(100 * time.Millisecond)
+	want := float32(60 + 75.1980606509956)
+	switch runtime.GOOS {
+	case "android":
+		want = 60 + 88.73692086708714
+	case "ios":
+		want = 60 + 90.62585078898718
+	}
+	if math.Abs(float64(sv.ScrollY()-want)) > .001 {
+		t.Fatal("配置修改影响了进行中的曲线", sv.ScrollY(), want)
+	}
+	sv.SetScrollY(0)
+	sv.SetScrollX(0)
+	flingScrollFixture(t, sv, w)
+	if sv.motion.velocity != (geometry.Point{X: 250, Y: 500}) {
+		t.Fatal("新释放未应用初速倍率", sv.motion.velocity)
+	}
+	wantCurve := newTouchInertiaCurve(runtime.GOOS, 500, .25)
+	if sv.motion.curve != wantCurve {
+		t.Fatal("新释放未应用阻力倍率", sv.motion.curve, wantCurve)
+	}
+	// 连续像素输入是系统提供的距离，不能再套用本地初速或阻力。
+	y := sv.ScrollY()
+	mustDispatch(t, w, events.WheelEvent{Position: geometry.Point{X: 50, Y: 50}, DeltaY: 7, Mode: events.WheelDeltaPixel, Continuity: events.WheelContinuityContinuous})
+	if sv.ScrollY() != y+7 || sv.motion.kind != scrollMotionIdle {
+		t.Fatal("本地惯性配置改变了系统连续位移", sv.ScrollY(), y)
+	}
+}
+
+func TestScrollViewTouchInertiaScaledSpeedLimits(t *testing.T) {
+	sv, w, _, _ := scrollMotionFixture(t)
+	flingScrollFixture(t, sv, w)
+	sv.stopScrollMotion()
+	sv.SetInertiaParams(ScrollInertiaParams{VelocityScale: math.MaxFloat32})
+	sv.startTouchInertia(geometry.Point{X: 500, Y: 1000})
+	speed := math.Hypot(float64(sv.motion.velocity.X), float64(sv.motion.velocity.Y))
+	if math.IsNaN(speed) || math.Abs(speed-scrollInertiaMaxSpeed) > .001 {
+		t.Fatal("倍率绕过了向量限速或溢出", sv.motion.velocity)
+	}
+	sv.stopScrollMotion()
+	sv.SetInertiaParams(ScrollInertiaParams{VelocityScale: .25})
+	sv.startTouchInertia(geometry.Point{Y: 100})
+	if sv.motion.kind != scrollMotionIdle {
+		t.Fatal("缩放后的初速绕过启动阈值")
 	}
 }
