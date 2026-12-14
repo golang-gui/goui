@@ -2445,15 +2445,15 @@ func flingScrollFixture(t *testing.T, sv *ScrollView, w *window) {
 }
 
 func TestTouchInertiaPlatformCurves(t *testing.T) {
-	// 固定参考值：Android 按 Flutter 3.29.0 ClampingScrollSimulation，
+	// 固定参考值：Android 按 Android 15 OverScroller 的控制点独立二分求值，
 	// iOS 按 0.998 的逐毫秒衰减率独立计算。时间窄化到纳秒的误差小于容差。
 	for _, tc := range []struct {
 		goos                       string
 		speed, seconds, at100, end float64
 	}{
-		{"android", 500, .2750714902987817, 38.227467332439716, 58.322296357213496},
-		{"android", 1000, .45823073446423984, 85.58069568672107, 194.31362127989584},
-		{"android", 3000, 1.0288999334662945, 280.43269885658776, 1308.9209669026377},
+		{"android", 500, 0.33327026489836276, 38.4113787004874, 58.32229635721348},
+		{"android", 1000, 0.5551817750854164, 88.73692086708714, 194.31362127989576},
+		{"android", 3000, 1.2465913970501308, 291.8353913740617, 1308.9209669026375},
 		{"ios", 500, 1.9540548385546919, 45.31292539449359, 244.75491825156283},
 		{"ios", 1000, 2.3002817396041833, 90.62585078898718, 494.50483483479024},
 		{"ios", 3000, 2.8490383945085207, 271.8775523669615, 1493.5045011676998},
@@ -2504,11 +2504,36 @@ func TestTouchInertiaPlatformCurves(t *testing.T) {
 	}
 }
 
+func TestTouchInertiaAndroidTail(t *testing.T) {
+	// Android 15 控制点独立高精度二分参考，保留释放后400–550 ms的低速尾段。
+	curve := newTouchInertiaCurve("android", 1000)
+	for _, sample := range []struct {
+		milliseconds int
+		want         float64
+	}{
+		{400, 187.1344548943109},
+		{450, 191.21731271457656},
+		{500, 193.50974262799852},
+		{550, 194.30690752691268},
+	} {
+		got := 1000 * curve.distance(time.Duration(sample.milliseconds)*time.Millisecond)
+		if math.Abs(got-sample.want) > 1e-5 {
+			t.Fatal("Android尾段提前结束或偏离原生样条", sample.milliseconds, got, sample.want)
+		}
+	}
+	// 最后一帧只剩亚像素位移；不能以有感速度切断后跳到终点。
+	end := 1000 * curve.distance(curve.duration)
+	last := 1000 * curve.distance(curve.duration-time.Second/60)
+	if remaining := end - last; remaining <= 0 || remaining > .1 {
+		t.Fatal("Android结束时仍有明显位移", remaining)
+	}
+}
+
 func TestScrollViewTouchInertiaMobileCurvesAndCadence(t *testing.T) {
 	for _, tc := range []struct {
 		goos       string
 		at100, end float32
-	}{{"android", 85.58069568672107, 194.31362127989584}, {"ios", 90.62585078898718, 494.50483483479024}} {
+	}{{"android", 88.73692086708714, 194.31362127989584}, {"ios", 90.62585078898718, 494.50483483479024}} {
 		for _, cadence := range []time.Duration{time.Second / 60, time.Second / 120, time.Second / 144, time.Second} {
 			t.Run(tc.goos+"/"+cadence.String(), func(t *testing.T) {
 				sv, w, _, advance := scrollMotionFixture(t)
@@ -2543,7 +2568,7 @@ func TestScrollViewTouchInertiaMobileAxisBounds(t *testing.T) {
 	for _, tc := range []struct {
 		goos       string
 		at100, end float32
-	}{{"android", 85.58069568672107, 194.31362127989584}, {"ios", 90.62585078898718, 494.50483483479024}} {
+	}{{"android", 88.73692086708714, 194.31362127989584}, {"ios", 90.62585078898718, 494.50483483479024}} {
 		t.Run(tc.goos, func(t *testing.T) {
 			sv, w, _, advance := scrollMotionFixture(t)
 			edge := sv.scrollRange().Width
@@ -2592,7 +2617,7 @@ func TestScrollViewTouchInertiaZoomCoordinates(t *testing.T) {
 	want := float32(30 + 37.5990303254978)
 	switch runtime.GOOS {
 	case "android":
-		want = 30 + 38.227467332439716
+		want = 30 + 38.4113787004874
 	case "ios":
 		want = 30 + 45.31292539449359
 	}
@@ -2617,8 +2642,21 @@ func TestScrollViewTouchInertiaMotionAndCadence(t *testing.T) {
 			switch runtime.GOOS {
 			case "android":
 				reference = func(seconds float64) float32 {
-					u := min(1, seconds/.45823073446423984)
-					return float32(60 + 194.31362127989584*(1-math.Pow(1-u, 2.3582018154259448)))
+					u := min(1, seconds/.5551817750854164)
+					// 独立按原始 Bezier 控制点二分反求时间，不调用生产求值器。
+					low, high := 0.0, 1.0
+					for range 40 {
+						q := (low + high) / 2
+						x := 3*q*(1-q)*((1-q)*.175+q*.35) + q*q*q
+						if x < u {
+							low = q
+						} else {
+							high = q
+						}
+					}
+					q := (low + high) / 2
+					y := 3*q*(1-q)*((1-q)*.5+q) + q*q*q
+					return float32(60 + 194.31362127989584*y)
 				}
 				wantEnd = 60 + 194.31362127989584
 			case "ios":
@@ -2640,6 +2678,147 @@ func TestScrollViewTouchInertiaMotionAndCadence(t *testing.T) {
 			}
 			if sv.motion.kind != scrollMotionIdle || sv.motion.frame != nil || math.Abs(float64(sv.ScrollY()-wantEnd)) > .001 {
 				t.Fatal("惯性未终止或帧率改变总距离", sv.ScrollY(), sv.motion)
+			}
+		})
+	}
+}
+
+func TestTouchScrollVelocityReleaseSamples(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		delay   time.Duration
+		fresh   bool
+		unknown bool
+		want    float32
+	}{
+		{"重复位置", 20 * time.Millisecond, false, false, 1000},
+		{"相同时间的重复位置", 0, false, false, 1000},
+		{"尚未停住", 49 * time.Millisecond, false, false, 1000},
+		{"停住再松手", 50 * time.Millisecond, false, false, 0},
+		{"长时间停住", 200 * time.Millisecond, false, false, 0},
+		{"新的末次位置", 20 * time.Millisecond, true, false, 1000},
+		{"未知释放时间", 0, false, true, 0},
+		{"倒序释放时间", -time.Millisecond, false, false, 0},
+		{"同时间的新位置", 0, true, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var tracker touchScrollVelocity
+			for i := range 4 {
+				tracker.add(events.PointerEvent{EventType: events.PointerMove, Timestamp: time.Second + time.Duration(i)*20*time.Millisecond, Position: geometry.Point{Y: -float32(i) * 20}})
+			}
+			at := time.Second + 60*time.Millisecond + tc.delay
+			if tc.unknown {
+				at = 0
+			}
+			y := float32(-60)
+			if tc.fresh {
+				y = -80
+			}
+			tracker.add(events.PointerEvent{EventType: events.PointerUp, Timestamp: at, Position: geometry.Point{Y: y}})
+			got := tracker.estimate()
+			if got.X != 0 || math.Abs(float64(got.Y-tc.want)) > .001 {
+				t.Fatal("抬手改变了真实末端速度或绕过停住保护", got, tc.want)
+			}
+			if !tc.fresh && !tc.unknown && tc.delay >= 0 && tracker.count != 4 {
+				t.Fatal("重复抬手位置成为了运动样本", tracker.count)
+			}
+		})
+	}
+}
+
+func TestTouchScrollVelocityQuadraticFit(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		times []int
+		point func(float32) geometry.Point
+		want  geometry.Point
+	}{
+		{"末段加速", []int{0, 20, 40, 60, 80}, func(ms float32) geometry.Point {
+			return geometry.Point{X: ms * ms / 400, Y: -ms * ms / 200}
+		}, geometry.Point{X: -400, Y: 800}},
+		{"非均匀采样", []int{0, 10, 30, 50, 80}, func(ms float32) geometry.Point {
+			return geometry.Point{X: ms * ms / 400, Y: -ms * ms / 200}
+		}, geometry.Point{X: -400, Y: 800}},
+		{"末段减速到零", []int{0, 20, 40, 60, 80}, func(ms float32) geometry.Point {
+			return geometry.Point{X: 4*ms/5 - ms*ms/200, Y: -8*ms/5 + ms*ms/100}
+		}, geometry.Point{}},
+		{"真实反向", []int{0, 20, 40, 60, 80}, func(ms float32) geometry.Point {
+			return geometry.Point{Y: ms*ms/100 - 4*ms/5}
+		}, geometry.Point{Y: -800}},
+		{"超过历史窗口", []int{0, 20, 40, 60, 80, 100, 120, 140, 160}, func(ms float32) geometry.Point {
+			return geometry.Point{X: ms * ms / 400, Y: -ms * ms / 200}
+		}, geometry.Point{X: -800, Y: 1600}},
+	} {
+		// 位置、时间原点不应影响导数；预期来自给定匀加速轨迹的解析速度。
+		for _, origin := range []time.Duration{time.Second, 1 << 60} {
+			t.Run(fmt.Sprintf("%s/%s", tc.name, origin), func(t *testing.T) {
+				var tracker touchScrollVelocity
+				for _, ms := range tc.times {
+					p := tc.point(float32(ms)).Add(geometry.Point{X: 1e6, Y: 2e6})
+					tracker.add(events.PointerEvent{EventType: events.PointerMove, Timestamp: origin + time.Duration(ms)*time.Millisecond, Position: p})
+				}
+				last := tracker.samples[tracker.count-1]
+				tracker.add(events.PointerEvent{EventType: events.PointerUp, Timestamp: last.at + 20*time.Millisecond, Position: last.point})
+				got := tracker.estimate()
+				if math.Abs(float64(got.X-tc.want.X)) > .001 || math.Abs(float64(got.Y-tc.want.Y)) > .001 {
+					t.Fatal("没有估算最后运动时刻的速度", got, tc.want)
+				}
+			})
+		}
+	}
+	t.Run("急停不反向且两轴独立", func(t *testing.T) {
+		var tracker touchScrollVelocity
+		for i, x := range []float32{0, 20, 40, 40, 40} {
+			tracker.add(events.PointerEvent{EventType: events.PointerMove, Timestamp: time.Second + time.Duration(i)*20*time.Millisecond, Position: geometry.Point{X: x, Y: -float32(i) * 20}})
+		}
+		last := tracker.samples[tracker.count-1]
+		tracker.add(events.PointerEvent{EventType: events.PointerUp, Timestamp: last.at + 5*time.Millisecond, Position: last.point})
+		if got := tracker.estimate(); got.X != 0 || math.Abs(float64(got.Y-1000)) > .001 {
+			t.Fatal("二阶外推使急停轴反向甩动或改变另一轴", got)
+		}
+	})
+	t.Run("近重合时间退回一阶", func(t *testing.T) {
+		var tracker touchScrollVelocity
+		for _, dt := range []time.Duration{0, time.Nanosecond, 20 * time.Millisecond} {
+			tracker.add(events.PointerEvent{EventType: events.PointerMove, Timestamp: time.Second + dt, Position: geometry.Point{Y: -float32(dt.Seconds() * 1000)}})
+		}
+		if got := tracker.estimate(); math.Abs(float64(got.Y-1000)) > .001 {
+			t.Fatal("退化拟合没有保留线性速度", got)
+		}
+	})
+	t.Run("少于三个运动样本不甩动", func(t *testing.T) {
+		var tracker touchScrollVelocity
+		tracker.add(events.PointerEvent{EventType: events.PointerDown, Timestamp: time.Second})
+		tracker.add(events.PointerEvent{EventType: events.PointerMove, Timestamp: time.Second + 20*time.Millisecond, Position: geometry.Point{Y: -20}})
+		tracker.add(events.PointerEvent{EventType: events.PointerUp, Timestamp: time.Second + 30*time.Millisecond, Position: geometry.Point{Y: -20}})
+		if got := tracker.estimate(); got != (geometry.Point{}) {
+			t.Fatal("重复抬手绕过最少运动采样数量", got)
+		}
+	})
+}
+
+func TestScrollViewTouchInertiaRepeatedRelease(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		t.Run(fmt.Sprint(held), func(t *testing.T) {
+			sv, w, _, _ := scrollMotionFixture(t)
+			timedScrollTouch(t, w, 1, events.PointerDown, time.Second, 80, 80)
+			timedScrollTouch(t, w, 1, events.PointerMove, time.Second+20*time.Millisecond, 80, 60)
+			timedScrollTouch(t, w, 1, events.PointerMove, time.Second+40*time.Millisecond, 80, 40)
+			timedScrollTouch(t, w, 1, events.PointerMove, time.Second+60*time.Millisecond, 80, 20)
+			at := time.Second + 80*time.Millisecond
+			if held {
+				at = time.Second + 110*time.Millisecond
+			}
+			timedScrollTouch(t, w, 1, events.PointerUp, at, 80, 20)
+			if sv.ScrollY() != 60 || len(w.dispatcher.touches) != 0 || sv.touch.gesture != nil {
+				t.Fatal("释放改变实际位置或保留原手势")
+			}
+			if held {
+				if sv.motion.kind != scrollMotionIdle {
+					t.Fatal("停住再松手仍然甩动", sv.motion)
+				}
+			} else if sv.motion.kind != scrollMotionInertia || sv.motion.velocity.Y != 1000 {
+				t.Fatal("重复抬手降低了惯性初速", sv.motion)
 			}
 		})
 	}

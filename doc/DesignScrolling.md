@@ -477,15 +477,23 @@ GOUI 的直接触摸惯性，不禁用系统交付的触控板 momentum。
 - 仅正常获胜的直接触摸滚动在 Up 后估算速度。Cancel、失败竞争、缺少有效时间
   或不足采样不启动惯性。Up 完成最后实际位置更新后结束原手势；后续活动不保留
   指针捕获、不伪造 Move、不向父视口交接速度。
-- 最近100 ms最多保留16个样本，以时间和原始指针位置做线性拟合；至少3个不同
-  时间样本且跨度达到12 ms。未知、重复、倒序或非有限位置会重置历史；无效坐标
-  同时终止当前滚动手势，不能污染位置。重新获得足够有效样本后可恢复估算。
+- 最近100 ms最多保留16个运动样本，至少3个不同时间样本且跨度达到12 ms。
+  对时间和原始指针位置做二阶最小二乘拟合，取最后运动时刻的导数，表达末段
+  加速、减速和反向；时间归一化并正交化二次项，近退化时回退到一阶拟合。
+  单调运动的拟合结果不得产生反向惯性。运动采样的未知、重复、倒序时间或
+  非有限位置会重置历史；无效坐标同时终止当前滚动手势，不能污染位置。
+  重新获得足够有效样本后可恢复估算。
+- Up重复最后位置时不新增运动样本，允许它与最后Move具有相同时间；仍保留原生
+  释放时间用于停住判定，不把停留到抬手的时间摊入运动速度。Up带新位置时继续
+  更新实际位置并参与有效运动采样，不直接丢弃末次位移。
 - 连续相同位置至少50 ms，或释放前已没有近期移动时不甩动。两轴最大初速低于
   40 DIP/s不启动，向量速度上限8000 DIP/s；本阶段不把原生历史批次补成虚构样本。
-- 减速采用 GUI 内的私有解析曲线，t 单位为秒，位置与速度使用 DIP 和 DIP/s。
+- 减速采用 GUI 内的私有连续曲线，t 单位为秒，位置与速度使用 DIP 和 DIP/s。
   释放时按平台预设与两轴最大初速确定曲线，后续只按真实经过时间求值：
-  Android 参考 Flutter 3.29.0 的 Android 风格近似，摩擦系数为0.015，速度在有限
-  时长内自然降到零，持续时间及距离随初速变化；iOS 参考正常减速率0.998，采用
+  Android 参考 Android 15 OverScroller 的样条模型，摩擦系数为0.015，控制点为
+  `(0.175, 0.5)`、`(0.35, 1)`，速度在有限时长内自然降到零，持续时间及距离随
+  初速变化。直接求解连续样条，不照搬原生整数像素、毫秒及100项查表的量化；
+  iOS 参考正常减速率0.998，采用
   `k=-1000*log(0.998)`、`v(t)=v0*exp(-k*t)`。其他平台的原始触摸保留 `k=6`
   的指数预设。指数曲线在两轴最大速度下降到10 DIP/s时截断，末帧到达截断目标，
   不跳到无限时间终点。参考常量直接作为 GUI 预设，不增加原生对象或运行时查询，
@@ -511,11 +519,18 @@ GOUI 的直接触摸惯性，不禁用系统交付的触控板 momentum。
   其越界振子或照搬参数；这是源码行为，不是本项目的性能对照结果。
 - Flutter **3.29.0** 的 [VelocityTracker](https://github.com/flutter/flutter/blob/3.29.0/packages/flutter/lib/src/gestures/velocity_tracker.dart)
   使用近期带时间位置历史；[滚动活动](https://github.com/flutter/flutter/blob/3.29.0/packages/flutter/lib/src/widgets/scroll_position_with_single_context.dart)
-  区分直接拖动与释放后活动。GOUI采用相同职责边界，但仅实现私有运动状态与简单
-  线性拟合，不引入其活动继承体系或完整 Physics API。
-- Flutter **3.29.0** 的 [ClampingScrollSimulation](https://github.com/flutter/flutter/blob/3.29.0/packages/flutter/lib/src/widgets/scroll_simulation.dart#L134)
-  参考 Android OverScroller，但为自身滚动协议调整速度曲线；GOUI采用其解析近似
-  作为 Android 预设。iOS 的正常减速率与指数求值还可对照 Compose Multiplatform
+  区分直接拖动与释放后活动。GOUI采用相同职责边界，但仅实现私有运动状态，
+  不引入其活动继承体系或完整 Physics API。
+- Android **15.0.0_r1** 的 [VelocityTracker](https://android.googlesource.com/platform/frameworks/native/+/android-15.0.0_r1/libs/input/VelocityTracker.cpp#68)
+  默认对位置轴采用二阶最小二乘，并在Up时保留最后运动速度、单独判断是否停住。
+  GOUI参考这两个职责，保留自身的3样本／12 ms门槛、50 ms停住判定和速度上限；
+  不把原生Up的重复位置当成新位移，也不承诺完全复刻原生估速和历史采样。
+- Android **15.0.0_r1** 的 [OverScroller](https://android.googlesource.com/platform/frameworks/base/+/android-15.0.0_r1/core/java/android/widget/OverScroller.java#583)
+  提供 Android 预设的摩擦、时长、距离及样条控制点。GOUI保留该连续模型，用DIP
+  表达系数，不创建原生滚动对象或运行时读取参数，不包含厂商专有调参。
+  Flutter **3.29.0** 的 [ClampingScrollSimulation](https://github.com/flutter/flutter/blob/3.29.0/packages/flutter/lib/src/widgets/scroll_simulation.dart#L134)
+  为支持其滚动协议改变曲线：总距离相同，但比原生更早结束。GOUI没有该协议约束，
+  采用原始样条以保留较长的低速尾段。iOS 的正常减速率与指数求值还可对照 Compose Multiplatform
   [固定源码快照](https://github.com/JetBrains/compose-multiplatform-core/blob/3a6372f1d11e9493032b9fe4e0a9b8658186586a/compose/foundation/foundation/src/iosMain/kotlin/androidx/compose/foundation/cupertino/CupertinoScrollDecayAnimationSpec.ios.kt#L33)。
   这些是源码模型参考，不代表 GOUI 的真机手感已经通过验收。
 - Qt **6.8** [QScroller.handleInput](https://doc.qt.io/qt-6.8/qscroller.html#handleInput)

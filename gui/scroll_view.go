@@ -1532,6 +1532,7 @@ const (
 	scrollInertiaMinSpeed  = 40.0
 	scrollInertiaStopSpeed = 10.0
 	scrollInertiaMaxSpeed  = 8000.0
+	touchScrollStoppedTime = 50 * time.Millisecond
 )
 
 func (sv *ScrollView) startTouchInertia(velocity geometry.Point) {
@@ -1572,6 +1573,7 @@ type touchScrollSample struct {
 type touchScrollVelocity struct {
 	samples [16]touchScrollSample
 	count   int
+	latest  time.Duration
 }
 
 func (v *touchScrollVelocity) add(e events.PointerEvent) {
@@ -1579,9 +1581,19 @@ func (v *touchScrollVelocity) add(e events.PointerEvent) {
 		v.count = 0
 		return
 	}
-	if v.count > 0 && e.Timestamp <= v.samples[v.count-1].at {
-		v.count = 0
+	if v.count > 0 {
+		last := v.samples[v.count-1]
+		repeatedUp := e.EventType == events.PointerUp && e.Position == last.point
+		if e.Timestamp < v.latest || e.Timestamp == v.latest && !repeatedUp {
+			v.count = 0
+		} else if repeatedUp {
+			// Liftoff can repeat the last position, including its timestamp.
+			// Keep the last movement velocity; only advance the stopped clock.
+			v.latest = e.Timestamp
+			return
+		}
 	}
+	v.latest = e.Timestamp
 	first := 0
 	for first < v.count && e.Timestamp-v.samples[first].at > 100*time.Millisecond {
 		first++
@@ -1602,7 +1614,8 @@ func (v *touchScrollVelocity) estimate() geometry.Point {
 	}
 	points := v.samples[:v.count]
 	last := points[len(points)-1]
-	if last.at-points[0].at < 12*time.Millisecond {
+	span := last.at - points[0].at
+	if span < 12*time.Millisecond {
 		return geometry.Point{}
 	}
 	// A held finger does not preserve an earlier fling velocity on release.
@@ -1610,12 +1623,12 @@ func (v *touchScrollVelocity) estimate() geometry.Point {
 	for moved > 0 && points[moved-1].point == last.point {
 		moved--
 	}
-	if last.at-points[moved].at >= 50*time.Millisecond {
+	if v.latest-points[moved].at >= touchScrollStoppedTime {
 		return geometry.Point{}
 	}
 	var mt, mx, my float64
 	for _, p := range points {
-		mt += (p.at - last.at).Seconds()
+		mt += float64(p.at-last.at) / float64(span)
 		mx += float64(p.point.X)
 		my += float64(p.point.Y)
 	}
@@ -1623,17 +1636,52 @@ func (v *touchScrollVelocity) estimate() geometry.Point {
 	mt /= n
 	mx /= n
 	my /= n
-	var variance, cx, cy float64
-	for _, p := range points {
-		dt := (p.at - last.at).Seconds() - mt
+	var variance, cx, cy, cubic float64
+	var minDX, maxDX, minDY, maxDY float64
+	for i, p := range points {
+		dt := float64(p.at-last.at)/float64(span) - mt
 		variance += dt * dt
 		cx += dt * (float64(p.point.X) - mx)
 		cy += dt * (float64(p.point.Y) - my)
+		cubic += dt * dt * dt
+		if i > 0 {
+			dx := float64(p.point.X) - float64(points[i-1].point.X)
+			dy := float64(p.point.Y) - float64(points[i-1].point.Y)
+			minDX, maxDX = min(minDX, dx), max(maxDX, dx)
+			minDY, maxDY = min(minDY, dy), max(maxDY, dy)
+		}
 	}
 	if variance <= 0 {
 		return geometry.Point{}
 	}
-	x, y := -cx/variance, -cy/variance
+	x, y := cx/variance, cy/variance
+	// Fit a quadratic and evaluate its derivative at the last movement.
+	// Normalize time and orthogonalize its square against the constant
+	// and linear terms, avoiding an ill-conditioned normal-equation solve.
+	meanSquare, linear := variance/n, cubic/variance
+	var square, qx, qy float64
+	for _, p := range points {
+		dt := float64(p.at-last.at)/float64(span) - mt
+		q := dt*dt - meanSquare - linear*dt
+		square += q * q
+		qx += q * (float64(p.point.X) - mx)
+		qy += q * (float64(p.point.Y) - my)
+	}
+	// Fall back to the linear fit when timestamps nearly coincide.
+	if square > 1e-12*variance {
+		derivative := -2*mt - linear
+		x += qx / square * derivative
+		y += qy / square * derivative
+	}
+	// A quadratic may overshoot at an abrupt stop. Monotonic samples do not
+	// justify flinging in the opposite direction; actual reversals remain valid.
+	if x < 0 && minDX >= 0 || x > 0 && maxDX <= 0 {
+		x = 0
+	}
+	if y < 0 && minDY >= 0 || y > 0 && maxDY <= 0 {
+		y = 0
+	}
+	x, y = -x/span.Seconds(), -y/span.Seconds()
 	speed := math.Hypot(x, y)
 	if speed > scrollInertiaMaxSpeed {
 		x *= scrollInertiaMaxSpeed / speed
