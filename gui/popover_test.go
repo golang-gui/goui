@@ -40,6 +40,12 @@ type popoverMeasureWidget struct {
 func TestWindowPopoversFollowVisibleLifetime(t *testing.T) {
 	p, native, _, app := placementFixture(t, geometry.Rect(0, 0, 1000, 1000))
 	w := app.windows[0]
+	maps, unmaps := 0, 0
+	p.Widget().ConnectMap(func() { maps++ })
+	p.Widget().ConnectUnmap(func() { unmaps++ })
+	if IsMapped(p.Widget()) {
+		t.Fatal("未显示的 Popover 不应映射内容")
+	}
 	if len(w.Popovers()) != 0 {
 		t.Fatal("unshown popover was enumerated")
 	}
@@ -57,7 +63,13 @@ func TestWindowPopoversFollowVisibleLifetime(t *testing.T) {
 	if err := p.Show(); err != nil || len(w.Popovers()) != 1 {
 		t.Fatal("repeated Show registered the same object twice")
 	}
+	if maps != 1 || unmaps != 0 || !IsMapped(p.Widget()) {
+		t.Fatal("重复显示应仅触发一次 Map")
+	}
 	p.Hide()
+	if maps != 1 || unmaps != 1 || IsMapped(p.Widget()) {
+		t.Fatal("隐藏时应解除内容映射")
+	}
 	if len(w.Popovers()) != 0 {
 		t.Fatal("hidden popover retained by window")
 	}

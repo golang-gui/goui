@@ -297,7 +297,10 @@ func (w *surfaceBase) observeVisibility(visible bool) {
 		}
 		w.cancelInput(GestureInterrupted)
 		w.overlayInput = overlayInputState{}
-
+	}
+	syncRootMapping(w.Widget())
+	if host := w.managed(); host != nil && host.controls != nil {
+		host.controls.syncMapping()
 	}
 }
 
@@ -341,10 +344,16 @@ func (w *surfaceBase) SetWidget(widget Widget) {
 	if w.root != nil {
 		w.root.base().detachRoot(w.root)
 	}
-	if widget != nil {
-		adoptWidget(widget, w.owner())
+	if w.destroyed {
+		return
 	}
 	w.root = widget
+	if widget != nil {
+		adoptWidget(widget, w.owner())
+		if w.destroyed || w.root != widget {
+			return
+		}
+	}
 	modalChanged(w.owner())
 	ensureModal(w.owner())
 	w.dragControllersChanged()

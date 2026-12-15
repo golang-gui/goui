@@ -1846,3 +1846,67 @@ func TestButtonCombinedFocusPart(t *testing.T) {
 		t.Fatal("focus Part 没有收到悬停与键盘焦点组合")
 	}
 }
+
+func TestWidgetPresentationLifecycle(t *testing.T) {
+	win := testWindowWithSurface(&window{})
+	defer win.Destroy()
+	root, left, right, child := newTestWidget(), newTestWidget(), newTestWidget(), newTestWidget()
+	root.AddChild(left)
+	root.AddChild(right)
+	left.AddChild(child)
+	right.SetVisible(false)
+	var events []string
+	child.ConnectMount(func() { events = append(events, "mount") })
+	child.ConnectMap(func() {
+		if !IsMapped(child) {
+			t.Fatal("Map 未发布状态")
+		}
+		events = append(events, "map")
+	})
+	child.ConnectUnmap(func() {
+		if IsMapped(child) || child.Root() == nil {
+			t.Fatal("Unmap 状态或宿主错误")
+		}
+		events = append(events, "unmap")
+	})
+	child.ConnectUnmount(func() { events = append(events, "unmount") })
+	if !IsVisible(child) || IsMapped(child) || IsVisible(nil) || IsMapped(nil) {
+		t.Fatal("脱离窗口时逻辑可见性与映射混淆")
+	}
+	win.SetWidget(root)
+	if IsMapped(child) {
+		t.Fatal("隐藏宿主不应映射")
+	}
+	win.observeVisibility(true)
+	win.observeVisibility(true)
+	child.Arrange(geometry.Rect(-200, -200, 0, 0))
+	if !IsMapped(child) || IsDrawable(child) {
+		t.Fatal("零面积应保持映射")
+	}
+	right.AddChild(child)
+	if IsVisible(child) || IsMapped(child) || !child.Visible() {
+		t.Fatal("同树移到隐藏父控件未更新状态")
+	}
+	right.SetVisible(true)
+	left.AddChild(child)
+	win.observeVisibility(false)
+	win.observeVisibility(true)
+	win.SetWidget(nil)
+	if want := []string{"mount", "map", "unmap", "map", "unmap", "map", "unmap", "unmount"}; !slices.Equal(events, want) {
+		t.Fatalf("生命周期 %v，期望 %v", events, want)
+	}
+}
+
+func TestMapCallbackCanHideParent(t *testing.T) {
+	win := testWindowWithSurface(&window{})
+	defer win.Destroy()
+	root, child := newTestWidget(), newTestWidget()
+	root.AddChild(child)
+	win.SetWidget(root)
+	child.ConnectMap(func() { root.SetVisible(false) })
+	child.ConnectMap(func() { t.Fatal("隐藏后仍发出过期的映射通知") })
+	win.observeVisibility(true)
+	if IsMapped(root) || IsMapped(child) {
+		t.Fatal("回调隐藏父控件后仍处于映射状态")
+	}
+}

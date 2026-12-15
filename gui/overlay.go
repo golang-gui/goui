@@ -143,7 +143,7 @@ func (o *Overlay) ConnectOverlayPosition(child Widget,
 	handle := entry.position.Connect(func(available, size geometry.Size, position *geometry.Point) {
 		// A preceding callback may have destroyed the window or detached the
 		// child. Do not invoke subsequent user code on stale layout state.
-		if o.overlay(child) == entry && o.Visible() && child.Visible() {
+		if o.overlay(child) == entry && o.Visible() && windowVisible(child) {
 			fn(available, size, position)
 		}
 	})
@@ -158,7 +158,7 @@ func (o *Overlay) Measure(c layout.Constraint) layout.Measurement {
 	}
 	c = o.layoutConstraint(c)
 	var measured layout.Measurement
-	if child := o.Child(); child != nil && child.Visible() {
+	if child := o.Child(); child != nil && windowVisible(child) {
 		measured = measureWidget(child, c)
 	}
 	return measured.Constrain(c)
@@ -170,15 +170,15 @@ func (o *Overlay) Arrange(rect geometry.Rectangle) {
 	if o.destroyed || !o.Visible() {
 		return
 	}
-	if child := o.Child(); child != nil && child.Visible() {
+	if child := o.Child(); child != nil && windowVisible(child) {
 		measureWidget(child, layout.Tight(rect.Size))
-		if !o.destroyed && o.Child() == child && child.Visible() {
+		if !o.destroyed && o.Child() == child && windowVisible(child) {
 			child.Arrange(geometry.Rectangle{Size: rect.Size})
 		}
 	}
 	for _, child := range o.Children() {
 		entry := o.overlay(child)
-		if entry == nil || !child.Visible() {
+		if entry == nil || !windowVisible(child) {
 			continue
 		}
 		constraint := layout.Loose(rect.Size)
@@ -186,12 +186,12 @@ func (o *Overlay) Arrange(rect geometry.Rectangle) {
 			constraint = layout.Tight(rect.Size)
 		}
 		measured := measureWidget(child, constraint)
-		if o.overlay(child) != entry || !child.Visible() {
+		if o.overlay(child) != entry || !windowVisible(child) {
 			continue
 		}
 		position := geometry.Point{}
 		entry.position.Emit(rect.Size, measured.Size, &position)
-		if o.overlay(child) != entry || !o.Visible() || !child.Visible() {
+		if o.overlay(child) != entry || !o.Visible() || !windowVisible(child) {
 			continue
 		}
 		child.Arrange(geometry.Rectangle{

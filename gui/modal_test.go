@@ -602,3 +602,24 @@ func TestModalFocusPoliciesForInitialAndRestore(t *testing.T) {
 		t.Fatal("模态直接子树遍历绕过了祖先限制")
 	}
 }
+
+func TestModalContentRevealRestoresFocus(t *testing.T) {
+	w, _, back, layer, a, b, scope := modalFixture(t)
+	card := newTestWidget()
+	layer.AddChild(card)
+	card.AddChild(a)
+	card.AddChild(b)
+	layer.SetVisible(true)
+	card.SetVisible(false)
+	if !scope.Active() || w.FocusedWidget() != nil {
+		t.Fatal("隐藏内容时应维持模态且移除焦点")
+	}
+	card.SetVisible(true)
+	if w.FocusedWidget() != a {
+		t.Fatal("模态边界未改变时重开内容没有恢复焦点")
+	}
+	layer.SetVisible(false)
+	if layer.Visible() || scope.Active() || w.FocusedWidget() != back {
+		t.Fatal("隐藏模态层后未恢复背景焦点")
+	}
+}

@@ -365,7 +365,7 @@ func resetModalInput(h modalHost) {
 }
 
 func firstModalFocus(w Widget) Widget {
-	if w == nil || !focusContainmentAllowed(w) || !w.Visible() || !IsEnabled(w) {
+	if w == nil || !focusContainmentAllowed(w) || !windowVisible(w) || !IsEnabled(w) {
 		return nil
 	}
 	if w.Focusable() {

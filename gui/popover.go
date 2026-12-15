@@ -640,6 +640,10 @@ func (p *popover) Show() error {
 		p.frameSuspended = false
 		p.layoutDirty = true
 		p.frameRequester = native
+		syncRootMapping(p.Widget())
+		if p.destroyed || p.lifecycle != epoch || !p.visible {
+			return ErrPopoverSuperseded
+		}
 		return nil
 	}); err != nil {
 		if p.lifecycle == epoch && p.presentation == native && p.visible {
@@ -683,6 +687,7 @@ func (p *popover) Hide() {
 	if owner := surfaceCore(p.owner); owner != nil {
 		owner.removePopover(p)
 	}
+	syncRootMapping(p.Widget())
 	p.resetInput()
 	// Focus callbacks may reopen this same surface or replace its resources.
 	// Complete the old notification without hiding that new presentation.
@@ -860,6 +865,7 @@ func (p *popover) releasePresentation() {
 	if owner := surfaceCore(p.owner); owner != nil {
 		owner.removePopover(p)
 	}
+	syncRootMapping(p.Widget())
 	p.resetInput()
 	p.drag.destroy()
 	if p.hUnmount != nil {
