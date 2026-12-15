@@ -328,10 +328,12 @@ func TestOverlayRejectsInvalidChildren(t *testing.T) {
 
 func TestOverlayTreeOrderPaintingClippingAndSnapshot(t *testing.T) {
 	o := NewOverlay()
+	o.SetClipMode(ClipChildren)
 	first := newPainterTestWidget(fillAt(1))
 	second := newPainterTestWidget(fillAt(2))
 	main := newPainterTestWidget(fillAt(3))
 	for _, child := range []Widget{first, second} {
+		child.SetClipMode(ClipSelf)
 		child.SetMinSize(geometry.Size{Width: 30, Height: 20})
 		o.AddOverlay(child)
 	}

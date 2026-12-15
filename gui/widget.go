@@ -14,6 +14,18 @@ import (
 	"github.com/golang-gui/goui/style"
 )
 
+// ClipMode selects which paint callbacks are clipped to a widget's allocation.
+// Empty allocations always suppress painting of the entire subtree.
+// The flags are independent and do not affect layout or hit testing.
+type ClipMode uint8
+
+const (
+	ClipNone     ClipMode = 0      // Inherit only the host and ancestor clips.
+	ClipSelf     ClipMode = 1 << 0 // Restrict this widget's Paint callback.
+	ClipChildren ClipMode = 1 << 1 // Restrict all descendant callbacks.
+	ClipAll               = ClipSelf | ClipChildren
+)
+
 type Widget interface {
 	base() *WidgetBase
 
@@ -73,6 +85,9 @@ type Widget interface {
 
 	Rect() geometry.Rectangle
 
+	ClipMode() ClipMode
+	SetClipMode(ClipMode)
+
 	EventControllers() []EventController
 	AddEventController(EventController)
 	RemoveEventController(EventController)
@@ -121,7 +136,7 @@ type Widget interface {
 	// on Paint running for every host frame.
 	Paint(p Painter)
 	RequestLayout()
-	// RequestPaint invalidates visual content. A known, fully clipped allocation
+	// RequestPaint invalidates visual content. A fully clipped Paint callback
 	// need not wake the host. Pending layout/style work is still processed, and
 	// the next visible paint reads the widget's latest state and dirty caches.
 	RequestPaint()
@@ -186,6 +201,7 @@ type WidgetBase struct {
 	pointerFocusBlocked bool
 	state               style.State
 	rect                geometry.Rectangle
+	clipMode            ClipMode
 	parentWidget        Widget
 	parentRoot          Root
 	children            []Widget
@@ -210,6 +226,22 @@ type WidgetBase struct {
 	destroyed           bool
 	reparenting         bool
 	unmounting          bool
+}
+
+// ClipMode returns the allocation clip flags. The zero value is ClipNone.
+func (w *WidgetBase) ClipMode() ClipMode { return w.clipMode }
+
+// SetClipMode changes paint clipping without changing layout. Unknown bits are ignored.
+func (w *WidgetBase) SetClipMode(mode ClipMode) {
+	mode &= ClipAll
+	if w.destroyed || w.clipMode == mode {
+		return
+	}
+	w.clipMode = mode
+	// The old overflow or a descendant may be visible even if self is now clipped.
+	if root := w.root(); root != nil {
+		_ = root.RequestPaint()
+	}
 }
 
 func (w *WidgetBase) base() *WidgetBase {
@@ -746,8 +778,10 @@ func (w *WidgetBase) RequestPaint() {
 }
 
 // IsDrawable reports whether widget has a potentially drawable screen area in
-// its current allocation. It intersects ancestor structural bounds and the
-// host's prepared screen clip; it never flushes layout or queries native
+// its own Paint callback. An empty allocation on the widget or any ancestor
+// excludes it. Otherwise, only ClipSelf and ancestors with ClipChildren
+// narrow the host's prepared screen clip. An offscreen allocation may still
+// paint into the clip. The query never flushes layout or queries native
 // occlusion. Pending allocations may differ from this observation.
 //
 // Detached, hidden, destroyed and fully clipped widgets return false. Built-in
@@ -781,28 +815,29 @@ func IsDrawable(widget Widget) bool {
 		}
 		clip = content.Rect()
 	}
-	_, clip = allocatedWidgetClip(widget, clip)
+	_, clip, _ = allocatedWidgetClips(widget, clip)
 	return !emptyRect(clip)
 }
 
-func allocatedWidgetClip(widget Widget, clip geometry.Rectangle) (widgetOrigin, geometry.Rectangle) {
+func allocatedWidgetClips(widget Widget, clip geometry.Rectangle) (widgetOrigin, geometry.Rectangle, geometry.Rectangle) {
 	base := widget.base()
 	if base.destroyed || base.unmounting || !windowVisible(widget) {
-		return widgetOrigin{}, geometry.Rectangle{}
+		return widgetOrigin{}, geometry.Rectangle{}, geometry.Rectangle{}
 	}
 	var origin widgetOrigin
 	if parent := base.parentWidget; parent != nil {
-		origin, clip = allocatedWidgetClip(parent, clip)
+		origin, _, clip = allocatedWidgetClips(parent, clip)
 		origin = origin.forChildren(parent)
 	} else {
 		origin = rootWidgetOrigin(base.parentRoot)
 	}
 	if emptyRect(clip) {
-		return origin, clip
+		return origin, clip, clip
 	}
 	rect := widget.Rect()
 	origin = origin.child(rect.Pos)
-	return origin, intersectScaledRect(clip, origin.point(), origin.factor(), geometry.Rectangle{Size: rect.Size})
+	selfClip, childClip := paintClips(widget, origin, rect.Size, clip)
+	return origin, selfClip, childClip
 }
 
 // liveRoot returns root, or nil if it has been destroyed — letting a host drop

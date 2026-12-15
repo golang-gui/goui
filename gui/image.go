@@ -20,6 +20,7 @@ type Image struct {
 
 func NewImage(img image.Image) *Image {
 	widget := &Image{img: img}
+	widget.SetClipMode(ClipSelf)
 	widget.ConnectUnmount(widget.releaseImage)
 	return widget
 }

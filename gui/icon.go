@@ -46,6 +46,7 @@ type Icon struct {
 // Source data can be shared; native images are per Widget.
 func NewIcon(source IconSource) *Icon {
 	i := &Icon{source: source, size: 16}
+	i.SetClipMode(ClipSelf)
 	i.ConnectUnmount(i.clearImageCache)
 	return i
 }

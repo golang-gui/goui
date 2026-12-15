@@ -25,6 +25,7 @@ type BorderBox struct {
 
 func NewBorderBox() *BorderBox {
 	b := &BorderBox{resizable: true, resizeWidth: 6}
+	b.SetClipMode(ClipChildren)
 	b.ConnectMount(b.mountChrome)
 	b.ConnectUnmount(func() {
 		if b.connection != nil {
@@ -33,6 +34,13 @@ func NewBorderBox() *BorderBox {
 		}
 	})
 	return b
+}
+
+func (b *BorderBox) childClipRect() geometry.Rectangle {
+	if child := b.liveChild(); child != nil {
+		return child.Rect()
+	}
+	return geometry.Rectangle{}
 }
 
 func (b *BorderBox) Child() Widget { return b.child }

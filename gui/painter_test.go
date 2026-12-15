@@ -111,6 +111,7 @@ func TestPainterRestoresParentStateBeforePaintingChild(t *testing.T) {
 	child := newPainterTestWidget(func(p Painter) {
 		p.FillRect(geometry.Rect(0, 0, 30, 20), graphics.RGB(1, 2, 3))
 	})
+	child.SetClipMode(ClipSelf)
 	parent.Arrange(geometry.Rect(5, 5, 100, 80))
 	child.Arrange(geometry.Rect(20, 10, 30, 20))
 	parent.AddChild(child)
@@ -137,6 +138,7 @@ func TestPainterStructuralViewportClipDoesNotMoveWithContent(t *testing.T) {
 	content := newPainterTestWidget(func(p Painter) {
 		p.FillRect(geometry.Rect(0, 0, 100, 300), graphics.RGB(1, 2, 3))
 	})
+	viewport.SetClipMode(ClipChildren)
 	root.Arrange(bounds)
 	viewport.Arrange(geometry.Rect(20, 20, 100, 100))
 	content.Arrange(geometry.Rect(0, -50, 100, 300))
@@ -166,6 +168,9 @@ func TestPainterKeepsFractionalIntersectionsUntilBackend(t *testing.T) {
 		p.FillRect(geometry.Rect(0, 0, 20, 20), graphics.RGB(255, 0, 0))
 	})
 	outside := newPainterTestWidget(fillAt(2))
+	parent.SetClipMode(ClipChildren)
+	child.SetClipMode(ClipSelf)
+	outside.SetClipMode(ClipSelf)
 	parent.Arrange(geometry.Rect(10.25, 20.25, 10.5, 10.5))
 	child.Arrange(geometry.Rect(-.5, .5, 11.5, 11.5))
 	outside.Arrange(geometry.Rect(10.625, 0, .125, 1))
@@ -221,6 +226,7 @@ func TestPainterSaveRestoreRestoresClipAndTransform(t *testing.T) {
 		p.Restore()
 		p.FillRect(geometry.Rect(5, 0, 1, 1), graphics.RGB(1, 2, 3))
 	})
+	widget.SetClipMode(ClipSelf)
 	widget.Arrange(geometry.Rect(10, 5, 80, 70))
 
 	paintWidget(widget, newPainter(backend, bounds))
@@ -467,6 +473,7 @@ func TestPainterBoxShadowUsesLocalStateAndSuppressesEmptyClip(t *testing.T) {
 		p.SetClipRect(geometry.Rect(200, 200, 1, 1))
 		p.DrawBoxShadow(geometry.Rect(4, 5, 20, 10), geometry.UniformCornerRadius(3), shadow)
 	})
+	widget.SetClipMode(ClipSelf)
 	widget.Arrange(geometry.Rect(10, 15, 80, 60))
 	paintWidget(widget, newPainter(backend, geometry.Rect(0, 0, 200, 200)))
 	if len(backend.shadows) != 1 {
@@ -596,6 +603,10 @@ func TestDrawableMatchesStructuralPaintWithoutContainerTypes(t *testing.T) {
 	content := &painterTestContainer{}
 	inside, partial, outside := newPainterTestWidget(nil), newPainterTestWidget(nil), newPainterTestWidget(nil)
 	escape := newPainterTestWidget(nil)
+	viewport.SetClipMode(ClipChildren)
+	outside.SetClipMode(ClipAll)
+	inside.SetClipMode(ClipSelf)
+	partial.SetClipMode(ClipSelf)
 	root.AddChild(viewport)
 	viewport.AddChild(content)
 	content.AddChild(inside)
@@ -658,6 +669,7 @@ func TestDrawableFiltersOnlyStableWidgetPaintRequests(t *testing.T) {
 	w := testWindowWithSurface(&window{surfaceBase: surfaceBase{rootBase: rootBase{app: app, width: 100, height: 80, painter: &recordingPainterBackend{}}}})
 	root := &painterTestContainer{}
 	child := newPainterTestWidget(nil)
+	child.SetClipMode(ClipSelf)
 	root.AddChild(child)
 	w.SetWidget(root)
 	t.Cleanup(func() { w.SetWidget(nil) })
@@ -734,6 +746,7 @@ func TestDrawableDoesNotRestrictRenderWidgetTarget(t *testing.T) {
 				p.SetTransform(geometry.Translate(1, 1))
 				p.FillRect(geometry.Rect(0, 0, 8, 6), value)
 			})
+			child.SetClipMode(ClipSelf)
 			root.AddChild(child)
 			w.SetWidget(root)
 			defer w.SetWidget(nil)
@@ -1193,6 +1206,7 @@ func TestListAllocationHistorySharesCoordinates(t *testing.T) {
 		delegate.offset = offset
 		list.LayoutVisible(geometry.Size{Width: 8192, Height: 20}, geometry.Point{})
 		row := list.items[0]
+		row.SetClipMode(ClipSelf)
 		if index == 0 {
 			first = row.Rect()
 			row.AddEventController(newRecordingController("row", PhaseTarget, new([]string), func(ctx EventContext) {
@@ -1251,6 +1265,7 @@ func TestWidgetCoordinatesPreserveNestedCancellation(t *testing.T) {
 	}}})
 	root, middle := new(painterTestContainer), new(painterTestContainer)
 	child := newPainterTestWidget(fillAt(0))
+	child.SetClipMode(ClipSelf)
 	root.AddChild(middle)
 	middle.AddChild(child)
 	win.SetWidget(root)
@@ -1294,6 +1309,7 @@ func TestWidgetCoordinatesUseParentRect(t *testing.T) {
 	root := new(painterTestContainer)
 	parent := &painterRectWidget{allocation: geometry.Rect(5.25, 2, 20, 15)}
 	child := newPainterTestWidget(fillAt(0))
+	child.SetClipMode(ClipSelf)
 	root.AddChild(parent)
 	parent.WidgetBase.AddChild(parent, child)
 	win.SetWidget(root)
@@ -1361,6 +1377,7 @@ func TestScrolledAllocationClearsOnArrangeAndReparent(t *testing.T) {
 // 映射后和视口重叠的裁剪矩形，在逻辑空间仅接触边缘；后端不得收到绘制。
 func TestScrolledExplicitClipRejectsLogicallyEmptyIntersection(t *testing.T) {
 	root := new(testViewport)
+	root.SetClipMode(ClipChildren)
 	root.Arrange(geometry.Rect(0, 0, 10, 10))
 	item := newPainterTestWidget(func(p Painter) {
 		p.SetClipRect(geometry.Rect(10.625, 0, .25, 5))
@@ -1425,5 +1442,156 @@ func TestPainterIntersectClipRebasesLargeLocalCoordinates(t *testing.T) {
 	})
 	if len(b.fills) != 1 || b.fills[0].clip != geometry.Rect(0, 3, 4, 4) {
 		t.Fatal("大坐标相交应保留视口内的局部宽高", b.fills)
+	}
+}
+
+// 主体外左侧采样自身红色，右侧采样孙控件蓝色。预乘 RGBA8，
+// 采样均在实色内部或完全透明处，避开抗锯齿边缘，要求精确一致。
+func TestClipModePixels(t *testing.T) {
+	for _, scale := range []int{1, 2} {
+		out := new(transparentFrame)
+		backend, err := software.NewPainter(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer backend.Destroy()
+		red, blue := color.RGBA{R: 255, A: 255}, color.RGBA{B: 255, A: 255}
+		outer := newPainterTestWidget(nil)
+		outer.SetClipMode(ClipChildren)
+		outer.Arrange(geometry.Rect(2, 0, 26, 10))
+		parent := newPainterTestWidget(func(p Painter) {
+			p.FillRect(geometry.Rect(-10, 0, 15, 10), graphics.ColorOf(red))
+			p.SetClipRect(geometry.Rect(0, 0, 1, 1))
+		})
+		if parent.ClipMode() != ClipNone {
+			t.Fatal("默认不应限制自身或后代")
+		}
+		parent.Arrange(geometry.Rect(8, 0, 10, 10))
+		outer.AddChild(parent)
+		mid := newPainterTestWidget(nil)
+		mid.Arrange(geometry.Rect(0, 0, 1, 1))
+		parent.AddChild(mid)
+		grandchild := newPainterTestWidget(func(p Painter) {
+			p.SetClipRect(geometry.Rect(-50, -50, 100, 100))
+			p.FillRect(geometry.Rect(5, 0, 15, 10), graphics.ColorOf(blue))
+		})
+		grandchild.Arrange(geometry.Rect(0, 0, 1, 1))
+		mid.AddChild(grandchild)
+		clear := color.RGBA{}
+		for _, tc := range []struct {
+			mode        ClipMode
+			left, right color.RGBA
+		}{
+			{ClipNone, red, blue}, {ClipSelf, clear, blue}, {ClipChildren, red, clear}, {ClipAll, clear, clear},
+		} {
+			parent.SetClipMode(tc.mode)
+			backend.Begin(float32(30*scale), float32(10*scale), float32(scale))
+			backend.Clear(Color{})
+			paintWidget(outer, newPainter(backend, geometry.Rect(0, 0, 30, 10)))
+			backend.End()
+			for x, want := range map[int]color.RGBA{1: clear, 6: tc.left, 12: red, 17: blue, 24: tc.right, 29: clear} {
+				if got := color.RGBAModel.Convert(out.image.At(x*scale, 5*scale)); got != want {
+					t.Fatalf("倍率 %d，模式 %d，x=%d：得到 %v，期望 %v", scale, tc.mode, x, got, want)
+				}
+			}
+		}
+	}
+}
+
+func TestClipModeEmptyAllocationSkipsSubtree(t *testing.T) {
+	w := testWindowWithSurface(&window{surfaceBase: surfaceBase{rootBase: rootBase{width: 40, height: 40, painter: new(recordingPainterBackend)}}})
+	root := new(painterTestContainer)
+	parent, child := newPainterTestWidget(nil), newPainterTestWidget(nil)
+	root.AddChild(parent)
+	parent.AddChild(child)
+	w.SetWidget(root)
+	t.Cleanup(func() { w.SetWidget(nil) })
+	root.Arrange(geometry.Rect(0, 0, 40, 40))
+	// 即使子控件仍保留正尺寸，空分配的祖先也应阻止整个子树绘制。
+	child.Arrange(geometry.Rect(0, 0, 8, 8))
+	for _, mode := range []ClipMode{ClipNone, ClipSelf, ClipChildren, ClipAll} {
+		parent.SetClipMode(mode)
+		for _, size := range []geometry.Size{{Height: 12}, {Width: 12}, {}, {Width: 12, Height: 12}} {
+			parent.Arrange(geometry.Rectangle{Size: size})
+			parent.paints, child.paints = 0, 0
+			w.drawFrame(root, style.Style{})
+			want := size.Width > 0 && size.Height > 0
+			if IsDrawable(parent) != want || IsDrawable(child) != want || (parent.paints > 0) != want || (child.paints > 0) != want {
+				t.Fatalf("模式 %d，分配 %v：自身与后代查询 %v/%v，绘制次数 %d/%d", mode, size, IsDrawable(parent), IsDrawable(child), parent.paints, child.paints)
+			}
+		}
+	}
+}
+
+func TestClipModeDrawableAndInvalidation(t *testing.T) {
+	w := testWindowWithSurface(&window{surfaceBase: surfaceBase{rootBase: rootBase{width: 40, height: 40, painter: new(recordingPainterBackend)}}})
+	root := new(painterTestContainer)
+	parent, child := newPainterTestWidget(nil), newPainterTestWidget(nil)
+	root.AddChild(parent)
+	parent.AddChild(child)
+	w.SetWidget(root)
+	t.Cleanup(func() { w.SetWidget(nil) })
+	root.Arrange(geometry.Rect(0, 0, 40, 40))
+	parent.Arrange(geometry.Rect(50, 0, 10, 10))
+	child.Arrange(geometry.Rect(-50, 0, 10, 10))
+	child.SetClipMode(ClipSelf)
+	w.drawFrame(root, style.Style{})
+	for _, tc := range []struct {
+		mode        ClipMode
+		self, child bool
+	}{
+		{ClipSelf, false, true}, {ClipChildren, true, false}, {ClipAll, false, false}, {ClipNone, true, true},
+	} {
+		parent.paints, child.paints = 0, 0
+		w.layoutDirty, w.paintDirty = false, false
+		parent.SetClipMode(tc.mode | 0x80)
+		if parent.ClipMode() != tc.mode || !w.paintDirty || w.layoutDirty {
+			t.Fatalf("模式切换应仅重绘，模式 %v", tc.mode)
+		}
+		w.drawFrame(root, style.Style{})
+		if IsDrawable(parent) != tc.self || IsDrawable(child) != tc.child || (parent.paints != 0) != tc.self || (child.paints != 0) != tc.child {
+			t.Fatalf("模式 %d：自身与后代查询 %v/%v，绘制次数 %d/%d", tc.mode, IsDrawable(parent), IsDrawable(child), parent.paints, child.paints)
+		}
+		w.paintDirty = false
+		parent.SetClipMode(tc.mode)
+		if w.paintDirty {
+			t.Fatal("相同模式不应再次请求绘制")
+		}
+	}
+}
+
+// 主体完全位于视口右侧，硬阴影向左偏移到视口内。使用预乘 RGBA8，
+// 在远离边界的实色与透明处精确采样，同时验证祖先裁剪不可突破。
+func TestClipModeShadowOutsideAllocation(t *testing.T) {
+	out := new(transparentFrame)
+	backend, err := software.NewPainter(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Destroy()
+	viewport := newPainterTestWidget(nil)
+	viewport.SetClipMode(ClipChildren)
+	viewport.Arrange(geometry.Rect(4, 0, 8, 10))
+	box := newPainterTestWidget(func(p Painter) {
+		p.DrawBoxShadow(geometry.Rect(0, 0, 10, 10), geometry.CornerRadius{}, graphics.BoxShadow{Color: graphics.RGB(255, 0, 0), Offset: geometry.Point{X: -14}})
+	})
+	box.Arrange(geometry.Rect(12, 0, 10, 10))
+	viewport.AddChild(box)
+	for _, mode := range []ClipMode{ClipNone, ClipSelf} {
+		box.SetClipMode(mode)
+		backend.Begin(32, 10, 1)
+		backend.Clear(Color{})
+		paintWidget(viewport, newPainter(backend, geometry.Rect(0, 0, 32, 10)))
+		backend.End()
+		want := color.RGBA{}
+		if mode == ClipNone {
+			want = color.RGBA{R: 255, A: 255}
+		}
+		if got := color.RGBAModel.Convert(out.image.At(8, 5)); got != want {
+			t.Fatalf("模式 %v 的阴影像素 %v，期望 %v", mode, got, want)
+		}
+		if _, _, _, a := out.image.At(2, 5).RGBA(); a != 0 {
+			t.Fatal("阴影突破祖先裁剪")
+		}
 	}
 }
