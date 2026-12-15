@@ -77,6 +77,7 @@ type content struct {
 
 func newContent() *content {
 	c := &content{linear: widgets.NewProgressBar(), circular: widgets.NewProgressBar(), probe: &probe{value: graphics.RGB(200, 80, 50)}, continuous: true}
+	c.probe.SetClipMode(gui.ClipSelf)
 	c.circular.SetShape(widgets.ProgressCircular)
 	c.area = gui.NewDrawingArea(func(p gui.Painter, size geometry.Size) {
 		c.generations++
