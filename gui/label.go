@@ -85,6 +85,7 @@ type labelMeasurement struct {
 
 func NewLabel(text string) *Label {
 	label := &Label{}
+	label.SetClipMode(ClipSelf)
 	label.SetText(text)
 	label.ConnectUnmount(func() {
 		label.releaseLayout()

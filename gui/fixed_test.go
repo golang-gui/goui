@@ -144,6 +144,7 @@ func TestFixedPaintingClippingAndSemanticBounds(t *testing.T) {
 	positions := []geometry.Point{{X: -10}, {X: 90, Y: 70}, {X: 120}}
 	for i, position := range positions {
 		child := newPainterTestWidget(fillAt(float32(i + 1)))
+		child.SetClipMode(ClipSelf)
 		child.SetID([]string{"left", "right", "outside"}[i])
 		child.SetMinSize(geometry.Size{Width: 30, Height: 20})
 		fixed.AddChild(child)

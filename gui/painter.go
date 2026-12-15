@@ -3,6 +3,7 @@ package gui
 import (
 	"fmt"
 	"image"
+	"reflect"
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/platform/graphics"
@@ -39,8 +40,8 @@ type Painter interface {
 	// under the current transform (including its maximum stretch and HiDPI).
 	// A zero result means the effective scale is zero or non-finite.
 	PixelScale() float32
-	// SetClipRect replaces the current explicit clip within the Widget's
-	// structural bounds. rect is in Widget-local layout coordinates. Logical
+	// SetClipRect replaces the explicit clip within the host and ClipMode
+	// limits. rect is in Widget-local layout coordinates. Logical
 	// intersections precede conservative rounding to intersecting physical
 	// pixels; adjacent clips can share a boundary pixel. Path AA is preserved.
 	SetClipRect(rect geometry.Rectangle)
@@ -122,8 +123,20 @@ type painterState struct {
 
 type paintCallback struct {
 	name      string
+	paintType reflect.Type
+	id        string
 	saveDepth int
 	clip      geometry.Rectangle // immutable limit for SetClipRect
+}
+
+func (c paintCallback) String() string {
+	if c.paintType == nil {
+		return c.name
+	}
+	if c.id != "" {
+		return fmt.Sprintf("%s.Paint (id %q)", c.paintType, c.id)
+	}
+	return c.paintType.String() + ".Paint"
 }
 
 func newPainter(base graphics.Painter, bounds geometry.Rectangle) *painter {
@@ -138,13 +151,14 @@ func newPainter(base graphics.Painter, bounds geometry.Rectangle) *painter {
 // drawIn isolates one synchronous drawing callback. Its caller supplies the
 // origin, structural clip and diagnostic name.
 func (p *painter) drawIn(name string, origin geometry.Point, clip geometry.Rectangle, draw func(Painter)) {
-	p.drawScaledIn(name, origin, 1, clip, draw)
+	p.drawScaledIn(paintCallback{name: name}, origin, 1, clip, draw)
 }
 
-func (p *painter) drawScaledIn(name string, origin geometry.Point, scale float32, clip geometry.Rectangle, draw func(Painter)) {
+func (p *painter) drawScaledIn(callback paintCallback, origin geometry.Point, scale float32, clip geometry.Rectangle, draw func(Painter)) {
 	parent, caller := p.state, p.callback
 	depth := len(p.saves)
-	p.callback = paintCallback{name: name, saveDepth: depth, clip: clip}
+	callback.saveDepth, callback.clip = depth, clip
+	p.callback = callback
 	p.state = painterState{origin: origin, scale: scale, clip: clip, userXform: geometry.Identity()}
 	defer func() {
 		failure := recover()
@@ -156,7 +170,7 @@ func (p *painter) drawScaledIn(name string, origin geometry.Point, scale float32
 			panic(failure)
 		}
 		if unbalanced != 0 {
-			panic(fmt.Sprintf("gui: %s returned with %d unbalanced Painter.Save call(s)", name, unbalanced))
+			panic(fmt.Sprintf("gui: %s returned with %d unbalanced Painter.Save call(s)", callback, unbalanced))
 		}
 	}()
 	p.applyState()
@@ -168,20 +182,20 @@ func (p *painter) paintInBounds(name string, draw func(Painter), bounds geometry
 }
 
 func (p *painter) Save() {
-	if p.callback.name == "" {
+	if p.callback.name == "" && p.callback.paintType == nil {
 		panic("gui: Painter.Save called outside a paint callback")
 	}
 	p.saves = append(p.saves, p.state)
 }
 
 func (p *painter) Restore() {
-	if p.callback.name == "" {
+	if p.callback.name == "" && p.callback.paintType == nil {
 		panic("gui: Painter.Restore called outside a paint callback")
 	}
 	if len(p.saves) <= p.callback.saveDepth {
 		panic(fmt.Sprintf(
 			"gui: Painter.Restore without matching Save in %s",
-			p.callback.name,
+			p.callback,
 		))
 	}
 	last := len(p.saves) - 1

@@ -959,6 +959,7 @@ const (
 
 func newMenuItemRow(activate func(*MenuItem)) *menuItemRow {
 	r := &menuItemRow{activate: activate}
+	r.SetClipMode(ClipAll)
 	r.label = NewLabel("")
 	r.label.SetStyleName(styleNameMenuItemText)
 	r.WidgetBase.AddChild(r, r.label)

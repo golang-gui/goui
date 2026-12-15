@@ -187,6 +187,7 @@ func NewScrollView() *ScrollView {
 	sv.SetMainWeight(1)
 
 	sv.viewport = new(scrollViewport)
+	sv.viewport.SetClipMode(ClipChildren)
 	sv.vbar = NewScrollBar(layout.DirectionVertical)
 	sv.hbar = NewScrollBar(layout.DirectionHorizontal)
 	sv.vbar.ConnectChange(func(v float32) { sv.SetScrollY(v) })

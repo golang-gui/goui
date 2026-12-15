@@ -14,7 +14,7 @@ import (
 //
 // Children are measured unbounded and keep their natural sizes, including their
 // own MinSize/MaxSize preferences. MainWeight does not affect their allocation.
-// Out-of-bounds content uses ordinary tree clipping and does not enlarge the
+// NewFixed clips child painting to its bounds. Overflow never enlarges the
 // container or a surrounding ScrollView's range. Fixed has no implicit padding,
 // background, baseline or keyboard policy. Painting, picking, focus and snapshots
 // use the ordinary child tree; later children paint above earlier children.
@@ -23,7 +23,11 @@ type Fixed struct {
 	positions map[Widget]geometry.Point
 }
 
-func NewFixed() *Fixed { return new(Fixed) }
+func NewFixed() *Fixed {
+	f := new(Fixed)
+	f.SetClipMode(ClipChildren)
+	return f
+}
 
 // AddChild appends a child at (0, 0). Adding an existing direct child preserves
 // its position and stacking order. Re-adding a removed or reparented child starts

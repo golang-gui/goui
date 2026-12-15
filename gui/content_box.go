@@ -33,7 +33,18 @@ type ContentBox struct {
 
 // NewContentBox creates a transparent single-child container with InsetAll.
 // Hosts and ordinary containers never apply this placement policy implicitly.
-func NewContentBox() *ContentBox { return &ContentBox{insetEdges: InsetAll} }
+func NewContentBox() *ContentBox {
+	b := &ContentBox{insetEdges: InsetAll}
+	b.SetClipMode(ClipChildren)
+	return b
+}
+
+func (b *ContentBox) childClipRect() geometry.Rectangle {
+	if child := b.liveChild(); child != nil {
+		return child.Rect()
+	}
+	return geometry.Rectangle{}
+}
 
 func (b *ContentBox) Child() Widget { return b.child }
 
