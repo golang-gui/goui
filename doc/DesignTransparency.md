@@ -106,26 +106,28 @@ type WindowOptions struct {
     Chrome      WindowChromeMode
     Transparent bool
 }
-type PopoverOptions struct { Transparent bool }
+type PopoverOptions struct {
+    Presentation PopoverPresentation
+    Transparent  bool
+}
 
 func NewPopover(anchor Widget, options *PopoverOptions) Popover
 // Window / Popover 均提供 Transparent() bool，无 setter。
 ```
 
-创建时复制选项，nil/零值默认不透明。Popover 不继承 owner 的透明配置，
-原生资源惰性创建前即可查询；Hide/Show 复用及 unmount 后重建都保留配置。
-透明创建失败返回错误，不改成不透明重试；Window 的 Chrome 降级保留透明请求。
+创建时复制选项，nil 和零值默认不透明。Popover 不继承 owner 的透明配置，
+通过 `PopoverOptions.Transparent` 显式请求透明表面。共享浮层的协商与资源复用规则见
+[SharedPopover](DesignSharedPopover.md#通用显示与平台职责)。Window 的 Chrome 降级保留透明请求。
 Popover.Show 失败不进入可见或模态状态，不发送伪造的关闭通知。
 
 ### 背景属于样式，清空属于帧初始化
 
-Window 默认使用 `"window"`、Popover 默认使用 `"popover"` 的 Default part / Normal
-样式。两个宿主均可用 StyleName()/SetStyleName(string) 独立选择名称，空名称恢复
-各自默认；默认 BackgroundColor 为白色，透明表面本身不会自动移除背景。
+Window 默认使用 `window`，Popover 默认不使用外壳样式。显式调用
+`SetStyleName("popover")` 可使用主题外观；空名称恢复各自默认行为。
 绘制顺序统一为：清空帧缓冲 → 样式主体背景 → Widget 内容 → 窗口装饰控件。
 
 - 透明表面清空为零 RGBA；不透明表面清空为不透明黑色，确定未覆盖区域的值。
-- 样式背景目前填充整个客户区，独立于 Clear；本轮仅消费 BackgroundColor。
+- 样式背景独立于 Clear。显式外壳按主体范围绘制，阴影占位不填充背景。
 - 未设置或 nil 背景不填充；显式透明背景也不会盖住透明帧缓冲。
 - 自定义样式表沿用原有替换语义，需要默认规则时扩展 `DefaultStyleRules()`，不增加隐式级联。
 - 内容为空仍提交清空后的帧，避免上一帧残留。应用样式更新同步失效窗口和 Popover。

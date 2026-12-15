@@ -151,10 +151,10 @@ Direct2D 阴影输出同样按每边 3σ 扩展，参见
 
 ### 3.3 尺寸和锚点
 
-Popover.Position 表示**主体左上角相对 anchor 的位置**，不包含阴影留白。
+Placement 和 Offset 确定主体首选位置，阴影只影响表面范围。
 
 ```text
-原生表面位置 = anchor 原点 + Position - shadowInsets.LeftTop
+原生表面位置 = 避让后的主体原点 - shadowInsets.LeftTop
 原生表面尺寸 = 主体尺寸 + 四边 shadowInsets
 ```
 
@@ -197,9 +197,9 @@ Window 继续传入原有几何，不能改变已实现 Integrated 窗口的布�
 
 透明不等于鼠标穿透，本切片不提供穿透能力。
 
-- 模态 Popover 收到主体外鼠标按下时，包括阴影留白和圆角外侧，发出 DismissRequest。
+- 表面内部的阴影留白和圆角外侧由菜单自行判断，表面外按下通过 OutsidePress 通知。
 - 主体内部留白不激活菜单项，也不关闭菜单。
-- PopoverMenu 通过信号执行 Hide；宿主不直接执行菜单项动作。
+- PopoverMenu 根据命中和焦点决定是否执行 Hide；宿主不直接执行菜单项动作。
 - 原生输入与程序派发统一进入 Popover.DispatchEvent，不在平台事件回调中单独
   实现关闭逻辑。
 - 阴影区域不伪装成菜单项，不向下层控件合成点击。

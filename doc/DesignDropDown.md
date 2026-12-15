@@ -39,8 +39,8 @@ Enabled / SetEnabled 来自 Widget 公共接口；gui.IsEnabled 查询祖先限�
 ListView 仅管理可见行、测量和回收，不改变其公共接口。Popover 公开
 Placement / SetPlacement，DropDown 打开时确保使用 PopoverPlacementBottom，
 再统一调用 Show：完整锚点矩形优先向下，已有算法退避到上方或工作区内。
-SetPosition 只保存点坐标，不隐式改变定位策略；MenuButton 共用 Bottom，
-PopoverMenu.ShowAt 显式请求 Point。详见当前 [Popover 定位接口与实现](../gui/popover.go)。
+DropDown 和 MenuButton 均显式开启 AutoAdjust，使用 Bottom。
+PopoverMenu.ShowAt 显式请求 Manual，Offset 表示触发点。详见当前 [Popover 定位接口与实现](../gui/popover.go)。
 
 内容和外壳统一遵循关联 Zoom 策略。内容测量通过
 `gui.MapSize(owner, content, owner.Rect().Size)` 获取内容局部 DIP 下的锚点显示尺寸，

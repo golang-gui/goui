@@ -110,8 +110,7 @@ PopoverMenu 在自己的内容树捕获未修改的 ↑↓、Home、End、Enter 
 ↑↓ 循环选择可用项，Home/End 到首尾；跳过 nil、隐藏、禁用项与分隔线。
 Enter/Space 先使用当前可用项，没有活动项时选择首项，再复用原有 activate：
 先保存动作、关闭整链并释放模态输入，再核验来源并调用应用动作。
-Escape 先交根菜单的活动层控制器，支持逐层返回；通用 AutoDismiss 仅在内容未处理时
-执行默认关闭。详见 [子菜单的按键路由](DesignMenuSubmenu.md#5-按键路由与活动层)。
+Escape 交根菜单的活动层控制器逐层返回。根菜单监听 OutsidePress 与 OwnerFocus 决定关闭。详见 [子菜单的按键路由](DesignMenuSubmenu.md#5-按键路由与活动层)。
 
 活动项以 MenuItem 身份保存，模型更新时重新核验；关闭、卸载和模型替换清空。
 选择后通过 ListView.Reveal 请求可见，滚动仍归 ScrollView。虚拟行 Bind 同步活动状态，
