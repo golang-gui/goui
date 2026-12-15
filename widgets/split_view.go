@@ -313,6 +313,7 @@ type splitPane struct {
 
 func newSplitPane() *splitPane {
 	p := new(splitPane)
+	p.SetClipMode(gui.ClipChildren)
 	p.SetLayoutManager(new(splitPaneLayout))
 	return p
 }

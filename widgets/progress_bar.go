@@ -51,6 +51,7 @@ type ProgressBar struct {
 // Natural sizes are 160 x Thickness DIP (linear) and 24 x 24 DIP (circular).
 func NewProgressBar() *ProgressBar {
 	p := &ProgressBar{thickness: 4}
+	p.SetClipMode(gui.ClipSelf)
 	p.SetLayoutManager(progressLayout{bar: p})
 	p.ConnectMount(func() { p.mounted = true; p.syncAnimation() })
 	p.ConnectUnmount(func() {

@@ -182,6 +182,7 @@ func TestProgressBarAnimationLifecycle(t *testing.T) {
 	useProgressApplication(t, app)
 	host := newProgressTestHost()
 	box := gui.NewLinearBox(layout.DirectionVertical)
+	box.SetClipMode(gui.ClipChildren)
 	p := NewProgressBar()
 	box.AddChild(p)
 	host.AddChild(host, box)

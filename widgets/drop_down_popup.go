@@ -291,6 +291,7 @@ type dropDownListDelegate struct {
 
 func (d *dropDownListDelegate) Setup() gui.Widget {
 	r := &dropDownRow{owner: d.owner, delegate: d.delegate, index: -1, trailingGap: d.trailingGap}
+	r.SetClipMode(gui.ClipAll)
 	r.SetLayoutManager(dropDownRowLayout{})
 	if d.delegate != nil {
 		r.content = d.delegate.Setup()

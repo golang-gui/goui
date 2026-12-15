@@ -60,6 +60,7 @@ type TabBar struct {
 func NewTabBar() *TabBar {
 	b := &TabBar{items: make(map[*TabPage]*tabItem), minTabWidth: defaultMinTabWidth, maxTabWidth: defaultMaxTabWidth}
 	b.viewport = &tabViewport{bar: b}
+	b.viewport.SetClipMode(gui.ClipAll)
 	b.viewport.SetLayoutManager(&tabStripLayout{bar: b})
 	b.previous = tabArrow(-1, b)
 	b.next = tabArrow(1, b)
@@ -112,6 +113,8 @@ func (b *TabBar) addWheel(widget gui.Widget) {
 
 func tabArrow(direction int, bar *TabBar) *gui.Button {
 	button := gui.NewButton()
+	button.SetVisible(false)
+	button.SetClipMode(gui.ClipAll)
 	button.SetPadding(geometry.Insets{})
 	button.SetMinSize(geometry.Size{Width: tabButtonWidth, Height: tabButtonWidth})
 	button.SetMaxSize(geometry.Size{Width: tabButtonWidth})
@@ -442,20 +445,18 @@ func (l *tabStripLayout) Arrange(children []layout.Child, rect geometry.Rectangl
 type tabBarLayout struct{ bar *TabBar }
 
 func (l *tabBarLayout) Measure(children []layout.Child, c layout.Constraint) layout.Measurement {
-	if len(children) < 3 {
+	if len(children) == 0 {
 		return layout.Measured(c.Clamp(geometry.Size{}))
 	}
-	m := children[1].Measure(layout.Unbounded())
+	// The viewport is the middle child with arrows and the only child without.
+	m := children[len(children)/2].Measure(layout.Unbounded())
 	width := m.Width
 	if c.Max.Width < layout.Inf {
 		width = c.Max.Width
 	}
 	return layout.Measured(c.Clamp(geometry.Size{Width: width, Height: max(32, m.Height)}))
 }
-func (l *tabBarLayout) Arrange(children []layout.Child, rect geometry.Rectangle) {
-	if len(children) < 3 {
-		return
-	}
+func (l *tabBarLayout) Arrange(_ []layout.Child, rect geometry.Rectangle) {
 	b := l.bar
 	minimum, maximum := b.effectiveTabWidthRange()
 	count := b.slotCount()
@@ -501,11 +502,15 @@ func (l *tabBarLayout) Arrange(children []layout.Child, rect geometry.Rectangle)
 		b.scroll = max(0, min(b.scroll, max(0, effective-b.viewportWidth)))
 		b.reveal = false
 	}
-	children[0].Arrange(geometry.Rect(0, 0, arrows, rect.Height))
+	// Visibility changes the layout child slice on the next pass. Arrange
+	// the owned controls directly so both transitions take effect immediately.
+	b.previous.SetVisible(overflow)
+	b.next.SetVisible(overflow)
+	b.previous.Arrange(geometry.Rect(0, 0, arrows, rect.Height))
 	// Slot decisions use final widths and the newly allocated viewport.
 	b.updateIncomingSlot()
-	children[1].Arrange(geometry.Rect(arrows, 0, b.viewportWidth, rect.Height))
-	children[2].Arrange(geometry.Rect(rect.Width-arrows, 0, arrows, rect.Height))
+	b.viewport.Arrange(geometry.Rect(arrows, 0, b.viewportWidth, rect.Height))
+	b.next.Arrange(geometry.Rect(rect.Width-arrows, 0, arrows, rect.Height))
 }
 
 func (b *TabBar) viewPages() []*TabPage {
