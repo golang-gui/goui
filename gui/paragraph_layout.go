@@ -404,6 +404,10 @@ func (p *ParagraphLayout) page(index int, deadline time.Time) *paragraphPage {
 		return nil
 	}
 	w, h := native.MeasureSize()
+	if p.format.WrapMode == typography.WrapNone {
+		// Pages are joined by advance. A page has no viewport of its own.
+		fitUnwrappedLayout(native, 0, w)
+	}
 	lines, clusters := native.MeasureMetrics()
 	if p.destroyed || p.version != version {
 		native.Destroy()
