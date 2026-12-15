@@ -386,6 +386,10 @@ func TestApplicationActivationThreadAndOrdering(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			clipboard := a.Clipboard()
+			if native && !errors.Is(clipboard.SetText("test"), ErrAppNotReady) {
+				t.Fatal("激活前剪贴板没有报告服务未就绪")
+			}
 			if native && (a.servicesReady || len(backend.calls) != 0) {
 				t.Fatal("准备阶段访问了移动原生服务")
 			}
@@ -401,6 +405,9 @@ func TestApplicationActivationThreadAndOrdering(t *testing.T) {
 			a.ConnectActivate(func() {
 				if !a.servicesReady || a.Typography() == nil || a.Settings() == nil || a.FileDialog() == nil || a.Clipboard() == nil {
 					t.Error("激活早于服务就绪")
+				}
+				if err := clipboard.SetText("test"); !errors.Is(err, platform.ErrUnsupported) {
+					t.Errorf("早期取得的句柄没有保留原始创建错误: %v", err)
 				}
 				if native && gothread.GetId() == startup {
 					t.Error("移动激活仍在启动线程")
@@ -419,6 +426,9 @@ func TestApplicationActivationThreadAndOrdering(t *testing.T) {
 			}
 			if err := a.Run(); err != nil {
 				t.Fatal(err)
+			}
+			if err := clipboard.SetText("test"); !errors.Is(err, platform.ErrUnavailable) {
+				t.Fatalf("退出后剪贴板错误=%v", err)
 			}
 			if backend.offThread || len(backend.calls) != 4 || !reflect.DeepEqual(order, []string{"activate", "posted", "shutdown"}) {
 				t.Fatalf("线程/顺序错误：native=%v calls=%v order=%v", native, backend.calls, order)

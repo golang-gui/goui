@@ -1,8 +1,6 @@
 package gui
 
 import (
-	"errors"
-
 	"github.com/golang-gui/goui/platform"
 	"github.com/golang-gui/goui/platform/common"
 )
@@ -40,41 +38,50 @@ type Clipboard interface {
 }
 
 type clipboard struct {
-	clipboard platform.Clipboard
+	native platform.Clipboard
+	err    error
 }
 
-func newClipboard(platClip platform.Clipboard) clipboard {
-	return clipboard{clipboard: platClip}
+func newClipboard(native platform.Clipboard) *clipboard {
+	return &clipboard{native: native, err: ErrAppNotReady}
 }
 
-func (c clipboard) SetText(text string) error {
-	if c.clipboard != nil {
-		return c.clipboard.SetText(text)
-	}
-	return errors.New("clipboard: unavailable")
-}
-
-func (c clipboard) RequestText(callback func(text string, err error)) {
-	if c.clipboard != nil {
-		c.clipboard.RequestText(callback)
-	} else {
-		callback("", errors.New("clipboard: unavailable"))
-	}
-}
-
-func (c clipboard) SetData(data ClipboardData) error {
-	if c.clipboard == nil {
-		return errors.New("clipboard: unavailable")
-	}
-	return c.clipboard.SetData(data)
-}
-
-func (c clipboard) RequestData(formats []string, callback func(ClipboardData, error)) {
-	if c.clipboard == nil {
-		callback(ClipboardData{}, errors.New("clipboard: unavailable"))
+func (c *clipboard) bind(native platform.Clipboard, err error) {
+	if err != nil {
+		c.native, c.err = nil, err
 		return
 	}
-	c.clipboard.RequestData(formats, callback)
+	c.native, c.err = native, platform.ErrUnavailable
+}
+
+func (c *clipboard) SetText(text string) error {
+	if c.native != nil {
+		return c.native.SetText(text)
+	}
+	return c.err
+}
+
+func (c *clipboard) RequestText(callback func(text string, err error)) {
+	if c.native != nil {
+		c.native.RequestText(callback)
+	} else {
+		callback("", c.err)
+	}
+}
+
+func (c *clipboard) SetData(data ClipboardData) error {
+	if c.native == nil {
+		return c.err
+	}
+	return c.native.SetData(data)
+}
+
+func (c *clipboard) RequestData(formats []string, callback func(ClipboardData, error)) {
+	if c.native == nil {
+		callback(ClipboardData{}, c.err)
+		return
+	}
+	c.native.RequestData(formats, callback)
 }
 
 // The application keeps a reporting wrapper even for an unsupported backend.
@@ -84,8 +91,8 @@ func clipboardAvailable() bool {
 		return false
 	}
 	service := App.Clipboard()
-	if c, ok := service.(clipboard); ok {
-		return c.clipboard != nil
+	if c, ok := service.(*clipboard); ok {
+		return c.native != nil
 	}
 	return service != nil
 }
