@@ -66,6 +66,7 @@ type DropDown struct {
 // scrolling does not scan unseen options or continuously widen the popup.
 func NewDropDown() *DropDown {
 	d := &DropDown{selected: -1, current: -1, bound: -1, padding: geometry.UniformInsets(6), popupMaxHeight: 320}
+	d.SetClipMode(gui.ClipSelf)
 	d.WidgetBase.SetFocusable(true)
 	d.SetLayoutManager(dropDownLayout{d})
 	d.placeholderLabel = gui.NewLabel("")

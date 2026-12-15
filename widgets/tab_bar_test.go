@@ -153,6 +153,42 @@ func TestTabWidthRangeNormalizationAndAccessoryFloor(t *testing.T) {
 	}
 }
 
+func TestTabBarScrollButtonsFollowOverflow(t *testing.T) {
+	bar, _, _ := dragTestBar()
+	defer bar.SetView(nil)
+	host, d := &tabInputHost{root: bar}, new(gui.EventDispatcher)
+	check := func(width float32, visible bool) {
+		t.Helper()
+		bar.Arrange(geometry.Rect(0, 0, width, 40))
+		for _, button := range []*gui.Button{bar.previous, bar.next} {
+			if button.Visible() != visible || (button.Rect().Width > 0) != visible {
+				t.Fatalf("栏宽 %g，按钮可见性 %v，分配 %v", width, button.Visible(), button.Rect())
+			}
+		}
+		if got := bar.Measure(layout.Unbounded()).Width; got != 308 {
+			t.Fatalf("按钮显隐改变了标签栏自然宽度，得到 %g", got)
+		}
+	}
+	click := func(x, want float32) {
+		t.Helper()
+		dispatchTabPointer(t, d, host, events.PointerDown, x, 20)
+		dispatchTabPointer(t, d, host, events.PointerUp, x, 20)
+		bar.Arrange(bar.Rect())
+		if bar.scroll != want {
+			t.Fatalf("点击 x=%g 后滚动偏移为 %g，期望 %g", x, bar.scroll, want)
+		}
+	}
+	// 三个 100 DIP 标签加两个 4 DIP 间隔，刚好容纳时无需箭头。
+	check(308, false)
+	for range 2 {
+		check(180, true)
+		// 可见宽度 132，向右滚动至第二个标签右边缘 204。
+		click(168, 72)
+		click(12, 0)
+		check(400, false)
+	}
+}
+
 // 页面同步与边缘滚动。
 
 // 实际标签和箭头仅在栏可滚动时消费滚轮；空白区保持被动，不影响 Caption。
