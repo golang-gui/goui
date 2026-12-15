@@ -1119,6 +1119,59 @@ func TestDetachedTabUsesTargetControlsOccupancy(t *testing.T) {
 	}
 }
 
+// 只捕获单子控件声明，直接验证示例通过 Update 写入的倍率和浮层策略。
+type zoomPreviewContext struct {
+	ui.BuildContext
+	child ui.View
+}
+
+func (c *zoomPreviewContext) UpdateChild(_ ui.Bin, child ui.View, _ ...func(gui.Widget)) gui.Widget {
+	c.child = child
+	return nil
+}
+
+func TestDemoZoomPreview(t *testing.T) {
+	d, err := newDemo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.stopActivities()
+	page := d.layout
+	ctx := new(zoomPreviewContext)
+	outer, scroll, inner := gui.NewZoom(), gui.NewScrollView(), gui.NewZoom()
+	check := func(wantOuter, wantInner float32, popovers bool) {
+		t.Helper()
+		page.zoomPreview().Update(ctx, outer)
+		ctx.child.(*ui.ScrollViewView).Update(ctx, scroll)
+		ctx.child.(*ui.ZoomView).Update(ctx, inner)
+		if scroll.Direction() != gui.ScrollVertical || ctx.child == nil {
+			t.Fatal("预览没有在纵向滚动区域内提供缩放内容")
+		}
+		if outer.Scale() != wantOuter || inner.Scale() != wantInner {
+			t.Fatalf("外层和内容倍率为 %g、%g，期望 %g、%g", outer.Scale(), inner.Scale(), wantOuter, wantInner)
+		}
+		if outer.ScalePopovers() != popovers || inner.ScalePopovers() != popovers {
+			t.Fatalf("切换缩放范围后，内外两层应同时应用浮层设置 %t", popovers)
+		}
+	}
+	check(1, 1, true)
+	page.zoomPrefix.Set("sample")
+	page.zoomFormat.Set(2)
+	page.zoomScale.Set(1.25)
+	check(1, 1.25, true)
+	page.zoomPopovers.Set(false)
+	check(1, 1.25, false)
+	page.zoomBars.Set(true)
+	check(1.25, 1, false)
+	page.zoomScale.Set(.75)
+	check(.75, 1, false)
+	page.resetZoom()
+	check(1, 1, true)
+	if page.zoomBars.Get() || page.zoomPrefix.Get() != "sample" || page.zoomFormat.Get() != 2 {
+		t.Fatal("重置缩放应恢复范围并保留已编辑的前缀和扩展名")
+	}
+}
+
 func TestPageGutterIsOutsideScrollViewport(t *testing.T) {
 	for _, origin := range []float32{0, 5} {
 		scroll := gui.NewScrollView()

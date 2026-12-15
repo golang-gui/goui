@@ -5,6 +5,8 @@ import (
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/example/demo/resource"
+	"github.com/golang-gui/goui/gui"
+	"github.com/golang-gui/goui/gui/textformat"
 	"github.com/golang-gui/goui/layout"
 	"github.com/golang-gui/goui/theme/modern"
 	"github.com/golang-gui/goui/ui"
@@ -20,6 +22,11 @@ type layoutDemo struct {
 	scrollValue              ui.State[float32]
 	smoothWheel              ui.State[bool]
 	layoutStart, layoutRatio float32
+	zoomScale                ui.State[float32]
+	zoomBars, zoomPopovers   ui.State[bool]
+	zoomPrefix               ui.State[string]
+	zoomFormat               ui.State[int]
+	zoomFormats              *gui.SliceListModel[wui.DropDownItem]
 }
 
 func (d *layoutDemo) View() ui.View { return ui.Build(d.view) }
@@ -34,6 +41,7 @@ func (d *layoutDemo) view() ui.View {
 		vertical[i] = ui.Label(fmt.Sprintf("VWrap %02d", i+1))
 	}
 	return page("layout", resource.Layout(), resource.LayoutHint(),
+		ui.Build(d.zoomCard),
 		section(resource.ScrollBarTitle(), ui.Build(func() ui.View {
 			return ui.VBox(scrollBar(d.scrollValue.Get(), d.scrollValue.Set).ID("layout-scrollbar"), ui.Label(fmt.Sprintf(resource.ScrollPosition(), d.scrollValue.Get())).ID("scroll-value")).Spacing(12).CrossAlign(layout.CrossStretch)
 		})),
@@ -71,6 +79,71 @@ func (d *layoutDemo) view() ui.View {
 					})).StartSize(d.layoutStart).OnResize(func(start, _ float32) { d.layoutStart = start }).MinHeight(280).MaxHeight(280)),
 	)
 }
+
+func (d *layoutDemo) resetZoom() {
+	d.zoomScale.Set(1)
+	d.zoomBars.Set(false)
+	d.zoomPopovers.Set(true)
+}
+
+func (d *layoutDemo) zoomCard() ui.View {
+	scale := d.zoomScale.Get()
+	var controls []ui.View
+	for _, factor := range []float32{.75, 1, 1.25, 1.5, 2} {
+		controls = append(controls, wui.CheckButton(fmt.Sprintf("%.0f%%", factor*100)).
+			Appearance(wui.CheckAppearanceButton).Checked(scale == factor).FocusOnPointer(false).
+			OnChange(func(state wui.CheckState) {
+				if state == wui.CheckChecked {
+					d.zoomScale.Set(factor)
+				}
+			}))
+	}
+	controls = append(controls, ui.Button(resource.ZoomReset()).FocusOnPointer(false).OnClick(d.resetZoom))
+	return section("Zoom",
+		wui.CheckButtonGroup(ui.HWrap(controls...).Spacing(8).LineSpacing(8)),
+		ui.HWrap(
+			wui.Switch(resource.ZoomBars()).Checked(d.zoomBars.Get()).FocusOnPointer(false).OnChange(d.zoomBars.Set),
+			wui.Switch(resource.ZoomPopovers()).Checked(d.zoomPopovers.Get()).FocusOnPointer(false).OnChange(d.zoomPopovers.Set),
+		).Spacing(20).LineSpacing(8),
+		ui.Label(resource.ZoomHint()).WrapMode(ui.WrapWordChar).Style(modern.MutedText),
+		d.zoomPreview(),
+	)
+}
+
+func (d *layoutDemo) zoomPreview() *ui.ZoomView {
+	// Keep the same editor and scroll view when moving the scale across the viewport.
+	outer, inner := float32(1), d.zoomScale.Get()
+	if d.zoomBars.Get() {
+		outer, inner = inner, outer
+	}
+	popovers := d.zoomPopovers.Get()
+	content := ui.VBox(
+		ui.HWrap(
+			ui.Icon(d.host.logo).Size(24),
+			ui.TextInput().ID("zoom-prefix").BindText(&d.zoomPrefix).Placeholder(resource.InputPlaceholder()),
+			wui.DropDown(d.zoomFormats).ID("zoom-format").MinWidth(88).Selected(d.zoomFormat.Get()).
+				OnSelected(d.zoomFormat.Set).OnOpenError(func(err error) { d.host.result(resource.OpenDropDown(), err) }),
+		).Spacing(10).LineSpacing(8).MainAlign(layout.MainCenter),
+		ui.Build(d.zoomFiles),
+	).Padding(12).Spacing(10).CrossAlign(layout.CrossStretch)
+	scroll := ui.ScrollView(ui.Zoom(content).Scale(inner).ScalePopovers(popovers)).
+		Direction(ui.ScrollVertical).ID("zoom-scroll")
+	return ui.Zoom(scroll).Scale(outer).ScalePopovers(popovers).Style(modern.Sidebar).MinHeight(240).MaxHeight(240)
+}
+
+func (d *layoutDemo) zoomFiles() ui.View {
+	prefix, ext := d.zoomPrefix.Get(), d.zoomFormats.ItemAt(d.zoomFormat.Get()).Text
+	files := make([]ui.View, 10)
+	for i := range files {
+		name := textformat.Literal(fmt.Sprintf("%s-%02d%s", prefix, i+1, ext))
+		files[i] = ui.Button().Style(modern.Flat).Content(ui.HBox(
+			ui.Icon(d.host.icons[0]).Size(18).Style(modern.AccentIcon),
+			ui.Label(name).WrapMode(ui.WrapWordChar).MainWeight(1),
+		).Spacing(8).CrossAlign(layout.CrossCenter)).OnClick(func() { d.host.report(name) })
+	}
+	return ui.VBox(files...).Spacing(4).CrossAlign(layout.CrossStretch)
+}
+
 func chipsCopy(n int) []ui.View {
 	rows := make([]ui.View, n)
 	for i := range rows {
@@ -80,5 +153,11 @@ func chipsCopy(n int) []ui.View {
 }
 
 func newLayoutDemo(host *demo) *layoutDemo {
-	return &layoutDemo{host: host, username: ui.MakeState("GOUI"), splitInput: newSampleInput(resource.SplitInputSample()), layoutStart: 200, layoutRatio: .4}
+	d := &layoutDemo{
+		host: host, username: ui.MakeState("GOUI"), splitInput: newSampleInput(resource.SplitInputSample()),
+		layoutStart: 200, layoutRatio: .4, zoomPrefix: ui.MakeState("GOUI"),
+		zoomFormats: gui.NewSliceListModel([]wui.DropDownItem{{Text: ".svg"}, {Text: ".png"}, {Text: ".jpg"}, {Text: ".webp"}}),
+	}
+	d.resetZoom()
+	return d
 }
