@@ -1360,16 +1360,16 @@ func TestDemoDialogAndDrawingActivityOwnership(t *testing.T) {
 	}
 	d.app = new(demoTestApp)
 	defer d.stopActivities()
-	if d.overlays.dialog() != nil {
-		t.Fatal("启动时不应创建对话框")
+	if _, ok := d.mainDialog().(*wui.DialogView); !ok || d.overlays.mask.Get() {
+		t.Fatal("初始应保留隐藏的对话框声明")
 	}
 	d.overlays.mask.Set(true)
 	if _, ok := d.mainDialog().(*wui.DialogView); !ok {
 		t.Fatal("主窗口没有使用正式 Dialog")
 	}
 	d.overlays.closeDialog()
-	if d.mainDialog() != nil {
-		t.Fatal("关闭后仍有对话框输出")
+	if _, ok := d.mainDialog().(*wui.DialogView); !ok || d.overlays.mask.Get() {
+		t.Fatal("关闭时应保留声明以播放遮罩渐隐")
 	}
 	d.graphics.changeDrawing()
 	if d.graphics.drawingGeneration.Get() != 1 {
