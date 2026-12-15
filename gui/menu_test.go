@@ -676,7 +676,7 @@ func TestMenuButtonGroupPointerKeyboardAndMixedButtons(t *testing.T) {
 		t.Fatal("空闲悬停打开了菜单")
 	}
 	menuButtonClick(t, w, 50)
-	if !b[0].Opened() || w.modalTarget != nil || w.FocusedWidget() != b[0] || b[0].pm.popover.Modal() || !b[0].pm.popover.AutoDismiss() {
+	if !b[0].Opened() || w.modalTarget != nil || w.FocusedWidget() != b[0] || b[0].pm.popover.Modal() || !b[0].pm.popover.AutoAdjust() {
 		t.Fatal("菜单没有使用非模态自动关闭及按钮焦点")
 	}
 	closed := 0
@@ -3705,5 +3705,30 @@ func TestMenuBarNativeShortcutsKeepWindowScope(t *testing.T) {
 	host.syncMenuBars()
 	if key(bar) != events.KeyUnknown || key(another) != events.Key2 {
 		t.Fatal("清空当前窗口绑定影响其他窗口")
+	}
+}
+
+func TestPopoverMenuTouchInDecoration(t *testing.T) {
+	_, _, makePopup := transientFixture(t)
+	App.(*application).style = style.Sheet(style.Name(styleNameMenu).Radius(8).Shadow(style.Shadow{Color: color.Black, BlurRadius: 16}))
+	pm := NewPopoverMenu(makePopup(nil).anchor)
+	t.Cleanup(pm.Destroy)
+	model := NewMenu()
+	model.Append("Item", nil)
+	pm.SetMenu(model)
+	if err := pm.ShowAt(geometry.Point{X: 100, Y: 100}); err != nil {
+		t.Fatal(err)
+	}
+	host := pm.popoverHost()
+	if host.bodyRect().X <= 1 {
+		t.Fatal("未留出菜单阴影区域")
+	}
+	outside := 0
+	pm.popover.ConnectOutsidePress(func(events.PointerEvent) { outside++ })
+	if err := pm.popover.DispatchEvent(events.PointerEvent{EventType: events.PointerDown, PointerType: events.PointerTypeTouch, ID: 1, Position: geometry.Point{X: 1, Y: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if pm.Visible() || outside != 0 {
+		t.Fatal("阴影内触摸应由菜单关闭，不属于表面外按下")
 	}
 }

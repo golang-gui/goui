@@ -203,8 +203,9 @@ func run() error {
 	toolbar.AddChild(reject)
 	if *popup {
 		floating := gui.NewPopover(sources, nil)
+		floating.SetStyleName("popover")
 		defer floating.Destroy()
-		floating.SetPosition(geometry.Point{Y: 240})
+		floating.SetOffset(geometry.Point{Y: 240})
 		floating.SetWidget(p.targets("popover"))
 		toggle := gui.NewButton()
 		toggle.SetChild(gui.NewLabel("Show/Hide Popover"))

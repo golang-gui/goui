@@ -239,9 +239,9 @@ func main() {
 		{800 * time.Millisecond, func() {
 			check(visibleTip(), "modal transition fixture missing")
 			p := gui.NewPopover(buttons[1], nil)
+			p.SetStyleName("popover")
 			p.SetWidget(gui.NewLabel("Modal content"))
 			p.SetModal(true)
-			p.SetAutoDismiss(true)
 			must(p.Show())
 			check(!visibleTip(), "old tooltip covered modal content")
 			p.Destroy()

@@ -311,20 +311,20 @@ func TestZoomIMEAndPopoverCoordinates(t *testing.T) {
 		t.Fatal("输入法候选框使用了未缩放局部坐标", probe.rect)
 	}
 	p := NewPopover(leaf, nil).(*popover)
-	p.SetPosition(geometry.Point{X: 4, Y: 8})
+	p.SetOffset(geometry.Point{X: 4, Y: 8})
 	snapshot, err := p.queryPlacement()
 	if err != nil || snapshot.anchor != geometry.Rect(16, 32, 0, 0) {
 		t.Fatal("Point锚点未换算", snapshot.anchor, err)
 	}
 	p.SetPlacement(PopoverPlacementBottom)
 	snapshot, err = p.queryPlacement()
-	if err != nil || snapshot.anchor != geometry.Rect(10, 20, 150, 90) {
+	if err != nil || snapshot.anchor != geometry.Rect(10, 20, 150, 90) || snapshot.offset != (geometry.Point{X: 6, Y: 12}) {
 		t.Fatal("相邻锚点未换算尺寸", snapshot.anchor, err)
 	}
 	area := geometry.Rect(2, 4, 30, 20)
 	p.anchorArea = &area
 	snapshot, err = p.queryPlacement()
-	if err != nil || snapshot.anchor != geometry.Rect(13, 26, 45, 30) {
+	if err != nil || snapshot.anchor != geometry.Rect(13, 26, 45, 30) || snapshot.offset != (geometry.Point{X: 6, Y: 12}) {
 		t.Fatal("局部锚定区域未换算", snapshot.anchor, err)
 	}
 }
@@ -628,6 +628,7 @@ func TestZoomPopoverScalesShellWithoutMutatingStyle(t *testing.T) {
 	win.SetWidget(z)
 	z.Arrange(geometry.Rect(200, 200, 100, 50))
 	p.transparent = true
+	p.SetStyleName("popover")
 	app.style = style.Sheet(style.Name("popover").Radius(8).BorderWidth(1.5).BorderColor(color.Black).
 		Shadow(style.Shadow{Color: color.Black, Offset: geometry.Point{X: 2, Y: 3}, BlurRadius: 4, SpreadRadius: 1}))
 	if err := p.Show(); err != nil {
@@ -660,6 +661,7 @@ func TestZoomPopoverSoftwareAndStandaloneRendering(t *testing.T) {
 			z.Arrange(geometry.Rect(0, 0, 100, 60))
 			app.SetStyleSheet(style.Sheet(style.Name("popover").BackgroundColor(color.RGBA{})))
 			p.transparent = true
+			p.SetStyleName("popover")
 			leaf := newPainterTestWidget(func(draw Painter) {
 				draw.FillRect(geometry.Rect(5, 4, 10, 8), graphics.RGB(255, 0, 0))
 			})

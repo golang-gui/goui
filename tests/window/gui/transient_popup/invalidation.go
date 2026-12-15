@@ -63,8 +63,10 @@ func startInvalidationVerification(app gui.Application, win gui.Window, ordinary
 	}
 	setStyle(10)
 	ordinary.SetAnchor(a)
+	ordinary.SetAutoAdjust(true)
 	ordinary.SetPlacement(gui.PopoverPlacementBottom)
 	shared := gui.NewSharedPopover(b)
+	shared.SetAutoAdjust(true)
 	shared.SetPlacement(gui.PopoverPlacementBottom)
 	x, y := new(invalidationContent), new(invalidationContent)
 	ordinary.SetWidget(x)

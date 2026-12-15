@@ -22,16 +22,17 @@ type SharedPopover interface {
 	SetAnchor(Widget)
 	Widget() Widget
 	SetWidget(Widget)
+	// An empty style name leaves all painting to the current client.
 	StyleName() string
 	SetStyleName(string)
 	Placement() PopoverPlacement
 	SetPlacement(PopoverPlacement)
-	Position() geometry.Point
-	SetPosition(geometry.Point)
+	Offset() geometry.Point
+	SetOffset(geometry.Point)
 	Modal() bool
 	SetModal(bool)
-	AutoDismiss() bool
-	SetAutoDismiss(bool)
+	AutoAdjust() bool
+	SetAutoAdjust(bool)
 	Visible() bool
 	FocusedWidget() Widget
 	SetFocusedWidget(Widget) bool
@@ -43,7 +44,8 @@ type SharedPopover interface {
 	Hide()
 	// Destroy releases this client, never the host's cached popover.
 	Destroy()
-	ConnectDismissRequest(func()) signal.Handle
+	ConnectOutsidePress(func(events.PointerEvent)) signal.Handle
+	ConnectOwnerFocus(func(bool)) signal.Handle
 	ConnectClosed(func()) signal.Handle
 }
 
@@ -52,37 +54,34 @@ type SharedPopover interface {
 func NewSharedPopover(anchor Widget) SharedPopover { return &sharedPopover{anchor: anchor} }
 
 type sharedPopover struct {
-	anchor             Widget
-	widget             Widget
-	styleName          string
-	placement          PopoverPlacement
-	position           geometry.Point
-	modal, autoDismiss bool
-	tooltip            bool
-	filterEvent        func(events.Event) bool
-	ownerPointer       func(events.PointerEvent)
-	anchorArea         *geometry.Rectangle
-	destroyed          bool
-	slot               *sharedPopoverSlot
-	unmount            signal.Handle
-	closed             signal.Signal0
-	dismissRequest     signal.Signal0
+	anchor            Widget
+	widget            Widget
+	styleName         string
+	placement         PopoverPlacement
+	offset            geometry.Point
+	modal, autoAdjust bool
+	tooltip           bool
+	filterEvent       func(events.Event) bool
+	ownerPointer      func(events.PointerEvent)
+	anchorArea        *geometry.Rectangle
+	destroyed         bool
+	slot              *sharedPopoverSlot
+	unmount           signal.Handle
+	closed            signal.Signal0
+	popoverInputSignals
 }
 
 func (p *sharedPopover) Anchor() Widget              { return p.anchor }
 func (p *sharedPopover) Widget() Widget              { return liveRoot(p.widget) }
 func (p *sharedPopover) StyleName() string           { return p.styleName }
 func (p *sharedPopover) Placement() PopoverPlacement { return p.placement }
-func (p *sharedPopover) Position() geometry.Point    { return p.position }
+func (p *sharedPopover) Offset() geometry.Point      { return p.offset }
 func (p *sharedPopover) Modal() bool                 { return p.modal }
-func (p *sharedPopover) AutoDismiss() bool           { return p.autoDismiss }
+func (p *sharedPopover) AutoAdjust() bool            { return p.autoAdjust }
 func (p *sharedPopover) Visible() bool {
 	return !p.destroyed && p.slot != nil && !p.slot.owner.destroyed && p.slot.current == p && p.slot.popup.Visible()
 }
 func (p *sharedPopover) ConnectClosed(fn func()) signal.Handle { return p.closed.Connect(fn) }
-func (p *sharedPopover) ConnectDismissRequest(fn func()) signal.Handle {
-	return p.dismissRequest.Connect(fn)
-}
 func (p *sharedPopover) SetAnchor(anchor Widget) {
 	if p.destroyed || p.anchor == anchor {
 		return
@@ -125,21 +124,21 @@ func (p *sharedPopover) SetPlacement(v PopoverPlacement) {
 	if p.destroyed {
 		return
 	}
-	if v != PopoverPlacementBottom && v != popoverPlacementRight && v != popoverPlacementLeft {
-		v = PopoverPlacementPoint
+	if v > PopoverPlacementRight {
+		v = PopoverPlacementManual
 	}
 	p.placement = v
 	if p.Visible() {
 		p.slot.popup.SetPlacement(v)
 	}
 }
-func (p *sharedPopover) SetPosition(v geometry.Point) {
+func (p *sharedPopover) SetOffset(v geometry.Point) {
 	if p.destroyed {
 		return
 	}
-	p.position = v
+	p.offset = v
 	if p.Visible() {
-		p.slot.popup.SetPosition(v)
+		p.slot.popup.SetOffset(v)
 	}
 }
 func (p *sharedPopover) SetModal(v bool) {
@@ -151,13 +150,13 @@ func (p *sharedPopover) SetModal(v bool) {
 		p.slot.popup.SetModal(v)
 	}
 }
-func (p *sharedPopover) SetAutoDismiss(v bool) {
+func (p *sharedPopover) SetAutoAdjust(v bool) {
 	if p.destroyed {
 		return
 	}
-	p.autoDismiss = v
+	p.autoAdjust = v
 	if p.Visible() {
-		p.slot.popup.SetAutoDismiss(v)
+		p.slot.popup.SetAutoAdjust(v)
 	}
 }
 func (p *sharedPopover) FocusedWidget() Widget {
@@ -209,7 +208,6 @@ type sharedPopoverSlot struct {
 func newSharedPopoverSlot(owner *surfaceBase, anchor Widget) *sharedPopoverSlot {
 	s := &sharedPopoverSlot{owner: owner, popup: NewPopover(anchor, &PopoverOptions{Transparent: true}).(*popover)}
 	s.popup.app = owner.app
-	s.popup.preferOpaqueNative = true
 	// Register before the cached root can be borrowed. Internal identity is
 	// cleared before any client or occurrence-level closing callback can reenter.
 	s.popup.ConnectClosed(func() {
@@ -220,9 +218,14 @@ func newSharedPopoverSlot(owner *surfaceBase, anchor Widget) *sharedPopoverSlot 
 			p.closed.Emit()
 		}
 	})
-	s.popup.ConnectDismissRequest(func() {
+	s.popup.ConnectOutsidePress(func(e events.PointerEvent) {
 		if p := s.current; p != nil && p.Visible() {
-			p.dismissRequest.Emit()
+			p.outsidePress.Emit(s.popup.target, e)
+		}
+	})
+	s.popup.ConnectOwnerFocus(func(focused bool) {
+		if p := s.current; p != nil && p.Visible() {
+			p.ownerFocus.Emit(s.popup.target, focused)
 		}
 	})
 	return s
@@ -301,15 +304,25 @@ func (p *sharedPopover) Show() error {
 		})
 	}
 	popup := s.popup
+	// A bare client needs alpha to expose its owner through unpainted areas.
+	// An opaque fallback cached by a decorated client cannot provide it.
+	popup.preferOpaqueNative = p.styleName != ""
+	if !popup.preferOpaqueNative && !popup.transparent {
+		popup.releasePresentation()
+		if !current() {
+			return ErrPopoverSuperseded
+		}
+		popup.transparent = true
+	}
 	popup.filterEvent = p.filterEvent
 	popup.ownerPointer = p.ownerPointer
 	popup.SetAnchor(p.anchor)
 	popup.anchorArea = p.anchorArea
 	popup.SetStyleName(p.styleName)
-	popup.SetPosition(p.position)
+	popup.SetOffset(p.offset)
 	popup.SetPlacement(p.placement)
 	popup.SetModal(p.modal)
-	popup.SetAutoDismiss(p.autoDismiss)
+	popup.SetAutoAdjust(p.autoAdjust)
 	popup.SetWidget(p.Widget())
 	if !current() {
 		return ErrPopoverSuperseded

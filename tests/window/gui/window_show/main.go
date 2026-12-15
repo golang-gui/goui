@@ -96,8 +96,10 @@ func run() error {
 	content.AddChild(gui.NewLabel("Target: Show preserves text, selection and mode"))
 	content.AddChild(input)
 	popup := gui.NewPopover(input, nil)
+	popup.SetStyleName("popover")
 	defer popup.Destroy()
 	popup.SetWidget(gui.NewLabel("Popup keeps owner focus"))
+	popup.SetAutoAdjust(true)
 	popup.SetPlacement(gui.PopoverPlacementBottom)
 	addButton := func(box *gui.LinearBox, label string, action func()) {
 		button := gui.NewButton()

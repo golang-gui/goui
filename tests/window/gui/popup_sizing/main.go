@@ -114,7 +114,8 @@ func main() {
 	defer popup.Destroy()
 	popup.SetStyleName("sizing-surface")
 	popup.SetWidget(content)
-	popup.SetPosition(geometry.Point{X: 20, Y: 36})
+	popup.SetAutoAdjust(true)
+	popup.SetOffset(geometry.Point{X: 20, Y: 36})
 	model := gui.NewMenu()
 	activated := 0
 	model.Append("First", func() { activated++ })

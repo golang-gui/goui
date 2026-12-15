@@ -134,7 +134,9 @@ func main() {
 	showPopup := func() {
 		if popup == nil {
 			popup = gui.NewPopover(open, nil)
+			popup.SetStyleName("popover")
 			popup.SetWidget(gui.NewLabel("Separate popover root"))
+			popup.SetAutoAdjust(true)
 			popup.SetPlacement(gui.PopoverPlacementBottom)
 		} else if popup.Visible() {
 			popup.Hide()

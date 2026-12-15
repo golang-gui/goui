@@ -14,7 +14,6 @@ import (
 
 const (
 	styleNameWindow                   = "window"
-	styleNamePopover                  = "popover"
 	styleNameWidget                   = "widget"
 	styleNameLabel                    = "label"
 	styleNameIcon                     = "icon"

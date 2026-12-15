@@ -132,6 +132,7 @@ func main() {
 		win.SetWidget(root)
 		popupArea := newArea()
 		popup = gui.NewPopover(open, nil)
+		popup.SetStyleName("popover")
 		popup.SetWidget(popupArea)
 		must(win.Show())
 		if !*auto {

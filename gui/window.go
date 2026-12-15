@@ -92,11 +92,8 @@ type Window interface {
 	ConnectState(func(state WindowState)) signal.Handle
 }
 
-// ModalTarget is a modal element a window forwards its input to (see
-// Window.SetModalTarget). The window drives it: it dispatches forwarded keyboard
-// via DispatchEvent and calls RequestDismiss on a dismiss-worthy interaction.
-// A popover implements it, but so can any element — the window depends only on
-// these two methods, never on a concrete type.
+// ModalTarget receives forwarded keyboard input. See Surface.SetModalTarget
+// for outside presses and focus changes.
 type ModalTarget interface {
 	DispatchEvent(events.Event) error
 	RequestDismiss()

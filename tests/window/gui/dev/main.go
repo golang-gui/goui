@@ -43,6 +43,7 @@ import (
 	"github.com/golang-gui/goui/gui"
 	_ "github.com/golang-gui/goui/gui/dev"
 	"github.com/golang-gui/goui/layout"
+	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/theme/modern"
 )
 
@@ -109,9 +110,10 @@ func main() {
 	open.SetName("show-popup")
 	open.SetChild(gui.NewLabel("显示模态输入面板"))
 	p := gui.NewPopover(open, nil)
+	p.SetStyleName("popover")
 	defer p.Destroy()
 	p.SetModal(true)
-	p.SetAutoDismiss(true)
+	p.SetAutoAdjust(true)
 	p.SetPlacement(gui.PopoverPlacementBottom)
 	panel := gui.NewLinearBox(layout.DirectionVertical)
 	panel.SetPadding(geometry.UniformInsets(12))
@@ -129,7 +131,22 @@ func main() {
 	close.ConnectClicked(p.Hide)
 	panel.AddChild(close)
 	p.SetWidget(panel)
-	p.ConnectDismissRequest(p.Hide)
+	p.ConnectOutsidePress(func(events.PointerEvent) { p.Hide() })
+	p.ConnectOwnerFocus(func(focused bool) {
+		if !focused {
+			p.Hide()
+		}
+	})
+	popupKeys := gui.NewKeyEventController()
+	popupKeys.SetPhase(gui.PhaseBubble)
+	popupKeys.ConnectKeyDown(func(ctx gui.EventContext, e events.KeyEvent) {
+		if e.Key == events.KeyEscape && (e.Handled == nil || !*e.Handled) {
+			e.PreventDefault()
+			ctx.StopPropagation()
+			p.Hide()
+		}
+	})
+	p.Widget().AddEventController(popupKeys)
 	open.ConnectClicked(func() {
 		if err := p.Show(); err != nil {
 			panic(err)

@@ -20,20 +20,18 @@ import (
 type PopoverPlacement uint8
 
 const (
-	// PopoverPlacementPoint uses Position as the body's preferred top-left
-	// corner, in anchor-local DIP. It is the default placement.
-	PopoverPlacementPoint PopoverPlacement = iota
-	// PopoverPlacementBottom prefers the bottom-left of the complete anchor
-	// rectangle. It may align right, flip above, or slide into the work area.
+	// Manual positions the body at the anchor origin plus Offset.
+	PopoverPlacementManual PopoverPlacement = iota
+	// Top and Bottom align the left edges. Left and Right align the top edges.
+	PopoverPlacementTop
 	PopoverPlacementBottom
-	popoverPlacementRight
-	popoverPlacementLeft
+	PopoverPlacementLeft
+	PopoverPlacementRight
 )
 
 // Popover is an independent, no-native-focus floating Root anchored to a Widget, used
 // for menus, detached toolbars and tooltips. Modal controls owner input
-// exclusivity; AutoDismiss enables standard dismissal requests independently.
-// The control handles those requests and drives Show/Hide/Destroy.
+// exclusivity. The caller decides when to hide the surface.
 // Content and shell follow the anchor's associated Zoom scales. A Zoom with
 // ScalePopovers disabled contributes to positioning but not to popover size.
 //
@@ -46,7 +44,8 @@ type Popover interface {
 	Visible() bool
 	// Transparent reports the shell transparency configuration.
 	Transparent() bool
-	// StyleName is explicit; an empty name resolves the "popover" style.
+	// StyleName selects an optional shell. An empty name leaves the entire
+	// surface to the content, without background, border, shadow or insets.
 	StyleName() string
 	SetStyleName(string)
 
@@ -59,30 +58,21 @@ type Popover interface {
 
 	// Placement reports the requested strategy, not the actual placement.
 	Placement() PopoverPlacement
-	// SetPlacement preserves Position. Unknown values use Point placement.
-	// A visible popover updates on its next layout without being reopened.
+	// Unknown values select Manual. Changing placement preserves Offset.
 	SetPlacement(PopoverPlacement)
-
-	// Position is the requested body origin relative to the anchor, excluding
-	// shadow (DIP). Desktop workarea adjustment does not change this request.
-	// Only Point placement uses it; other strategies preserve but ignore it.
-	Position() geometry.Point
-	// SetPosition preserves Placement and schedules layout only in Point mode.
-	SetPosition(geometry.Point)
+	// Offset translates every placement in anchor-local DIP, even after a flip.
+	Offset() geometry.Point
+	SetOffset(geometry.Point)
+	// AutoAdjust allows flipping, sliding and limiting the body to the available
+	// area. It defaults to false and never changes the requested placement.
+	AutoAdjust() bool
+	SetAutoAdjust(bool)
 
 	// Modal reports whether this popover is modal relative to its owner window:
 	// the window forwards keyboard input here and blocks owner pointer input.
-	// AutoDismiss separately controls dismissal requests. Default false; modeless
-	// surfaces receive keys only through explicit DispatchEvent calls. Modal is
-	// scoped to the owner window; it does not block other windows.
+	// A modeless surface receives keys only through explicit forwarding.
 	Modal() bool
 	SetModal(bool)
-	// AutoDismiss enables dismissal requests on outside presses, Escape and
-	// owner deactivation. The default is false, independently of Modal.
-	// The anchor is inside the region; modeless outside presses continue to
-	// their original owner target unless a callback changes that input context.
-	AutoDismiss() bool
-	SetAutoDismiss(bool)
 	// DispatchEvent uses this surface's normal input path and local DIP.
 	// Native keyboard input reaches modal popovers through their owner window.
 	// Call on the GUI thread. Visible modeless popovers accept explicit key
@@ -95,22 +85,19 @@ type Popover interface {
 	CommitText(text string) error
 
 	// Show resolves current anchor geometry and work area using the configured
-	// Placement and Position. It does not change either request, even on failure.
+	// Placement and Offset. It does not change either request, even on failure.
 	// Geometry is prepared while hidden and stale presentation is invalidated
 	// before showing, for both independent and Surface-cached popovers.
 	Show() error
 	Hide()
 	Destroy()
 
-	// ConnectDismissRequest fires for outside presses, Escape or owner
-	// deactivation while AutoDismiss is enabled. The control decides what
-	// to do, typically Hide.
-	ConnectDismissRequest(func()) signal.Handle
-
-	// ConnectClosed fires when the popover actually hides — after any Hide /
-	// Destroy / release path, at most once per transition. Unlike
-	// ConnectDismissRequest ("something asks to close") it reports that it is
-	// gone, so a control can restore state.
+	// ConnectOutsidePress observes owner-local pointer downs outside the surface.
+	// The anchor is not exempt. Modal presses cannot activate the underlying UI.
+	ConnectOutsidePress(func(events.PointerEvent)) signal.Handle
+	// ConnectOwnerFocus observes native owner focus changes while visible.
+	ConnectOwnerFocus(func(bool)) signal.Handle
+	// ConnectClosed reports the end of each occurrence exactly once.
 	ConnectClosed(func()) signal.Handle
 }
 
@@ -178,7 +165,7 @@ type popoverTarget struct {
 }
 
 func (p *popoverTarget) Visible() bool {
-	return p.host != nil && p.host.target == p && p.host.visible && !p.host.destroyed
+	return p != nil && p.host != nil && p.host.target == p && p.host.visible && !p.host.destroyed
 }
 func (p *popoverTarget) Anchor() Widget { return p.anchor }
 func (p *popoverTarget) Widget() Widget {
@@ -213,7 +200,7 @@ func (p *popoverTarget) Placement() PopoverPlacement {
 	if p.Visible() {
 		return p.host.placement
 	}
-	return PopoverPlacementPoint
+	return PopoverPlacementManual
 }
 func (p *popoverTarget) Transparent() bool { return p.Visible() && p.host.transparent }
 
@@ -226,7 +213,7 @@ type popover struct {
 	rootBase
 	anchor                    Widget
 	widget                    Widget // content
-	position                  geometry.Point
+	offset                    geometry.Point
 	placement                 PopoverPlacement
 	anchorArea                *geometry.Rectangle // optional anchor-local area for internal presentations
 	owner                     Surface             // resolved from the anchor; native creation uses its platform Window
@@ -252,13 +239,14 @@ type popover struct {
 	visible                   bool
 	modal                     bool
 	filterEvent               func(events.Event) bool
+	blockedPress              map[popoverContact]bool
 	ownerPointer              func(events.PointerEvent) // optional owner-local pointer observation
-	autoDismiss               bool                      // requests closing independently of modal input ownership
+	autoAdjust                bool
 
-	dismissRequest signal.Signal0
-	closed         signal.Signal0
-	hUnmount       signal.Handle // anchor unmount -> Hide
-	hStyle         signal.Handle // application style update -> layout/repaint
+	popoverInputSignals
+	closed   signal.Signal0
+	hUnmount signal.Handle // anchor unmount -> Hide
+	hStyle   signal.Handle // application style update -> layout/repaint
 }
 
 // --- Root + EventTarget (widget host) ---
@@ -297,11 +285,10 @@ func (p *popover) ownsModalInput() bool {
 
 func (p *popover) Visible() bool               { return !p.destroyed && p.visible }
 func (p *popover) Anchor() Widget              { return p.anchor }
-func (p *popover) Position() geometry.Point    { return p.position }
+func (p *popover) Offset() geometry.Point      { return p.offset }
 func (p *popover) Placement() PopoverPlacement { return p.placement }
 func (p *popover) Modal() bool                 { return p.modal }
-func (p *popover) AutoDismiss() bool           { return p.autoDismiss }
-func (p *popover) SetAutoDismiss(v bool)       { p.autoDismiss = v }
+func (p *popover) AutoAdjust() bool            { return p.autoAdjust }
 func (p *popover) StyleName() string           { return p.styleName }
 
 func (p *popover) SetStyleName(name string) {
@@ -374,34 +361,60 @@ func (p *popover) SetWidget(widget Widget) {
 }
 
 func (p *popover) SetPlacement(placement PopoverPlacement) {
-	if placement != PopoverPlacementBottom && placement != popoverPlacementRight && placement != popoverPlacementLeft {
-		placement = PopoverPlacementPoint
+	if placement > PopoverPlacementRight {
+		placement = PopoverPlacementManual
 	}
 	if p.destroyed || p.placement == placement {
 		return
 	}
 	p.placement = placement
+	p.invalidatePlacement()
+}
+
+func (p *popover) SetOffset(pos geometry.Point) {
+	if p.destroyed || p.offset == pos {
+		return
+	}
+	p.offset = pos
+	p.invalidatePlacement()
+}
+
+func (p *popover) SetAutoAdjust(v bool) {
+	if p.destroyed || p.autoAdjust == v {
+		return
+	}
+	p.autoAdjust = v
+	p.invalidatePlacement()
+}
+
+func (p *popover) invalidatePlacement() {
 	p.layoutDirty = true
 	if p.visible {
 		p.requestLayout()
 	}
 }
 
-func (p *popover) SetPosition(pos geometry.Point) {
-	if p.destroyed || p.position == pos {
-		return
-	}
-	p.position = pos
-	if p.placement == PopoverPlacementPoint {
-		p.layoutDirty = true
-		if p.visible {
-			p.requestLayout()
-		}
-	}
+// A listener may close and reopen a surface or transfer the shared slot.
+// Check the original occurrence before invoking each remaining listener.
+type popoverInputSignals struct {
+	outsidePress signal.Signal2[*popoverTarget, events.PointerEvent]
+	ownerFocus   signal.Signal2[*popoverTarget, bool]
 }
 
-func (p *popover) ConnectDismissRequest(fn func()) signal.Handle {
-	return p.dismissRequest.Connect(fn)
+func (s *popoverInputSignals) ConnectOutsidePress(fn func(events.PointerEvent)) signal.Handle {
+	return s.outsidePress.Connect(func(t *popoverTarget, e events.PointerEvent) {
+		if t.Visible() {
+			fn(e)
+		}
+	})
+}
+
+func (s *popoverInputSignals) ConnectOwnerFocus(fn func(bool)) signal.Handle {
+	return s.ownerFocus.Connect(func(t *popoverTarget, focused bool) {
+		if t.Visible() {
+			fn(focused)
+		}
+	})
 }
 
 func (p *popover) ConnectClosed(fn func()) signal.Handle {
@@ -442,11 +455,67 @@ func (p *popover) parentModalTarget() ModalTarget {
 	return nil
 }
 
+func (p *popover) blockPress(key popoverContact) {
+	if p.blockedPress == nil {
+		p.blockedPress = make(map[popoverContact]bool)
+	}
+	p.blockedPress[key] = true
+}
+
+// Native popups receive pointer input directly, bypassing owner hit testing.
+// A press outside the active modal subtree stays blocked through release even
+// if the dismissal callback immediately restores this popover.
+func (p *popover) blockModalEvent(event events.Event) bool {
+	owner := surfaceCore(p.owner)
+	if owner == nil {
+		return false
+	}
+	switch e := event.(type) {
+	case events.PointerEvent:
+		key := popoverContact{e.PointerType, e.ID}
+		if e.EventType == events.PointerDown {
+			delete(p.blockedPress, key)
+		} else if p.blockedPress[key] {
+			if e.EventType == events.PointerCancel || e.EventType == events.PointerUp && e.Buttons == 0 {
+				delete(p.blockedPress, key)
+			}
+			return true
+		}
+		if popoverModalContext(p, owner.modalTarget) {
+			return false
+		}
+		if e.EventType == events.PointerDown {
+			p.blockPress(key)
+			e.Position = p.toOwner(e.Position)
+			owner.notifyModalPress(e)
+		}
+		return true
+	case events.NativeGestureEvent, events.WheelEvent:
+		return !popoverModalContext(p, owner.modalTarget)
+	}
+	return false
+}
+
 // DispatchEvent routes an event the owner window forwards (keyboard nav, since
 // the popover has no native focus) to the popover's content. Part of ModalTarget.
 func (p *popover) DispatchEvent(event events.Event) error {
 	if frame, ok := event.(events.PointerFrameEvent); ok {
-		return p.dispatcher.dispatchFrame(frame, p.DispatchEvent)
+		owner := surfaceCore(p.owner)
+		if owner == nil {
+			return p.dispatcher.dispatchFrame(frame, p.DispatchEvent)
+		}
+		modal, shown, epoch := owner.modalTarget, owner.popoversShown, p.lifecycle
+		return p.dispatcher.dispatchFrame(frame, func(point events.Event) error {
+			if p.lifecycle != epoch || owner.destroyed {
+				return nil
+			}
+			// A preceding contact may have opened or dismissed a modal child.
+			if e, ok := point.(events.PointerEvent); ok && e.EventType == events.PointerDown && (owner.modalTarget != modal || owner.popoversShown != shown) {
+				p.blockPress(popoverContact{e.PointerType, e.ID})
+				return nil
+			}
+			return p.DispatchEvent(point)
+		})
 	}
 	if e, ok := event.(events.KeyEvent); ok && e.Handled == nil {
 		handled := false
@@ -485,6 +554,9 @@ func (p *popover) DispatchEvent(event events.Event) error {
 		modalPreventDefault(event)
 		return nil
 	}
+	if p.blockModalEvent(event) {
+		return nil
+	}
 	if _, key := event.(events.KeyEvent); key {
 		// A never-presented, unanchored popover is also a valid offscreen GUI
 		// host. Presented or anchored surfaces must still be visible.
@@ -517,34 +589,11 @@ func (p *popover) DispatchEvent(event events.Event) error {
 	if p.filterEvent != nil && p.filterEvent(event) {
 		return nil
 	}
-	if p.autoDismiss {
-		switch e := event.(type) {
-		case events.PointerEvent:
-			_, border, _ := p.surfaceStyle()
-			radius, _ := border.CornerRadius()
-			if e.EventType == events.PointerDown && !roundedBodyContains(p.bodyRect(), radius, e.Position) {
-				setFocusVisible(p, false)
-				p.RequestDismiss()
-				return nil
-			}
-		}
-	}
-	epoch := p.lifecycle
-	err := p.dispatcher.DispatchEvent(p, event)
-	if e, ok := event.(events.KeyEvent); ok && e.EventType == events.KeyDown && e.Key == events.KeyEscape && p.autoDismiss && p.visible && p.lifecycle == epoch && (e.Handled == nil || !*e.Handled) {
-		p.RequestDismiss()
-		e.PreventDefault()
-	}
-	return err
+	return p.dispatcher.DispatchEvent(p, event)
 }
 
-// RequestDismiss asks the controller to close an active AutoDismiss surface.
-// Explicit Hide and Destroy do not depend on this policy.
-func (p *popover) RequestDismiss() {
-	if p.autoDismiss && p.visible && !p.destroyed {
-		p.dismissRequest.Emit()
-	}
-}
+// RequestDismiss implements ModalTarget for explicit modal scope invalidation.
+func (p *popover) RequestDismiss() { p.Hide() }
 
 func (p *popover) Show() error {
 	if p.destroyed {
@@ -723,6 +772,7 @@ func (p *popover) Destroy() {
 // Reset controller state as well as dispatch paths. The menu additionally
 // resets its presentation state, since Controller.Reset need not emit signals.
 func (p *popover) resetInput() {
+	clear(p.blockedPress)
 	epoch, root := p.lifecycle, p.Widget()
 	// Callbacks may reopen or replace this surface during any cleanup step.
 	current := func() bool {
@@ -932,7 +982,7 @@ func (p *popover) measureAndSize() {
 
 func (p *popover) updateNaturalSize() error {
 	epoch, widget := p.lifecycle, p.Widget()
-	placement, position := p.placement, p.position
+	placement, offset, adjust := p.placement, p.offset, p.autoAdjust
 	anchor := currentPopoverAnchorGeometry(p.anchor)
 	scale := anchor.scale
 	if !(scale > 0) || !finitePopup(scale) {
@@ -981,7 +1031,7 @@ func (p *popover) updateNaturalSize() error {
 			size = c.Clamp(geometry.Size{Width: max(1, size.Width), Height: max(1, size.Height)})
 		}
 	}
-	if !p.modal && placement == PopoverPlacementBottom {
+	if !p.modal && (placement == PopoverPlacementTop || placement == PopoverPlacementBottom) {
 		insets = snapshot.trimAnchorShadow(size, insets)
 	}
 	insets = snapshot.trimWorkAreaShadow(size, insets)
@@ -994,7 +1044,7 @@ func (p *popover) updateNaturalSize() error {
 	if p.lifecycle != epoch || p.destroyed || p.Widget() != widget {
 		return fmt.Errorf("popover: released or content replaced during layout")
 	}
-	if p.placement != placement || (placement == PopoverPlacementPoint && p.position != position) {
+	if p.placement != placement || p.offset != offset || p.autoAdjust != adjust {
 		return fmt.Errorf("popover: placement changed during layout")
 	}
 	if currentPopoverAnchorGeometry(p.anchor) != anchor {
@@ -1022,7 +1072,7 @@ func (p *popover) updateNaturalSize() error {
 		if p.lifecycle != epoch || p.destroyed {
 			return fmt.Errorf("popover: released during resize")
 		}
-		if p.placement != placement || (placement == PopoverPlacementPoint && p.position != position) {
+		if p.placement != placement || p.offset != offset || p.autoAdjust != adjust {
 			return fmt.Errorf("popover: placement changed during resize")
 		}
 		if changed && !p.preparing {
@@ -1050,19 +1100,24 @@ func (p *popover) queryPlacement() (popoverPlacementSnapshot, error) {
 			origin.Y += parent.requestedPosition.Y
 		}
 	}
-	snapshot := popoverPlacementSnapshot{anchor: geometry.Rect(origin.X+p.position.X*scale, origin.Y+p.position.Y*scale, 0, 0), placement: p.placement}
+	offset := geometry.Point{X: p.offset.X * scale, Y: p.offset.Y * scale}
+	snapshot := popoverPlacementSnapshot{anchor: geometry.Rect(origin.X+offset.X, origin.Y+offset.Y, 0, 0), placement: p.placement}
 	point := snapshot.anchor.Pos
-	if snapshot.placement != PopoverPlacementPoint && p.anchor != nil {
+	if snapshot.placement != PopoverPlacementManual && p.anchor != nil {
 		snapshot.anchor = geometry.Rectangle{Pos: origin, Size: p.anchor.base().windowRect().Size}
 		if p.anchorArea != nil {
 			snapshot.anchor = scaleRectangle(*p.anchorArea, scale)
 			snapshot.anchor.X += origin.X
 			snapshot.anchor.Y += origin.Y
 		}
+		snapshot.offset = offset
 		point = snapshot.anchor.Center()
 	}
-	if !finitePopup(point.X) || !finitePopup(point.Y) {
+	if !finitePopup(point.X) || !finitePopup(point.Y) || !finitePopup(snapshot.anchor.X+snapshot.offset.X) || !finitePopup(snapshot.anchor.Y+snapshot.offset.Y) {
 		return snapshot, fmt.Errorf("popover: non-finite anchor position")
+	}
+	if !p.autoAdjust {
+		return snapshot, nil
 	}
 	var err error
 	snapshot.workArea, err = presentationArea(p, point)
@@ -1321,6 +1376,7 @@ type popoverPlacementSnapshot struct {
 	placement   PopoverPlacement
 	workArea    geometry.Rectangle
 	constrained bool
+	offset      geometry.Point
 	anchorSide  int8 // resolved side for modeless surfaces that exclude anchor shadow
 }
 
@@ -1339,17 +1395,21 @@ func (s popoverPlacementSnapshot) bodyLimit() (geometry.Size, error) {
 	return size, nil
 }
 
-// trimAnchorShadow keeps an adjacent modeless surface out of the anchor's
-// input area. Transparent shadow pixels still belong to the native window:
-// allocate only the outward-facing vertical shadow, without moving the body.
-// Oversized surfaces that must overlap the anchor keep normal workarea sliding.
+// Keep modeless decoration out of the actual anchor, even when Offset
+// leaves a gap. Freeze the chosen side across native size rounding.
 func (s *popoverPlacementSnapshot) trimAnchorShadow(body geometry.Size, insets popoverInsets) popoverInsets {
-	if !s.constrained || s.anchor.Y+s.anchor.Height+body.Height <= s.workArea.Y+s.workArea.Height {
-		s.anchorSide = 1
-		insets.top = 0
-	} else if s.anchor.Y-body.Height >= s.workArea.Y {
-		s.anchorSide = -1
-		insets.bottom = 0
+	origin := s.bodyPosition(body)
+	a := s.anchor
+	if origin.Y >= a.Y+a.Height {
+		if origin.Y == a.Y+s.offset.Y+a.Height {
+			s.anchorSide = 1
+		}
+		insets.top = min(insets.top, origin.Y-(a.Y+a.Height))
+	} else if origin.Y+body.Height <= a.Y {
+		if origin.Y == a.Y+s.offset.Y-body.Height {
+			s.anchorSide = -1
+		}
+		insets.bottom = min(insets.bottom, a.Y-(origin.Y+body.Height))
 	}
 	return insets
 }
@@ -1381,68 +1441,46 @@ func (s popoverPlacementSnapshot) position(surface geometry.Size, insets popover
 }
 
 func (s popoverPlacementSnapshot) bodyPosition(body geometry.Size) geometry.Point {
-	a := s.anchor
+	a := s.anchor.Translate(s.offset)
 	preferred := a.Pos
-	if s.placement == popoverPlacementRight || s.placement == popoverPlacementLeft {
-		right, left := a.X+a.Width, a.X-body.Width
-		preferred.X = right
-		if s.placement == popoverPlacementLeft {
-			preferred.X = left
+	area := s.workArea
+	choose := func(first, second, start, extent, size float32, reverse bool) float32 {
+		if s.anchorSide > 0 {
+			return first
 		}
-		if s.constrained {
-			area := s.workArea
-			fitsX := func(x float32) bool { return x >= area.X && x+body.Width <= area.X+area.Width }
-			other := left
-			if s.placement == popoverPlacementLeft {
-				other = right
-			}
-			if !fitsX(preferred.X) && (fitsX(other) || min(other+body.Width, area.X+area.Width)-max(other, area.X) > min(preferred.X+body.Width, area.X+area.Width)-max(preferred.X, area.X)) {
+		if s.anchorSide < 0 {
+			return second
+		}
+		if reverse {
+			first, second = second, first
+		}
+		if !s.constrained {
+			return first
+		}
+		visible := func(x float32) float32 { return max(0, min(x+size, start+extent)-max(x, start)) }
+		if (first < start || first+size > start+extent) && visible(second) > visible(first) {
+			return second
+		}
+		return first
+	}
+	switch s.placement {
+	case PopoverPlacementRight, PopoverPlacementLeft:
+		preferred.X = choose(a.X+a.Width, a.X-body.Width, area.X, area.Width, body.Width, s.placement == PopoverPlacementLeft)
+	case PopoverPlacementTop, PopoverPlacementBottom:
+		preferred.Y = choose(a.Y+a.Height, a.Y-body.Height, area.Y, area.Height, body.Height, s.placement == PopoverPlacementTop)
+		if s.constrained && (preferred.X < area.X || preferred.X+body.Width > area.X+area.Width) {
+			if other := a.X + a.Width - body.Width; other >= area.X && other+body.Width <= area.X+area.Width {
 				preferred.X = other
 			}
 		}
 	}
-	if s.placement == PopoverPlacementBottom {
-		preferred.Y += a.Height
-	}
-	if s.anchorSide < 0 {
-		preferred.Y = a.Y - body.Height
-	}
 	if !s.constrained {
 		return preferred
 	}
-	area := s.workArea
-	fits := func(p geometry.Point) bool {
-		return p.X >= area.X && p.Y >= area.Y && p.X+body.Width <= area.X+area.Width && p.Y+body.Height <= area.Y+area.Height
+	return geometry.Point{
+		X: min(max(preferred.X, area.X), max(area.X, area.X+area.Width-body.Width)),
+		Y: min(max(preferred.Y, area.Y), max(area.Y, area.Y+area.Height-body.Height)),
 	}
-	slide := func() geometry.Point {
-		return geometry.Point{
-			X: min(max(preferred.X, area.X), max(area.X, area.X+area.Width-body.Width)),
-			Y: min(max(preferred.Y, area.Y), max(area.Y, area.Y+area.Height-body.Height)),
-		}
-	}
-	if s.anchorSide != 0 {
-		// The side is fixed for this measurement, including native rounding.
-		// Horizontal alignment can still slide into the workarea.
-		for _, candidate := range [...]geometry.Point{preferred, {X: a.X + a.Width - body.Width, Y: preferred.Y}} {
-			if fits(candidate) {
-				return candidate
-			}
-		}
-		return slide()
-	}
-	if s.placement == PopoverPlacementBottom {
-		for _, p := range [...]geometry.Point{
-			preferred,
-			{X: a.X + a.Width - body.Width, Y: preferred.Y},
-			{X: preferred.X, Y: a.Y - body.Height},
-			{X: a.X + a.Width - body.Width, Y: a.Y - body.Height},
-		} {
-			if fits(p) {
-				return p
-			}
-		}
-	}
-	return slide()
 }
 
 func (p *popover) prepareShow() error {

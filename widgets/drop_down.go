@@ -461,8 +461,13 @@ func (d *DropDown) open(focusAnchor bool) error {
 		d.popup = gui.NewSharedPopover(d)
 		d.popup.SetStyleName("drop-down-popup")
 		d.popup.SetModal(true)
-		d.popup.SetAutoDismiss(true)
-		d.popup.ConnectDismissRequest(d.Close)
+		d.popup.SetAutoAdjust(true)
+		d.popup.ConnectOutsidePress(func(events.PointerEvent) { d.Close() })
+		d.popup.ConnectOwnerFocus(func(focused bool) {
+			if !focused {
+				d.Close()
+			}
+		})
 		d.popup.ConnectClosed(func() { d.current = -1; d.SetState(style.Pressed, false); d.RequestPaint() })
 		d.popup.SetWidget(d.content)
 	}

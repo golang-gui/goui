@@ -195,6 +195,7 @@ func main() {
 	popup := gui.NewPopover(show, &gui.PopoverOptions{Transparent: true})
 	defer popup.Destroy()
 	popup.SetStyleName("corner-popup")
+	popup.SetAutoAdjust(true)
 	popup.SetPlacement(gui.PopoverPlacementBottom)
 	content := gui.NewLinearBox(layout.DirectionVertical)
 	content.SetPadding(geometry.UniformInsets(24))

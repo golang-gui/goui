@@ -54,6 +54,7 @@ import (
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/gui"
 	"github.com/golang-gui/goui/layout"
+	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/theme/modern"
 )
 
@@ -182,10 +183,11 @@ func main() {
 	})
 	popupAnchor := tool("Popup (F7)", nil)
 	popup := gui.NewPopover(popupAnchor, nil)
+	popup.SetStyleName("popover")
 	popup.SetModal(true)
-	popup.SetAutoDismiss(true)
 	defer popup.Destroy()
-	popup.SetPosition(geometry.Point{Y: 40})
+	popup.SetAutoAdjust(true)
+	popup.SetOffset(geometry.Point{Y: 40})
 	popupRoot := gui.NewLinearBox(layout.DirectionVertical)
 	popupRoot.SetPadding(geometry.UniformInsets(12))
 	popupRoot.SetSpacing(8)
@@ -198,7 +200,22 @@ func main() {
 		popupButtons = append(popupButtons, button)
 	}
 	popup.SetWidget(popupRoot)
-	popup.ConnectDismissRequest(func() { popup.Hide() })
+	popup.ConnectOutsidePress(func(events.PointerEvent) { popup.Hide() })
+	popup.ConnectOwnerFocus(func(focused bool) {
+		if !focused {
+			popup.Hide()
+		}
+	})
+	popupKeys := gui.NewKeyEventController()
+	popupKeys.SetPhase(gui.PhaseBubble)
+	popupKeys.ConnectKeyDown(func(ctx gui.EventContext, e events.KeyEvent) {
+		if e.Key == events.KeyEscape && (e.Handled == nil || !*e.Handled) {
+			e.PreventDefault()
+			ctx.StopPropagation()
+			popup.Hide()
+		}
+	})
+	popup.Widget().AddEventController(popupKeys)
 	showPopup := func() {
 		if err := popup.Show(); err != nil {
 			panic(err)

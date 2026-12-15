@@ -185,18 +185,18 @@ func (pm *PopoverMenu) openChild(item *MenuItem, keyboard bool) {
 		child.popover.SetAnchor(row)
 	}
 	child.SetMenu(model)
-	placement := popoverPlacementRight
+	placement := PopoverPlacementRight
 	host := pm.popoverHost()
 	if host == nil {
 		return
 	}
-	if host.placement == popoverPlacementLeft {
-		placement = popoverPlacementLeft
+	if host.placement == PopoverPlacementLeft {
+		placement = PopoverPlacementLeft
 	}
 	if pm.parent != nil {
 		parent := pm.parent.popoverHost()
 		if parent != nil && host.toOwner(geometry.Point{}).X < parent.toOwner(geometry.Point{}).X {
-			placement = popoverPlacementLeft
+			placement = PopoverPlacementLeft
 		}
 	}
 	// Source row supplies vertical alignment. The parent body supplies horizontal
@@ -316,7 +316,18 @@ func (pm *PopoverMenu) filterEvent(e events.Event) bool {
 		return true
 	}
 	pointer, ok := e.(events.PointerEvent)
-	if !ok || pointer.PointerType != events.PointerTypeMouse {
+	if !ok {
+		return false
+	}
+	if pointer.PointerType != events.PointerTypeMouse {
+		// Decoration is inside the surface. Only the menu interprets a press
+		// there as a reason to close, without synthesizing hover or owner input.
+		if pointer.EventType == events.PointerDown {
+			if host := pm.popoverHost(); host != nil && pm.layerAt(host.toOwner(pointer.Position)) == nil {
+				pm.rootMenu().Hide()
+				return true
+			}
+		}
 		return false
 	}
 	switch pointer.EventType {
