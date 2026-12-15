@@ -32,6 +32,7 @@ func InitUIKit() (err error) {
 		return
 	}
 	initUIResponder()
+	initUIPasteboard()
 	initUIApplication()
 	initUIApplicationDelegate()
 	initUIWindowSceneDelegate()
