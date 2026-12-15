@@ -1,6 +1,8 @@
 package gui
 
 import (
+	"time"
+
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/layout"
@@ -25,7 +27,15 @@ const defaultButtonPadding = 6
 func NewButton() *Button {
 	button := new(Button)
 	button.SetFocusable(true)
-	button.ConnectFocused(func(bool) { button.RequestPaint() })
+	keys := &buttonKeyController{button: button}
+	keys.KeyEventController = newButtonKeys(button, keys.press)
+	keys.ConnectKeyUp(keys.release)
+	button.ConnectFocused(func(focused bool) {
+		if !focused {
+			keys.Reset()
+		}
+		button.RequestPaint()
+	})
 	button.padding = geometry.UniformInsets(defaultButtonPadding)
 	button.SetLayoutManager(buttonContentLayout{})
 
@@ -34,13 +44,13 @@ func NewButton() *Button {
 
 	button.click = NewClickEventController()
 	button.click.ConnectPressedChanged(func(pressed bool) {
-		button.setPressed(pressed)
+		button.setPressed(pressed || keys.pressed())
 	})
 	button.click.ConnectClicked(func(_ EventContext, _ ClickInfo) {
 		button.emitClicked()
 	})
 	button.AddEventController(button.click)
-	addButtonKeys(button, button.emitClicked)
+	button.AddEventController(keys)
 
 	return button
 }
@@ -48,7 +58,7 @@ func NewButton() *Button {
 // Match the activation policy of CheckButton and Switch: unmodified Space or
 // Enter activates once on key-down. Only the focused button owns this binding;
 // an editable child must retain its own keyboard input.
-func addButtonKeys(button Widget, activate func()) {
+func newButtonKeys(button Widget, activate func(events.Key)) *KeyEventController {
 	keys := NewKeyEventController()
 	keys.ConnectKeyDown(func(ctx EventContext, event events.KeyEvent) {
 		if !button.Focused() || button.base().destroyed || !IsEnabled(button) {
@@ -60,10 +70,93 @@ func addButtonKeys(button Widget, activate func()) {
 		ctx.StopPropagation()
 		event.PreventDefault()
 		if !event.Repeat {
-			activate()
+			activate(event.Key)
 		}
 	})
-	button.AddEventController(keys)
+	return keys
+}
+
+// Only the focused button can own keyboard feedback. Pointer feedback can
+// overlap it and remains independent, including after a quick touch tap.
+type buttonKeyController struct {
+	*KeyEventController
+	button       *Button
+	space, enter bool
+	dispatcher   *EventDispatcher
+	scheduler    *timerScheduler
+	deadline     time.Time
+	run          *timerRun
+}
+
+func (k *buttonKeyController) pressed() bool { return k.space || k.enter || k.run != nil }
+
+func (k *buttonKeyController) setWidget(Widget) { k.Reset() }
+
+func (k *buttonKeyController) Reset() {
+	k.KeyEventController.Reset()
+	if k.pressed() {
+		k.clear()
+	}
+}
+
+func (k *buttonKeyController) clear() {
+	if k.run != nil {
+		k.scheduler.cancel(k.run)
+	}
+	if k.dispatcher != nil && k.dispatcher.keyFeedback == k {
+		k.dispatcher.keyFeedback = nil
+	}
+	k.space, k.enter = false, false
+	k.dispatcher, k.scheduler, k.run = nil, nil, nil
+	k.button.setPressed(k.button.click.Pressed())
+}
+
+func (k *buttonKeyController) press(key events.Key) {
+	if k.run != nil {
+		k.scheduler.cancel(k.run)
+		k.run = nil
+	}
+	if key == events.KeySpace {
+		k.space = true
+	} else {
+		k.enter = true
+	}
+	if owner, ok := k.button.Root().(interface{ rootState() *rootBase }); ok {
+		root := owner.rootState()
+		k.dispatcher = &root.dispatcher
+		k.dispatcher.keyFeedback = k
+		if root.app != nil && root.app.timers != nil {
+			k.scheduler = root.app.timers
+			k.deadline = k.scheduler.now().Add(pressFeedbackDuration)
+		}
+	}
+	k.button.setPressed(true)
+	k.button.emitClicked()
+}
+
+func (k *buttonKeyController) release(_ EventContext, e events.KeyEvent) {
+	// Modifiers may have changed since the matching key-down.
+	switch {
+	case e.Key == events.KeySpace && k.space:
+		k.space = false
+	case e.Key == events.KeyEnter && k.enter:
+		k.enter = false
+	default:
+		return
+	}
+	if k.space || k.enter {
+		return
+	}
+	if k.scheduler != nil {
+		remaining := k.deadline.Sub(k.scheduler.now())
+		if remaining > 0 {
+			// Feedback is best effort when the application is shutting down.
+			k.run, _ = k.scheduler.schedule(nil, remaining, true, k.clear)
+		}
+	}
+	if k.run == nil {
+		k.clear()
+	}
 }
 
 // SetChild sets the button's single child, replacing any previous one.

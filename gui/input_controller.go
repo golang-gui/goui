@@ -394,7 +394,7 @@ func (c *ClickEventController) showPressFeedback(g *GestureParticipation) {
 	}
 }
 
-const touchFeedbackDuration = 64 * time.Millisecond
+const pressFeedbackDuration = 64 * time.Millisecond
 
 // clickFeedback belongs to the visual response, not the completed gesture.
 // It retains no EventContext or GestureParticipation. Only a successful tap
@@ -426,7 +426,7 @@ func (c *ClickEventController) confirmPressFeedback(g *GestureParticipation) {
 		return
 	}
 	scheduler := g.sequence.pressScheduler
-	delay := touchFeedbackDuration
+	delay := pressFeedbackDuration
 	if c.pressed {
 		delay -= scheduler.now().Sub(c.pressedAt)
 	}

@@ -225,12 +225,22 @@ type EventDispatcher struct {
 	wheel          *wheelSequence
 	frame          *pointerFrame
 	dispatchDepth  int                         // feedback waits for all nested input and frame arbitration
+	keyFeedback    EventController             // focused keyboard feedback may outlive key-up
 	tapFeedback    map[*clickFeedback]struct{} // visual feedback after gesture completion
 	suppressUp     events.PointerButton        // native takeover may consume the matching release
 }
 
+// Losing native input need not clear the host's logical focus. A key-up
+// may now be delivered elsewhere, so end any outstanding press feedback.
+func (d *EventDispatcher) cancelKeyFeedback() {
+	if d.keyFeedback != nil {
+		d.keyFeedback.Reset()
+	}
+}
+
 func (d *EventDispatcher) cancelInput(reason GestureCancelReason) {
 	d.wheel.cancel()
+	d.cancelKeyFeedback()
 	all := d.sequences()
 	feedbacks := maps.Clone(d.tapFeedback)
 	d.captureTarget = nil

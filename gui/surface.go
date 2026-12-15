@@ -752,6 +752,9 @@ func (w *surfaceBase) SetModalTarget(target ModalTarget) {
 		return
 	}
 	w.modalTarget = target
+	if old, ok := previous.(*popover); ok && old != target {
+		old.dispatcher.cancelKeyFeedback()
+	}
 	if target != nil {
 		w.blockOverlayStreams()
 	}
@@ -833,6 +836,9 @@ func (w *surfaceBase) notifyPopovers(event events.Event) bool {
 		}
 		p := entry.host
 		if focusing {
+			if !focus.Focused {
+				p.dispatcher.cancelKeyFeedback()
+			}
 			p.ownerFocus.Emit(entry, focus.Focused)
 			continue
 		}
