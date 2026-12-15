@@ -50,7 +50,7 @@ func switchRules(p palette, accent, focus color.RGBA) []style.Rule {
 		}
 	}
 	return append(rules,
-		style.Name("switch").Part("focus").BackgroundColor(color.Transparent).BorderWidth(0).Radius(12),
+		style.Name("switch").Part("focus").BackgroundColor(color.Transparent).BorderWidth(0).Radius(13),
 		style.Name("switch").Part("focus").State(style.FocusVisible).BorderColor(focus).BorderWidth(2),
 	)
 }
