@@ -229,7 +229,9 @@ func builtInRules(options Options) []style.Rule {
 		style.Name("text-view").Part("frame").State(style.Focused).BorderColor(focus).BorderWidth(2),
 		style.Name("text-view").State(style.Disabled).ForegroundColor(p.disabled),
 		style.Name("text-view").State(style.Disabled).BackgroundColor(p.window),
+		style.Name("text-input").Part("selection-handle").ForegroundColor(focus),
 		style.Name("text-input").Part("selection").BackgroundColor(mix(p.surface, accent, .25)),
+		style.Name("text-view").Part("selection-handle").ForegroundColor(focus),
 		style.Name("text-view").Part("selection").BackgroundColor(mix(p.surface, accent, .25)),
 		style.Name("text-input").Part("caret").ForegroundColor(p.text),
 		style.Name("text-view").Part("caret").ForegroundColor(p.text),
@@ -246,6 +248,8 @@ func builtInRules(options Options) []style.Rule {
 		text("popover").BackgroundColor(p.surface).BorderColor(p.border).BorderWidth(1).Radius(8).Shadow(style.Shadow{}),
 		text("tooltip").BackgroundColor(p.surface).BorderColor(p.border).BorderWidth(1).Radius(6),
 		text("tooltip-text"),
+		style.Name("selection-toolbar").BackgroundColor(p.surface).Radius(12).
+			Shadow(style.Shadow{Color: color.NRGBA{A: 48}, Offset: geometry.Point{Y: 4}, BlurRadius: 6}),
 		text("menu").BackgroundColor(p.surface).BorderColor(p.border).BorderWidth(1).Radius(8).
 			Shadow(style.Shadow{Color: color.NRGBA{A: 46}, Offset: geometry.Point{Y: 4}, BlurRadius: 16}),
 		style.Name("menu-item").BackgroundColor(color.Transparent).Radius(4),

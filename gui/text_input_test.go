@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -406,8 +407,8 @@ func TestTextInputPaintDrawsChromeTextAndCaret(t *testing.T) {
 	if typo.layouts[1].destroyed {
 		t.Fatal("paint should cache text layout for reuse")
 	}
-	if len(painter.fills) != 2 || painter.fills[1] != geometry.Rect(28, 5, 1, 18) {
-		t.Fatalf("unexpected caret rectangle: %+v", painter.fills)
+	if len(painter.fills) != 1 || painter.drawLines != 1 || painter.lineP0 != (geometry.Point{X: 28.5, Y: 5}) || painter.lineP1 != (geometry.Point{X: 28.5, Y: 23}) || painter.lineStrokeWidth != 1 {
+		t.Fatalf("光标描边位置或宽度错误：%+v", painter)
 	}
 }
 
@@ -453,8 +454,8 @@ func TestTextInputPaintEmptyFocusedSkipsTextLayoutAndDrawsCaret(t *testing.T) {
 	}
 	// Empty-line geometry uses the stable font height. A short allocation
 	// clips it to the content box rather than changing the font's metrics.
-	if len(painter.fills) != 2 || painter.fills[1] != geometry.Rect(8, 4, 1, input.lineHeight) || painter.clipRect != geometry.Rect(8, 4, 84, 16) {
-		t.Fatalf("unexpected empty caret/clip: %+v / %+v", painter.fills, painter.clipRect)
+	if len(painter.fills) != 1 || painter.drawLines != 1 || painter.lineP0 != (geometry.Point{X: 8.5, Y: 4}) || painter.lineP1 != (geometry.Point{X: 8.5, Y: 4 + input.lineHeight}) || painter.lineStrokeWidth != 1 || painter.clipRect != geometry.Rect(8, 4, 84, 16) {
+		t.Fatalf("空文本光标描边或裁剪错误：%+v", painter)
 	}
 }
 
@@ -2150,5 +2151,400 @@ func TestTextEditorTouchTapAndSlide(t *testing.T) {
 				t.Fatal("已聚焦文本仍然抢占滑动选择")
 			}
 		})
+	}
+}
+
+func TestTextEditorTouchHold(t *testing.T) {
+	for _, single := range []bool{false, true} {
+		t.Run(fmt.Sprint(single), func(t *testing.T) {
+			e, win, _ := multiclickFixture(t, single)
+			q := newTimerTestQueue(t)
+			win.app = q.app
+			win.SetFocusedWidget(nil)
+			for id, kind := range []events.EventType{events.PointerMove, events.PointerCancel} {
+				touchInput(t, win, events.PointerID(id+1), events.PointerDown, 24, 8)
+				q.advance(500 * time.Millisecond)
+				touchInput(t, win, events.PointerID(id+1), kind, 55, 8)
+				if kind == events.PointerMove {
+					touchInput(t, win, events.PointerID(id+1), events.PointerUp, 55, 8)
+				}
+				for len(q.posts) > 0 {
+					q.dispatch(t)
+				}
+				if win.FocusedWidget() != nil || e.input.dragging {
+					t.Fatal("滑动或取消后仍触发长按")
+				}
+			}
+			touchInput(t, win, 3, events.PointerDown, 24, 8)
+			q.advance(499 * time.Millisecond)
+			if win.FocusedWidget() != nil {
+				t.Fatal("提前认领长按")
+			}
+			q.advance(time.Millisecond)
+			q.dispatch(t)
+			if win.FocusedWidget() != e.owner || e.selection != (TextSelection{Caret: 3}) || !e.input.dragging {
+				t.Fatalf("长按未选词 %+v", e.selection)
+			}
+			touchInput(t, win, 3, events.PointerMove, 55, 8)
+			touchInput(t, win, 3, events.PointerUp, 55, 8)
+			if e.selection != (TextSelection{Caret: 7}) || e.input.dragging || e.input.gesture != nil {
+				t.Fatalf("长按扩选或释放错误 %+v", e.selection)
+			}
+		})
+	}
+}
+
+func touchEditorFixture(t *testing.T) (*window, *TextInput, *timerTestQueue) {
+	t.Helper()
+	w, _, _, _ := overlayFixture(t, 1)
+	q := newTimerTestQueue(t)
+	w.app.timers = q.s
+	w.app.typo = &editorTypography{}
+	w.app.clipboard = &editorClipboard{}
+	w.focused = true
+	v := NewTextInput()
+	v.SetText("one two three")
+	w.SetWidget(v)
+	w.paint()
+	return w, v, q
+}
+
+func TestTextEditorTouchHandles(t *testing.T) {
+	w, v, q := touchEditorFixture(t)
+	touchInput(t, w, 1, events.PointerDown, 55, 70)
+	q.advance(500 * time.Millisecond)
+	q.dispatch(t)
+	touchInput(t, w, 1, events.PointerUp, 55, 70)
+	w.paint()
+	if v.Selection() != (TextSelection{Anchor: 4, Caret: 7}) || v.touch == nil || len(w.Popovers()) < 2 {
+		t.Fatalf("长按后选区或手柄不正确 %+v %d %+v", v.Selection(), len(w.Popovers()), v.Rect())
+	}
+	h := v.touch.anchor
+	point := h.popup.bodyInOwner().Center()
+	touchInput(t, w, 2, events.PointerDown, point.X, point.Y)
+	if v.touch == nil || v.touch.drag != h {
+		t.Fatal("起始手柄未捕获触点")
+	}
+	touchInput(t, w, 2, events.PointerMove, point.X+60, point.Y)
+	w.paint()
+	touchInput(t, w, 2, events.PointerMove, point.X+70, point.Y)
+	touchInput(t, w, 2, events.PointerUp, point.X+70, point.Y)
+	if v.Selection() != (TextSelection{Anchor: 7, Caret: 11}) || v.input.dragging || w.FocusedWidget() != v {
+		t.Fatalf("跨越固定端点后未保持手指偏移 %+v", v.Selection())
+	}
+	w.SetFocusedWidget(nil)
+	if len(w.Popovers()) != 0 || v.touch != nil {
+		t.Fatal("失焦后残留手柄")
+	}
+	touchInput(t, w, 3, events.PointerDown, 35, 70)
+	touchInput(t, w, 3, events.PointerUp, 35, 70)
+	w.paint()
+	if v.touch == nil || len(w.Popovers()) != 1 {
+		t.Fatal("轻点没有插入手柄")
+	}
+	point = v.touch.caret.popup.bodyInOwner().Center()
+	touchInput(t, w, 4, events.PointerDown, point.X, point.Y)
+	touchInput(t, w, 4, events.PointerMove, point.X+20, point.Y)
+	touchInput(t, w, 4, events.PointerCancel, point.X+20, point.Y)
+	if v.Selection() != (TextSelection{Anchor: 5, Caret: 5}) || v.input.dragging {
+		t.Fatalf("插入手柄拖动错误 %+v", v.Selection())
+	}
+	v.SetText("changed")
+	if v.touch != nil || len(w.Popovers()) != 0 {
+		t.Fatal("文本替换未清理手柄")
+	}
+}
+
+func TestTouchCaretAndHandle(t *testing.T) {
+	w, v, q := touchEditorFixture(t)
+	App.SetStyleSheet(style.Sheet(style.Name("text-input").Part("selection-handle").ForegroundColor(color.RGBA{G: 255, A: 255})))
+	v.SetText("A中i文W")
+	v.blinkNow = q.s.now
+	w.paint()
+	touchInput(t, w, 1, events.PointerDown, 8, 70)
+	touchInput(t, w, 1, events.PointerUp, 8, 70)
+	w.paint()
+	if v.touch == nil || v.touch.caret == nil {
+		t.Fatal("缺少插入点手柄")
+	}
+	h := v.touch.caret
+	caret, ok := v.caretRect()
+	if !ok || caret.X != v.Padding().Left || caret.Width != 1 {
+		t.Fatal("逻辑光标几何错误", caret)
+	}
+	im := &paintCaretRecorder{IMContext: v.im}
+	v.im = im
+	line, drop := new(testTextInputPainter), new(testTextInputPainter)
+	v.Paint(line)
+	h.Paint(drop)
+	if line.drawLines != 1 || line.lineStrokeWidth != 2 || line.lineP0.X != v.Padding().Left+1 || line.lineP1 != h.anchorPoint() || im.rect != caret.Translate(v.offset.Scale(-1)) {
+		t.Fatalf("行首光标、手柄与 IME 几何不一致：%+v tip=%v IME=%v", line, h.anchorPoint(), im.rect)
+	}
+	if line.lineBrush != graphics.RGB(0, 255, 0) || drop.fillPathBrush != line.lineBrush {
+		t.Fatal("触摸光标和手柄未共用主题色")
+	}
+	q.advance(textCaretInterval)
+	q.dispatch(t)
+	if v.caretVisible {
+		t.Fatal("拖动前没有进入闪烁隐藏期")
+	}
+	point := h.popup.bodyInOwner().Center()
+	touchInput(t, w, 2, events.PointerDown, point.X, point.Y)
+	if !v.caretVisible || v.blinkTimer.Active() {
+		t.Fatal("拖动期间仍在闪烁")
+	}
+	touchInput(t, w, 2, events.PointerUp, point.X, point.Y)
+	if !v.caretVisible || !v.blinkTimer.Active() {
+		t.Fatal("释放后未恢复闪烁")
+	}
+}
+
+func TestTouchToolbarCommands(t *testing.T) {
+	w, v, q := touchEditorFixture(t)
+	clip := w.app.clipboard.(*editorClipboard)
+	touchInput(t, w, 1, events.PointerDown, 55, 70)
+	q.advance(500 * time.Millisecond)
+	q.dispatch(t)
+	touchInput(t, w, 1, events.PointerUp, 55, 70)
+	w.paint()
+	if v.touch == nil || v.touch.toolbar == nil || !v.touch.toolbar.Visible() || clip.pending != nil {
+		t.Fatal("长按未显示菜单或展示菜单时读取了剪贴板")
+	}
+	if got := v.touchCommands(); !slices.Equal(got, []textEditCommand{textCut, textCopy, textPaste, textSelectAll}) {
+		t.Fatal(got)
+	}
+	click := func(label string) bool {
+		p := v.touch.toolbar.(*popover)
+		for _, child := range p.Widget().Children() {
+			b := child.(*Button)
+			if b.Visible() && b.Child().(*Label).Text() == label {
+				point := p.toOwner(b.Snapshot().Bounds.Center())
+				touchInput(t, w, 2, events.PointerDown, point.X, point.Y)
+				touchInput(t, w, 2, events.PointerUp, point.X, point.Y)
+				return true
+			}
+		}
+		return false
+	}
+	if !click(textCopy.menuLabel()) {
+		if !click("…") {
+			t.Fatal("窄窗口无法进入下一页")
+		}
+		w.paint()
+		if !click(textCopy.menuLabel()) {
+			t.Fatal("下一页缺少复制")
+		}
+	}
+	if clip.text != "two" || v.touch != nil || w.FocusedWidget() != v || v.Text() != "one two three" {
+		t.Fatalf("复制错误 %q %+v", clip.text, v.touch)
+	}
+	v.SetText("")
+	w.paint()
+	touchInput(t, w, 3, events.PointerDown, 55, 70)
+	q.advance(500 * time.Millisecond)
+	q.dispatch(t)
+	touchInput(t, w, 3, events.PointerUp, 55, 70)
+	w.paint()
+	if v.touch == nil || v.touch.toolbar == nil || !click(textPaste.menuLabel()) || clip.pending == nil {
+		t.Fatal("长按空文本没有提供粘贴")
+	}
+	clip.pending("one two three", nil)
+	if v.Text() != "one two three" || v.touch != nil || w.FocusedWidget() != v {
+		t.Fatal("粘贴结果或焦点错误")
+	}
+	w.paint()
+	touchInput(t, w, 4, events.PointerDown, 55, 70)
+	q.advance(500 * time.Millisecond)
+	q.dispatch(t)
+	touchInput(t, w, 4, events.PointerUp, 55, 70)
+	w.paint()
+	if v.touch == nil || v.touch.toolbar == nil || !click("…") {
+		t.Fatal("窄窗口缺少溢出入口")
+	}
+	w.paint()
+	for page := 0; page < 4; page++ {
+		if click(textSelectAll.menuLabel()) {
+			break
+		}
+		if !click("…") {
+			t.Fatal("无法继续翻页")
+		}
+		w.paint()
+	}
+	if v.Selection() != (TextSelection{Caret: len(v.Text())}) || v.touch == nil || v.touch.toolbar == nil {
+		t.Fatal("全选后未恢复工具栏")
+	}
+	w.paint()
+	if !click(textCut.menuLabel()) || clip.text != "one two three" || v.Text() != "" {
+		t.Fatal("剪切没有写入选区并删除文本")
+	}
+	v.SetText("one two three")
+	v.SetSelection(TextSelection{Anchor: 4, Caret: 7})
+	v.SetReadOnly(true)
+	if got := v.touchCommands(); !slices.Equal(got, []textEditCommand{textCopy, textSelectAll}) {
+		t.Fatal(got)
+	}
+	v.SetObscured(true)
+	if got := v.touchCommands(); len(got) != 1 || got[0] != textSelectAll {
+		t.Fatal(got)
+	}
+	v.SetReadOnly(false)
+	v.SetSelection(TextSelection{Caret: len(v.Text())})
+	if got := v.touchCommands(); len(got) != 1 || got[0] != textPaste {
+		t.Fatal(got)
+	}
+}
+
+func TestTextEditorTouchHandleScroll(t *testing.T) {
+	w, _, q := touchEditorFixture(t)
+	view := NewTextView()
+	view.SetModel(NewTextModel(strings.Repeat("row\n", 100)))
+	scroll := NewScrollView()
+	scroll.SetChild(view)
+	w.SetWidget(scroll)
+	w.paint()
+	touchInput(t, w, 1, events.PointerDown, 15, 30)
+	q.advance(500 * time.Millisecond)
+	q.dispatch(t)
+	touchInput(t, w, 1, events.PointerUp, 15, 30)
+	w.paint()
+	if view.touch == nil || view.touch.caret == nil || view.touch.toolbar == nil || view.Selection() != (TextSelection{Anchor: 4, Caret: 7}) {
+		t.Fatalf("长按没有选中第二行 %+v", view.Selection())
+	}
+	point := view.touch.caret.popup.bodyInOwner().Center()
+	touchInput(t, w, 2, events.PointerDown, point.X, point.Y)
+	if view.touch == nil || view.touch.toolbar != nil || view.touch.drag == nil {
+		t.Fatal("拖动手柄未隐藏菜单或丢失触点")
+	}
+	touchInput(t, w, 2, events.PointerMove, point.X, 190)
+	before := view.Selection()
+	for range 4 {
+		q.advance(textScrollInterval)
+		q.dispatch(t)
+		w.paint()
+	}
+	if scroll.ScrollY() <= 0 || view.Selection().Anchor != 4 || view.Selection().Caret <= before.Caret {
+		t.Fatalf("边缘扩选失败 scroll=%v before=%+v after=%+v", scroll.ScrollY(), before, view.Selection())
+	}
+	touchInput(t, w, 2, events.PointerUp, point.X, 190)
+	w.paint()
+	if view.touch == nil || view.touch.toolbar == nil || view.input.dragging || view.scrollTimer.Active() {
+		t.Fatal("松开未恢复菜单或自动滚动仍在活动")
+	}
+	w.SetWidget(nil)
+	if len(w.Popovers()) != 0 {
+		t.Fatal("卸载后残留选区浮层")
+	}
+}
+
+// 检查水滴在透明底上的不透明核心和外部留白。预乘 sRGB RGBA8，
+// 采样点离轮廓至少 1 DIP，避开抗锯齿边界，不允许颜色误差。
+func TestTouchSelectionHandleContours(t *testing.T) {
+	native, err := software.NewPainter(&widgetRenderSurface{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer native.Destroy()
+	for _, tc := range []struct {
+		side                 float32
+		tip, inside, outside geometry.Point
+	}{
+		{0, geometry.Point{X: 22, Y: 3}, geometry.Point{X: 22, Y: 16}, geometry.Point{X: 29, Y: 6}},
+		{-1, geometry.Point{X: 33, Y: 3}, geometry.Point{X: 24, Y: 12}, geometry.Point{X: 37, Y: 12}},
+		{1, geometry.Point{X: 11, Y: 3}, geometry.Point{X: 20, Y: 12}, geometry.Point{X: 7, Y: 12}},
+		{0, geometry.Point{X: 22, Y: 42}, geometry.Point{X: 22, Y: 29}, geometry.Point{X: 29, Y: 39}},
+	} {
+		path := selectionHandlePath(tc.tip, tc.side, geometry.Size{Width: 44, Height: 44})
+		img, err := native.RenderImage(132, 132, 3, func() { native.FillPath(path, graphics.RGB(0, 255, 0)) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		sample := func(p geometry.Point) color.RGBA { return img.(*image.RGBA).RGBAAt(int(p.X*3), int(p.Y*3)) }
+		if sample(tc.inside) != (color.RGBA{G: 255, A: 255}) || sample(tc.outside) != (color.RGBA{}) {
+			t.Fatalf("水滴方向或轮廓错误 %+v", tc)
+		}
+	}
+}
+
+func TestTouchSelectionUsesManualSurfaces(t *testing.T) {
+	w, v, q := touchEditorFixture(t)
+	App.SetStyleSheet(style.Sheet(style.Name("text-input").Part("selection-handle").ForegroundColor(color.Black)))
+	w.paint()
+	touchInput(t, w, 1, events.PointerDown, 8, 70)
+	q.advance(500 * time.Millisecond)
+	q.dispatch(t)
+	touchInput(t, w, 1, events.PointerUp, 8, 70)
+	w.paint()
+	s := v.touch
+	if s == nil || s.toolbar == nil || s.anchor == nil || s.caret == nil {
+		t.Fatal("行首长按缺少工具栏或手柄")
+	}
+	for _, p := range []Popover{s.toolbar, s.anchor.popup, s.caret.popup} {
+		if !p.Visible() || p.Placement() != PopoverPlacementManual || p.AutoAdjust() || p.Modal() || !p.Transparent() || p.StyleName() != "" {
+			t.Fatal("触摸浮层引入了默认外观、位置退避或输入独占")
+		}
+		if !geometry.Rect(0, 0, 200, 140).Contains(p.(*popover).bodyInOwner()) {
+			t.Fatal("浮层越出客户区", p.(*popover).bodyInOwner())
+		}
+	}
+	h := s.anchor
+	if h.popup.bodyInOwner().X != 0 {
+		t.Fatal("左端手柄未贴近屏幕边缘")
+	}
+	recorder := new(testTextInputPainter)
+	h.Paint(recorder)
+	var tip geometry.Point
+	recorder.fillPath.Range(func(op graphics.PathOperation, args []float32) bool {
+		if len(args) >= 2 {
+			tip = geometry.Point{X: args[0], Y: args[1]}
+		}
+		return true
+	})
+	if got := h.popup.toOwner(tip); got != h.endpoint.LeftBottom() {
+		t.Fatal("手柄避让使尖端偏离文字", got, h.endpoint)
+	}
+	if err := w.DispatchEvent(events.FocusEvent{Focused: false}); err != nil {
+		t.Fatal(err)
+	}
+	if v.touch != nil || len(w.Popovers()) != 0 {
+		t.Fatal("窗口失焦残留触摸浮层")
+	}
+}
+
+// 在透明底上使用不透明预乘 RGBA8 检查按压色，采样点位于直边像素中心，
+// 圆角外采样点离曲线超过 1 DIP。颜色必须精确一致。
+func TestTouchToolbarPressedEdges(t *testing.T) {
+	_, v, _ := touchEditorFixture(t)
+	App.SetStyleSheet(style.Sheet(
+		style.Name("selection-toolbar").Radius(12).BackgroundColor(color.White),
+		style.Name(styleNameMenuItem).State(style.Pressed).BackgroundColor(color.RGBA{R: 255, A: 255}),
+	))
+	row := (&touchTextSelection{editor: v.textEditor}).toolbarPage([]textEditCommand{textCopy, textPaste}, 0, 400)
+	size := measureWidget(row, layout.Unbounded()).Size
+	row.Arrange(geometry.Rectangle{Size: size})
+	backend, err := software.NewPainter(&widgetRenderSurface{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Destroy()
+	width, height := int(size.Width), int(size.Height)
+	for i, b := range row.Children() {
+		if !b.Visible() {
+			continue
+		}
+		b.(*Button).SetState(style.Pressed, true)
+		img, err := backend.RenderImage(width, height, 1, func() { row.Paint(newPainter(backend, row.Rect())) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.(*Button).SetState(style.Pressed, false)
+		x := 0
+		if i == 1 {
+			x = width - 1
+		}
+		pixels := img.(*image.RGBA)
+		if pixels.RGBAAt(x, height/2) != (color.RGBA{R: 255, A: 255}) || pixels.RGBAAt(x, 0) != (color.RGBA{}) || pixels.RGBAAt(width-1-x, height/2) != (color.RGBA{255, 255, 255, 255}) {
+			t.Fatalf("按钮 %d 的按压背景未贴边或越过圆角", i)
+		}
 	}
 }

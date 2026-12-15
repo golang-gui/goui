@@ -259,6 +259,7 @@ type textEditor struct {
 	im                IMContext
 	input             *textEditController
 	contextMenu       *textEditMenu
+	touch             *touchTextSelection
 	desiredX          float32
 	hasDesiredX       bool
 	mountEpoch        uint64
@@ -433,6 +434,9 @@ func (t *textEditor) setSelectionValue(selection TextSelection) {
 	if t.preedit != nil && selection == t.selection {
 		return
 	}
+	if selection != t.selection {
+		t.endTouchSelection()
+	}
 	model, epoch := t.model, t.mountEpoch
 	t.cancelPreedit(true)
 	if t.owner.base().destroyed || t.model != model || t.mountEpoch != epoch {
@@ -474,6 +478,7 @@ func (t *textEditor) setReadOnly(value bool) {
 	if t.readOnly == value {
 		return
 	}
+	t.endTouchSelection()
 	t.readOnly = value
 	model, epoch := t.model, t.mountEpoch
 	if value {
@@ -535,6 +540,7 @@ func (t *textEditor) connectScrollIntoView(fn func(geometry.Rectangle)) signal.H
 }
 
 func (t *textEditor) modelChanged(change TextChange) {
+	t.endTouchSelection()
 	model, epoch, revision := t.model, t.mountEpoch, t.model.Revision()
 	current := func() bool {
 		return !t.owner.base().destroyed && t.model == model && t.mountEpoch == epoch && t.model.Revision() == revision
@@ -1195,6 +1201,9 @@ func (t *textEditor) layoutVisible(viewport geometry.Size, offset geometry.Point
 	}
 	t.syncBlink(false)
 	t.ensureFormat()
+	if t.touch != nil {
+		defer t.touch.refresh()
+	}
 	t.viewport, t.offset = viewport, offset
 	width := max(1, viewport.Width-t.horizontalPadding()-1)
 	if t.deferResize(width) {
@@ -1378,11 +1387,13 @@ func (t *textEditor) viewportCaret(index int, p *textParagraph) (geometry.Rectan
 	return c.rect(float64(t.offset.X), float64(t.offset.Y)), true
 }
 func (t *textEditor) documentCaret(index int, p *textParagraph) (documentCaret, bool) {
+	return t.documentPosition(index, p, t.displayCaret())
+}
+func (t *textEditor) documentPosition(index int, p *textParagraph, pos textedit.Position) (documentCaret, bool) {
 	if p == nil {
 		return documentCaret{}, false
 	}
 	rng := t.displayLineRange(index)
-	pos := t.displayCaret()
 	pos.Offset -= rng.Start
 	g := p.editGeometry(t.lineHeight)
 	var x, y float64
@@ -1397,6 +1408,43 @@ func (t *textEditor) documentCaret(index int, p *textParagraph) (documentCaret, 
 	x += float64(t.padding.Left)
 	y += float64(t.padding.Top) + t.heights.Top64(index) + float64(p.textOffset)
 	return documentCaret{x: x + float64(r.X), y: y + float64(r.Y), size: r.Size}, true
+}
+
+// Keep the one-DIP layout and IME rectangle independent of the visible
+// stroke. At either content edge a wider stroke grows towards the text.
+func (t *textEditor) caretStroke(r geometry.Rectangle) (x, width float32) {
+	x, width = r.Center().X, r.Width
+	if t.touch != nil {
+		width = 2
+		left, right := t.padding.Left, t.viewport.Width-t.padding.Right
+		if x >= left && x <= right && right-left >= width {
+			x = min(max(x, left+width/2), right-width/2)
+		}
+	}
+	return x, width
+}
+
+func (t *textEditor) caretColor() (graphics.Color, bool) {
+	if t.touch != nil {
+		if c, ok := t.resolvedStyle("selection-handle").ForegroundColor(); ok {
+			return graphics.ColorOf(c), true
+		}
+	}
+	c, ok := t.resolvedStyle("caret").ForegroundColor()
+	if !ok {
+		return graphics.Color{}, false
+	}
+	return graphics.ColorOf(c), true
+}
+
+func (t *textEditor) paintCaret(p Painter, r geometry.Rectangle) {
+	if !t.caretVisible {
+		return
+	}
+	if c, ok := t.caretColor(); ok {
+		x, width := t.caretStroke(r)
+		p.DrawLine(geometry.Point{X: x, Y: r.Y}, geometry.Point{X: x, Y: r.Y + r.Height}, width, c)
+	}
 }
 
 func (t *textEditor) paint(p Painter) {
@@ -1463,9 +1511,7 @@ func (t *textEditor) paint(p Painter) {
 			if t.owner.base().destroyed || t.suspended {
 				return
 			}
-			if c, has := t.resolvedStyle("caret").ForegroundColor(); has && t.caretVisible {
-				p.FillRect(caret.rect(scrollX, scrollY), graphics.ColorOf(c))
-			}
+			t.paintCaret(p, caret.rect(scrollX, scrollY))
 		}
 	}
 }
@@ -1739,7 +1785,8 @@ func (t *textEditor) syncBlink(restart bool) {
 	if restart || t.blinkDeadline.IsZero() {
 		t.blinkDeadline = now.Add(textCaretIdleTimeout)
 	}
-	stopped := !t.interactive() || t.preedit != nil || App == nil || !now.Before(t.blinkDeadline)
+	draggingHandle := t.touch != nil && t.touch.drag != nil
+	stopped := !t.interactive() || t.preedit != nil || draggingHandle || App == nil || !now.Before(t.blinkDeadline)
 	if (restart || stopped) && !t.caretVisible {
 		t.caretVisible = true
 		t.owner.RequestPaint()
@@ -1907,6 +1954,7 @@ func (t *textEditor) displayCaret() textedit.Position {
 }
 
 func (t *textEditor) onPreedit(text string, caret int) {
+	t.endTouchSelection()
 	if t.owner.base().destroyed || t.suspended || !IsEnabled(t.owner) || t.readOnly || t.resettingIME {
 		return
 	}
@@ -2118,6 +2166,7 @@ func (t *textEditor) runEditCommand(command textEditCommand) {
 // A nil point denotes keyboard invocation, positioned below the caret. Pointer
 // coordinates and PopoverMenu.ShowAt both use editor-local DIP.
 func (t *textEditor) showContextMenu(point *geometry.Point) {
+	t.endTouchSelection()
 	if t.owner.base().destroyed || t.suspended || !IsEnabled(t.owner) || t.owner.Surface() == nil {
 		return
 	}
@@ -2294,6 +2343,7 @@ type textEditController struct {
 	model     *TextModel
 	revision  uint64
 
+	longPress       bool
 	touchStart      geometry.Point
 	selectionUnit   textSelectionUnit
 	selectionAnchor TextRange
@@ -2302,6 +2352,8 @@ type textEditController struct {
 
 func (c *textEditController) CapturingPointer() bool { return c.dragging }
 func (c *textEditController) Reset() {
+	c.view.endTouchSelection()
+	c.longPress = false
 	gesture := c.gesture
 	c.gesture = nil
 	gesture.Reject()
@@ -2346,16 +2398,26 @@ func (c *textEditController) GestureAccepted(ctx EventContext) {
 		if !n.valid() {
 			return
 		}
+		touch := event.PointerType == events.PointerTypeTouch
+		c.longPress = touch && event.EventType != events.PointerUp
+		previous := c.view.selection
+		repeat := c.view.touch != nil
+		c.view.endTouchSelection()
 		c.beginSelection(ctx, event, point)
-		if event.PointerType == events.PointerTypeTouch {
+		if touch && !c.longPress {
 			c.dragging = false
 			c.gesture = nil
 			c.view.syncAutoScroll()
+			if n.valid() {
+				selection := c.view.selection
+				c.view.showTouchSelection(selection.Anchor != selection.Caret || repeat && selection == previous)
+			}
 		}
 	}
 }
 
 func (c *textEditController) GestureCanceled(GestureCancelReason) {
+	c.longPress = false
 	c.gesture = nil
 	c.dragging = false
 	c.resetClicks()
@@ -2395,6 +2457,10 @@ func (c *textEditController) beginSelection(ctx EventContext, event events.Point
 		c.sequence.reset()
 	}
 	count := c.sequence.pressPointer(c.now(), event.Position, event)
+	if c.longPress {
+		c.resetClicks()
+		count = 2
+	}
 	c.lastPoint, c.dragging = event.Position, true
 	c.model, c.revision = model, revision
 	c.selectionUnit, c.selectionAnchor = textSelectCharacter, TextRange{}
@@ -2443,6 +2509,10 @@ func (c *textEditController) updateSelection() {
 	if !current() {
 		return
 	}
+	if t.touch != nil && t.touch.drag != nil {
+		t.touch.move(position)
+		return
+	}
 	if c.selectionUnit == textSelectCharacter {
 		t.moveTo(position, true)
 		return
@@ -2473,6 +2543,9 @@ func (c *textEditController) HandleEvent(ctx EventContext) {
 	}
 	switch event := ctx.Event().(type) {
 	case events.WheelEvent:
+		if t.touch != nil {
+			t.touch.hideToolbar()
+		}
 		c.resetClicks()
 		// User browsing supersedes a pending keyboard reveal; the parent
 		// ScrollView still receives and applies the wheel event normally.
@@ -2480,6 +2553,7 @@ func (c *textEditController) HandleEvent(ctx EventContext) {
 		t.anchorPending = false
 	case events.KeyEvent:
 		if event.EventType == events.KeyDown {
+			t.endTouchSelection()
 			c.resetClicks()
 		}
 		if event.EventType == events.KeyDown && t.editingKey(event) {
@@ -2510,6 +2584,12 @@ func (c *textEditController) HandleEvent(ctx EventContext) {
 		}
 		switch event.EventType {
 		case events.PointerDown:
+			if t.touch != nil && t.touch.drag != nil {
+				return
+			}
+			if event.PointerType != events.PointerTypeTouch {
+				t.endTouchSelection()
+			}
 			if !primaryPointer(event) {
 				c.resetClicks()
 				return
@@ -2517,7 +2597,11 @@ func (c *textEditController) HandleEvent(ctx EventContext) {
 			if gesture := JoinGesture(ctx); gesture != nil {
 				c.gesture = gesture
 				if event.PointerType == events.PointerTypeTouch {
+					if t.touch != nil {
+						t.touch.hideToolbar()
+					}
 					c.touchStart = event.Position
+					gesture.claimAfter(500 * time.Millisecond)
 					return
 				}
 				gesture.Claim()
@@ -2525,7 +2609,7 @@ func (c *textEditController) HandleEvent(ctx EventContext) {
 			}
 			c.beginSelection(ctx, event, point)
 		case events.PointerMove:
-			if event.PointerType == events.PointerTypeTouch && c.gesture != nil && gestureMoved(event.Position, c.touchStart, gestureTouchDistance) {
+			if event.PointerType == events.PointerTypeTouch && c.gesture != nil && !c.longPress && gestureMoved(event.Position, c.touchStart, gestureTouchDistance) {
 				c.gesture.Reject()
 				return
 			}
@@ -2543,6 +2627,13 @@ func (c *textEditController) HandleEvent(ctx EventContext) {
 			}
 		case events.PointerUp:
 			if event.PointerType == events.PointerTypeTouch && c.gesture != nil {
+				if c.longPress {
+					c.longPress, c.dragging, c.gesture = false, false, nil
+					t.showTouchSelection(true)
+					t.syncAutoScroll()
+					ctx.StopPropagation()
+					return
+				}
 				if !touchTapEligible(ctx, c.touchStart) {
 					c.gesture.Reject()
 					return
