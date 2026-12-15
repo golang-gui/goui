@@ -2546,6 +2546,10 @@ func (c *textEditController) HandleEvent(ctx EventContext) {
 		return
 	}
 	switch event := ctx.Event().(type) {
+	case events.EditMenuEvent:
+		if t.touch != nil && t.touch.handleEditMenu(event) {
+			ctx.StopPropagation()
+		}
 	case events.WheelEvent:
 		if t.touch != nil {
 			t.touch.hideToolbar()

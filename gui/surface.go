@@ -115,6 +115,7 @@ type surfaceBase struct {
 	id             string
 	styleName      string
 	platformWindow platform.Window
+	editMenuID     uint64
 	root           Widget
 	focused        bool
 	imWidget       Widget // owner of the current binding, independent of pending focus
@@ -546,7 +547,7 @@ func (w *surfaceBase) DispatchEvent(event events.Event) error {
 			w.dispatcher.pointerEvent = e
 			w.dispatcher.pointerInside = w.cursorInside
 			return nil
-		case events.NativeGestureEvent, events.WheelEvent, events.CloseEvent:
+		case events.EditMenuEvent, events.NativeGestureEvent, events.WheelEvent, events.CloseEvent:
 			return nil
 		case events.DragOfferEvent:
 			if e.EventType == events.DragDrop {

@@ -2548,3 +2548,94 @@ func TestTouchToolbarPressedEdges(t *testing.T) {
 		}
 	}
 }
+
+type editorMenuWindow struct {
+	platform.Window
+	shown  platform.EditMenu
+	hidden uint64
+	err    error
+}
+
+func (w *editorMenuWindow) ShowEditMenu(menu platform.EditMenu) error {
+	w.shown = menu
+	return w.err
+}
+func (w *editorMenuWindow) HideEditMenu(id uint64) { w.hidden = id }
+
+func TestTouchNativeEditMenu(t *testing.T) {
+	w, v, q := touchEditorFixture(t)
+	native := &editorMenuWindow{Window: w.platformWindow}
+	w.platformWindow = native
+	clip := w.app.clipboard.(*editorClipboard)
+	hold := func() uint64 {
+		touchInput(t, w, 1, events.PointerDown, 55, 70)
+		q.advance(500 * time.Millisecond)
+		q.dispatch(t)
+		touchInput(t, w, 1, events.PointerUp, 55, 70)
+		w.paint()
+		return native.shown.ID
+	}
+	dispatch := func(id uint64, cmd platform.EditCommand) {
+		t.Helper()
+		if err := w.DispatchEvent(events.EditMenuEvent{ID: id, Command: cmd}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := hold()
+	if id == 0 || native.shown.Commands != platform.EditCut|platform.EditCopy|platform.EditSelectAll|platform.EditPaste ||
+		emptyRect(native.shown.Anchor) || v.touch == nil || v.touch.toolbar != nil || clip.pending != nil {
+		t.Fatalf("菜单请求错误或展示时读取了剪贴板：%+v", native.shown)
+	}
+	dispatch(id, platform.EditCopy)
+	dispatch(id, platform.EditCut)
+	if clip.text != "two" || v.Text() != "one two three" {
+		t.Fatal("复制后重复到达的剪切命令不应生效")
+	}
+	next := hold()
+	dispatch(id, 0)
+	dispatch(id, platform.EditCut)
+	if next == id || v.touch == nil || v.touch.menuID != next || v.Text() != "one two three" {
+		t.Fatal("旧会话影响了新菜单")
+	}
+	dispatch(next, platform.EditPaste)
+	if clip.pending == nil {
+		t.Fatal("粘贴没有经过剪贴板")
+	}
+	clip.pending("2", nil)
+	if v.Text() != "one 2 three" {
+		t.Fatal(v.Text())
+	}
+	id = hold()
+	w.SetFocusedWidget(nil)
+	if native.hidden != id {
+		t.Fatal("失焦没有撤销系统菜单")
+	}
+	dispatch(id, platform.EditCut)
+	if v.Text() != "one 2 three" {
+		t.Fatal("失效命令修改了文档")
+	}
+}
+
+func TestTouchNativeEditMenuDismissAndFallback(t *testing.T) {
+	w, v, _ := touchEditorFixture(t)
+	native := &editorMenuWindow{Window: w.platformWindow}
+	w.platformWindow = native
+	w.SetFocusedWidget(v)
+	v.SetSelection(TextSelection{Caret: 3})
+	v.SetReadOnly(true)
+	v.showTouchSelection(true)
+	if native.shown.ID == 0 || native.shown.Commands != platform.EditCopy|platform.EditSelectAll {
+		t.Fatalf("只读菜单错误：%+v", native.shown)
+	}
+	if err := w.DispatchEvent(events.EditMenuEvent{ID: native.shown.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if v.touch == nil || v.touch.toolbar != nil || v.touch.nativeMenu != nil || v.Selection().Caret != 3 {
+		t.Fatal("关闭系统菜单时不应再次弹出或清空选区")
+	}
+	native.err = platform.ErrUnsupported
+	v.showTouchSelection(true)
+	if v.touch.toolbar == nil || !v.touch.toolbar.Visible() || v.touch.nativeMenu != nil {
+		t.Fatal("不支持原生菜单时未退回控件工具栏")
+	}
+}

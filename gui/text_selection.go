@@ -2,10 +2,12 @@ package gui
 
 import (
 	"math"
+	"slices"
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/gui/textedit"
 	"github.com/golang-gui/goui/layout"
+	"github.com/golang-gui/goui/platform"
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/style"
@@ -16,6 +18,9 @@ import (
 type touchTextSelection struct {
 	editor              *textEditor
 	toolbar             Popover
+	nativeMenu          platform.WindowEditMenu
+	menuID              uint64
+	offered             platform.EditCommand
 	scroll              geometry.Point
 	available           geometry.Rectangle
 	anchor, caret, drag *textSelectionHandle
@@ -336,6 +341,11 @@ func (s *touchTextSelection) move(pos textedit.Position) {
 }
 
 func (s *touchTextSelection) hideToolbar() {
+	if menu := s.nativeMenu; menu != nil {
+		id := s.menuID
+		s.nativeMenu, s.menuID, s.offered = nil, 0, 0
+		menu.HideEditMenu(id)
+	}
 	if p := s.toolbar; p != nil {
 		s.toolbar = nil
 		p.Destroy()
@@ -345,7 +355,8 @@ func (s *touchTextSelection) hideToolbar() {
 func (t *textEditor) touchCommands() []textEditCommand {
 	var commands []textEditCommand
 	hasClipboard := clipboardAvailable()
-	for _, command := range []textEditCommand{textCut, textCopy, textPaste, textSelectAll} {
+	for _, action := range standardEdits {
+		command := action.editor
 		if command == textSelectAll && t.selection.Range() == (TextRange{End: t.model.Len()}) {
 			continue
 		}
@@ -478,6 +489,61 @@ func (s *touchTextSelection) toolbarPage(commands []textEditCommand, start int, 
 	return row
 }
 
+var standardEdits = [...]struct {
+	native platform.EditCommand
+	editor textEditCommand
+}{
+	{platform.EditCut, textCut},
+	{platform.EditCopy, textCopy},
+	{platform.EditPaste, textPaste},
+	{platform.EditSelectAll, textSelectAll},
+}
+
+// Native commands arrive on the focused window's normal event path. A nested
+// popover has its own focus root and keeps its local toolbar.
+func (s *touchTextSelection) showEditMenu(commands []textEditCommand, first, last geometry.Rectangle) bool {
+	w := surfaceCore(s.editor.owner.Root())
+	if w == nil || w.destroyed || w.modalTarget != nil {
+		return false
+	}
+	menu, ok := w.platformWindow.(platform.WindowEditMenu)
+	if !ok {
+		return false
+	}
+	var offered platform.EditCommand
+	for _, action := range standardEdits {
+		if slices.Contains(commands, action.editor) {
+			offered |= action.native
+		}
+	}
+	x, y := min(first.X, last.X), min(first.Y, last.Y)
+	anchor := geometry.Rect(x, y, max(first.X+first.Width, last.X+last.Width)-x, max(first.Y+first.Height, last.Y+last.Height)-y)
+	w.editMenuID++
+	id := w.editMenuID
+	s.nativeMenu, s.menuID, s.offered = menu, id, offered
+	err := menu.ShowEditMenu(platform.EditMenu{ID: id, Commands: offered, Anchor: anchor})
+	if err == nil || s.menuID != id || s.editor.touch != s {
+		return true
+	}
+	s.nativeMenu, s.menuID, s.offered = nil, 0, 0
+	return false
+}
+
+func (s *touchTextSelection) handleEditMenu(e events.EditMenuEvent) bool {
+	if s.nativeMenu == nil || e.ID != s.menuID {
+		return false
+	}
+	offered := s.offered
+	s.nativeMenu, s.menuID, s.offered = nil, 0, 0
+	for _, action := range standardEdits {
+		if e.Command == action.native && offered&action.native != 0 {
+			s.execute(action.editor)
+			break
+		}
+	}
+	return true
+}
+
 func (s *touchTextSelection) showToolbar(start int) {
 	t := s.editor
 	if t.touch != s || !t.interactive() || s.drag != nil {
@@ -503,6 +569,9 @@ func (s *touchTextSelection) showToolbar(start int) {
 		last = rect
 	}
 	if emptyRect(first) {
+		return
+	}
+	if start == 0 && s.toolbar == nil && s.showEditMenu(commands, first, last) {
 		return
 	}
 	scale := anchorPopoverScale(t.owner)
