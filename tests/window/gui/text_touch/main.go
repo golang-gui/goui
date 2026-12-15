@@ -1,5 +1,5 @@
 // 触摸文本编辑。桌面运行 go run ./tests/window/gui/text_touch -auto，
-// Android 用 GOUI CLI 将本目录构建为应用。初始为未选择的单行、空白、
+// Android 和 iOS 通过 GOUI CLI 将本目录构建为应用，初始为未选择的单行、空白、
 // 只读、密码和多行文本。轻点单行应出现插入手柄，再点手柄显示横向菜单。
 // 在 A中i文W 之间拖动水滴手柄，光标应保持同色、等宽、常亮。
 // 长按单词并向两侧拖动，松开后出现两个手柄。拖动起始手柄越过另一端，
@@ -7,10 +7,14 @@
 // 只读框不能剪切，密码框不能复制。多行快速滑动应滚动而不触发选词，
 // 长按选词后拖动手柄到边缘应自动滚动。复位按钮恢复文本，不恢复剪贴板。
 // 桌面鼠标仍走原有右键菜单。-auto 通过窗口分发模拟触摸，不修改剪贴板。
-// 关闭桌面窗口或从系统任务列表移除应用退出。自动验证有超时并自行退出。
+// 移动端点“写入样例”再点“核对样例”，状态应显示 PASS，iOS 另检查含零字节的私有格式。
+// 在任一文本框复制其他文字后核对，预期显示内容不符。复制与写入覆盖系统剪贴板。
+// iOS 16+ 使用系统编辑菜单，长按空框时需剪贴板中有文本才能看到粘贴命令。
+// 关闭桌面窗口或从系统任务列表移除应用退出。-auto 仅用于桌面，有超时并自行退出。
 package main
 
 import (
+	"bytes"
 	"flag"
 	"fmt"
 	"runtime"
@@ -83,7 +87,11 @@ func main() {
 		reset.SetChild(gui.NewLabel("复位"))
 		reset.SetMinSize(geometry.Size{Height: 44})
 		reset.ConnectClicked(func() { host.SetFocusedWidget(nil); restore(input, empty, read, secret, view, status) })
-		box.AddChild(reset)
+		if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+			box.AddChild(clipboardRow(app.Clipboard(), reset, status))
+		} else {
+			box.AddChild(reset)
+		}
 		restore(input, empty, read, secret, view, status)
 		host.SetWidget(root)
 		if w, ok := host.(gui.Window); ok {
@@ -95,6 +103,65 @@ func main() {
 		}
 	})
 	must(app.Run())
+}
+
+func clipboardRow(clip gui.Clipboard, reset *gui.Button, status *gui.Label) *gui.LinearBox {
+	const plain = "GOUI 中文 café 👩‍💻"
+	const html = "<b>" + plain + "</b>"
+	const private = "application/vnd.goui.clipboard-test"
+	binary := []byte{0, 0xff, 7, 0}
+	row := gui.NewLinearBox(layout.DirectionHorizontal)
+	row.SetSpacing(6)
+	add := func(label string, run func()) {
+		b := gui.NewButton()
+		b.SetMinSize(geometry.Size{Height: 44})
+		b.SetChild(gui.NewLabel(label))
+		b.SetMainWeight(1)
+		b.ConnectClicked(run)
+		row.AddChild(b)
+	}
+	add("写入样例", func() {
+		var data gui.ClipboardData
+		data.SetText(plain)
+		data.SetBytes(gui.ClipboardHTML, []byte(html))
+		if runtime.GOOS == "ios" {
+			data.SetBytes(private, binary)
+		}
+		if err := clip.SetData(data); err != nil {
+			status.SetText(err.Error())
+			return
+		}
+		status.SetText("已写入样例")
+	})
+	add("核对样例", func() {
+		clip.RequestData([]string{private, gui.ClipboardHTML, gui.ClipboardText}, func(data gui.ClipboardData, err error) {
+			if status.Destroyed() {
+				return
+			}
+			text, _ := data.Text()
+			markup, _ := data.Bytes(gui.ClipboardHTML)
+			raw, ok := data.Bytes(private)
+			switch {
+			case err != nil:
+				status.SetText(err.Error())
+			case text != plain:
+				status.SetText("文本不符")
+			case string(markup) != html:
+				status.SetText("HTML 不符")
+			case runtime.GOOS == "ios" && !bytes.Equal(raw, binary):
+				status.SetText("私有数据不符")
+			case runtime.GOOS == "android" && ok:
+				status.SetText("意外的私有数据")
+			case ok:
+				status.SetText("PASS   Text + HTML + MIME")
+			default:
+				status.SetText("PASS   Text + HTML")
+			}
+		})
+	})
+	reset.SetMainWeight(1)
+	row.AddChild(reset)
+	return row
 }
 
 func restore(input, empty, read, secret *gui.TextInput, view *gui.TextView, status *gui.Label) {
