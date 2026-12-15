@@ -328,6 +328,12 @@ func (v *ButtonView) OnClick(fn func()) *ButtonView { v.onClick = fn; return v }
 
 > **当前实现的共享修饰器 = `Name`/`Hidden`/`Visible`/`Style`(语义名)+ `Cursor`/`Focusable`/`OnFocus` + 布局值(`Padding`/`Paddings`/`MinWidth`/`MainWeight`…)**(`.Style(name)` 设 `styleName`,布局值设字段)。Tooltip 已作为共享文字修饰器实现；通用 Popover 附着声明仍待设计（§4）。`Cursor`/`Focusable` 遵循"仅显式调用才应用"约定:控件构造函数里已设的默认(gui.Button/`MenuButton`/`TextInput` 的焦点)在未调用时保留,可显式 `Focusable(false)` 剥离(如菜单栏式行)。`OnFocus(func(focused bool))` 是回调不是 setter,由 `viewBase` 的**私有生命周期**处理:reconciler 只在 node 首次 mount 时构造一个持久 `viewBaseContext`(跨 rebuild 存活,存有 `handles []signal.Handle` + 当前生效 `onFocus`),mount 时连接 `gui.Widget.ConnectFocused`、每次 update 把新 view 的回调盖进 context、unmount 时断开——闭包触发时读 context 里的最新回调,因此 rebuild 永不重连。`viewBaseContext` 是私有类型不暴露 root 内部结构,也不提升到自定义控件的公开 API;`root.go` 只做通用代理,不含任何焦点语义——任何可聚焦 View 都可用。回调**带 boolean 状态**(gain=true / loss=false):因为焦点可从当前控件移开到无物可享(如移到不可聚焦区域),若只在 gain 时触发则无法清除跟踪状态;传 boolean 让调用方在 loss 时清理(如 `if f { focused=&x } else { focused=nil }`)。注意调度顺序:焦点 A→B 时,旧 A 先得 `false`、新 B 后得 `true`,期间跟踪指针瞬时为 nil(菜单期间焦点稳定,无影响)。这是"焦点控件发布能力"的声明式入口(配合 `ui.State` 实现如"当前焦点 text 状态"的跟踪)。
 
+`OnAppear(func())` 和 `OnDisappear(func())` 观察声明所对应 Widget 的呈现。
+进入映射时触发出现，退出映射或仍在呈现的声明被释放时触发消失。声明释放可能早于
+控件从容器移除，此时协调器先断开连接，再通知消失一次。普通重建只替换回调，
+不会重放进入事件。新加监听也不补发当前状态。出现时布局可能尚未完成，
+普通滚动裁剪不触发这两个回调。
+
 两层对齐:
 
 | | gui(命令式) | ui(声明式) |

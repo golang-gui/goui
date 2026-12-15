@@ -307,9 +307,12 @@ func (r *root) updateDeclaration(old *node, view View, parent *node, depth int, 
 			current.baseCtx = &viewBaseContext{context: ctx}
 			view.base().mount(current.baseCtx, current.widget)
 		}
+		// Widget-specific updates may themselves change mapping.
+		modifiers := current.effectiveModifiers()
+		modifiers.bindAppearance(current.baseCtx, current.widget)
 		widgetView.Update(ctx, current.widget)
 		if live() {
-			current.updateModifiers()
+			current.updateModifiers(modifiers)
 		}
 	} else {
 		var content View
@@ -358,13 +361,17 @@ func (n *node) outputModifiers() (viewBase, bool) {
 	return result, found
 }
 
-func (n *node) updateModifiers() {
+func (n *node) effectiveModifiers() *viewBase {
 	b := n.view.base()
 	if outer, found := n.outputModifiers(); found {
 		effective := *b
 		effective.overlay(&outer)
 		b = &effective
 	}
+	return b
+}
+
+func (n *node) updateModifiers(b *viewBase) {
 	r, version, widget := n.root, n.version, n.widget
 	epoch := r.epoch
 	live := func() bool {

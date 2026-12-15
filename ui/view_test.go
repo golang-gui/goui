@@ -1153,3 +1153,31 @@ func TestTransformGestureReconciliation(t *testing.T) {
 		t.Fatal("解绑后执行旧回调")
 	}
 }
+
+type appearanceHost struct {
+	gui.WidgetBase
+	host gui.Root
+}
+
+func (h *appearanceHost) Root() gui.Root { return h.host }
+
+func TestViewAppearance(t *testing.T) {
+	host := &appearanceHost{host: &testWindow{shows: 1}}
+	r := newRoot()
+	var events []string
+	view := func(tag string) View {
+		return Modify(Button("x")).OnAppear(func() { events = append(events, tag+"+") }).OnDisappear(func() { events = append(events, tag+"-") })
+	}
+	w := r.update(view("a"))
+	host.AddChild(host, w)
+	if r.update(view("b")) != w {
+		t.Fatal("重建替换了控件")
+	}
+	w.SetVisible(false)
+	w.SetVisible(true)
+	r.update(nil)
+	host.RemoveChild(w)
+	if want := []string{"a+", "b-", "b+", "b-"}; !slices.Equal(events, want) {
+		t.Fatalf("呈现通知 %v，期望 %v", events, want)
+	}
+}
