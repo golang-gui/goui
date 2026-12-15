@@ -24,6 +24,7 @@ import (
 // Window adapts UIKit's content window without exposing a native host protocol.
 type Window struct {
 	*mobile.Window
+	editMenu         *editMenu
 	state            *nativeState
 	displayLink      darwinframe.DisplayLink
 	displayLinkTried bool
@@ -88,6 +89,7 @@ var contentViewClass ui.UIViewClass
 func initWindow() (err error) {
 	h := &iosHost
 	contentViewClass, err = ui.ImplementUIView("GoUITouchView", ui.UIViewOverride{
+		EditMenu: h.editMenuOverrides(),
 		SafeAreaInsetsDidChange: func(v ui.UIView) {
 			onSystemThread(func() {
 				objc.SendSuper[uintptr](v.ID, ui.UIViewSel.SafeAreaInsetsDidChange)
@@ -344,6 +346,9 @@ func (h *nativeState) visibility() {
 }
 
 func (h *nativeState) disconnect() {
+	if h.bound != nil {
+		h.bound.closeEditMenu()
+	}
 	h.gpu.Lock()
 	h.allowed = false
 	h.gpu.Unlock()
@@ -425,6 +430,7 @@ func (a windowHost) SetVisible(value bool) error {
 }
 func (a windowHost) Close() {
 	w := a.window
+	w.closeEditMenu()
 	w.displayLink.Destroy()
 	w.paintPacer.Reset()
 	iosApplication.loop.Load().Deliver(func() {
