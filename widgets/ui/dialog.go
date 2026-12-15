@@ -23,6 +23,9 @@ type DialogView struct {
 	baseui.ViewBase[DialogView]
 	child           baseui.View
 	padding         optional.Optional[geometry.Insets]
+	animated        optional.Optional[bool]
+	opened          optional.Optional[bool]
+	onOpen          func(bool)
 	backdropCaption BackdropCaptionMode
 	captionHeight   optional.Optional[float32]
 	closeOnOutside  bool
@@ -74,10 +77,26 @@ func (v *DialogView) BackdropCaptionHeight(height float32) *DialogView {
 	return v
 }
 
+// Opened requests presentation (the default) or dismissal with a backdrop fade.
+func (v *DialogView) Opened(opened bool) *DialogView { v.opened.SetValue(opened); return v }
+
+// OnOpen observes changes to the requested open state.
+func (v *DialogView) OnOpen(fn func(bool)) *DialogView { v.onOpen = fn; return v }
+
+// Animated controls the backdrop fade (enabled by default). Keep the Dialog
+// declared and use Opened for exit transitions. Removing it unmounts immediately.
+func (v *DialogView) Animated(animated bool) *DialogView {
+	v.animated.SetValue(animated)
+	return v
+}
+
 func (v *DialogView) CloseOnOutside(close bool) *DialogView { v.closeOnOutside = close; return v }
 func (v *DialogView) OnCloseRequest(fn func()) *DialogView  { v.onCloseRequest = fn; return v }
 
 type dialogState struct {
+	open           signal.Handle
+	onOpen         func(bool)
+	animated       bool
 	padding        geometry.Insets
 	captionHeight  float32
 	close          signal.Handle
@@ -86,7 +105,12 @@ type dialogState struct {
 
 func (v *DialogView) Mount(ctx baseui.BuildContext) gui.Widget {
 	d := widgets.NewDialog()
-	s := &dialogState{padding: d.Padding(), captionHeight: d.BackdropCaptionHeight()}
+	s := &dialogState{animated: d.Animated(), padding: d.Padding(), captionHeight: d.BackdropCaptionHeight()}
+	s.open = d.ConnectOpen(func(open bool) {
+		if s.onOpen != nil {
+			s.onOpen(open)
+		}
+	})
 	s.close = d.ConnectCloseRequest(func() {
 		if s.onCloseRequest != nil {
 			s.onCloseRequest()
@@ -97,15 +121,24 @@ func (v *DialogView) Mount(ctx baseui.BuildContext) gui.Widget {
 }
 func (v *DialogView) Update(ctx baseui.BuildContext, widget gui.Widget) {
 	d, s := widget.(*widgets.Dialog), ctx.State().(*dialogState)
+	s.onOpen = v.onOpen
 	s.onCloseRequest = v.onCloseRequest
+	d.SetAnimated(v.animated.ValueOr(s.animated))
 	d.SetPadding(v.padding.ValueOr(s.padding))
 	d.SetBackdropCaptionMode(v.backdropCaption)
 	d.SetBackdropCaptionHeight(v.captionHeight.ValueOr(s.captionHeight))
 	d.SetCloseOnOutside(v.closeOnOutside)
 	ctx.UpdateChild(d, v.child)
+	if v.opened.ValueOr(true) {
+		d.Open()
+	} else {
+		d.Close()
+	}
 }
 func (*DialogView) Unmount(ctx baseui.BuildContext, _ gui.Widget) {
 	if s, ok := ctx.State().(*dialogState); ok {
+		s.open.Disconnect()
+		s.onOpen = nil
 		s.close.Disconnect()
 		s.onCloseRequest = nil
 	}

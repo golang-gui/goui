@@ -114,7 +114,7 @@ WindowChrome 继续负责真实窗口控制和缩放。被覆盖的后台 Header
 
 Dialog 为可放入普通 Overlay 的单子 Widget，使用 Fill(true)，自身绘制遮罩和卡片，
 内容由正常遍历绘制。模态关联整个 Dialog：命令式按需 NewModalScope(dialog)，
-声明式由 OverlayItem.Modal 管理；Dialog 不重复创建边界。通过 Visible 开关展示。
+声明式由 OverlayItem.Modal 管理；Dialog 不重复创建边界。通过 Open 和 Close 控制打开与关闭。
 提供 Child、Padding（默认 24 DIP）、BackdropCaptionMode（默认 None）、
 BackdropCaptionHeight（默认 40 DIP，仅 Top 模式使用）、
 CloseOnOutside（默认 false）和 CloseRequest 信号。不预置标题、操作按钮或业务结果。
@@ -124,7 +124,7 @@ ScrollView。卡片默认居中，沿用结构矩形裁剪，不新增 Painter �
 
 公开入口为 NewDialog、Child／SetChild、Padding／SetPadding、BackdropCaptionMode／
 SetBackdropCaptionMode、BackdropCaptionHeight／SetBackdropCaptionHeight、
-CloseOnOutside／SetCloseOnOutside 与 ConnectCloseRequest。
+CloseOnOutside／SetCloseOnOutside、Open／Close／Opened、Animated／SetAnimated、ConnectOpen 与 ConnectCloseRequest。
 Padding 使用四边 Insets。卡片为 dialog 的 card Part，遮罩为 backdrop Part；
 阴影在自己的结构矩形内预留支持范围，背景不隐式传给 Child。
 
@@ -160,13 +160,46 @@ Qt Quick 用 closePolicy 配置外部关闭条件，Flutter 用 barrierDismissib
 
 ```go
 ui.OverlayItem(
-    wui.Dialog(content).Visible(showDialog).
+    wui.Dialog(content).Opened(showDialog).
         BackdropCaptionMode(wui.BackdropCaptionTop).
         BackdropCaptionHeight(40). // Optional; 40 DIP is the default.
         CloseOnOutside(true).
         OnCloseRequest(func() { showDialog = false; app.RequestUpdate() }),
 ).Fill(true).Modal(true)
 ```
+
+### 遮罩过渡
+
+`Dialog.Animated()` 默认返回 true。命令式使用 `SetAnimated(false)`，声明式使用
+`Animated(false)`，可让显示和隐藏立即完成。声明中省略该选项会恢复默认值。
+动画只对遮罩的预乘颜色做线性插值。卡片、阴影及内容不做透明度或几何变换。
+
+| 操作 | 卡片和内容 | 遮罩及模态 |
+| --- | --- | --- |
+| 显示或挂入可见宿主 | 立即显示，允许操作 | 立即建立指定的模态边界，遮罩在 150 ms 内渐显 |
+| 请求隐藏 | 立即停止绘制、命中、焦点及语义操作，保留挂载和内容状态 | 遮罩在 90 ms 内渐隐，结束时真正隐藏并解除模态、恢复背景焦点 |
+| 初始隐藏、直接卸载或销毁 | 立即生效 | 不等待动画，不保留帧连接 |
+
+`NewDialog()` 默认打开，挂入可见的 Overlay 后即可显示。提前准备时可以先调用
+`Close()` 再挂载，需要展示时调用 `Open()`。这两个方法只改变打开目标，不负责挂载、
+移除或创建模态边界。重复调用同一操作不会重启动画。
+调用 `Close()` 后，`Opened()` 立即返回 false，私有卡片容器隐藏并使
+内容退出映射，业务内容仍由 `Child()` 访问。渐隐期间 `gui.IsMapped(dialog)` 保持为
+true，遮罩阻挡背景输入，不再产生关闭请求或提供 Caption。退出完成后 Dialog
+退出呈现。快速重开时原模态边界继续生效，卡片可重新获得焦点。
+
+`ConnectOpen(func(bool))` 和声明式 `OnOpen` 监听打开目标的变化，包括声明更新。
+动画结束不再次通知。单纯触发 `CloseRequest` 不改变目标，由应用决定是否接受。
+声明式使用 `Opened(showDialog)` 保留内容。条件构建返回 nil 立即卸载。
+`Visible` 仍是独立的用户设置，`SetVisible(false)` 立即隐藏整个控件，不改变 Opened。
+
+反向切换从当前强度出发，时长按剩余距离缩短。
+中途关闭动效立即到达目标，重新启用不补播。未挂载、宿主已隐藏或帧调度报错时
+直接采用目标状态。播放中退出映射会停止动画并断开帧连接。
+
+参考 Qt Quick Controls 6.9.0 [Popup 可见性](https://github.com/qt/qtdeclarative/blob/v6.9.0/src/quicktemplates/qquickpopup.cpp#L2455-L2481)
+与[退出完成处理](https://github.com/qt/qtdeclarative/blob/v6.9.0/src/quicktemplates/qquickpopup.cpp#L832-L890)。
+GOUI 根据 Dialog 的呈现状态控制 ModalScope，私有卡片容器独立控制内容显隐。
 
 ### 顶部窄带验收（2026-11-11）
 
