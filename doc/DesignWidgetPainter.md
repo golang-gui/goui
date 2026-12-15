@@ -296,22 +296,56 @@ func (p *Panel) Paint(painter gui.Painter) {
 
 ## 4. 自动遍历
 
-每个 Window 和原生 Popup 在一帧中共享一个绘制上下文。树遍历为每个可见
-Widget 计算相对于目标的局部原点、逻辑可见范围和目标裁剪，更新控件诊断计数，
-再将这些数值及一个同步绘制回调交给 Painter。回调的名称用于报告 Save/Restore 错误。
+### 分配边界与 ClipMode
+
+控件分配的宽或高非正时，绘制遍历跳过整个子树，所有 ClipMode 均遵守这条规则。
+对于非空分配，普通布局容器允许外描边、焦点环和阴影延伸至分配之外，
+视觉溢出不扩大命中区域、语义边界或滚动范围。绘制目标和祖先已建立的裁剪始终有效。
+独立窗口或浮层需要自行容纳装饰，允许溢出不会扩大原生表面。
+
+`Widget.ClipMode()` 和 `Widget.SetClipMode(mode)` 控制分配矩形对绘制的限制。
+两个标志可按位组合，未知位忽略。修改只请求重绘，不触发布局。
+
+| 模式 | 自身 Paint | 所有后代 |
+| --- | --- | --- |
+| ClipNone（WidgetBase 零值） | 继承 | 继承 |
+| ClipSelf | 限于自身分配 | 继承 |
+| ClipChildren | 继承 | 限于本层分配 |
+| ClipAll（ClipSelf &#124; ClipChildren） | 限于自身分配 | 限于本层分配 |
+
+“继承”指保留进入节点时的有效裁剪。旧版依赖每层分配矩形限制的自定义控件，
+可在需要同时约束自身和后代的位置设置 ClipAll。仅需要限制滚动内容时，在视口设置
+ClipChildren。若同一 Paint 中只有部分内容需要限制，用 Save、IntersectClipRect 和
+Restore 围住对应操作，例如编辑器的滚动文字、选区和光标。
+
+- Label、Image、Icon、DrawingArea、DropDown 和 ProgressBar 构造时启用 ClipSelf，
+  保持原有可见区域和离屏回调行为。
+- BorderBox 与 ContentBox 默认启用 ClipChildren，并进一步将后代限制在已分配的
+  内容区，保护边框留白和安全区。分栏、表头及标签栏的内部视口也显式限制后代。
+- Fixed 默认启用 ClipChildren，限制自由定位的子项。Overlay 默认允许外扩。
+- ClipMode 由 gui 控件实现者根据自身绘制契约设置。ui 层不提供通用裁剪修饰器。
+
+[Qt Quick Item.clip](https://doc.qt.io/qt-6/qml-qtquick-item.html#clip-prop) 同时限制自身和后代；
+[GTK 4.18.6](https://github.com/GNOME/gtk/blob/4.18.6/gtk/gtkwidget.c#L11992-L12006)
+先绘制 CSS 背景与边框，再裁剪内容。GOUI 的同一个 Paint 可以混合装饰和内容，
+因此按回调和子树分别表达边界，遍历器无需识别阴影或其他绘制原语。
+
+### 遍历与剔除
+
+GUI 保留 Widget 树，按需同步执行 Paint。框架根据视口及明确的裁剪边界剔除，
+后端处理图元的像素裁剪。后端跳过像素无法消除 Paint 调用与几何准备的 CPU 成本。
+大量重复内容应优先采用虚拟化，明确不会越界的行可以使用 ClipAll。
 
 ```text
-遍历一个节点
-    检查可见性和样式
-    根据父级与当前分配求出节点的原点及结构裁剪
-    在该几何范围中调用 widget.Paint，并恢复入口绘图状态
-    按树顺序遍历子节点，传入该节点的结构几何
+进入节点，检查继承裁剪、可见性和样式
+计算局部原点，分别求出自身和后代的有效裁剪
+自身裁剪非空时调用 Paint，随后恢复入口绘图状态
+后代裁剪非空时按树顺序遍历子节点
 ```
 
-父级 Paint 中的显式裁剪和局部变换仅属于本次回调。遍历直接读取规范的
-children slice，绘制期间应保持树结构稳定。空结构交集剔除整棵子树，部分可见
-节点照常进入 Paint。独立渲染某个节点时，`RenderWidget` 以该节点的左上角为
-目标原点，后代使用自己的正常分配。[可绘制性与离屏目标](DesignDrawable.md)
+父级 Paint 的显式裁剪和局部变换仅属于本次回调。绘制期间应保持树结构稳定。
+自身 Paint 被剔除时，后代仍可能绘制。独立渲染时，RenderWidget 以目标节点左上角为
+原点，按同一规则在离屏目标内遍历。[可绘制性与离屏目标](DesignDrawable.md)
 
 ### 布局后绘制准备（2026-11-09）
 
@@ -364,7 +398,7 @@ Popover 的内容倍率复用该边界，不改变设备 DPI、原生事件单�
 见[关联浮层缩放](DesignTransform.md#62-关联浮层的缩放)。
 矩形的点包含规则是左上包含、右下排除。
 
-每层先将自己的已分配矩形与祖先结构裁剪求交，空交集停止该子树遍历。
+每层按 ClipMode 分别确定自身绘制和后代遍历的裁剪范围。
 IsDrawable 复用相同的原点和求交计算，并应用宿主的实际屏幕裁剪。
 Snapshot 的 Bounds 保留完整分配，Visible 表达控件可见状态，绘制裁出由
 IsDrawable 单独描述。RenderWidget 以目标控件自身左上角作为输出原点，使用
@@ -417,7 +451,7 @@ ScrollView
 - viewport 的矩形等于扣除可见滚动条后的 content area。
 - 普通内容以负 scroll offset 排列在 viewport 内；虚拟内容仍通过
   `Scrollable.LayoutVisible` 接收 offset。
-- viewport 的 Widget 边界自然成为内容及后代的结构 clip。
+- viewport 通过 ClipChildren 将内容及后代限制在视口内。
 - 滚动条是后置兄弟节点，因而绘制和命中顺序都位于内容之上。
 - `ScrollView.Child()` 仍返回 content，但 content 的真实 `Parent()` 是 viewport。
 - 语义快照过滤 viewport 和滚动条，只暴露应用内容。

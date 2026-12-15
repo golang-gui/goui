@@ -19,13 +19,15 @@ GTK 4.20.3 通过 [Viewport overflow](https://github.com/GNOME/gtk/blob/4.20.3/g
 func IsDrawable(widget Widget) bool
 ```
 
-这是 GUI 线程上的辅助查询，不扩展 Widget／Root／Painter 接口，不改变 Visible，
+这是 GUI 线程上的辅助查询，不改变 Visible，
 不增加 style.Invisible、属性或可见性变化信号。
 
 - 未挂载、销毁／卸载中、自身或祖先隐藏、宿主暂停或失效时返回 false。
 - 内置宿主尚未准备过有效屏幕绘制区域时返回 false。
-- 以当前分配的 DIP 矩形，沿父链累加原点并与祖先结构边界、根裁剪求交。
-  尺寸为空或交集为空时返回 false；部分可见为 true。
+- 自身或任意祖先分配的宽或高非正时返回 false。
+- 从根裁剪开始，沿父链累加 DIP 原点，只与启用了 ClipChildren 的祖先内容边界和
+  自身启用 ClipSelf 时的分配矩形求交。有效裁剪为空时返回 false。未限制自身时，
+  即使非空分配完全在屏幕外，控件仍可能绘制到可见区域。
 - true 表示可能绘制，不推断兄弟覆盖、窗口遮挡、透明度或最终 ClearPath 擦除。
 - 不刷新布局、不构造 Snapshot、不查询原生系统，不分配临时集合。计算为 O(父链深度)。
 - 内置 Root 缓存宿主提供的屏幕根裁剪；Popover 的安全内边距仍由 Popover 决定。
@@ -37,13 +39,11 @@ func IsDrawable(widget Widget) bool
 
 ## 绘制遍历
 
-计算 Widget 的窗口原点及结构裁剪，裁剪为空时跳过 Paint 和整个子树；部分可见时
-仍绘制自身，由现有 Painter 限制输出。沿用既有样式失效通知及状态栈隔离。
-控件 Paint 的临时 SetClipRect／Transform 不向子树传播，不能据此剔除子树。
+[ClipMode](DesignWidgetPainter.md#4-自动遍历) 分别控制自身与后代。IsDrawable 只报告
+自身 Paint 的可绘制性。即使返回 false，只要后代裁剪仍非空，遍历就会继续。
+Paint 的临时 SetClipRect／Transform 不向子树传播。Snapshot.Visible 仍表示可见状态。
+DrawingArea 和 ProgressBar 的构造默认值为 ClipSelf，因而仍可按分配剔除。
 
-可见区域像素不变：旧实现已在空有效 clip 时抑制图元，本次进一步避免 Paint 内的
-文字／图片准备及 DrawingArea 绘图回调。Measure、Arrange、事件、挂载和 Snapshot
-仍按原契约处理，Snapshot.Visible 不改为“本帧绘制过”。
 Paint 不保证每根帧执行；业务状态、计时及最终释放不能依赖 Paint。缓存和失效标记
 保留到实际绘制，DrawingArea.DrawFunc 在重新可见后按既有规则执行。
 
@@ -55,6 +55,7 @@ WidgetBase.RequestPaint 先记录既有 Widget 请求意图，再决定是否转
 2. 布局或状态样式待处理、根裁剪尚未知时保守转发，不能用旧几何丢弃可能影响布局的更新。
 3. 几何稳定且确定不可绘制时不转发；其余沿用 Root.RequestPaint。
 
+改变 ClipMode 时直接请求宿主重绘，以清除原有溢出像素或显示新放开的后代。
 不增加逐 Widget 待绘制队列。数据／资源失效标记仍由控件持有；滚动或重新显示引起
 正常宿主绘制时读取最新状态。RequestLayout 始终保留，例如离屏 Label 换行变化仍需
 更新内容高度和可见滚动条。Root.RequestPaint 与原生 PaintEvent 保持窗口级含义。

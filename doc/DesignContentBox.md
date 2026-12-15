@@ -148,7 +148,8 @@ Arrange 先保存自己的分配矩形，累加当前祖先位置得到 Root 局
 位置会改变内部排列；不引入隐藏的滚动边界例外。
 
 自身 Rect 保持完整，默认透明，通过自己的 StyleName 和 content-box 默认名绘制
-通用装饰，不向子控件传递样式。建议区域不增加 Painter 裁剪；现有结构裁剪仍生效。
+通用装饰，不向子控件传递样式。默认开启 ClipChildren，将后代限制在实际分配的
+内容区域内。自身 Paint 仍覆盖完整分配。
 绘制 Transform 不参与布局退让，输入和 Snapshot 使用实际排列矩形。
 
 Snapshot 的 Role 为 RoleBox，自身 Bounds 保持完整，子树反映真实位置，不添加
