@@ -18,6 +18,8 @@
 //     右键输入框：Select All 应全选，Delete 应清空，Ctrl/Cmd+Z 应恢复；父面板和焦点保持。
 //     关闭重开后再次检查。Direct2D 透明表面的灰度 AA 可与不透明 owner 的 ClearType 不同。
 //  6. 面板显示时隐藏或销毁宿主：无残留浮层；移动端后台恢复后可重新打开。
+//  7. 分别展开面板下拉框和输入框右键菜单，点击 Panel action：第一次只关闭子层，
+//     第二次才增加计数。再次展开下拉框后切换到其他应用，父子浮层都应消失。
 //
 // 自动预期：布局完成再推进；顶层菜单/下拉、级联动作、编辑菜单全选/删除/撤销、Escape、外部关闭、重开和
 // 旧 PopoverTarget 失效均有断言；15 秒超时退出失败。PASS 后退出。
@@ -111,6 +113,9 @@ func main() {
 		}
 	})
 	must(app.Run())
+	if s.auto && s.step != 20 {
+		log.Fatalf("窗口在验证完成前退出，step=%d", s.step)
+	}
 }
 
 func parsePresentation(value string) gui.PopoverPresentation {
@@ -398,9 +403,32 @@ func (s *scenario) tick() {
 			return
 		}
 		require(s.popup.Visible() && len(s.host.Popovers()) == 1, "重开丢失呈现")
-		s.popup.Hide()
+		s.tapWidget(s.drop)
+	case 17:
+		if !s.drop.Opened() || len(s.host.Popovers()) != 2 {
+			return
+		}
+		s.tapWidget(s.action)
+		require(!s.drop.Opened() && s.popup.Visible() && s.count == 2, "点击父面板未仅关闭下拉框")
+		s.tapWidget(s.input)
+		s.key(events.KeyF10, events.ModifierShift)
+	case 18:
+		if len(s.host.Popovers()) != 2 {
+			return
+		}
+		s.tapWidget(s.action)
+		require(s.popup.Visible() && len(s.host.Popovers()) == 1 && s.count == 2, "编辑菜单外部点击穿透父面板")
+		s.tapWidget(s.action)
+		require(s.count == 3, "子菜单关闭后父面板输入没有恢复")
+		s.tapWidget(s.drop)
+	case 19:
+		if !s.drop.Opened() || len(s.host.Popovers()) != 2 {
+			return
+		}
+		must(s.host.DispatchEvent(events.FocusEvent{Focused: false}))
+		require(!s.popup.Visible() && !s.drop.Opened() && len(s.host.Popovers()) == 0, "失焦后嵌套面板残留")
 		s.timer.Stop()
-		log.Printf("POPOVER PRESENTATION PASS host=%v requested=%v expected=%v scale=%g frames=%d panel=%d background=%d context=SelectAll,Delete,Undo", s.hostPresentation, s.requested, s.presentation, s.scale, s.frames, s.count, s.background)
+		log.Printf("POPOVER PRESENTATION PASS bare=%v host=%v requested=%v expected=%v scale=%g frames=%d panel=%d background=%d context=SelectAll,Delete,Undo", s.bare, s.hostPresentation, s.requested, s.presentation, s.scale, s.frames, s.count, s.background)
 		s.app.Quit()
 	}
 	s.step++
