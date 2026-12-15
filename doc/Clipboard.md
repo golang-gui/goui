@@ -4,6 +4,11 @@
 macOS general pasteboard。复制一次可以发布同一内容的多个表示。纯文本编辑控件
 继续使用 `SetText` 和 `RequestText`。
 
+Android 通过 [ClipboardManager](https://developer.android.com/reference/android/content/ClipboardManager)
+读写系统纯文本。写入只接受单一 text/plain 表示，多格式写入返回 ErrUnsupported。
+读取时仅提取首个 ClipData.Item 已有的文本，不解析 URI、Intent 或其他表示。
+读取受系统焦点与隐私策略限制，系统未提供主剪贴内容时按缺失处理。打开编辑菜单不会读取内容。
+
 ## 数据与接口
 
 `ClipboardData` 的零值为空。用 `SetText` 或 `SetBytes` 添加表示，用 `Text`、
