@@ -182,6 +182,7 @@ func run() error {
 		target.ConnectFrame(func(time.Time) { paints++ })
 		victim = target.PlatformWindow()
 		pop = gui.NewPopover(anchor, &gui.PopoverOptions{Transparent: *alpha})
+		pop.SetStyleName("popover")
 		defer pop.Destroy()
 		pop.SetWidget(gui.NewLabel("Reusable Popover content"))
 		pop.ConnectClosed(func() { popClosed++ })

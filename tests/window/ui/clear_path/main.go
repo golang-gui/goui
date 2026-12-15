@@ -29,6 +29,7 @@ import (
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/gui"
 	"github.com/golang-gui/goui/layout"
+	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/theme/modern"
 	"github.com/golang-gui/goui/ui"
@@ -99,11 +100,17 @@ func main() {
 		if popup == nil {
 			anchor := app.FindWidget("custom", "popup")
 			popup = gui.NewPopover(anchor, &gui.PopoverOptions{Transparent: true})
+			popup.SetStyleName("popover")
 			label := gui.NewLabel("Popover AfterPaint")
 			label.SetMinSize(geometry.Size{Width: 260, Height: 90})
 			popup.SetWidget(label)
-			popup.SetAutoDismiss(true)
-			popup.ConnectDismissRequest(popup.Hide)
+
+			popup.ConnectOutsidePress(func(events.PointerEvent) { popup.Hide() })
+			popup.ConnectOwnerFocus(func(focused bool) {
+				if !focused {
+					popup.Hide()
+				}
+			})
 			popup.ConnectAfterPaint(func(p gui.Painter, b geometry.Rectangle) {
 				popupPaints++
 				p.FillRect(geometry.Rect(8, 8, b.Width-16, 3), graphics.RGB(30, 150, 70))

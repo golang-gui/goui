@@ -64,11 +64,9 @@ type Surface interface {
 	// PlatformWindow returns the underlying platform window.
 	PlatformWindow() platform.Window
 
-	// SetModalTarget makes target intercept this host's input: the window
-	// forwards all keys to target and calls target.RequestDismiss() on outside
-	// presses or owner focus loss. Escape is interpreted by the target. A nil
-	// target clears it. Any modal element can be a target; the window needs only
-	// the two ModalTarget methods and never learns the concrete type.
+	// SetModalTarget forwards keys and blocks owner pointer input. Popovers
+	// observe outside presses and owner focus via signals. Other targets receive
+	// RequestDismiss on an outside press or deactivation. Nil clears the target.
 	SetModalTarget(ModalTarget)
 
 	// Destroy releases this host and its Widget tree. It does not request that
@@ -623,7 +621,7 @@ func (w *surfaceBase) DispatchEvent(event events.Event) error {
 	if handled, err := w.routeOverlayInput(event); handled {
 		return err
 	}
-	if w.dismissPopovers(event) || w.destroyed {
+	if w.notifyPopovers(event) || w.destroyed {
 		return nil
 	}
 	if w.modalTarget == modal && w.routeToModalTarget(event) || w.destroyed {
@@ -747,7 +745,7 @@ func (w *surfaceBase) SetModalTarget(target ModalTarget) {
 	if target != nil && !modalTargetAllowed(w.owner(), target) {
 		return
 	}
-	wasModal := w.modalTarget != nil
+	previous := w.modalTarget
 	epoch := w.tooltip.epoch
 	w.tooltip.dismiss(false)
 	if w.destroyed || w.tooltip.epoch != epoch+1 {
@@ -758,10 +756,24 @@ func (w *surfaceBase) SetModalTarget(target ModalTarget) {
 		w.blockOverlayStreams()
 	}
 	notifyRootContext(w.owner())
+	if w.destroyed || w.modalTarget != target {
+		return
+	}
 	if target != nil {
 		w.cancelInput(GestureInterrupted)
+		if w.destroyed || w.modalTarget != target {
+			return
+		}
 	}
-	if target != nil && !wasModal {
+	if old, ok := previous.(*popover); ok && target != nil && old != target && old.visible && !popoverModalContext(old, target) {
+		// A gesture begun on the old modal root must not resume when its
+		// child closes, even if its release arrives after focus is restored.
+		old.cancelInput(GestureInterrupted)
+		if w.destroyed || w.modalTarget != target {
+			return
+		}
+	}
+	if target != nil && previous == nil {
 		w.imReset()
 		if w.destroyed {
 			return
@@ -788,73 +800,60 @@ func (w *surfaceBase) observePopoverPointer(event events.PointerEvent) bool {
 	return false
 }
 
-// dismissPopovers observes the existing surface list without owning resources
-// or replaying input. Modal input remains exclusive; modeless presses can
-// continue to the original owner target after dismissal callbacks.
-func (w *surfaceBase) dismissPopovers(event events.Event) bool {
-	outside, escape, deactivated := false, false, false
-	var point geometry.Point
-	switch e := event.(type) {
-	case events.PointerEvent:
-		outside, point = e.EventType == events.PointerDown, e.Position
-	case events.KeyEvent:
-		escape = e.EventType == events.KeyDown && e.Key == events.KeyEscape
-	case events.FocusEvent:
-		deactivated = !e.Focused
-	}
-	if !outside && !escape && !deactivated || w.modalTarget != nil && !deactivated {
+// Capture occurrences before callbacks can reopen a surface or borrow its host.
+// The owner continues a modeless press only if its original target still exists.
+func (w *surfaceBase) notifyPopovers(event events.Event) bool {
+	press, pointer := event.(events.PointerEvent)
+	focus, focusing := event.(events.FocusEvent)
+	if !focusing && (!pointer || press.EventType != events.PointerDown || w.modalTarget != nil) {
 		return false
 	}
-	root := w.Widget()
-	var picked Widget
-	if outside {
-		picked = w.dispatcher.pick(root, point)
-	}
+	modal := w.modalTarget
+	var root, picked Widget
 	shown := w.popoversShown
-	type entry struct {
-		surface   *popover
-		lifecycle uint64
+	if pointer && len(w.popovers) > 0 {
+		root = w.Widget()
+		picked = w.dispatcher.pick(root, press.Position)
 	}
-	entries := make([]entry, 0, len(w.popovers))
+	entries := make([]*popoverTarget, 0, len(w.popovers))
 	for _, p := range w.popovers {
-		if p.visible && !p.modal && p.autoDismiss {
-			entries = append(entries, entry{p, p.lifecycle})
+		if p.target != nil && (focusing || !p.modal) {
+			entries = append(entries, p.target)
 		}
 	}
-	for i := len(entries) - 1; i >= 0; i-- {
-		p := entries[i].surface
-		if p.lifecycle != entries[i].lifecycle || p.owner != w.owner() || !p.visible || p.destroyed || p.modal || !p.autoDismiss {
+	if focusing && !focus.Focused && modal != nil {
+		if _, ok := modal.(*popover); !ok {
+			modal.RequestDismiss()
+		}
+	}
+	for i := len(entries) - 1; i >= 0 && !w.destroyed; i-- {
+		entry := entries[i]
+		if !entry.Visible() {
 			continue
 		}
-		if outside && picked != nil && p.anchor != nil && picked.base().isDescendant(picked, p.anchor) {
+		p := entry.host
+		if focusing {
+			p.ownerFocus.Emit(entry, focus.Focused)
 			continue
 		}
-		if escape {
-			e := event.(events.KeyEvent)
-			handled := false
-			e.Handled = &handled
-			_ = p.DispatchEvent(e)
-			if handled {
-				event.(events.KeyEvent).PreventDefault()
-				return true
-			}
-		} else {
-			p.RequestDismiss()
-		}
-		if w.destroyed {
-			return true
-		}
-		if outside && (w.popoversShown != shown || w.Widget() != root || w.dispatcher.pick(root, point) != picked) {
+		p.outsidePress.Emit(entry, press)
+		if w.destroyed || w.modalTarget != modal || w.popoversShown != shown || w.Widget() != root || w.dispatcher.pick(root, press.Position) != picked {
 			return true
 		}
 	}
-	return false
+	return w.destroyed
 }
 
-// routeToModalTarget forwards the window's input to its modal target (§7): the
-// target has no native focus, so the window drives the modal policy — keyboard
-// including Escape goes to the target, while an outside press or owner
-// deactivation requests dismissal. Returns true when it consumes the event.
+func (w *surfaceBase) notifyModalPress(e events.PointerEvent) {
+	if p, ok := w.modalTarget.(*popover); ok {
+		p.outsidePress.Emit(p.target, e)
+	} else if w.modalTarget != nil {
+		w.modalTarget.RequestDismiss()
+	}
+}
+
+// Modal input never reaches the underlying owner, even if a callback hides
+// the active target. Escape follows the normal keyboard dispatch path.
 func (w *surfaceBase) routeToModalTarget(event events.Event) bool {
 	if w.modalTarget == nil {
 		return false
@@ -871,17 +870,15 @@ func (w *surfaceBase) routeToModalTarget(event events.Event) bool {
 	case events.PointerEvent:
 		if e.EventType == events.PointerDown {
 			setFocusVisible(w.owner(), false)
-			w.modalTarget.RequestDismiss() // the owner only ever sees clicks outside the target
+			w.notifyModalPress(e)
+			if w.destroyed {
+				return true
+			}
 			w.cancelInput(GestureInterrupted)
 		}
 		return true // swallow the window's own pointer while a modal target is open
 	case events.NativeGestureEvent, events.WheelEvent:
 		return true
-	case events.FocusEvent:
-		if !e.Focused {
-			w.modalTarget.RequestDismiss()
-		}
-		return false // window still handles its own focus normally
 	}
 	return false
 }

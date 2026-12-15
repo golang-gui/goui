@@ -112,10 +112,10 @@ func TestSharedPopoverOwnsOnlyClientState(t *testing.T) {
 	}
 	p.SetStyleName("old")
 	p.SetModal(true)
-	p.SetAutoDismiss(true)
-	p.SetPosition(geometry.Point{X: 90, Y: 90})
+	p.SetAutoAdjust(true)
+	p.SetOffset(geometry.Point{X: 90, Y: 90})
 	p.SetPlacement(PopoverPlacementBottom)
-	if !q.Visible() || testSharedCore(q).styleName != "" || q.slot.popup.modal || q.slot.popup.position != (geometry.Point{}) {
+	if !q.Visible() || testSharedCore(q).styleName != "" || q.slot.popup.modal || q.slot.popup.autoAdjust || q.slot.popup.offset != (geometry.Point{}) {
 		t.Fatal("失活客户端的配置污染当前显示")
 	}
 	p.Hide()
@@ -547,6 +547,7 @@ func TestTransientPopupFallbackOnceAndUnknownFailure(t *testing.T) {
 			plat.transparentErr = failure
 			for range 3 {
 				p := makePopup(nil)
+				p.SetStyleName("popover")
 				err := p.Show()
 				if errors.Is(failure, platform.ErrUnsupported) || errors.Is(failure, platform.ErrUnavailable) {
 					if err != nil || testSharedCore(p).Transparent() || len(plat.options) != 2 || len(plat.painters) != 1 {
@@ -615,6 +616,7 @@ func TestTransientPopupPainterFallbackRetainsOnlySuccessfulResources(t *testing.
 	creation := &transientCreationPlatform{transientTestPlatform: plat, failFirst: true}
 	App.(*application).platform = creation
 	p := makePopup(nil)
+	p.SetStyleName("popover")
 	if err := p.Show(); err != nil || testSharedCore(p).Transparent() || len(plat.natives) != 2 || len(plat.painters) != 1 || !plat.natives[0].destroyed {
 		t.Fatalf("Painter fallback 没有清理失败候选：%v", err)
 	}
@@ -626,6 +628,7 @@ func TestTransientPopupPainterFallbackRetainsOnlySuccessfulResources(t *testing.
 	}
 	p.Hide()
 	q := makePopup(nil)
+	q.SetStyleName("popover")
 	if err := q.Show(); err != nil || creation.attempts != 2 || testSharedCore(q).painter != plat.painters[0] {
 		t.Fatalf("后续 presenter 再次尝试或创建 Painter：%v", err)
 	}
@@ -727,6 +730,7 @@ func TestSharedPopoverCapabilityFallbackRetainsTransparencyAndReuse(t *testing.T
 				plat.painterFailure = platform.ErrUnavailable
 			}
 			p := NewSharedPopover(base.anchor)
+			p.SetStyleName("popover")
 			t.Cleanup(p.Destroy)
 			p.SetWidget(&overlayPaintWidget{size: geometry.Size{Width: 60, Height: 40}})
 			if err := p.Show(); err != nil {
@@ -746,5 +750,80 @@ func TestSharedPopoverCapabilityFallbackRetainsTransparencyAndReuse(t *testing.T
 				t.Fatal("重开时重复探测 Native 或替换共享槽", err)
 			}
 		})
+	}
+}
+
+func TestSharedPopoverUndecoratedClientNeedsAlpha(t *testing.T) {
+	w, base, _, plat := overlayFixture(t, 1)
+	w.defaultPopoverPresentation = PopoverPresentationNative
+	plat.transparentErr = platform.ErrUnsupported
+	decorated, plain := NewSharedPopover(base.anchor), NewSharedPopover(base.anchor)
+	defer decorated.Destroy()
+	defer plain.Destroy()
+	decorated.SetStyleName("popover")
+	size := geometry.Size{Width: 60, Height: 40}
+	decorated.SetWidget(&overlayPaintWidget{size: size})
+	plain.SetWidget(&overlayPaintWidget{size: size})
+	if err := decorated.Show(); err != nil {
+		t.Fatal(err)
+	}
+	core := testSharedCore(decorated)
+	if core.Transparent() || core.presentationMode != PopoverPresentationNative {
+		t.Fatal("有外观的客户端应可使用不透明原生回退")
+	}
+	if err := plain.Show(); err != nil {
+		t.Fatal(err)
+	}
+	if testSharedCore(plain) != core || !core.Transparent() || core.presentationMode != PopoverPresentationOverlay || core.StyleName() != "" || plat.requests != 3 {
+		t.Fatalf("无外观客户端继承了旧外壳或不透明呈现：%v %q %d", core.presentationMode, core.StyleName(), plat.requests)
+	}
+}
+
+func TestSharedPopoverInputBelongsToOccurrence(t *testing.T) {
+	w, _, makePopup := transientFixture(t)
+	first, next := makePopup(nil), makePopup(nil)
+	first.SetAutoAdjust(true)
+	first.SetPlacement(PopoverPlacementLeft)
+	first.SetOffset(geometry.Point{X: 3, Y: 4})
+	if err := first.Show(); err != nil {
+		t.Fatal(err)
+	}
+	host := first.slot.popup
+	if !host.AutoAdjust() || host.Placement() != PopoverPlacementLeft || host.Offset() != first.Offset() {
+		t.Fatal("共享宿主未应用首个客户端配置")
+	}
+	var pressed int
+	first.ConnectOutsidePress(func(e events.PointerEvent) {
+		if e.Position != (geometry.Point{X: 88, Y: 85}) {
+			t.Fatal("外部按下没有保留 Owner 坐标", e.Position)
+		}
+		if err := next.Show(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	first.ConnectOutsidePress(func(events.PointerEvent) { t.Fatal("已结束的显示仍在发送按下通知") })
+	next.ConnectOutsidePress(func(events.PointerEvent) { pressed++ })
+	var focus []bool
+	next.ConnectOwnerFocus(func(focused bool) { focus = append(focus, focused) })
+	send := func(e events.Event) {
+		t.Helper()
+		if err := w.DispatchEvent(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(events.PointerEvent{EventType: events.PointerDown, Position: geometry.Point{X: 88, Y: 85}, PointerType: events.PointerTypeTouch, ID: 3})
+	send(events.PointerEvent{EventType: events.PointerUp, Position: geometry.Point{X: 88, Y: 85}, PointerType: events.PointerTypeTouch, ID: 3})
+	if !next.Visible() || pressed != 0 || host != next.slot.popup || host.AutoAdjust() || host.Placement() != PopoverPlacementManual || host.Offset() != (geometry.Point{}) {
+		t.Fatal("新客户端继承了旧配置或旧事件")
+	}
+	send(events.FocusEvent{Focused: true})
+	send(events.FocusEvent{Focused: false})
+	if len(focus) != 2 || !focus[0] || focus[1] || !next.Visible() {
+		t.Fatal("焦点信号不应隐式关闭客户端", focus)
+	}
+	next.Hide()
+	send(events.FocusEvent{Focused: true})
+	if len(focus) != 2 {
+		t.Fatal("隐藏后仍收到焦点信号")
 	}
 }

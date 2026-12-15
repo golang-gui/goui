@@ -405,9 +405,9 @@ func TestTooltipInsideModalPopoverUsesOwnerCoordinates(t *testing.T) {
 	child.Arrange(geometry.Rect(10, 10, 40, 20))
 	child.SetTooltip("inside")
 	parent.SetWidget(content)
-	parent.SetPosition(geometry.Point{X: 200, Y: 80})
+	parent.SetOffset(geometry.Point{X: 200, Y: 80})
 	parent.SetModal(true)
-	parent.SetAutoDismiss(true)
+
 	if err := parent.Show(); err != nil {
 		t.Fatal(err)
 	}

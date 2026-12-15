@@ -127,11 +127,13 @@ func main() {
 	button("Snapshot", snapshot)
 	anchor := button("Popup", func() {})
 	popup := gui.NewPopover(anchor, &gui.PopoverOptions{Transparent: true})
+	popup.SetStyleName("popover")
 	spinner := widgets.NewProgressBar()
 	spinner.SetShape(widgets.ProgressCircular)
 	spinner.SetMinSize(geometry.Size{Width: 60, Height: 60})
 	spinner.SetIndeterminate(true)
 	popup.SetWidget(spinner)
+	popup.SetAutoAdjust(true)
 	popup.SetPlacement(gui.PopoverPlacementBottom)
 	popup.ConnectFrame(func(time.Time) { popupFrames++ })
 	anchor.ConnectClicked(func() {

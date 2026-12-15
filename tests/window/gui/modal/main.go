@@ -170,10 +170,25 @@ func main() {
 			popup.Destroy()
 		}
 		popup = gui.NewPopover(popupButton, nil)
+		popup.SetStyleName("popover")
 		popup.SetModal(true)
-		popup.SetAutoDismiss(true)
 		popup.SetWidget(vbox(gui.NewLabel("Dialog-owned popup"), button("Close popup", func() { popup.Hide() })))
-		popup.ConnectDismissRequest(func() { popup.Hide() })
+		popup.ConnectOutsidePress(func(events.PointerEvent) { popup.Hide() })
+		popup.ConnectOwnerFocus(func(focused bool) {
+			if !focused {
+				popup.Hide()
+			}
+		})
+		popupKeys := gui.NewKeyEventController()
+		popupKeys.SetPhase(gui.PhaseBubble)
+		popupKeys.ConnectKeyDown(func(ctx gui.EventContext, e events.KeyEvent) {
+			if e.Key == events.KeyEscape && (e.Handled == nil || !*e.Handled) {
+				e.PreventDefault()
+				ctx.StopPropagation()
+				popup.Hide()
+			}
+		})
+		popup.Widget().AddEventController(popupKeys)
 		if err := popup.Show(); err != nil {
 			panic(err)
 		}

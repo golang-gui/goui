@@ -3,6 +3,7 @@
 // 启动：go run ./tests/window/gui/popover；-auto 通过正常 DispatchEvent 验证后退出。
 // -host-presentation auto|native|overlay 设置宿主默认偏好；
 // -presentation auto|overlay|native 选择自动验证的面板偏好；-scale 1.25 验证关联缩放。
+// -bare 使用默认无装饰表面。面板控件之间的留白应露出底层，菜单与下拉仍有独立外观。
 // 初始：Auto/Overlay/Native 面板按钮、顶层菜单和 DropDown，面板内也有菜单、下拉和输入框。
 // 操作与预期：
 //  1. 先打开顶层菜单、下拉与 Auto 面板：桌面宿主 Auto/Native 使用原生 Popup，
@@ -63,7 +64,7 @@ type scenario struct {
 	status                                    *gui.Label
 	input                                     *gui.TextInput
 	count, background, frames, step           int
-	auto                                      bool
+	auto, bare                                bool
 	timer                                     *gui.Timer
 	deadline                                  time.Time
 	old                                       gui.PopoverTarget
@@ -74,6 +75,7 @@ type scenario struct {
 
 func main() {
 	auto := flag.Bool("auto", false, "自动派发普通输入并退出")
+	bare := flag.Bool("bare", false, "使用无装饰的透明表面")
 	presentation := flag.String("presentation", "auto", "自动验证的面板偏好：auto、overlay 或 native")
 	hostPresentation := flag.String("host-presentation", "auto", "宿主默认偏好：auto、overlay 或 native")
 	scale := flag.Float64("scale", 1, "锚点及关联浮层缩放倍率")
@@ -84,7 +86,7 @@ func main() {
 	}
 	app, err := gui.NewApplication("org.golanggui.PopoverPresentations")
 	must(err)
-	s := &scenario{app: app, auto: *auto, deadline: time.Now().Add(15 * time.Second), requested: mode, hostPresentation: hostMode, scale: float32(*scale)}
+	s := &scenario{app: app, auto: *auto, bare: *bare, deadline: time.Now().Add(15 * time.Second), requested: mode, hostPresentation: hostMode, scale: float32(*scale)}
 	app.SetStyleSheet(modern.Sheet(modern.Options{}))
 	app.ConnectActivate(func() {
 		if s.host != nil {
@@ -193,10 +195,13 @@ func (s *scenario) open(mode gui.PopoverPresentation) {
 		s.popup.Destroy()
 	}
 	p := gui.NewPopover(s.anchor, &gui.PopoverOptions{Transparent: true, Presentation: mode})
-	p.SetStyleName("menu")
+	if !s.bare {
+		p.SetStyleName("menu")
+	}
 	p.SetModal(true)
-	p.SetAutoDismiss(true)
-	p.SetPosition(geometry.Point{Y: s.anchor.Rect().Height + 8})
+	p.SetAutoAdjust(true)
+	p.SetPlacement(gui.PopoverPlacementBottom)
+	p.SetOffset(geometry.Point{Y: 8})
 	body := gui.NewLinearBox(layout.DirectionVertical)
 	body.SetPadding(geometry.UniformInsets(16))
 	body.SetSpacing(10)
@@ -223,7 +228,22 @@ func (s *scenario) open(mode gui.PopoverPresentation) {
 	body.AddChild(s.input)
 	body.AddChild(button("Close panel", p.Hide))
 	p.SetWidget(body)
-	p.ConnectDismissRequest(p.Hide)
+	p.ConnectOutsidePress(func(events.PointerEvent) { p.Hide() })
+	p.ConnectOwnerFocus(func(focused bool) {
+		if !focused {
+			p.Hide()
+		}
+	})
+	popupKeys := gui.NewKeyEventController()
+	popupKeys.SetPhase(gui.PhaseBubble)
+	popupKeys.ConnectKeyDown(func(ctx gui.EventContext, e events.KeyEvent) {
+		if e.Key == events.KeyEscape && (e.Handled == nil || !*e.Handled) {
+			e.PreventDefault()
+			ctx.StopPropagation()
+			p.Hide()
+		}
+	})
+	p.Widget().AddEventController(popupKeys)
 	s.popup, s.body = p, body
 	if err := p.Show(); err != nil {
 		if s.auto {
@@ -239,8 +259,8 @@ func (s *scenario) update() {
 	s.status.SetText(fmt.Sprintf("Panel actions: %d | Background actions: %d", s.count, s.background))
 }
 func (s *scenario) point(widget gui.Widget) geometry.Point {
-	origin := s.anchor.Snapshot().Bounds.Pos
-	offset := s.popup.Position()
+	origin := s.anchor.Snapshot().Bounds.LeftBottom()
+	offset := s.popup.Offset()
 	local := widget.Snapshot().Bounds.Center()
 	body := s.body.Snapshot().Bounds.Pos
 	return geometry.Point{X: origin.X + offset.X*s.scale + local.X - body.X, Y: origin.Y + offset.Y*s.scale + local.Y - body.Y}
@@ -306,6 +326,9 @@ func (s *scenario) tick() {
 			return
 		}
 		bounds := s.body.Snapshot().Bounds
+		if s.bare {
+			require(s.popup.Transparent() && s.popup.StyleName() == "" && bounds.Pos == (geometry.Point{}), "显式透明的空样式表面不应有装饰占位")
+		}
 		require(math.Abs(float64(bounds.Width/s.body.Rect().Width-s.scale)) < .001, "浮层内容倍率与锚点不一致")
 		s.tapWidget(s.action)
 		require(s.count == 1 && s.background == 0, "面板触摸未独立路由")

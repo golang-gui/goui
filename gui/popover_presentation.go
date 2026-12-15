@@ -457,7 +457,7 @@ func popoverSafeInset(radius, border float32) float32 {
 func (p *popover) resolvedStyle() style.Style {
 	name := p.styleName
 	if name == "" {
-		name = styleNamePopover
+		return style.Style{}
 	}
 	return ResolveWidgetStyle(p.Widget(), name, style.PartDefault, style.Normal)
 }
@@ -544,7 +544,7 @@ func (p *popover) frameGeometry() popoverFrame {
 		safe: geometry.Rect(body.X+inset, body.Y+inset, max(0, body.Width-2*inset), max(0, body.Height-2*inset))}
 }
 
-type overlayContact struct {
+type popoverContact struct {
 	kind events.PointerType
 	id   events.PointerID
 }
@@ -553,7 +553,7 @@ type overlayStream struct {
 	blocked bool
 }
 type overlayInputState struct {
-	contacts      map[overlayContact]overlayStream
+	contacts      map[popoverContact]overlayStream
 	hover         *popoverTarget
 	gesture       overlayStream
 	gestureActive bool
@@ -565,19 +565,7 @@ func (w *surfaceBase) overlayAllowed(p *popover) bool {
 	if p == nil || !p.visible || p.destroyed || p.presentation == nil || p.presentation.drawingHost() != &w.rootBase || !modalWidgetAllowed(p.anchor) {
 		return false
 	}
-	if w.modalTarget == nil {
-		return true
-	}
-	for ancestor := p; ancestor != nil; {
-		if ancestor == w.modalTarget {
-			return true
-		}
-		if ancestor.anchor == nil {
-			break
-		}
-		ancestor, _ = ancestor.anchor.Root().(*popover)
-	}
-	return false
+	return popoverModalContext(p, w.modalTarget)
 }
 
 func (w *surfaceBase) overlayAt(point geometry.Point) *popoverTarget {
@@ -604,9 +592,9 @@ func (w *surfaceBase) dispatchOverlayFrame(frame events.PointerFrameEvent) error
 		for _, point := range frame.Points {
 			if point.EventType == events.PointerDown && (w.popoversShown != shown || w.modalTarget != modal) {
 				if w.overlayInput.contacts == nil {
-					w.overlayInput.contacts = make(map[overlayContact]overlayStream)
+					w.overlayInput.contacts = make(map[popoverContact]overlayStream)
 				}
-				w.overlayInput.contacts[overlayContact{point.PointerType, point.ID}] = overlayStream{blocked: true}
+				w.overlayInput.contacts[popoverContact{point.PointerType, point.ID}] = overlayStream{blocked: true}
 				continue
 			}
 			if err := w.DispatchEvent(point); err != nil {
@@ -635,13 +623,13 @@ func (w *surfaceBase) blockOverlayStreams() {
 func (w *surfaceBase) routeOverlayInput(event events.Event) (bool, error) {
 	switch e := event.(type) {
 	case events.PointerEvent:
-		key := overlayContact{e.PointerType, e.ID}
+		key := popoverContact{e.PointerType, e.ID}
 		stream, active := w.overlayInput.contacts[key]
 		if e.EventType == events.PointerDown && (!active || e.Buttons == 0 || e.PointerType == events.PointerTypeTouch) {
 			stream = overlayStream{target: w.overlayAt(e.Position)}
 			stream.blocked = stream.target == nil && w.modalTarget != nil
 			if w.overlayInput.contacts == nil {
-				w.overlayInput.contacts = make(map[overlayContact]overlayStream)
+				w.overlayInput.contacts = make(map[popoverContact]overlayStream)
 			}
 			w.overlayInput.contacts[key] = stream
 			active = true
@@ -651,7 +639,7 @@ func (w *surfaceBase) routeOverlayInput(event events.Event) (bool, error) {
 		}
 		if active {
 			if stream.blocked {
-				// The initial outside Down still asks the modal target to dismiss.
+				// Only the initial outside press reaches the modal target.
 				return e.EventType != events.PointerDown, nil
 			}
 			if stream.target == nil {
@@ -751,8 +739,8 @@ func (w *surfaceBase) routeOverlayDrag(event events.Event) bool {
 	return false
 }
 
-// A modeless descendant can receive forwarded keys within an active modal
-// ancestor. Unrelated presentations remain outside that input context.
+// A modal popover and its descendants share one input context across
+// native and overlay presentations. Ancestors and siblings are blocked.
 func popoverModalContext(p *popover, target ModalTarget) bool {
 	if target == nil {
 		return true

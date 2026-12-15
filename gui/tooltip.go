@@ -165,6 +165,7 @@ func (t *tooltipState) show() {
 	p.tooltip = true
 	p.SetStyleName("tooltip")
 	p.SetPlacement(PopoverPlacementBottom)
+	p.SetAutoAdjust(true)
 	area := t.bounds
 	origin := widgetCoordinates(target)
 	area.Pos = origin.localPoint(area.Pos)

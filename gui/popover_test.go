@@ -150,7 +150,7 @@ func TestPopoverTabFocusAndModalIsolation(t *testing.T) {
 	second.SetFocusable(true)
 	root.AddChild(first)
 	root.AddChild(second)
-	p := &popover{modal: true, autoDismiss: true, visible: true}
+	p := &popover{modal: true, visible: true}
 	p.SetWidget(root)
 	win.SetModalTarget(p)
 	var changes []bool
@@ -187,7 +187,7 @@ func TestPopoverFocusVisibleIsolationAndReset(t *testing.T) {
 	}
 	win := testWindowWithSurface(&window{})
 	win.SetWidget(ownerRoot)
-	p := &popover{rootBase: rootBase{width: 100, height: 100}, modal: true, autoDismiss: true, visible: true}
+	p := &popover{rootBase: rootBase{width: 100, height: 100}, modal: true, visible: true}
 	p.SetWidget(popupRoot)
 	t.Cleanup(func() { p.SetWidget(nil); win.SetWidget(nil) })
 	_ = win.DispatchEvent(shortcutPress(events.KeyTab, 0))
@@ -201,14 +201,14 @@ func TestPopoverFocusVisibleIsolationAndReset(t *testing.T) {
 		t.Fatal("popup pointer mode leaked to owner or changed logical focus")
 	}
 	_ = win.DispatchEvent(shortcutPress(events.KeyTab, 0))
-	// Even a click in the transparent popup corner clears its own hint before
-	// requesting dismissal; applications need not hide it synchronously.
+	// 透明角内按下只清理本层焦点提示。
 	_ = p.DispatchEvent(events.PointerEvent{EventType: events.PointerDown, Position: geometry.Point{X: -1, Y: -1}})
 	if popupRoot.FocusVisible() || !ownerRoot.FocusVisible() {
 		t.Fatal("popup outside press did not independently clear hints")
 	}
 	_ = win.DispatchEvent(shortcutPress(events.KeyTab, 0))
-	p.ConnectDismissRequest(func() { p.Hide(); win.SetModalTarget(nil) })
+	p.target = &popoverTarget{host: p}
+	p.ConnectOutsidePress(func(events.PointerEvent) { p.Hide(); win.SetModalTarget(nil) })
 	_ = win.DispatchEvent(events.PointerEvent{EventType: events.PointerDown})
 	if ownerRoot.FocusVisible() || !ownerRoot.Focused() || popupRoot.FocusVisible() || p.FocusedWidget() != nil {
 		t.Fatal("owner outside press or popup Hide retained keyboard hints")
@@ -251,9 +251,7 @@ func (p *recordingPlatformPopup) ClientSize() (geometry.Size, geometry.Size, err
 }
 func (*recordingPlatformPopup) Repaint() error { return nil }
 
-// The window forwards its own input to an open popover (§7): keyboard is
-// forwarded, an outside click / Esc / focus loss requests dismissal, and the
-// window's own widget tree is not reached while a popover is open.
+// 模态层独占键盘和指针输入，外部按下和失焦只发送信号。
 func TestWindowForwardsToPopover(t *testing.T) {
 	winRoot := newTestWidget()
 	winRoot.Arrange(geometry.Rect(0, 0, 100, 100))
@@ -266,13 +264,20 @@ func TestWindowForwardsToPopover(t *testing.T) {
 	var popCalls []string
 	content.AddEventController(newRecordingController("pop", PhaseTarget, &popCalls, nil))
 
-	p := &popover{modal: true, autoDismiss: true} // 明确启用菜单式关闭，Modal 只指定输入独占。
+	p := &popover{modal: true}
 	p.SetWidget(content)
 	p.visible = true
-	win.SetModalTarget(p) // what Show() does for a modal popover
+	p.target = &popoverTarget{host: p}
+	win.addPopover(p)
+	win.SetModalTarget(p)
 
 	dismisses := 0
-	p.dismissRequest.Connect(func() { dismisses++ })
+	p.ConnectOutsidePress(func(events.PointerEvent) { dismisses++ })
+	p.ConnectOwnerFocus(func(focused bool) {
+		if !focused {
+			dismisses++
+		}
+	})
 
 	// Outside click (the owner only ever receives clicks outside the popover).
 	win.DispatchEvent(events.PointerEvent{EventType: events.PointerDown, Position: geometry.Point{X: 5, Y: 5}})
@@ -283,15 +288,15 @@ func TestWindowForwardsToPopover(t *testing.T) {
 		t.Fatalf("PointerDown should be swallowed, winCalls=%v", winCalls)
 	}
 
-	// Esc requests dismissal.
+	// Escape 只进入键盘分发。
 	win.DispatchEvent(events.KeyEvent{EventType: events.KeyDown, Key: events.KeyEscape})
-	if dismisses != 2 {
-		t.Fatalf("Esc: dismisses=%d, want 2", dismisses)
+	if dismisses != 1 {
+		t.Fatalf("Esc: dismisses=%d, want 1", dismisses)
 	}
 
 	// A non-Esc key is forwarded to the popover's content, not the window's tree.
 	win.DispatchEvent(events.KeyEvent{EventType: events.KeyDown, Key: events.KeyEnter})
-	if dismisses != 2 {
+	if dismisses != 1 {
 		t.Fatalf("non-Esc key must not dismiss, dismisses=%d", dismisses)
 	}
 	if len(popCalls) == 0 {
@@ -301,10 +306,10 @@ func TestWindowForwardsToPopover(t *testing.T) {
 		t.Fatalf("non-Esc key should not reach window tree, winCalls=%v", winCalls)
 	}
 
-	// Focus loss requests dismissal.
+	// 失焦仅发送通知。
 	win.DispatchEvent(events.FocusEvent{Focused: false})
-	if dismisses != 3 {
-		t.Fatalf("FocusEvent{false}: dismisses=%d, want 3", dismisses)
+	if dismisses != 2 {
+		t.Fatalf("FocusEvent{false}: dismisses=%d, want 2", dismisses)
 	}
 }
 
@@ -404,6 +409,7 @@ func TestPopoverConnectClosedFiresOnHideOnce(t *testing.T) {
 
 func TestPopoverSurfacePreservesBorderSides(t *testing.T) {
 	p, _, _, app := placementFixture(t, geometry.Rect(0, 0, 200, 150))
+	p.SetStyleName("popover")
 	for _, sides := range []style.BorderSides{0, style.BorderTop | style.BorderBottom, style.BorderAll} {
 		app.style = style.Sheet(style.Name("popover").BorderWidth(2).BorderColor(color.Black).BorderSides(sides))
 		_, border, _ := p.surfaceStyle()
@@ -413,7 +419,7 @@ func TestPopoverSurfacePreservesBorderSides(t *testing.T) {
 	}
 }
 
-// 非模态自动关闭不抢键盘，外部按下关闭后仍沿原窗口事件路径完成一次点击。
+// 非模态表面不抢键盘，外部按下关闭后仍沿原窗口事件路径完成一次点击。
 func TestPopoverModelessDismissalAndExplicitKeys(t *testing.T) {
 	p, _, _, app := placementFixture(t, geometry.Rect(0, 0, 1000, 800))
 	w := app.windows[0]
@@ -437,7 +443,20 @@ func TestPopoverModelessDismissalAndExplicitKeys(t *testing.T) {
 	ownerKey.ConnectKeyDown(func(EventContext, events.KeyEvent) { ownerKeys++ })
 	anchor.AddEventController(ownerKey)
 	other.ConnectClicked(func() { clicks++ })
-	p.ConnectDismissRequest(func() { dismissed++; p.Hide() })
+	var outside []geometry.Point
+	p.ConnectOutsidePress(func(e events.PointerEvent) {
+		outside = append(outside, e.Position)
+		if !containsPoint(anchor.base().windowRect(), e.Position) {
+			dismissed++
+			p.Hide()
+		}
+	})
+	p.ConnectOwnerFocus(func(focused bool) {
+		if !focused {
+			dismissed++
+			p.Hide()
+		}
+	})
 	show := func() {
 		t.Helper()
 		if err := p.Show(); err != nil {
@@ -445,10 +464,10 @@ func TestPopoverModelessDismissalAndExplicitKeys(t *testing.T) {
 		}
 		p.SetFocusedWidget(p.Widget())
 	}
-	if p.AutoDismiss() || p.Modal() {
+	if p.Modal() {
 		t.Fatal("默认策略不是被动非模态面")
 	}
-	p.SetAutoDismiss(true)
+
 	show()
 	w.SetFocusedWidget(anchor)
 	if err := w.DispatchEvent(shortcutPress(events.KeyQ, 0)); err != nil {
@@ -472,8 +491,8 @@ func TestPopoverModelessDismissalAndExplicitKeys(t *testing.T) {
 		}
 	}
 	press(40)
-	if !p.Visible() || dismissed != 0 {
-		t.Fatal("锚点被当作外部点击")
+	if !p.Visible() || dismissed != 0 || len(outside) != 1 || outside[0] != (geometry.Point{X: 40, Y: 30}) {
+		t.Fatal("锚点按下应发送 Owner 坐标，由调用方决定是否关闭")
 	}
 	press(220)
 	if p.Visible() || clicks != 1 || dismissed != 1 {
@@ -483,30 +502,30 @@ func TestPopoverModelessDismissalAndExplicitKeys(t *testing.T) {
 		t.Fatal("隐藏面仍接受键盘")
 	}
 	show()
+	w.SetFocusedWidget(anchor)
 	handled := false
 	e := shortcutPress(events.KeyEscape, 0)
 	e.Handled = &handled
 	if err := w.DispatchEvent(e); err != nil {
 		t.Fatal(err)
 	}
-	// AutoDismiss 的 Esc 现在先交给内容，未处理才请求关闭。
-	if p.Visible() || dismissed != 2 || !handled || keys != 2 {
-		t.Fatal("Esc 没有关闭并消费")
+	// 非模态表面不拦截 Owner 的 Escape。
+	if !p.Visible() || dismissed != 1 || handled || keys != 1 || ownerKeys != 2 {
+		t.Fatal("非模态表面拦截了 Escape", keys, ownerKeys, dismissed)
 	}
-	p.SetAutoDismiss(false)
 	p.SetModal(true)
 	show()
 	if err := w.DispatchEvent(shortcutPress(events.KeyEscape, 0)); err != nil {
 		t.Fatal(err)
 	}
-	if !p.Visible() || dismissed != 2 || keys != 3 {
+	if !p.Visible() || dismissed != 1 || keys != 2 {
 		t.Fatal("持久模态面的 Esc 没有交给内容", keys, dismissed)
 	}
-	p.SetAutoDismiss(true)
+
 	if err := w.DispatchEvent(events.FocusEvent{Focused: false}); err != nil {
 		t.Fatal(err)
 	}
-	if p.Visible() || dismissed != 3 {
+	if p.Visible() || dismissed != 2 {
 		t.Fatal("失焦没有请求关闭")
 	}
 }
@@ -541,9 +560,9 @@ func TestPopoverModelessDismissalReentry(t *testing.T) {
 			p.anchor.Arrange(geometry.Rect(0, 0, 80, 40))
 			button.Arrange(geometry.Rect(150, 0, 100, 40))
 			t.Cleanup(w.Destroy)
-			p.SetAutoDismiss(true)
+
 			var replacement Popover
-			p.ConnectDismissRequest(func() {
+			p.ConnectOutsidePress(func(events.PointerEvent) {
 				p.Hide()
 				switch action {
 				case "new surface":
@@ -579,7 +598,7 @@ func TestPopoverModelessDismissalReentry(t *testing.T) {
 func TestPopoverReopenedDuringFocusReset(t *testing.T) {
 	p, _, _, app := placementFixture(t, geometry.Rect(0, 0, 1000, 800))
 	p.SetModal(true)
-	p.SetAutoDismiss(true)
+
 	p.Widget().SetFocusable(true)
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
@@ -732,7 +751,7 @@ func TestPopoverModalShowReentryDoesNotOwnReplacement(t *testing.T) {
 	w.root.Arrange(geometry.Rect(0, 0, 100, 60))
 	replacement := NewPopover(p.anchor, nil).(*popover)
 	replacement.SetModal(true)
-	replacement.SetAutoDismiss(true)
+
 	replacement.SetWidget(&popoverMeasureWidget{size: geometry.Size{Width: 20, Height: 20}})
 	t.Cleanup(replacement.Destroy)
 	var click *ClickEventController
@@ -761,7 +780,7 @@ func TestPopoverModalShowReentryDoesNotOwnReplacement(t *testing.T) {
 		t.Fatalf("无效的按下初态：pressed=%v reentered=%v", click.Pressed(), reentered)
 	}
 	p.SetModal(true)
-	p.SetAutoDismiss(true)
+
 	if err := p.Show(); err == nil {
 		t.Fatalf("Show 在登记回调替换输入目标后仍报告成功：reentered=%v current=%p expected=%p", reentered, w.modalTarget, replacement)
 	}
@@ -772,16 +791,16 @@ func TestPopoverModalShowReentryDoesNotOwnReplacement(t *testing.T) {
 
 func TestPopoverDismissalSkipsReopenedPresentation(t *testing.T) {
 	p, _, _, app := placementFixture(t, geometry.Rect(0, 0, 1000, 800))
-	p.SetAutoDismiss(true)
-	p.ConnectDismissRequest(p.Hide)
+
+	p.ConnectOwnerFocus(func(bool) { p.Hide() })
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
 	next := NewPopover(p.anchor, nil)
-	next.SetAutoDismiss(true)
+
 	next.SetWidget(&popoverMeasureWidget{size: geometry.Size{Width: 20, Height: 20}})
 	t.Cleanup(next.Destroy)
-	next.ConnectDismissRequest(func() {
+	next.ConnectOwnerFocus(func(bool) {
 		next.Hide()
 		p.Hide()
 		if err := p.Show(); err != nil {
@@ -864,6 +883,7 @@ func TestPopoverModelessNativeShadowDoesNotCoverAnchor(t *testing.T) {
 		t.Run(fmt.Sprint(above), func(t *testing.T) {
 			p, _, _, app := placementFixture(t, geometry.Rect(0, 0, 400, 300))
 			p.transparent = true
+			p.SetStyleName("popover")
 			app.style = style.Sheet(style.Name("popover").Shadow(style.Shadow{Color: color.Black, BlurRadius: 16, Offset: geometry.Point{Y: 4}}))
 			anchor := geometry.Rect(80, 40, 60, 32)
 			if above {
@@ -1117,6 +1137,7 @@ func TestPopoverSetAnchorClosedReentryKeepsLaterRequest(t *testing.T) {
 
 func TestPopoverPreparationFailureRetainsValidNative(t *testing.T) {
 	p, w, plat, _, _ := ordinaryReuseFixture(t)
+	p.SetAutoAdjust(true)
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
@@ -1321,12 +1342,12 @@ func TestHiddenPopoverDefersStyleLayout(t *testing.T) {
 
 func TestHiddenPopoverSizeEventDefersPosition(t *testing.T) {
 	p, _, plat, _, _ := ordinaryReuseFixture(t)
-	p.SetPosition(geometry.Point{X: 900, Y: 650})
+	p.SetOffset(geometry.Point{X: 900, Y: 650})
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
 	p.Hide()
-	p.SetPosition(geometry.Point{X: 20, Y: 30})
+	p.SetOffset(geometry.Point{X: 20, Y: 30})
 	native := plat.natives[0]
 	beforePositions, beforePaints := len(native.positions), native.paints
 	native.handler(events.SizeEvent{Width: 200, Height: 100, PixelWidth: 300, PixelHeight: 150})
@@ -1346,6 +1367,7 @@ func TestHiddenPopoverSizeEventDefersPosition(t *testing.T) {
 
 func TestVisiblePopoverStyleLayoutPreservesQueryErrors(t *testing.T) {
 	p, w, _, _, _ := ordinaryReuseFixture(t)
+	p.SetAutoAdjust(true)
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
@@ -1373,7 +1395,7 @@ func TestHiddenPopoverConfigurationDefersNativeWork(t *testing.T) {
 	content := new(popoverStyleMeasureWidget)
 	p.SetWidget(content)
 	p.SetStyleName("updated-popover")
-	p.SetPosition(geometry.Point{X: 50, Y: 60})
+	p.SetOffset(geometry.Point{X: 50, Y: 60})
 	p.SetPlacement(PopoverPlacementBottom)
 	content.RequestLayout()
 	content.RequestPaint()
@@ -1388,7 +1410,7 @@ func TestHiddenPopoverConfigurationDefersNativeWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	if testPopoverPopup(p) != native || p.painter != painter || content.Rect().Size != (geometry.Size{Width: 80, Height: 40}) ||
-		p.requestedPosition != (geometry.Point{X: 70, Y: 110}) || p.StyleName() != "updated-popover" {
+		p.requestedPosition != (geometry.Point{X: 120, Y: 170}) || p.StyleName() != "updated-popover" {
 		t.Fatal("重新挂载未应用隐藏期间的内容和配置")
 	}
 }
@@ -1416,7 +1438,7 @@ func TestVisiblePopoverStyleUpdateResizesRetainedResources(t *testing.T) {
 func TestPopoverEscapeContentPrecedesDismissal(t *testing.T) {
 	p, _, _, _ := placementFixture(t, geometry.Rect(0, 0, 1000, 800))
 	p.SetModal(true)
-	p.SetAutoDismiss(true)
+
 	controller := NewKeyEventController()
 	controller.ConnectKeyDown(func(ctx EventContext, e events.KeyEvent) {
 		if e.Key == events.KeyEscape {
@@ -1426,7 +1448,7 @@ func TestPopoverEscapeContentPrecedesDismissal(t *testing.T) {
 	})
 	p.Widget().AddEventController(controller)
 	dismissals := 0
-	p.ConnectDismissRequest(func() { dismissals++; p.Hide() })
+	p.ConnectOutsidePress(func(events.PointerEvent) { dismissals++; p.Hide() })
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
@@ -1445,29 +1467,29 @@ func TestPopoverPlacementConfiguration(t *testing.T) {
 	win.SetWidget(root)
 	anchor.Arrange(geometry.Rect(30, 40, 160, 32))
 	p := NewPopover(anchor, nil).(*popover)
-	if p.Placement() != PopoverPlacementPoint {
-		t.Fatal("default placement is not Point")
+	if p.Placement() != PopoverPlacementManual || p.AutoAdjust() || p.Offset() != (geometry.Point{}) {
+		t.Fatal("默认位置应为 Manual")
 	}
 	pos := geometry.Point{X: 5, Y: 6}
-	p.SetPosition(pos)
+	p.SetOffset(pos)
 	p.SetPlacement(PopoverPlacementBottom)
 	snapshot, err := p.queryPlacement()
-	if err != nil || snapshot.placement != PopoverPlacementBottom || snapshot.anchor != geometry.Rect(30, 40, 160, 32) || p.Position() != pos {
+	if err != nil || snapshot.placement != PopoverPlacementBottom || snapshot.anchor != geometry.Rect(30, 40, 160, 32) || snapshot.offset != pos || p.Offset() != pos {
 		t.Fatalf("anchor placement: %v %v", snapshot, err)
 	}
-	p.SetPosition(geometry.Point{X: 7, Y: 8})
+	p.SetOffset(geometry.Point{X: 7, Y: 8})
 	if p.Placement() != PopoverPlacementBottom {
-		t.Fatal("SetPosition changed placement")
+		t.Fatal("SetOffset 改变了方向")
 	}
-	p.SetPosition(pos)
-	p.SetPlacement(PopoverPlacementPoint)
+	p.SetOffset(pos)
+	p.SetPlacement(PopoverPlacementManual)
 	snapshot, err = p.queryPlacement()
-	if err != nil || snapshot.placement != PopoverPlacementPoint || snapshot.anchor != geometry.Rect(35, 46, 0, 0) {
+	if err != nil || snapshot.placement != PopoverPlacementManual || snapshot.anchor != geometry.Rect(35, 46, 0, 0) {
 		t.Fatalf("point placement: %v %v", snapshot, err)
 	}
 	p.SetPlacement(PopoverPlacementBottom)
 	p.SetPlacement(PopoverPlacement(255))
-	if p.Placement() != PopoverPlacementPoint || p.Position() != pos || testPopoverPopup(p) != nil {
+	if p.Placement() != PopoverPlacementManual || p.Offset() != pos || testPopoverPopup(p) != nil {
 		t.Fatal("invalid enum normalization changed position or created a popup")
 	}
 	p.Destroy()
@@ -1500,9 +1522,9 @@ func TestPopoverPlacementGeometry(t *testing.T) {
 		insets    popoverInsets
 		want      geometry.Point
 	}{
-		{"point", geometry.Rect(10, 20, 0, 0), geometry.Size{Width: 30, Height: 20}, PopoverPlacementPoint, popoverInsets{}, geometry.Point{X: 10, Y: 20}},
-		{"point slide", geometry.Rect(90, 90, 0, 0), geometry.Size{Width: 30, Height: 20}, PopoverPlacementPoint, popoverInsets{}, geometry.Point{X: 70, Y: 80}},
-		{"point top left", geometry.Rect(-30, -20, 0, 0), geometry.Size{Width: 30, Height: 20}, PopoverPlacementPoint, popoverInsets{}, geometry.Point{}},
+		{"point", geometry.Rect(10, 20, 0, 0), geometry.Size{Width: 30, Height: 20}, PopoverPlacementManual, popoverInsets{}, geometry.Point{X: 10, Y: 20}},
+		{"point slide", geometry.Rect(90, 90, 0, 0), geometry.Size{Width: 30, Height: 20}, PopoverPlacementManual, popoverInsets{}, geometry.Point{X: 70, Y: 80}},
+		{"point top left", geometry.Rect(-30, -20, 0, 0), geometry.Size{Width: 30, Height: 20}, PopoverPlacementManual, popoverInsets{}, geometry.Point{}},
 		{"below left", geometry.Rect(10, 10, 20, 10), geometry.Size{Width: 30, Height: 20}, PopoverPlacementBottom, popoverInsets{}, geometry.Point{X: 10, Y: 20}},
 		{"below right", geometry.Rect(80, 10, 20, 10), geometry.Size{Width: 30, Height: 20}, PopoverPlacementBottom, popoverInsets{}, geometry.Point{X: 70, Y: 20}},
 		{"above left", geometry.Rect(10, 85, 20, 10), geometry.Size{Width: 30, Height: 20}, PopoverPlacementBottom, popoverInsets{}, geometry.Point{X: 10, Y: 65}},
@@ -1510,7 +1532,7 @@ func TestPopoverPlacementGeometry(t *testing.T) {
 		{"slide before shrink", geometry.Rect(40, 40, 20, 20), geometry.Size{Width: 90, Height: 90}, PopoverPlacementBottom, popoverInsets{}, geometry.Point{X: 10, Y: 10}},
 		{"shadow body alignment", geometry.Rect(10, 10, 20, 10), geometry.Size{Width: 38, Height: 30}, PopoverPlacementBottom, popoverInsets{3, 4, 5, 6}, geometry.Point{X: 7, Y: 16}},
 		{"shadow alone does not flip", geometry.Rect(10, 70, 20, 10), geometry.Size{Width: 38, Height: 30}, PopoverPlacementBottom, popoverInsets{3, 4, 5, 6}, geometry.Point{X: 7, Y: 76}},
-		{"actual rounded oversized", geometry.Rect(90, 90, 0, 0), geometry.Size{Width: 100.5, Height: 100.5}, PopoverPlacementPoint, popoverInsets{}, geometry.Point{}},
+		{"actual rounded oversized", geometry.Rect(90, 90, 0, 0), geometry.Size{Width: 100.5, Height: 100.5}, PopoverPlacementManual, popoverInsets{}, geometry.Point{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := popoverPlacementSnapshot{anchor: tc.anchor, placement: tc.placement, workArea: geometry.Rect(0, 0, 100, 100), constrained: true}
@@ -1627,6 +1649,7 @@ func placementFixture(t *testing.T, area geometry.Rectangle) (*popover, *placeme
 	w.SetWidget(anchor)
 	anchor.Arrange(geometry.Rect(80, 80, 20, 10))
 	p := NewPopover(anchor, nil).(*popover)
+	p.SetAutoAdjust(true)
 	p.SetWidget(&popoverMeasureWidget{size: geometry.Size{Width: 30, Height: 20}})
 	t.Cleanup(p.Destroy)
 	return p, native, plat, app
@@ -1646,8 +1669,8 @@ func settlePlacement(t *testing.T, p *popover) {
 func TestPopoverPlacementVisibleUpdates(t *testing.T) {
 	p, _, plat, _ := placementFixture(t, geometry.Rect(0, 0, 1000, 1000))
 	p.SetModal(true)
-	p.SetAutoDismiss(true)
-	p.SetPosition(geometry.Point{X: 5, Y: 6})
+
+	p.SetOffset(geometry.Point{X: 5, Y: 6})
 	p.widget.SetFocusable(true)
 	closed := 0
 	p.ConnectClosed(func() { closed++ })
@@ -1663,16 +1686,16 @@ func TestPopoverPlacementVisibleUpdates(t *testing.T) {
 		t.Fatal("setter synchronously moved or recreated popup")
 	}
 	settlePlacement(t, p)
-	if p.requestedPosition != (geometry.Point{X: 80, Y: 90}) {
+	if p.requestedPosition != (geometry.Point{X: 85, Y: 96}) {
 		t.Fatal("Bottom did not use the complete anchor", p.requestedPosition)
 	}
 	paints := n.paints
-	p.SetPosition(geometry.Point{X: 21, Y: 22})
-	if p.layoutDirty || n.paints != paints || p.Placement() != PopoverPlacementBottom {
-		t.Fatal("ignored Position scheduled layout or changed placement")
+	p.SetOffset(geometry.Point{X: 21, Y: 22})
+	if !p.layoutDirty || p.Placement() != PopoverPlacementBottom {
+		t.Fatal("方向定位改变 Offset 后应重新布局并保留方向")
 	}
-	p.SetPlacement(PopoverPlacementPoint)
-	p.SetPosition(geometry.Point{X: 23, Y: 24})
+	p.SetPlacement(PopoverPlacementManual)
+	p.SetOffset(geometry.Point{X: 23, Y: 24})
 	positions = len(n.positions)
 	settlePlacement(t, p)
 	if len(n.positions) != positions+1 || p.requestedPosition != (geometry.Point{X: 103, Y: 104}) {
@@ -1683,7 +1706,7 @@ func TestPopoverPlacementVisibleUpdates(t *testing.T) {
 	}
 	paints = n.paints
 	p.SetPlacement(p.Placement())
-	p.SetPosition(p.Position())
+	p.SetOffset(p.Offset())
 	if p.layoutDirty || n.paints != paints {
 		t.Fatal("equal setters requested layout")
 	}
@@ -1692,13 +1715,13 @@ func TestPopoverPlacementVisibleUpdates(t *testing.T) {
 func TestPopoverPlacementSurvivesFailureAndHide(t *testing.T) {
 	p, w, plat, _ := placementFixture(t, geometry.Rect(0, 0, 1000, 1000))
 	pos := geometry.Point{X: 5, Y: 6}
-	p.SetPosition(pos)
+	p.SetOffset(pos)
 	p.SetPlacement(PopoverPlacementBottom)
 	w.err = platform.ErrUnavailable
 	if err := p.Show(); !errors.Is(err, platform.ErrUnavailable) || len(plat.created) != 0 {
 		t.Fatal("query failure created a surface", err)
 	}
-	if p.Placement() != PopoverPlacementBottom || p.Position() != pos {
+	if p.Placement() != PopoverPlacementBottom || p.Offset() != pos {
 		t.Fatal("failed Show changed configuration")
 	}
 	w.err = nil
@@ -1707,7 +1730,7 @@ func TestPopoverPlacementSurvivesFailureAndHide(t *testing.T) {
 			t.Fatal(err)
 		}
 		settlePlacement(t, p)
-		if p.Placement() != PopoverPlacementBottom || p.Position() != pos || p.requestedPosition != (geometry.Point{X: 80, Y: 90}) {
+		if p.Placement() != PopoverPlacementBottom || p.Offset() != pos || p.requestedPosition != (geometry.Point{X: 85, Y: 96}) {
 			t.Fatal("Show changed configuration or placement")
 		}
 		p.Hide()
@@ -1734,7 +1757,7 @@ func TestPopoverPlacementChangedDuringMeasure(t *testing.T) {
 					if field == "placement" {
 						p.SetPlacement(PopoverPlacementBottom)
 					} else {
-						p.SetPosition(geometry.Point{X: 17, Y: 18})
+						p.SetOffset(geometry.Point{X: 17, Y: 18})
 					}
 				}
 				if visible {
@@ -1768,7 +1791,7 @@ func TestPopoverPlacementChangedDuringMeasure(t *testing.T) {
 }
 
 func TestMenuPlacementFallbackAndModeSwitch(t *testing.T) {
-	for _, placement := range []PopoverPlacement{PopoverPlacementPoint, PopoverPlacementBottom} {
+	for _, placement := range []PopoverPlacement{PopoverPlacementManual, PopoverPlacementBottom} {
 		t.Run(fmt.Sprint(placement), func(t *testing.T) {
 			p, _, plat, app := placementFixture(t, geometry.Rect(0, 0, 1000, 1000))
 			app.typo = &styleTypography{}
@@ -1789,7 +1812,7 @@ func TestMenuPlacementFallbackAndModeSwitch(t *testing.T) {
 			}
 			menu := testSharedCore(pm.popover)
 			settlePlacement(t, menu)
-			if menu.Transparent() || menu.Placement() != placement || menu.Position() != pos || len(plat.options) != 2 || !plat.options[0].Transparent || plat.options[1].Transparent {
+			if menu.Transparent() || menu.Placement() != placement || menu.Offset() != pos || len(plat.options) != 2 || !plat.options[0].Transparent || plat.options[1].Transparent {
 				t.Fatal("opaque retry changed placement request", plat.options)
 			}
 			if err := pm.show(PopoverPlacementBottom, geometry.Point{}); err != nil {
@@ -1803,7 +1826,7 @@ func TestMenuPlacementFallbackAndModeSwitch(t *testing.T) {
 				t.Fatal(err)
 			}
 			settlePlacement(t, menu)
-			if menu.Placement() != PopoverPlacementPoint || menu.requestedPosition != (geometry.Point{X: 85, Y: 86}) || len(plat.created) != 1 {
+			if menu.Placement() != PopoverPlacementManual || menu.requestedPosition != (geometry.Point{X: 85, Y: 86}) || len(plat.created) != 1 {
 				t.Fatal("ShowAt retained rectangle placement or recreated surface", menu.requestedPosition)
 			}
 		})
@@ -1812,7 +1835,7 @@ func TestMenuPlacementFallbackAndModeSwitch(t *testing.T) {
 
 func TestPopoverPlacementRefreshAndRounding(t *testing.T) {
 	p, w, plat, _ := placementFixture(t, geometry.Rect(0, 0, 100, 100))
-	p.SetPosition(geometry.Point{X: 5, Y: 5})
+	p.SetOffset(geometry.Point{X: 5, Y: 5})
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
@@ -1835,8 +1858,8 @@ func TestPopoverPlacementRefreshAndRounding(t *testing.T) {
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
-	if len(n.positions) <= positions || p.requestedPosition != (geometry.Point{X: 50, Y: 50}) || p.Position() != (geometry.Point{X: 5, Y: 5}) {
-		t.Fatal("stale or cumulative placement", n.positions, p.Position())
+	if len(n.positions) <= positions || p.requestedPosition != (geometry.Point{X: 50, Y: 50}) || p.Offset() != (geometry.Point{X: 5, Y: 5}) {
+		t.Fatal("stale or cumulative placement", n.positions, p.Offset())
 	}
 	positions = len(n.positions)
 	p.Hide()
@@ -1906,6 +1929,7 @@ func TestPopoverPlacementErrorsAreNotTransparencyFailures(t *testing.T) {
 func TestPopoverPlacementConstrainsBeforeCreation(t *testing.T) {
 	p, _, plat, app := placementFixture(t, geometry.Rect(0, 0, 200, 150))
 	p.transparent = true
+	p.SetStyleName("popover")
 	app.style = style.Sheet(style.Name("popover").Shadow(style.Shadow{Color: color.Black, BlurRadius: 10}))
 	p.SetWidget(&popoverMeasureWidget{size: geometry.Size{Width: 1000, Height: 2000}}) // deliberately ignores constraints
 	if err := p.Show(); err != nil {
@@ -2147,7 +2171,7 @@ func TestMenuPlacementHorizontalOverflow(t *testing.T) {
 
 func TestPopoverPlacementRejectsInvalidPoint(t *testing.T) {
 	p, _, plat, _ := placementFixture(t, geometry.Rect(0, 0, 100, 100))
-	p.SetPosition(geometry.Point{X: float32(math.Inf(1))})
+	p.SetOffset(geometry.Point{X: float32(math.Inf(1))})
 	if err := p.Show(); err == nil || len(plat.created) != 0 {
 		t.Fatal(err)
 	}
@@ -2161,10 +2185,10 @@ func TestPopoverShadowDoesNotDisplaceBody(t *testing.T) {
 		placement PopoverPlacement
 		want      geometry.Point
 	}{
-		{"point left", geometry.Rect(0, 40, 0, 0), PopoverPlacementPoint, geometry.Point{X: 0, Y: 40}},
-		{"point right", geometry.Rect(100, 40, 0, 0), PopoverPlacementPoint, geometry.Point{X: 70, Y: 40}},
-		{"point top", geometry.Rect(40, 0, 0, 0), PopoverPlacementPoint, geometry.Point{X: 40, Y: 0}},
-		{"point bottom", geometry.Rect(40, 100, 0, 0), PopoverPlacementPoint, geometry.Point{X: 40, Y: 80}},
+		{"point left", geometry.Rect(0, 40, 0, 0), PopoverPlacementManual, geometry.Point{X: 0, Y: 40}},
+		{"point right", geometry.Rect(100, 40, 0, 0), PopoverPlacementManual, geometry.Point{X: 70, Y: 40}},
+		{"point top", geometry.Rect(40, 0, 0, 0), PopoverPlacementManual, geometry.Point{X: 40, Y: 0}},
+		{"point bottom", geometry.Rect(40, 100, 0, 0), PopoverPlacementManual, geometry.Point{X: 40, Y: 80}},
 		{"below left", geometry.Rect(0, 10, 20, 10), PopoverPlacementBottom, geometry.Point{X: 0, Y: 20}},
 		{"below right", geometry.Rect(80, 10, 20, 10), PopoverPlacementBottom, geometry.Point{X: 70, Y: 20}},
 		{"below shadow clipped", geometry.Rect(40, 60, 20, 10), PopoverPlacementBottom, geometry.Point{X: 40, Y: 70}},
@@ -2173,6 +2197,7 @@ func TestPopoverShadowDoesNotDisplaceBody(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p, _, _, app := placementFixture(t, geometry.Rect(0, 0, 100, 100))
 			p.transparent = true
+			p.SetStyleName("popover")
 			app.style = style.Sheet(style.Name("popover").Shadow(style.Shadow{Color: color.Black, BlurRadius: 10}))
 			p.anchor.Arrange(tc.anchor)
 			p.SetPlacement(tc.placement)
@@ -2210,6 +2235,7 @@ func TestPopoverShadowDoesNotDisplaceBody(t *testing.T) {
 func TestPopoverShadowClippingUsesCurrentWorkArea(t *testing.T) {
 	p, w, plat, app := placementFixture(t, geometry.Rect(-40, -20, 100, 100))
 	p.transparent = true
+	p.SetStyleName("popover")
 	app.style = style.Sheet(style.Name("popover").Shadow(style.Shadow{Color: color.Black, BlurRadius: 10}))
 	p.anchor.Arrange(geometry.Rect(-40, 0, 20, 10))
 	p.SetPlacement(PopoverPlacementBottom)
@@ -2236,6 +2262,7 @@ func TestPopoverShadowClippingUsesCurrentWorkArea(t *testing.T) {
 func TestPopoverClippedShadowNativeRounding(t *testing.T) {
 	p, _, plat, app := placementFixture(t, geometry.Rect(0, 0, 100, 100))
 	p.transparent = true
+	p.SetStyleName("popover")
 	app.style = style.Sheet(style.Name("popover").Shadow(style.Shadow{Color: color.Black, BlurRadius: 10}))
 	p.anchor.Arrange(geometry.Rect(0, 10.25, 20, 10.5))
 	p.SetPlacement(PopoverPlacementBottom)
@@ -2260,11 +2287,11 @@ func TestPopoverSidePlacement(t *testing.T) {
 		body   geometry.Size
 		want   geometry.Point
 	}{
-		{"right", geometry.Rect(100, 60, 20, 20), popoverPlacementRight, geometry.Size{Width: 40, Height: 50}, geometry.Point{X: 120, Y: 60}},
-		{"flip-left", geometry.Rect(180, 60, 20, 20), popoverPlacementRight, geometry.Size{Width: 40, Height: 50}, geometry.Point{X: 140, Y: 60}},
-		{"continue-left", geometry.Rect(100, 60, 20, 20), popoverPlacementLeft, geometry.Size{Width: 40, Height: 50}, geometry.Point{X: 60, Y: 60}},
-		{"flip-right", geometry.Rect(5, 60, 20, 20), popoverPlacementLeft, geometry.Size{Width: 40, Height: 50}, geometry.Point{X: 25, Y: 60}},
-		{"slide-up", geometry.Rect(100, 140, 20, 20), popoverPlacementRight, geometry.Size{Width: 40, Height: 50}, geometry.Point{X: 120, Y: 100}},
+		{"right", geometry.Rect(100, 60, 20, 20), PopoverPlacementRight, geometry.Size{Width: 40, Height: 50}, geometry.Point{X: 120, Y: 60}},
+		{"flip-left", geometry.Rect(180, 60, 20, 20), PopoverPlacementRight, geometry.Size{Width: 40, Height: 50}, geometry.Point{X: 140, Y: 60}},
+		{"continue-left", geometry.Rect(100, 60, 20, 20), PopoverPlacementLeft, geometry.Size{Width: 40, Height: 50}, geometry.Point{X: 60, Y: 60}},
+		{"flip-right", geometry.Rect(5, 60, 20, 20), PopoverPlacementLeft, geometry.Size{Width: 40, Height: 50}, geometry.Point{X: 25, Y: 60}},
+		{"slide-up", geometry.Rect(100, 140, 20, 20), PopoverPlacementRight, geometry.Size{Width: 40, Height: 50}, geometry.Point{X: 120, Y: 100}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			snapshot := popoverPlacementSnapshot{anchor: tc.anchor, placement: tc.side, workArea: geometry.Rect(0, 0, 200, 150), constrained: true}
@@ -2390,6 +2417,7 @@ type testPopoverPresentation interface {
 	SetWidget(Widget)
 	SetModal(bool)
 	SetPlacement(PopoverPlacement)
+	SetAutoAdjust(bool)
 	Show() error
 	Hide()
 	Destroy()
@@ -2438,6 +2466,7 @@ func TestTransientPresentationGeometryAndFirstFrame(t *testing.T) {
 							current.SetWidget(content)
 							current.SetModal(true)
 							current.SetPlacement(PopoverPlacementBottom)
+							current.SetAutoAdjust(true)
 							wantPosition = geometry.Point{X: 490 - size.Width, Y: 360}
 							if i == 1 {
 								wantPosition.Y = 340 - size.Height
@@ -2561,6 +2590,7 @@ func TestTransientPresentationMoveChangesNativeScale(t *testing.T) {
 	p.Hide()
 	base.anchor.Arrange(geometry.Rect(460, 340, 30, 20))
 	p.SetModal(true)
+	p.SetAutoAdjust(true)
 	p.SetPlacement(PopoverPlacementBottom)
 	n := backend.native
 	n.onPosition = func() {
@@ -2765,10 +2795,105 @@ func overlayFixture(t *testing.T, scale float32) (*window, *popover, *transparen
 	anchor.Arrange(geometry.Rect(20, 20, 20, 10))
 	w.SetWidget(root)
 	p := NewPopover(anchor, &PopoverOptions{Presentation: PopoverPresentationOverlay}).(*popover)
+	p.SetStyleName("popover")
 	p.SetWidget(&overlayPaintWidget{size: geometry.Size{Width: 60, Height: 40}})
+	p.SetAutoAdjust(true)
 	p.SetPlacement(PopoverPlacementBottom)
 	t.Cleanup(w.Destroy)
 	return w, p, output, plat
+}
+
+func TestPopoverDefaultSurface(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		options     *PopoverOptions
+		transparent bool
+	}{
+		{"nil", nil, false},
+		{"zero", &PopoverOptions{}, false},
+		{"transparent", &PopoverOptions{Transparent: true}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, _, plat, app := placementFixture(t, geometry.Rect(0, 0, 500, 400))
+			backend := &presentationPlatform{placementPlatform: plat, scale: 1.5}
+			app.platform = backend
+			app.style = style.Sheet(style.Name("popover").BackgroundColor(color.White).Radius(8).
+				BorderWidth(2).Shadow(style.Shadow{Color: color.Black, BlurRadius: 8}))
+			p := NewPopover(base.anchor, tc.options).(*popover)
+			t.Cleanup(p.Destroy)
+			p.SetWidget(&overlayPaintWidget{size: geometry.Size{Width: 60, Height: 40}})
+			if err := p.Show(); err != nil {
+				t.Fatal(err)
+			}
+			full := geometry.Rect(0, 0, 60, 40)
+			if p.Transparent() != tc.transparent || p.Widget().Rect() != full || p.frameGeometry().safe != full || p.requestedSize != full.Size {
+				t.Fatalf("空样式不应占用内容空间：%v %v", p.Widget().Rect(), p.frameGeometry())
+			}
+			// 预乘 RGBA8，取空内容内部像素，清空值不经过抗锯齿。
+			want := color.RGBA{}
+			if !tc.transparent {
+				want.A = 255
+			}
+			if got := color.RGBAModel.Convert(backend.native.image.At(12, 12)); got != want {
+				t.Fatalf("空样式背景 %v，期望 %v", got, want)
+			}
+		})
+	}
+}
+
+func TestBarePopoverPreservesSurfaceAndWidgetClips(t *testing.T) {
+	w, base, out, _ := overlayFixture(t, 1)
+	p := NewPopover(base.anchor, &PopoverOptions{Transparent: true, Presentation: PopoverPresentationOverlay})
+	defer p.Destroy()
+	p.SetPlacement(PopoverPlacementBottom)
+	root := &overlayPaintWidget{size: geometry.Size{Width: 60, Height: 40}}
+	child := newPainterTestWidget(func(draw Painter) {
+		draw.FillRect(geometry.Rect(-40, -40, 120, 120), graphics.RGB(0, 255, 0))
+	})
+	root.AddChild(root, child)
+	child.Arrange(geometry.Rect(10, 10, 10, 10))
+	p.SetWidget(root)
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	// 表面位于 (20,30)，子项位于 (30,40)。取预乘 RGBA8 实色内部点，
+	// 绿为子项绘制，红为透出的 Owner；两者均不透明，精确比较。
+	red, green := color.RGBA{R: 255, A: 255}, color.RGBA{G: 255, A: 255}
+	for _, mode := range []ClipMode{ClipNone, ClipSelf} {
+		child.SetClipMode(mode)
+		w.paint()
+		margin := green
+		if mode == ClipSelf {
+			margin = red
+		}
+		for x, want := range map[int]color.RGBA{15: red, 25: margin, 35: green, 75: margin, 85: red} {
+			if got := color.RGBAModel.Convert(out.image.At(x, 45)); got != want {
+				t.Fatalf("模式 %d x=%d：得到 %v，期望 %v", mode, x, got, want)
+			}
+		}
+	}
+}
+
+func TestPopoverOverlayClearsExplicitStyle(t *testing.T) {
+	w, p, out, _ := overlayFixture(t, 1)
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	// 预乘 RGBA8，采样主体内部。显式蓝色样式与后方红色 Owner 均为不透明原色。
+	for _, tc := range []struct {
+		name string
+		want color.RGBA
+	}{
+		{"popover", color.RGBA{B: 255, A: 255}},
+		{"", color.RGBA{R: 255, A: 255}},
+		{"popover", color.RGBA{B: 255, A: 255}},
+	} {
+		p.SetStyleName(tc.name)
+		w.paint()
+		if got := color.RGBAModel.Convert(out.image.At(30, 40)); got != tc.want {
+			t.Fatalf("样式 %q 得到 %v，期望 %v", tc.name, got, tc.want)
+		}
+	}
 }
 
 func TestPopoverOverlaySharesOneFrameAndRestoresBackdrop(t *testing.T) {
@@ -2848,8 +2973,8 @@ func TestPopoverOverlayInputCaptureAndOutsideDismiss(t *testing.T) {
 	background.ConnectClicked(func(EventContext, ClickInfo) { backgroundClicks++ })
 	w.Widget().AddEventController(background)
 	p.SetModal(true)
-	p.SetAutoDismiss(true)
-	p.ConnectDismissRequest(p.Hide)
+
+	p.ConnectOutsidePress(func(events.PointerEvent) { p.Hide() })
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
@@ -2989,8 +3114,8 @@ func TestPopoverOverlaySafeAreaResizeAndUnavailableOwner(t *testing.T) {
 	w, p, _, _ := overlayFixture(t, 1)
 	native := &overlaySafeWindow{area: geometry.Rect(5, 12, 180, 110)}
 	w.platformWindow = native
-	p.SetPosition(geometry.Point{X: 170, Y: 100})
-	p.SetPlacement(PopoverPlacementPoint)
+	p.SetOffset(geometry.Point{X: 170, Y: 100})
+	p.SetPlacement(PopoverPlacementManual)
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
@@ -3081,8 +3206,8 @@ func TestPopoverOverlayForwardsKeysOnlyFromFocusedModalAnchor(t *testing.T) {
 	menu.SetFocusOnPointer(true)
 	parent.SetWidget(menu)
 	parent.SetModal(true)
-	parent.SetAutoDismiss(true)
-	parent.ConnectDismissRequest(parent.Hide)
+
+	parent.ConnectOutsidePress(func(events.PointerEvent) { parent.Hide() })
 	if err := parent.Show(); err != nil {
 		t.Fatal(err)
 	}
@@ -3121,8 +3246,8 @@ func TestPopoverModalSelfAnchorEndsWithoutAncestryLoop(t *testing.T) {
 func TestPopoverOverlayIgnoresNewTargetsInCurrentPointerSample(t *testing.T) {
 	w, p, _, _ := overlayFixture(t, 1)
 	p.SetModal(true)
-	p.SetAutoDismiss(true)
-	p.ConnectDismissRequest(p.Hide)
+
+	p.ConnectOutsidePress(func(events.PointerEvent) { p.Hide() })
 	observer := &overlayFrameObserver{EventControllerBase: NewEventControllerBase(PhaseCapture)}
 	observer.handle = func(ctx EventContext) {
 		if e, ok := ctx.Event().(events.PointerEvent); ok && e.EventType == events.PointerDown && e.ID == 1 {
@@ -3176,8 +3301,8 @@ func TestPopoverNativeTerminationDuringHiddenClearDefersRelease(t *testing.T) {
 func TestPopoverOverlayKeepsFinalOwnerShape(t *testing.T) {
 	w, p, out, _ := overlayFixture(t, 1)
 	w.clientChrome, w.transparent = true, true
-	p.SetPlacement(PopoverPlacementPoint)
-	p.SetPosition(geometry.Point{X: -20, Y: -20})
+	p.SetPlacement(PopoverPlacementManual)
+	p.SetOffset(geometry.Point{X: -20, Y: -20})
 	if err := p.Show(); err != nil {
 		t.Fatal(err)
 	}
@@ -3561,5 +3686,186 @@ func TestPopoverAutoUsesNewOwnerDefaultAfterMigration(t *testing.T) {
 	p.SetAnchor(original)
 	if err := p.Show(); err != nil || p.presentationMode != PopoverPresentationOverlay || p.owner != w || !plat.natives[0].destroyed {
 		t.Fatal("迁回时未重建为原宿主偏好", err)
+	}
+}
+
+func TestNativePopoverModalChildBlocksParentInput(t *testing.T) {
+	w, parent, menu := modalPopoverMenuFixture(t, PopoverPresentationNative)
+	button := parent.Widget().(*Button)
+	button.SetMinSize(geometry.Size{Width: 80, Height: 30})
+	settlePlacement(t, parent)
+	clicks, presses, releases, wheels := 0, 0, 0, 0
+	button.ConnectClicked(func() { clicks++ })
+	var calls []string
+	button.AddEventController(newRecordingController("父面板", PhaseTarget, &calls, func(ctx EventContext) {
+		switch ctx.Event().Type() {
+		case events.PointerDown:
+			presses++
+		case events.PointerUp:
+			releases++
+		case events.Wheel:
+			wheels++
+		}
+	}))
+	menu.SetMenu(NewSliceListModel([]*MenuItem{NewMenuItem("Action", nil)}))
+	if err := menu.ShowAt(geometry.Point{Y: 40}); err != nil {
+		t.Fatal(err)
+	}
+	pos := geometry.Point{X: 10, Y: 10}
+	send := func(e events.Event) {
+		t.Helper()
+		if err := parent.DispatchEvent(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click := func() {
+		send(events.PointerEvent{EventType: events.PointerDown, Position: pos, Button: events.PointerButtonLeft, Buttons: events.PointerButtonLeftDown})
+		send(events.PointerEvent{EventType: events.PointerUp, Position: pos, Button: events.PointerButtonLeft})
+	}
+	send(events.WheelEvent{Position: pos, DeltaY: 10})
+	click()
+	if menu.Visible() || w.modalTarget != parent || clicks != 0 || presses != 0 || releases != 0 || wheels != 0 {
+		t.Fatalf("首次点击应仅关闭子菜单：菜单=%v 点击=%d 按下=%d 抬起=%d 滚轮=%d", menu.Visible(), clicks, presses, releases, wheels)
+	}
+	click()
+	if clicks != 1 || presses != 1 || releases != 1 {
+		t.Fatalf("父层没有恢复输入：%d %d %d", clicks, presses, releases)
+	}
+
+	// 第一根手指关闭菜单，同一帧的第二根手指也不能落入恢复的父层。
+	if err := menu.ShowAt(geometry.Point{Y: 40}); err != nil {
+		t.Fatal(err)
+	}
+	points := []events.PointerEvent{
+		{EventType: events.PointerDown, PointerType: events.PointerTypeTouch, ID: 1, Position: pos},
+		{EventType: events.PointerDown, PointerType: events.PointerTypeTouch, ID: 2, Position: pos},
+	}
+	send(events.PointerFrameEvent{Points: points})
+	for i := range points {
+		points[i].EventType = events.PointerUp
+	}
+	send(events.PointerFrameEvent{Points: points})
+	if menu.Visible() || clicks != 1 || presses != 1 || releases != 1 {
+		t.Fatalf("同帧触点穿透父层：点击=%d 按下=%d 抬起=%d", clicks, presses, releases)
+	}
+
+	// 子菜单出现之前已开始的按压不能在子菜单关闭后继续。
+	send(events.PointerEvent{EventType: events.PointerDown, Position: pos, Button: events.PointerButtonLeft, Buttons: events.PointerButtonLeftDown})
+	if err := menu.ShowAt(geometry.Point{Y: 40}); err != nil {
+		t.Fatal(err)
+	}
+	menu.Hide()
+	send(events.PointerEvent{EventType: events.PointerUp, Position: pos, Button: events.PointerButtonLeft})
+	if clicks != 1 {
+		t.Fatal("模态切换后旧按压仍触发了父按钮")
+	}
+}
+
+func TestPopoverFocusLossDismissesNestedModalChain(t *testing.T) {
+	for _, mode := range []PopoverPresentation{PopoverPresentationNative, PopoverPresentationOverlay} {
+		t.Run(fmt.Sprint(mode), func(t *testing.T) {
+			w, parent, menu := modalPopoverMenuFixture(t, mode)
+			menu.SetMenu(NewSliceListModel([]*MenuItem{NewMenuItem("Action", nil)}))
+			var closed []string
+
+			h := parent.ConnectOwnerFocus(func(focused bool) {
+				if !focused {
+					parent.Hide()
+				}
+			})
+			parent.ConnectClosed(func() { closed = append(closed, "parent") })
+			menu.ConnectClosed(func() { closed = append(closed, "menu") })
+			if err := menu.ShowAt(geometry.Point{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.DispatchEvent(events.FocusEvent{Focused: false}); err != nil {
+				t.Fatal(err)
+			}
+			if fmt.Sprint(closed) != "[menu parent]" || w.modalTarget != nil || len(w.Popovers()) != 0 {
+				t.Fatalf("失焦后应从子菜单到父面板各关闭一次，实际 %v，剩余 %d 层", closed, len(w.Popovers()))
+			}
+
+			h.Disconnect()
+			if err := parent.Show(); err != nil {
+				t.Fatal(err)
+			}
+			if err := menu.ShowAt(geometry.Point{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.DispatchEvent(events.FocusEvent{Focused: false}); err != nil {
+				t.Fatal(err)
+			}
+			if menu.Visible() || !parent.Visible() || w.modalTarget != parent {
+				t.Fatal("失焦应保留没有连接关闭策略的父面板并恢复其模态所有权")
+			}
+		})
+	}
+}
+
+func TestPopoverOffsetAndOptionalAdjustment(t *testing.T) {
+	base, w, _, _ := placementFixture(t, geometry.Rect(0, 0, 120, 100))
+	p := NewPopover(base.anchor, nil).(*popover)
+	t.Cleanup(p.Destroy)
+	p.SetWidget(&popoverMeasureWidget{size: geometry.Size{Width: 30, Height: 20}})
+	offset := geometry.Point{X: 3, Y: 4}
+	p.SetOffset(offset)
+	w.err = platform.ErrUnavailable
+	// 锚点 (80,80,20,10)，即使工作区不可查询，默认也必须按首选位置显示。
+	for _, tc := range []struct {
+		mode PopoverPlacement
+		want geometry.Point
+	}{
+		{PopoverPlacementManual, geometry.Point{X: 83, Y: 84}},
+		{PopoverPlacementTop, geometry.Point{X: 83, Y: 64}},
+		{PopoverPlacementLeft, geometry.Point{X: 53, Y: 84}},
+		{PopoverPlacementRight, geometry.Point{X: 103, Y: 84}},
+		{PopoverPlacementBottom, geometry.Point{X: 83, Y: 94}},
+	} {
+		p.SetPlacement(tc.mode)
+		if !p.Visible() {
+			if err := p.Show(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		settlePlacement(t, p)
+		if p.requestedPosition != tc.want || len(w.points) != 0 {
+			t.Fatalf("未开启避让时方向 %d 的主体原点=%v 查询=%v", tc.mode, p.requestedPosition, w.points)
+		}
+	}
+	w.err = nil
+	p.SetAutoAdjust(true)
+	settlePlacement(t, p)
+	if len(w.points) == 0 || p.requestedPosition != (geometry.Point{X: 83, Y: 64}) || p.Offset() != offset || p.Placement() != PopoverPlacementBottom {
+		t.Fatal("翻转后应保留偏移方向与原始请求", p.requestedPosition)
+	}
+	p.SetAutoAdjust(false)
+	settlePlacement(t, p)
+	if p.requestedPosition != (geometry.Point{X: 83, Y: 94}) {
+		t.Fatal("关闭避让未恢复首选位置")
+	}
+	// 大偏移可使 Top 表面落在锚点下方，装饰裁剪不得更改请求的方向。
+	p.SetPlacement(PopoverPlacementTop)
+	p.SetOffset(geometry.Point{Y: 60})
+	settlePlacement(t, p)
+	if p.requestedPosition != (geometry.Point{X: 80, Y: 120}) {
+		t.Fatal("大偏移意外翻转方向", p.requestedPosition)
+	}
+}
+
+func TestPopoverOverlayAdjustmentOptIn(t *testing.T) {
+	w, base, _, _ := overlayFixture(t, 1)
+	p := NewPopover(base.anchor, &PopoverOptions{Presentation: PopoverPresentationOverlay}).(*popover)
+	p.SetWidget(&overlayPaintWidget{size: geometry.Size{Width: 300, Height: 150}})
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	w.paint()
+	if p.requestedSize != (geometry.Size{Width: 300, Height: 150}) || p.requestedPosition != (geometry.Point{X: 20, Y: 20}) {
+		t.Fatal("默认布局不应按宿主裁减", p.requestedSize, p.requestedPosition)
+	}
+	p.SetAutoAdjust(true)
+	w.paint()
+	if p.requestedSize != (geometry.Size{Width: 200, Height: 140}) || p.requestedPosition != (geometry.Point{}) {
+		t.Fatal("开启避让后应受宿主限制", p.requestedSize, p.requestedPosition)
 	}
 }

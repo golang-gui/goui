@@ -134,7 +134,8 @@ func main() {
 	ordinaryButton := gui.NewButton()
 	ordinaryButton.SetChild(gui.NewLabel("Ordinary"))
 	ordinary := gui.NewPopover(ordinaryButton, nil)
-	ordinary.SetPosition(geometry.Point{X: 460, Y: 0})
+	ordinary.SetStyleName("popover")
+	ordinary.SetOffset(geometry.Point{X: 460, Y: 0})
 	ordinary.SetWidget(gui.NewLabel("Independent user Popover"))
 	ordinaryOpens := 0
 	ordinaryButton.ConnectClicked(func() {

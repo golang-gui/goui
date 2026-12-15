@@ -259,7 +259,7 @@ func (pm *PopoverMenu) Visible() bool {
 }
 
 func (pm *PopoverMenu) ShowAt(pos geometry.Point) error {
-	return pm.show(PopoverPlacementPoint, pos)
+	return pm.show(PopoverPlacementManual, pos)
 }
 
 func (pm *PopoverMenu) show(placement PopoverPlacement, pos geometry.Point) error {
@@ -276,7 +276,7 @@ func (pm *PopoverMenu) show(placement PopoverPlacement, pos geometry.Point) erro
 	}
 	pm.ensurePopover()
 	pm.content.connectModel()
-	pm.popover.SetPosition(pos)
+	pm.popover.SetOffset(pos)
 	pm.popover.SetPlacement(placement)
 	pm.epoch++
 	content, popup, epoch := pm.content, pm.popover, pm.epoch
@@ -310,12 +310,30 @@ func (pm *PopoverMenu) ensurePopover() {
 		p := NewSharedPopover(pm.anchor)
 		p.SetStyleName(styleNameMenu)
 		p.SetModal(pm.modal)
-		p.SetAutoDismiss(pm.parent == nil)
+		p.SetAutoAdjust(true)
 		p.(*sharedPopover).filterEvent = pm.filterEvent
 		if pm.parent == nil {
 			p.(*sharedPopover).ownerPointer = pm.observeOwnerPointer
+
+			p.ConnectOutsidePress(func(e events.PointerEvent) {
+				// A modeless trigger handles its own toggle on release.
+				if !pm.modal && pm.anchor != nil {
+					point := e.Position
+					if parent, ok := pm.anchor.Root().(*popover); ok {
+						point = parent.fromOwner(point)
+					}
+					if containsPoint(pm.anchor.base().windowRect(), point) {
+						return
+					}
+				}
+				pm.Hide()
+			})
+			p.ConnectOwnerFocus(func(focused bool) {
+				if !focused {
+					pm.Hide()
+				}
+			})
 		}
-		p.ConnectDismissRequest(pm.Hide)
 		p.ConnectClosed(func() {
 			if pm.content != nil && pm.popover == p && !p.Visible() {
 				pm.endOccurrence()

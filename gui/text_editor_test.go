@@ -356,7 +356,7 @@ func TestTextEditorContextMenuPointerAndDismiss(t *testing.T) {
 		t.Fatal("right click lost the existing reversed selection")
 	}
 	pm := editor.contextMenu.popup
-	if pm.popover.Position() != (geometry.Point{X: 24, Y: 12}) || editor.input.CapturingPointer() {
+	if pm.popover.Offset() != (geometry.Point{X: 24, Y: 12}) || editor.input.CapturingPointer() {
 		t.Fatal("wrong local popup origin or retained selection drag")
 	}
 	editorKey(t, win, events.KeyEscape, 0)
@@ -387,8 +387,8 @@ func TestTextEditorContextMenuPointerAndDismiss(t *testing.T) {
 	// Shift+F10 preserves the selection and anchors at the caret bottom.
 	editor.setSelectionValue(TextSelection{Anchor: 1, Caret: 3})
 	editorMenuOpen(t, editor, win)
-	if pm.popover.Position() != (geometry.Point{X: 34, Y: 24}) || editor.selection != (TextSelection{Anchor: 1, Caret: 3}) {
-		t.Fatalf("keyboard popup moved selection or used wrong caret: %v", pm.popover.Position())
+	if pm.popover.Offset() != (geometry.Point{X: 34, Y: 24}) || editor.selection != (TextSelection{Anchor: 1, Caret: 3}) {
+		t.Fatalf("keyboard popup moved selection or used wrong caret: %v", pm.popover.Offset())
 	}
 	win.DispatchEvent(events.FocusEvent{Focused: false})
 	if pm.Visible() || win.modalTarget != nil {
@@ -446,7 +446,7 @@ func TestTextEditorContextMenuPreservesDraggedSelection(t *testing.T) {
 						}
 					}
 					menu := editor.contextMenu
-					if menu == nil || !menu.popup.Visible() || !menu.items[textCopy].Enabled() || menu.popup.popover.Position() != point {
+					if menu == nil || !menu.popup.Visible() || !menu.items[textCopy].Enabled() || menu.popup.popover.Offset() != point {
 						t.Fatal("菜单未按次键位置打开或复制被禁用")
 					}
 					info := editor.owner.Snapshot()
@@ -502,7 +502,7 @@ func TestTextEditorContextMenuScrolledPosition(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if editor.contextMenu == nil || !editor.contextMenu.popup.Visible() || editor.selection != (TextSelection{Anchor: 7, Caret: 10}) || editor.contextMenu.popup.popover.Position() != (geometry.Point{X: 24, Y: 12}) {
+	if editor.contextMenu == nil || !editor.contextMenu.popup.Visible() || editor.selection != (TextSelection{Anchor: 7, Caret: 10}) || editor.contextMenu.popup.popover.Offset() != (geometry.Point{X: 24, Y: 12}) {
 		t.Fatal("scrolled selection or popup origin used document rather than local coordinates")
 	}
 }
