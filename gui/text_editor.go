@@ -270,6 +270,7 @@ type textEditor struct {
 	resettingIME      bool
 	nextCommitAtomic  bool
 	inputRevision     uint64
+	pasteRevision     uint64
 	blinkTimer        *Timer
 	blinkDeadline     time.Time
 	blinkNow          func() time.Time
@@ -349,6 +350,9 @@ func newTextEditor(owner Widget, singleLine bool, padding geometry.Insets) *text
 	t.owner.ConnectFocused(func(focused bool) {
 		t.model.BreakUndoGroup()
 		if !focused {
+			// Losing logical focus revokes a pending paste. Window activation
+			// changes (including a system permission sheet) keep this target.
+			t.pasteRevision++
 			t.hideContextMenu()
 			t.cancelPreedit(false)
 			t.input.Reset()
@@ -3137,8 +3141,12 @@ func (t *textEditor) paste() {
 	}
 	model, revision, selection, epoch := t.model, t.model.Revision(), t.selection, t.mountEpoch
 	inputRevision := t.inputRevision
+	t.pasteRevision++
+	request := t.pasteRevision
 	App.Clipboard().RequestText(func(text string, err error) {
-		if err != nil || text == "" || t.owner.base().destroyed || t.suspended || !IsEnabled(t.owner) || t.readOnly || t.model != model || model.Revision() != revision || t.selection != selection || t.mountEpoch != epoch || t.inputRevision != inputRevision {
+		if err != nil || text == "" || t.owner.base().destroyed || t.suspended || !IsEnabled(t.owner) || t.readOnly ||
+			t.model != model || model.Revision() != revision || t.selection != selection || t.mountEpoch != epoch ||
+			t.inputRevision != inputRevision || request != t.pasteRevision {
 			return
 		}
 		t.replaceSelection(text, true)
