@@ -77,9 +77,6 @@ func (d *overlaysDemo) view() ui.View {
 }
 
 func (d *overlaysDemo) dialog() ui.View {
-	if !d.mask.Get() {
-		return nil
-	}
 	return wui.Dialog(ui.VBox(
 		ui.Label(resource.ConfirmQuestion()).Style("demo-subheading"),
 		ui.Label(resource.ModalHint()).WrapMode(gui.WrapWordChar),
@@ -88,7 +85,7 @@ func (d *overlaysDemo) dialog() ui.View {
 			ui.Button().ID("dialog-confirm").Content(ui.Label(resource.Confirm()).Style(modern.PrimaryContent)).Style(modern.Primary).OnClick(func() { d.closeDialog(); d.showToast(resource.Confirmed()) })).Spacing(12).MainAlign(layout.MainEnd),
 	).Spacing(16).CrossAlign(layout.CrossStretch).MaxWidth(450)).Padding(24).
 		BackdropCaptionMode(wui.BackdropCaptionTop).CloseOnOutside(true).
-		OnCloseRequest(d.closeDialog).ID("demo-dialog")
+		OnCloseRequest(d.closeDialog).ID("demo-dialog").Opened(d.mask.Get())
 }
 func (d *overlaysDemo) closeDialog() { d.mask.Set(false) }
 func (d *overlaysDemo) stop() {
