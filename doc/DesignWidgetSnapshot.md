@@ -97,6 +97,9 @@ info.SetAttribute(TableInfoKey, TableInfo{
 - 属性位于独立的 attributes JSON 对象，不能覆盖外层 ID／Bounds 等公共字段。
 - 表头在本地构造完整 TableInfo（包括排序方向）后写入，不修改已发布载荷。
 
+Dialog 关闭并完成遮罩渐隐后，快照的 Visible 为 false，用户的 `Visible()` 设置保留。
+Dialog 快照直接列出业务内容，省略私有卡片容器。关闭时立即移除内容子树，遮罩退出期间保留 Dialog 及其模态状态。
+
 ## 5. 生命周期与隔离
 
 Snapshot 在 GUI 线程采集，结果之后按只读数据使用；编码阶段不能重新查询活体控件。
