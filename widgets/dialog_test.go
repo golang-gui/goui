@@ -1,9 +1,11 @@
 package widgets
 
 import (
+	"errors"
 	"image/color"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/gui"
@@ -29,7 +31,7 @@ func TestDialogContentLayoutAndSnapshot(t *testing.T) {
 		t.Fatalf("尺寸应由内容和 Padding 决定：%+v", m)
 	}
 	d.Arrange(geometry.Rect(9, 17, 400, 300))
-	if d.card != geometry.Rect(116, 96, 168, 108) || child.Rect() != geometry.Rect(140, 120, 120, 60) {
+	if d.card != geometry.Rect(116, 96, 168, 108) || d.content.Rect() != geometry.Rect(140, 120, 120, 60) || child.Rect() != geometry.Rect(0, 0, 120, 60) {
 		t.Fatalf("卡片应在局部坐标居中：card=%+v child=%+v", d.card, child.Rect())
 	}
 	for _, p := range []geometry.Point{{X: 117, Y: 97}, {X: 280, Y: 200}, {X: 150, Y: 120}} {
@@ -47,7 +49,7 @@ func TestDialogContentLayoutAndSnapshot(t *testing.T) {
 	}
 	other := splitTestChild(20, 10)
 	d.SetChild(other)
-	if child.Parent() != nil || child.Destroyed() || other.Parent() != d {
+	if child.Parent() != nil || child.Destroyed() || other.Parent() != &d.content || d.content.Parent() != d {
 		t.Fatal("替换内容不应销毁旧 Widget")
 	}
 }
@@ -304,5 +306,191 @@ func TestDialogToastSurfaceThemes(t *testing.T) {
 				t.Fatal("遮罩应半透明")
 			}
 		})
+	}
+}
+
+func TestDialogBackdropTransition(t *testing.T) {
+	host := newProgressTestHost()
+	d := NewDialog()
+	child := splitTestChild(48, 24)
+	d.SetChild(child)
+	d.Close()
+	host.AddChild(host, d)
+	defer host.RemoveChild(d)
+	if !d.Animated() || gui.IsMapped(d) || host.root.connects != 0 {
+		t.Fatal("初始隐藏不应播放动画")
+	}
+	d.Open()
+	d.Arrange(geometry.Rect(0, 0, 320, 200))
+	if !gui.IsMapped(d) || !d.transition.Running() || d.transition.CurrentValue() != 0 || gui.Pick(d, d.card.Center()) != child {
+		t.Fatal("打开时内容未立即参与命中，或遮罩没有从透明开始")
+	}
+	d.Open()
+	if host.root.connects != 1 {
+		t.Fatal("重复声明重启了动画")
+	}
+	host.root.frames.Emit(time.Now().Add(time.Second))
+	if d.transition.Running() || d.transition.CurrentValue() != 1 {
+		t.Fatal("打开结束后仍续帧或遮罩未到达目标")
+	}
+	requests := 0
+	d.ConnectCloseRequest(func() { requests++; d.Close() })
+	d.ConnectCloseRequest(func() { t.Fatal("隐藏请求未中断剩余回调") })
+	d.requestClose()
+	d.requestClose()
+	d.Close()
+	if requests != 1 || !gui.IsMapped(d) || host.root.connects != 2 || !child.Visible() || child.Parent() != &d.content || gui.IsMapped(child) || gui.Pick(d, d.card.Center()) != d || len(d.Snapshot().Children) != 0 {
+		t.Fatal("退出期间应只保留遮罩并停止内容交互")
+	}
+	d.Open()
+	if !gui.IsMapped(d) || d.transition.CurrentValue() != 1 || gui.Pick(d, d.card.Center()) != child {
+		t.Fatal("退出首帧前重开未恢复内容")
+	}
+	d.Close()
+	host.root.frames.Emit(time.Now().Add(time.Second))
+	if gui.IsMapped(d) || d.transition.Running() || d.transition.CurrentValue() != 0 {
+		t.Fatal("退出结束后未隐藏")
+	}
+	d.Open()
+	d.SetAnimated(false)
+	if !gui.IsMapped(d) || d.transition.Running() || d.transition.CurrentValue() != 1 {
+		t.Fatal("禁用动效未立即完成打开")
+	}
+	d.Close()
+	if gui.IsMapped(d) || d.transition.Running() {
+		t.Fatal("禁用动效时应立即隐藏")
+	}
+	d.Open()
+	d.SetAnimated(true)
+	if d.transition.Running() {
+		t.Fatal("启用动效不应补播")
+	}
+	child.SetVisible(false)
+	d.Close()
+	d.SetAnimated(false)
+	if gui.IsMapped(d) || child.Visible() || d.transition.Running() {
+		t.Fatal("关闭期间禁用动效应到达目标并保留子控件设置")
+	}
+}
+
+func TestDialogTransitionLifetime(t *testing.T) {
+	host := newProgressTestHost()
+	d := NewDialog()
+	host.AddChild(host, d)
+	if !d.transition.Running() {
+		t.Fatal("挂入可见宿主没有播放入场动画")
+	}
+	host.RemoveChild(d)
+	if d.transition.Running() || !d.Opened() || gui.IsMapped(d) {
+		t.Fatal("卸载后保留了动画或改写了显示目标")
+	}
+	host.root.visible = false
+	host.AddChild(host, d)
+	d.Close()
+	if gui.IsMapped(d) || d.transition.Running() {
+		t.Fatal("不可见宿主不能等待退出帧")
+	}
+	host.RemoveChild(d)
+	host.root.visible = true
+	host.AddChild(host, d)
+	host.root.err = errors.New("schedule")
+	d.Open()
+	if !gui.IsMapped(d) || d.transition.CurrentValue() != 1 || d.transition.Running() {
+		t.Fatal("首帧调度失败未回到最终状态")
+	}
+	host.root.err = nil
+	d.Close()
+	host.root.err = errors.New("next frame")
+	host.root.frames.Emit(time.Time{})
+	if gui.IsMapped(d) || d.transition.Running() {
+		t.Fatal("后续帧调度失败遗留模态遮罩")
+	}
+	host.root.err = nil
+	d.Open()
+	host.root.frames.Emit(time.Now().Add(time.Second))
+	d.Close()
+	host.RemoveChild(d)
+	if gui.IsMapped(d) || d.transition.Running() {
+		t.Fatal("退出期间卸载未立即停止")
+	}
+}
+
+func TestDialogBackdropPixels(t *testing.T) {
+	// 透明底上的预乘 RGBA8。避开边缘，取遮罩左上和卡片中心，偶数通道减半可精确表示。
+	useProgressApplication(t, &progressTestApplication{sheet: style.Sheet(
+		style.Name("dialog").Part("backdrop").BackgroundColor(color.RGBA{80, 40, 20, 120}),
+		style.Name("dialog").Part("card").BackgroundColor(color.White),
+	)})
+	d := NewDialog()
+	d.Arrange(geometry.Rect(0, 0, 80, 60))
+	d.transition.SetValue(.5)
+	for _, scale := range []int{1, 2} {
+		img := renderProgressTest(t, d, float32(scale))
+		want := color.RGBA{40, 20, 10, 60}
+		if img.At(2*scale, 2*scale) != want || img.At(40*scale, 30*scale) != (color.RGBA{255, 255, 255, 255}) {
+			t.Fatalf("%dx 遮罩或卡片颜色不对: %v %v", scale, img.At(2*scale, 2*scale), img.At(40*scale, 30*scale))
+		}
+	}
+	host := newProgressTestHost()
+	host.AddChild(host, d)
+	defer host.RemoveChild(d)
+	d.transition.SetValue(.5)
+	d.Close()
+	if !d.transition.Running() || d.transition.CurrentValue() != .5 || renderProgressTest(t, d, 1).At(40, 30) != (color.RGBA{40, 20, 10, 60}) {
+		t.Fatal("退出首帧未保留当前遮罩强度或仍绘制卡片")
+	}
+	d.Open()
+	if !d.transition.Running() || d.transition.CurrentValue() != .5 {
+		t.Fatal("反向播放未从当前遮罩强度开始")
+	}
+}
+
+func TestDialogOpenAndVisibility(t *testing.T) {
+	host := newProgressTestHost()
+	d := NewDialog()
+	d.SetChild(gui.NewButton())
+	host.AddChild(host, d)
+	defer host.RemoveChild(d)
+	var changes []bool
+	d.ConnectOpen(func(open bool) { changes = append(changes, open) })
+	d.SetVisible(false)
+	if !d.Opened() || d.Visible() || gui.IsMapped(d) || d.transition.Running() {
+		t.Fatal("Visible 应立即隐藏且不改变 Opened")
+	}
+	d.Close()
+	d.SetVisible(true)
+	if !d.Visible() || !gui.IsVisible(d) || gui.IsMapped(d) || d.Snapshot().Visible || gui.Pick(d, geometry.Point{}) != nil {
+		t.Fatal("关闭的弹窗不应参与呈现")
+	}
+	d.Open()
+	d.Open()
+	if !gui.IsMapped(d.Child()) || len(changes) != 2 || changes[0] || !changes[1] {
+		t.Fatalf("打开状态通知错误 %v", changes)
+	}
+}
+
+func TestDialogVisibilityDuringDismissal(t *testing.T) {
+	host := newProgressTestHost()
+	d := NewDialog()
+	d.SetChild(gui.NewButton())
+	host.AddChild(host, d)
+	defer host.RemoveChild(d)
+	host.root.frames.Emit(time.Now().Add(time.Second))
+	d.Close()
+	d.SetVisible(true)
+	if !gui.IsMapped(d) || !d.transition.Running() {
+		t.Fatal("重复应用可见设置中断渐隐")
+	}
+	d.SetVisible(false)
+	if gui.IsMapped(d) || d.transition.Running() || d.Opened() {
+		t.Fatal("显式隐藏应立即结束渐隐")
+	}
+	d.Open()
+	if d.Visible() || gui.IsMapped(d) || d.transition.Running() {
+		t.Fatal("隐藏期间打开不应绕过 Visible")
+	}
+	d.SetVisible(true)
+	if !gui.IsMapped(d.Child()) || !d.Opened() {
+		t.Fatal("恢复可见性后内容未映射")
 	}
 }
