@@ -173,3 +173,32 @@ func TestClipboardDataForwardsFormatsAndResults(t *testing.T) {
 		t.Fatalf("回调次数：%d", calls)
 	}
 }
+
+func TestClipboardPendingPasteTarget(t *testing.T) {
+	w, editor, _ := touchEditorFixture(t)
+	clip := w.app.clipboard.(*editorClipboard)
+	w.SetFocusedWidget(editor)
+	editor.SetText("abc")
+	editor.SetSelection(TextSelection{Caret: 3})
+	editorKey(t, w, events.KeyV, textCommandModifier())
+	first := clip.pending
+	editorKey(t, w, events.KeyV, textCommandModifier())
+	second := clip.pending
+	first("old", nil)
+	w.SetFocusedWidget(nil)
+	w.SetFocusedWidget(editor)
+	second("stale", nil)
+	if editor.Text() != "abc" || editor.model.CanUndo() {
+		t.Fatal("失效请求修改了内容或历史")
+	}
+	editorKey(t, w, events.KeyV, textCommandModifier())
+	for _, focused := range []bool{false, true} {
+		if err := w.DispatchEvent(events.FocusEvent{Focused: focused}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clip.pending("valid", nil)
+	if editor.Text() != "valid" {
+		t.Fatal("临时窗口失活丢失了仍然有效的粘贴目标")
+	}
+}
