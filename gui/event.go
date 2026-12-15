@@ -658,6 +658,11 @@ func (d *EventDispatcher) target(host EventTarget, root Widget, event events.Eve
 			return target
 		}
 		return nil
+	case events.EditMenuEvent:
+		if focused := host.FocusedWidget(); focused != nil && IsEnabled(focused) && modalInputAllowed(host, focused) {
+			return focused
+		}
+		return nil
 	case events.KeyEvent:
 		if focused := host.FocusedWidget(); focused != nil && IsEnabled(focused) && modalInputAllowed(host, focused) {
 			return focused
