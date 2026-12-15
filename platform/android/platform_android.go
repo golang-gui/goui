@@ -199,7 +199,6 @@ func (*Platform) OpenPath(string) error { return common.ErrUnsupported }
 func (*Platform) NewPopup(common.Window, geometry.Size, events.EventHandler, common.PopupOptions) (common.Popup, error) {
 	return nil, common.ErrUnsupported
 }
-func (*Platform) NewClipboard() (common.Clipboard, error) { return nil, common.ErrUnsupported }
 func (*Platform) NewInputMethod(common.Window, common.InputMethodHandler) (common.InputMethod, error) {
 	return nil, common.ErrUnsupported
 }
