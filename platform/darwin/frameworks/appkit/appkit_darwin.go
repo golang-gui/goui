@@ -2,8 +2,6 @@ package appkit
 
 import (
 	"fmt"
-	"runtime"
-	"unsafe"
 
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/core_graphics"
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/foundation"
@@ -48,7 +46,6 @@ func InitAppKit() (err error) {
 	initNSDraggingInfo()
 	initNSDraggingItem()
 	initNSDraggingSession()
-	initNSData()
 	initNSImage()
 	initNSCursor()
 	initNSSavePanel()
@@ -471,64 +468,6 @@ func (i PasteboardItem) Data(typ NSString) NativeData {
 
 func (i PasteboardItem) Types() NSArray {
 	return Cast[NSArray](i.Send(NSPasteboardItemSel.Types))
-}
-
-// NSData
-
-func initNSData() {
-	NSDataClassId.Class = objc.GetClass("NSData")
-	NSDataSel.DataWithBytes = objc.RegisterName("dataWithBytes:length:")
-	NSDataSel.Length = objc.RegisterName("length")
-	NSDataSel.Bytes = objc.RegisterName("bytes")
-}
-
-var (
-	NSDataClassId NSDataClass
-	NSDataSel     struct {
-		DataWithBytes objc.SEL
-		Length        objc.SEL
-		Bytes         objc.SEL
-	}
-)
-
-type (
-	NativeData  struct{ NSObject }
-	NSDataClass struct{ NSObjectClass }
-)
-
-func NewNativeData(value []byte) NativeData {
-	var ptr unsafe.Pointer
-	if len(value) != 0 {
-		ptr = unsafe.Pointer(&value[0])
-	}
-	res := Cast[NativeData](NSDataClassId.Send(NSDataSel.DataWithBytes, ptr, uintptr(len(value))))
-	runtime.KeepAlive(value)
-	return res
-}
-
-func (d NativeData) Bytes() []byte {
-	if d.ID == 0 {
-		return nil
-	}
-	n := d.Length()
-	if n == 0 {
-		return []byte{}
-	}
-	if n > 64<<20 {
-		return nil
-	}
-	p := objc.Send[unsafe.Pointer](d.ID, NSDataSel.Bytes)
-	if p == nil {
-		return nil
-	}
-	return append([]byte(nil), unsafe.Slice((*byte)(p), n)...)
-}
-
-func (d NativeData) Length() uintptr {
-	if d.ID == 0 {
-		return 0
-	}
-	return objc.Send[uintptr](d.ID, NSDataSel.Length)
 }
 
 // NSImage

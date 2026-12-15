@@ -2,7 +2,6 @@ package cocoa
 
 import (
 	"bytes"
-	"encoding/hex"
 	"fmt"
 	"image"
 	"image/color"
@@ -17,16 +16,17 @@ import (
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/appkit"
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/core_graphics"
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/foundation"
+	"github.com/golang-gui/goui/platform/darwin/internal/pasteboard"
 	"github.com/golang-gui/goui/platform/dragdrop"
 	"github.com/golang-gui/goui/platform/events"
 )
 
 const (
-	dragTextType   = "public.utf8-plain-text"
+	dragTextType   = pasteboard.Text
 	dragFileType   = "public.file-url"
 	dragURLType    = "public.url"
 	dragLocalType  = "org.golang-gui.goui.local-drag"
-	dragMIMEPrefix = "org.golang-gui.goui.mime."
+	dragMIMEPrefix = pasteboard.PrivatePrefix
 )
 
 type dragService struct {
@@ -96,12 +96,8 @@ func macType(format dragdrop.Format) (string, error) {
 		if !strings.HasPrefix(string(format), "mime:") || dragdrop.MIMEFormat(strings.TrimPrefix(string(format), "mime:")) != format {
 			return "", fmt.Errorf("cocoa dragdrop: invalid format %q", format)
 		}
-		return macMIMEType(strings.TrimPrefix(string(format), "mime:")), nil
+		return pasteboard.PrivateType(strings.TrimPrefix(string(format), "mime:")), nil
 	}
-}
-
-func macMIMEType(mediaType string) string {
-	return dragMIMEPrefix + hex.EncodeToString([]byte(mediaType))
 }
 
 func (d *dragService) SetFormats(formats []dragdrop.Format) (err error) {

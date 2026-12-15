@@ -8,6 +8,7 @@ import (
 	"github.com/golang-gui/goui/platform/common"
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/appkit"
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/foundation"
+	"github.com/golang-gui/goui/platform/darwin/internal/pasteboard"
 )
 
 type clipboard struct{}
@@ -31,7 +32,7 @@ func (c *clipboard) SetData(data common.ClipboardData) (err error) {
 		defer item.Release()
 		for _, format := range data.Formats() {
 			value, _ := data.Bytes(format)
-			typ := macClipboardType(format)
+			typ := pasteboard.Type(format)
 			var ok bool
 			if format == common.ClipboardText {
 				ok = macSetString(item, typ, string(value))
@@ -87,7 +88,7 @@ func readMacClipboardItem(items NSArray, formats []string) (common.ClipboardData
 		remaining := common.MaxClipboardDataBytes
 		found := false
 		for _, format := range formats {
-			typ := ToNSString(macClipboardType(format))
+			typ := ToNSString(pasteboard.Type(format))
 			var value []byte
 			var err error
 			if format == common.ClipboardText {
@@ -120,15 +121,4 @@ func readMacClipboardItem(items NSArray, formats []string) (common.ClipboardData
 		}
 	}
 	return data, nil
-}
-
-func macClipboardType(format string) string {
-	switch format {
-	case common.ClipboardText:
-		return dragTextType
-	case common.ClipboardHTML:
-		return "public.html"
-	default:
-		return macMIMEType(format)
-	}
 }
