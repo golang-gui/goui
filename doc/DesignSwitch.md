@@ -56,7 +56,10 @@ Modern 校正过亮主题色以确保滑块可辨。不增加阴影。轨道为�
 Hover/Pressed 只调整轨道配色、不改变尺寸／边框宽度。Modern 的开启轨道仅填充，
 不叠加同色描边，关闭轨道保留 1 DIP 弱轮廓；Basic 兜底也避免开启轨道重复描边。
 Disabled 弱化轨道（开启时仅保留少量主题色）及滑块，保留可辨对比和左右位置区别。FocusVisible 使用
-独立 2 DIP 柔和主题色边框；鼠标焦点没有额外装饰。文字使用 switch-text。
+独立 2 DIP 柔和主题色边框，默认与轨道相隔 1 DIP，外圆角 13 DIP。
+焦点环从已对齐的轨道向外扩展 3 DIP，每侧受 Padding 限制。完整边框用环形
+Path 一次填充，内外圆弧共享几何基准，不再独立取整。焦点不改变布局或命中范围。
+鼠标焦点没有额外装饰。文字使用 switch-text。
 完整兜底属于 theme/basic 并由 GUI 自动使用，Modern 提供完整自身规则。
 
 Snapshot 使用 widgets.RoleSwitch（"switch"）；Attributes["goui.switch"] 保存

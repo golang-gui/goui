@@ -11,6 +11,7 @@ import (
 	"github.com/golang-gui/goui/layout"
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/graphics"
+	"github.com/golang-gui/goui/platform/graphics/utils"
 	"github.com/golang-gui/goui/style"
 )
 
@@ -329,14 +330,25 @@ func (b *Switch) Paint(p gui.Painter) {
 		p.DrawEllipse(center, (diameter-width)/2, (diameter-width)/2, width, graphics.ColorOf(edge))
 	}
 	if b.FocusVisible() {
-		outset := geometry.Insets{
-			Left:   min(float32(2), b.padding.Left),
-			Top:    min(float32(2), b.padding.Top),
-			Right:  min(float32(2), b.padding.Right),
-			Bottom: min(float32(2), b.padding.Bottom),
-		}
-		paintStyledBorder(p, track.Insets(-outset.Left, -outset.Top, -outset.Right, -outset.Bottom),
-			gui.ResolveWidgetStyle(b, name, "focus", b.State()))
+		b.paintFocus(p, track, gui.ResolveWidgetStyle(b, name, "focus", state))
+	}
+}
+
+func (b *Switch) paintFocus(p gui.Painter, track geometry.Rectangle, focus style.Style) {
+	// Leave 1 DIP between the default 2 DIP ring and the track. Reuse the
+	// snapped track without rounding the ring again at fractional scales.
+	const outset = 3
+	r := track.Insets(-min(outset, b.padding.Left), -min(outset, b.padding.Top),
+		-min(outset, b.padding.Right), -min(outset, b.padding.Bottom))
+	if sides, set := focus.BorderSides(); set && sides != style.BorderAll {
+		paintStyledBorder(p, r, focus)
+		return
+	}
+	width, _ := focus.BorderWidth()
+	edge, _ := focus.BorderColor()
+	if width > 0 && edge != nil {
+		radius, _ := focus.CornerRadius()
+		p.FillPath(utils.RoundRectBorderPath(r, radius, width), graphics.ColorOf(edge))
 	}
 }
 

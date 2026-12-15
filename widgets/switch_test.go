@@ -745,3 +745,63 @@ func TestSwitchTouchDirectionAndScrollCompetition(t *testing.T) {
 		})
 	}
 }
+
+func TestSwitchFocusRingCoverage(t *testing.T) {
+	for _, theme := range []struct {
+		name  string
+		sheet style.StyleSheet
+	}{{"Basic", nil}, {"ModernLight", modern.Sheet(modern.Options{})}, {"ModernDark", modern.Sheet(modern.Options{Dark: true})}} {
+		t.Run(theme.name, func(t *testing.T) {
+			useProgressApplication(t, &progressTestApplication{sheet: theme.sheet})
+			b := NewSwitch()
+			b.SetAnimated(false)
+			host := gui.NewPopover(nil, nil)
+			defer host.Destroy()
+			host.SetWidget(b)
+			b.Arrange(geometry.Rect(0, 0, 48, 32))
+			if err := host.DispatchEvent(events.KeyEvent{EventType: events.KeyDown, Key: events.KeyTab}); err != nil || !b.FocusVisible() {
+				t.Fatal("Tab 未建立键盘焦点", err)
+			}
+			out := new(progressPixelSurface)
+			p, err := software.NewPainter(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.Destroy()
+			for _, scale := range []float32{1, 1.25, 1.5, 2} {
+				for _, offset := range []float32{0, .25} {
+					for _, checked := range []bool{false, true} {
+						b.SetChecked(checked)
+						p.Begin(48*scale, 32*scale, scale)
+						p.Clear(graphics.Color{})
+						p.SetTransform(geometry.Translate(offset, offset))
+						b.Paint(checkPixelPainter{native: p})
+						p.End()
+
+						// 采样透明背景上左右半圆的预乘 sRGB RGBA8 alpha。轨道与焦点环
+						// 共用圆心，半径分别为 10、11、13 DIP，间隙应保留背景。
+						// 沿用轨道覆盖率测试的 10/255 误差，包含曲线近似和定点量化。
+						s := float64(scale)
+						cy := math.Round(float64((6+offset)*scale)) + 10*s
+						right := math.Round(float64((42+offset)*scale)) - 10*s
+						for y := range out.pixels.Bounds().Dy() {
+							for x := range out.pixels.Bounds().Dx() {
+								cx := cy
+								if float64(x) >= right {
+									cx = right
+								} else if float64(x+1) > cx {
+									continue
+								}
+								coverage := func(r float64) float64 { return switchCircleCoverage(x, y, cx, cy, r*s) }
+								want := 255 * (coverage(13) - coverage(11) + coverage(10))
+								if got := out.pixels.RGBAAt(x, y).A; math.Abs(float64(got)-want) > 10 {
+									t.Fatalf("缩放 %g 平移 %g 开启 %v，(%d,%d) alpha=%d，预期 %.2f", scale, offset, checked, x, y, got, want)
+								}
+							}
+						}
+					}
+				}
+			}
+		})
+	}
+}

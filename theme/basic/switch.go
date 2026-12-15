@@ -43,7 +43,7 @@ func switchRules() []style.Rule {
 		}
 	}
 	return append(rules,
-		style.Name("switch").Part("focus").BackgroundColor(color.Transparent).BorderWidth(0).Radius(12),
+		style.Name("switch").Part("focus").BackgroundColor(color.Transparent).BorderWidth(0).Radius(13),
 		style.Name("switch").Part("focus").State(style.FocusVisible).BorderColor(color.RGBA{R: 100, G: 145, B: 210, A: 255}).BorderWidth(2),
 	)
 }
