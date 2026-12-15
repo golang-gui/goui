@@ -101,3 +101,9 @@ type Touches = input.Touches
 func (s *Source) PointerFrame(e events.PointerFrameEvent) {
 	s.window.loop.Deliver(func() { s.window.emit(e) })
 }
+
+// EditMenu delivers the action inline on the native UI thread to preserve
+// the system's user-initiated paste context.
+func (s *Source) EditMenu(event events.EditMenuEvent) {
+	s.window.loop.Deliver(func() { s.window.emit(event) })
+}

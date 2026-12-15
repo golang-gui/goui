@@ -59,6 +59,9 @@ type (
 	FileDialog         = common.FileDialog
 	FileAccess         = common.FileAccess
 	WindowMenuBar      = common.WindowMenuBar
+	WindowEditMenu     = common.WindowEditMenu
+	EditCommand        = common.EditCommand
+	EditMenu           = common.EditMenu
 	MenuItem           = common.MenuItem
 	MenuShortcut       = common.MenuShortcut
 )
@@ -71,6 +74,11 @@ type (
 const (
 	ClipboardText = common.ClipboardText
 	ClipboardHTML = common.ClipboardHTML
+
+	EditCut       = common.EditCut
+	EditCopy      = common.EditCopy
+	EditPaste     = common.EditPaste
+	EditSelectAll = common.EditSelectAll
 
 	FileFilterUnknown   = common.FileFilterUnknown
 	FileFilterGlob      = common.FileFilterGlob

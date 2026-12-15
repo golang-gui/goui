@@ -40,6 +40,7 @@ const (
 	PointerFrame
 	NativeGesture
 	SafeArea
+	EditMenuAction
 )
 
 type EventHandler func(event Event)

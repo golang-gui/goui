@@ -33,6 +33,7 @@ func InitUIKit() (err error) {
 	}
 	initUIResponder()
 	initUIPasteboard()
+	initUIEditMenu()
 	initUIApplication()
 	initUIApplicationDelegate()
 	initUIWindowSceneDelegate()
@@ -276,6 +277,7 @@ func (v UIView) SetBackgroundColor(color UIColor) { v.Send(UIViewSel.SetBackgrou
 // UIViewOverride receives borrowed touch sets synchronously on UIKit's thread.
 // A subclass owns the decision whether to invoke superclass implementations.
 type UIViewOverride struct {
+	EditMenu                *UIViewEditMenuOverride
 	SafeAreaInsetsDidChange func(UIView)
 	TouchesBegan            func(UIView, NSSet, UIEvent)
 	TouchesMoved            func(UIView, NSSet, UIEvent)
@@ -285,6 +287,9 @@ type UIViewOverride struct {
 
 func ImplementUIView(name string, override UIViewOverride) (class UIViewClass, err error) {
 	var methods []objc.MethodDef
+	if override.EditMenu != nil && UIEditMenuInteractionClassId.Class != 0 {
+		methods = append(methods, override.EditMenu.methods()...)
+	}
 	if override.SafeAreaInsetsDidChange != nil {
 		methods = append(methods, objc.MethodDef{Cmd: UIViewSel.SafeAreaInsetsDidChange, Fn: func(self objc.ID, _ objc.SEL) {
 			override.SafeAreaInsetsDidChange(Cast[UIView](self))

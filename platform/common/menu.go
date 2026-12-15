@@ -1,5 +1,7 @@
 package common
 
+import "github.com/golang-gui/goui/core/geometry"
+
 // MenuShortcut is a logical key and an exact native modifier combination.
 // Equivalents deliver ordinary KeyEvents, not a second menu activation.
 // KeyUnknown means no equivalent. Backends translate representable keys without
@@ -39,4 +41,35 @@ type MenuItem struct {
 type WindowMenuBar interface {
 	Window
 	SetMenu(items []MenuItem) error
+}
+
+// EditCommand identifies one native standard editing action. A menu offers
+// the bitwise union of the actions allowed by the current editing session.
+type EditCommand uint8
+
+const (
+	EditCut EditCommand = 1 << iota
+	EditCopy
+	EditPaste
+	EditSelectAll
+)
+
+// EditMenu describes a selection in client-local DIP. ID is nonzero and must
+// not be reused during the window's lifetime.
+type EditMenu struct {
+	ID       uint64
+	Anchor   geometry.Rectangle
+	Commands EditCommand
+}
+
+// WindowEditMenu optionally presents standard editing actions on a Window.
+// Call on the window thread. ShowEditMenu replaces the previous menu. A host
+// that cannot present a menu returns an error so the caller may present its
+// own. The host can omit unavailable actions. Selection or dismissal arrives
+// as an EditMenuEvent through the window handler, possibly synchronously.
+// HideEditMenu only withdraws the named session and may suppress dismissal.
+type WindowEditMenu interface {
+	Window
+	ShowEditMenu(EditMenu) error
+	HideEditMenu(id uint64)
 }
