@@ -178,8 +178,8 @@ func (a *application) initializeServices() error {
 		return fmt.Errorf("create typography: %w", err)
 	}
 	a.typo = typo
-	clip, _ := a.platform.NewClipboard()
-	a.clipboard = newClipboard(clip)
+	// Keep handles obtained during mobile startup valid across activation.
+	a.clipboard.(*clipboard).bind(a.platform.NewClipboard())
 	nativeSettings, err := a.platform.NewSettings()
 	if err != nil {
 		nativeSettings = nil
@@ -262,6 +262,9 @@ func (a *application) shutdown() {
 	}
 	if dialog, ok := a.fileDialog.(*fileDialog); ok {
 		dialog.close()
+	}
+	if clip, ok := a.clipboard.(*clipboard); ok {
+		clip.bind(nil, platform.ErrUnavailable)
 	}
 	diagnostic.StopOwner(a)
 }
