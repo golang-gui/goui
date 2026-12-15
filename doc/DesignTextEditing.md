@@ -439,6 +439,39 @@ TextInput/TextView在共享textEditor中管理闪烁与10秒空闲截止时间�
 [WM_CHAR](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-char) 不与
 按键一一对应；导航/编辑命令和文本输入不能混成一条路径。
 
+### 触摸选区与编辑工具栏
+
+TextInput 和 TextView 按输入来源选择交互方式。两者共享 textEditor 的命中测试、
+Cluster 边界、段落几何、TextSelection 和编辑命令。程序设置选区不会启动触摸会话。
+
+- 触摸轻点定位插入点，显示一个手柄。点击手柄可打开编辑工具栏。
+- 按住 500 ms 且未超出触摸移动阈值时认领触点并按现有单词边界选词。
+  先滑动则放弃认领，交给滚动等竞争者。长按后继续拖动按词扩选，松开显示工具栏。
+- 选区两个手柄分别跟随可见端点，插入点手柄保持选区折叠。拖动时记录触点到
+  端点的偏移，固定另一端，允许越过固定端反向选取。越界拖动复用编辑器自动滚动。
+  普通滚动保留选区并隐藏工具栏。拖动手柄期间隐藏工具栏，正常松开后重新定位。
+- 手柄和横向工具栏分别使用非模态 Popover，首选 Overlay，嵌套时遵循父宿主规则。
+  工具栏保持编辑器焦点，在可见端点上方显示，空间不足时尝试下方并受安全区约束。
+  两者使用透明、无装饰的 Manual 表面，关闭 AutoAdjust。编辑器根据可用区域设置 Offset，
+  保持手柄尖端和文字端点对齐。工具栏通过 selection-toolbar 样式绘制圆角和阴影，
+  不绘制边框。首尾操作的按压背景沿外圆角铺满，按钮仅负责输入、标签和语义。
+  通过“…”循环访问放不下的命令。只读、遮蔽和选区状态决定可用命令，系统剪贴板
+  服务未接入时省略相应按钮。显示菜单不读取剪贴板。
+- 编辑器或窗口失焦、卸载、替换模型、键盘或鼠标接管时清理触摸呈现。
+  编辑器快照保留现有选区语义，工具栏按钮通过各自的 Popover 树提供点击动作。
+  手柄通过普通拖动控制器接收触点。
+- 触摸会话内光标和手柄共用 selection-handle 的前景色，缺失时回退到 caret。
+  光标用 2 DIP 竖线绘制，拖动手柄时常亮，释放后恢复闪烁。普通鼠标和键盘编辑
+  继续使用 1 DIP 和 caret 前景色。描边交由 Painter 对齐，逻辑光标、IME 定位、
+  命中测试和滚动请求仍使用原有排版几何。
+- 插入点和范围手柄共用一条封闭水滴轮廓。插入点尖端对准光标下端中心，
+  范围手柄指向选区边界。手柄的 44 DIP 触摸区域独立于可见轮廓。
+
+参考 Flutter 3.32.0 的 [SelectionOverlay](https://github.com/flutter/flutter/blob/3.32.0/packages/flutter/lib/src/widgets/text_selection.dart#L995)
+与 [Material TextSelectionToolbar](https://github.com/flutter/flutter/blob/3.32.0/packages/flutter/lib/src/material/text_selection_toolbar.dart#L41)
+对手柄与工具栏的独立显隐和横向溢出处理。GOUI 复用已有 Popover、Button 和编辑命令，
+不增加公共选择框架。触摸选择不依赖原生输入法或放大镜。
+
 ### 编辑上下文菜单
 
 TextView、TextInput 在私有 textEditor 中共用 PopoverMenu，不在 UI 层重复实现，

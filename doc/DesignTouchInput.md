@@ -1,10 +1,10 @@
 # 触摸输入与 GUI 手势
 
-状态（2026-12-03）：基础直接触摸和组合变换已实现。Android/iOS、Windows
+基础直接触摸、组合变换与文本编辑器触摸选区已实现。Android/iOS、Windows
 和 X11 接入原生触点；AppKit 接入直接触摸识别器和原生缩放/旋转。桌面支持
 取决于系统、服务器和设备实际能力，不将声明式重建、鼠标模拟或目标编译视作
 原生触摸验收。原生采样时间与直接触摸惯性已接入，详见[滚动设计](DesignScrolling.md#12-d直接触摸惯性)；
-各平台历史实测范围随对应变更记录，笔、长按和原生IME仍另行推进。
+各平台历史实测范围随对应变更记录，笔和原生 IME 仍另行推进。
 
 关联：[手势竞争](DesignGesture.md)、[输入回调](DesignInputCallbacks.md)、
 [呈现宿主](DesignPresentationHosts.md)、[移动平台复核](PlanMobileAPI.md)、
@@ -130,7 +130,8 @@ Click.Count 在 Down 时确定，同次 Released/Clicked 沿用；不同接触 I
 
 TextInput/TextView 和可选择 Label 的触摸 Down 不认领鼠标拖选；轻点确认后才
 聚焦/定位，滑动不改变光标或选区。已聚焦编辑器同样遵守。文字连续轻点复用
-既有边界；长按选词、选择手柄、放大镜与原生软件键盘另行设计。
+既有边界。TextInput 与 TextView 另外支持[长按选词和选择手柄](DesignTextEditing.md#触摸选区与编辑工具栏)。
+可选择 Label 保持原有行为。放大镜和原生软件键盘另行设计。
 
 ## 5. 滚动与控件
 
@@ -199,9 +200,10 @@ Android AInputQueue 和 UIKit 回调都归属原生 UI 主线程。先提取原�
 `tests/window/gui/touch`，包含实际控件、可见反馈及可断言报告。桌面自动场景
 注入 Touch 走正常 DispatchEvent，只验证 GUI，不冒充原生触摸验收。
 
-后续独立推进：原生IME、长按／文字选择和Pen；采样时间与惯性见滚动设计。Claim 只在
-输入交付期生效，包括同步采样完成通知；长按不能仅添加 Timer，须先明确
-超时认领与回调值的生命周期，不能保存借用的 EventContext。
+公开的 Claim 只在输入交付期生效，包括同步采样完成通知。编辑器在触摸按下时通过
+私有 claimAfter 预约延时认领。GUI 线程回调重新检查触点、挂载路径和竞争状态，
+通过原有仲裁生成新的回调上下文。超时任务不保留借用的 EventContext，也不合成
+移动事件。轻点获胜、滚动接管、取消或卸载会撤销预约，包括已投递但尚未执行的任务。
 
 ## 8. 参考依据
 
