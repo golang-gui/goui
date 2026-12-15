@@ -228,6 +228,8 @@ type viewBase struct {
 	focusOnPointer   bool
 	cursor           Cursor
 	transformGesture *TransformGestureDecl
+	onAppear         func()
+	onDisappear      func()
 	onFocus          func(focused bool) // fired when the mounted widget's focus state changes
 	onContextMenu    func(gui.EventContext, gui.ContextMenuInfo)
 
@@ -250,6 +252,8 @@ const (
 	viewCanContainFocus
 	viewFocusOnPointer
 	viewCursor
+	viewOnAppear
+	viewOnDisappear
 	viewOnFocus
 	viewOnContextMenu
 	viewShortcuts
@@ -274,6 +278,7 @@ type viewBaseContext struct {
 	transformGesture  transformGestureBinding
 	handles           []signal.Handle    // cross-rebuild handles for shared widget signals
 	onFocus           func(focused bool) // effective OnFocus callback, refreshed on every update
+	appearance        *appearanceBinding
 	contextMenu       *gui.ContextMenuEventController
 	contextMenuHandle signal.Handle
 	onContextMenu     func(gui.EventContext, gui.ContextMenuInfo)
@@ -401,6 +406,11 @@ func (b *viewBase) unmount(ctx *viewBaseContext, w gui.Widget) {
 		h.Disconnect()
 	}
 	ctx.handles = nil
+	// Release may precede physical detachment, including host destruction.
+	if a := ctx.appearance; a != nil {
+		ctx.appearance = nil
+		a.set(false)
+	}
 	ctx.onFocus = nil
 	ctx.context = nil
 	ctx.initID = ""
@@ -566,6 +576,52 @@ func (b *ViewBase[T]) FocusOnPointer(allow bool) *T {
 	b.focusOnPointer = allow
 	b.fields.Set(viewFocusOnPointer, true)
 	return b.self()
+}
+
+// OnAppear runs when the declared widget enters presentation. Layout may
+// still be pending. Rebuilding the same mapped declaration does not replay it.
+func (b *ViewBase[T]) OnAppear(fn func()) *T {
+	b.onAppear = fn
+	b.fields.Set(viewOnAppear, true)
+	return b.self()
+}
+
+// OnDisappear runs when presentation ends or a mapped declaration is released.
+func (b *ViewBase[T]) OnDisappear(fn func()) *T {
+	b.onDisappear = fn
+	b.fields.Set(viewOnDisappear, true)
+	return b.self()
+}
+
+type appearanceBinding struct {
+	mapped            bool
+	appear, disappear func()
+}
+
+func (a *appearanceBinding) set(mapped bool) {
+	if a.mapped == mapped {
+		return
+	}
+	a.mapped = mapped
+	fn := a.disappear
+	if mapped {
+		fn = a.appear
+	}
+	if fn != nil {
+		fn()
+	}
+}
+
+func (b *viewBase) bindAppearance(ctx *viewBaseContext, w gui.Widget) {
+	if ctx.appearance == nil {
+		if b.onAppear == nil && b.onDisappear == nil {
+			return
+		}
+		a := &appearanceBinding{mapped: gui.IsMapped(w)}
+		ctx.appearance = a
+		ctx.handles = append(ctx.handles, w.ConnectMap(func() { a.set(true) }), w.ConnectUnmap(func() { a.set(false) }))
+	}
+	ctx.appearance.appear, ctx.appearance.disappear = b.onAppear, b.onDisappear
 }
 
 // OnFocus registers a callback fired when the mounted widget's keyboard focus
@@ -779,6 +835,12 @@ func (b *viewBase) overlay(outer *viewBase) {
 	}
 	if outer.fields.Check(viewCursor) {
 		b.cursor = outer.cursor
+	}
+	if outer.fields.Check(viewOnAppear) {
+		b.onAppear = outer.onAppear
+	}
+	if outer.fields.Check(viewOnDisappear) {
+		b.onDisappear = outer.onDisappear
 	}
 	if outer.fields.Check(viewOnFocus) {
 		b.onFocus = outer.onFocus
