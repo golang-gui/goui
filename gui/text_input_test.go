@@ -392,10 +392,9 @@ func TestTextInputPaintDrawsChromeTextAndCaret(t *testing.T) {
 		t.Fatalf("expected a font metrics sample and one display layout, got %+v", typo.calls)
 	}
 	call := typo.calls[1]
-	// A single line is shaped unconstrained; the allocated content rectangle
-	// clips rendering and horizontal scrolling, never truncates the layout.
-	if call.text != "abc" || call.width != textInputMeasureExtent || call.height != textInputMeasureExtent || painter.clipRect != geometry.Rect(8, 4, 84, 16) {
-		t.Fatalf("unexpected text layout call: %+v", call)
+	// 去掉左右内边距并为光标留出 1 DIP，裁剪仍覆盖完整内容区。
+	if call.text != "abc" || typo.layouts[1].width != 83 || call.height != textInputMeasureExtent || painter.clipRect != geometry.Rect(8, 4, 84, 16) {
+		t.Fatalf("文字排版参数错误：%+v，最终宽度 %g", call, typo.layouts[1].width)
 	}
 	if painter.textOrigin != (geometry.Point{X: 8, Y: 4}) {
 		t.Fatalf("unexpected text origin: %+v", painter.textOrigin)
@@ -497,8 +496,8 @@ func TestTextInputUsesStyleSheetForChromeAndText(t *testing.T) {
 		t.Fatalf("expected font sample and display layout, got %+v", typo.calls)
 	}
 	call := typo.calls[1]
-	if call.width != textInputMeasureExtent || call.height != textInputMeasureExtent || painter.clipRect != geometry.Rect(6, 6, 88, 12) {
-		t.Fatalf("unexpected styled text bounds: %gx%g", call.width, call.height)
+	if typo.layouts[1].width != 87 || call.height != textInputMeasureExtent || painter.clipRect != geometry.Rect(6, 6, 88, 12) {
+		t.Fatalf("文字排版尺寸错误：%gx%g", typo.layouts[1].width, call.height)
 	}
 	if painter.textOrigin != (geometry.Point{X: 6, Y: 6}) {
 		t.Fatalf("unexpected styled text origin: %+v", painter.textOrigin)
@@ -1927,7 +1926,12 @@ type editorTypography struct{ testTypography }
 func (c *editorTypography) NewTextLayout(text string, format typography.TextFormat, width, height float32) (typography.TextLayout, error) {
 	l, _ := c.testTypography.NewTextLayout(text, format, width, height)
 	p := l.(*testTextLayout)
-	p.resized = func() { layoutEditorFixture(p) }
+	// 固定左对齐且不换行时，宽度变化不能重置派生替身的基线、字宽或连字。
+	p.resized = func() {
+		if p.format.WrapMode != WrapNone {
+			layoutEditorFixture(p)
+		}
+	}
 	layoutEditorFixture(p)
 	return p, nil
 }

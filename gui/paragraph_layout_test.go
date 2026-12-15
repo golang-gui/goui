@@ -297,3 +297,20 @@ func TestParagraphPaintIntersectsCallerClip(t *testing.T) {
 		t.Fatalf("分页未保留外层裁剪：文字 %v %v，后续绘制 %v", backend.origins, backend.textClip, backend.fills)
 	}
 }
+
+// 水平分页按实际字宽拼接，单页不能附带相对于整个视口的对齐空白。
+func TestUnwrappedRTLPageOrigin(t *testing.T) {
+	const text = "العربية"
+	for _, width := range []float32{50, 110} {
+		p := NewParagraphLayout(&rtlEditorTypography{}, typography.TextFormat{WrapMode: WrapNone}, width, len(text),
+			func(r textedit.Range) (string, error) { return text[r.Start:r.End], nil })
+		t.Cleanup(p.Destroy)
+		if !p.Prepare(geometry.Rect(0, 0, width, 60), true) {
+			t.Fatal("分页未就绪", p.Err())
+		}
+		page := p.pages[0]
+		if page.lines[0].X != 0 || page.width != 70 || page.clusters[0].X != 60 {
+			t.Fatalf("页内字形位置与拼接宽度不一致：%+v", page)
+		}
+	}
+}

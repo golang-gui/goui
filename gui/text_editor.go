@@ -816,6 +816,25 @@ func (t *textEditor) trimReplacedParagraphs() {
 	}
 }
 
+func (t *textEditor) displayLayoutWidth(natural float32) float32 {
+	if t.wrap == WrapNone {
+		return max(1, t.layoutWidth, natural)
+	}
+	if t.layoutWidth <= 0 {
+		return textInputMeasureExtent
+	}
+	return t.layoutWidth
+}
+
+// Fit unwrapped text before reading positions. A leading RTL line starts
+// at the right edge of its layout and overflows to the left if too narrow.
+func fitUnwrappedLayout(l typography.TextLayout, available, natural float32) {
+	width, height := l.Size()
+	if target := max(1, available, natural); target != width {
+		l.SetSize(target, height)
+	}
+}
+
 func (t *textEditor) paragraph(index int) *textParagraph {
 	p := t.paragraphs[index]
 	if p != nil {
@@ -830,10 +849,7 @@ func (t *textEditor) paragraph(index int) *textParagraph {
 	if index < 0 || index >= t.displayLineCount() || App == nil || App.Typography() == nil {
 		return nil
 	}
-	width := t.layoutWidth
-	if t.wrap == WrapNone || width <= 0 {
-		width = textInputMeasureExtent
-	}
+	width := t.displayLayoutWidth(0)
 	if p == nil {
 		rng := t.displayLineRange(index)
 		if !t.singleLine && rng.End-rng.Start > 64*1024 {
@@ -854,7 +870,7 @@ func (t *textEditor) paragraph(index int) *textParagraph {
 		for i := len(t.replacedParagraphs) - 1; i >= 0; i-- {
 			previous := t.replacedParagraphs[i]
 			previousWidth, _ := previous.layout.Size()
-			if previousWidth != width || previous.layout.Text() != text {
+			if previousWidth != t.displayLayoutWidth(previous.width) || previous.layout.Text() != text {
 				continue
 			}
 			copy(t.replacedParagraphs[i:], t.replacedParagraphs[i+1:])
@@ -887,11 +903,14 @@ func (t *textEditor) paragraph(index int) *textParagraph {
 	} else if p.paged != nil {
 		return t.prepareLongParagraph(index, p)
 	} else if p.layout != nil {
-		p.layout.SetSize(width, textInputMeasureExtent)
+		p.layout.SetSize(t.displayLayoutWidth(p.width), textInputMeasureExtent)
 	}
 	var w, h float32
 	if p.layout != nil {
 		w, h = p.layout.MeasureSize()
+		if t.wrap == WrapNone {
+			fitUnwrappedLayout(p.layout, width, w)
+		}
 		p.lines, p.clusters = p.layout.MeasureMetrics()
 		if p.obscured != nil {
 			p.lines, p.clusters = p.obscured.Metrics(p.lines, p.clusters)
@@ -1132,7 +1151,15 @@ func (t *textEditor) estimateWrappedHeight(width float32) {
 // queries use measureShortContent and never replace these allocated layouts.
 func (t *textEditor) prepareWidth(width float32) bool {
 	model, epoch, revision := t.model, t.mountEpoch, t.model.Revision()
-	if width != t.layoutWidth && t.wrap != WrapNone {
+	if width != t.layoutWidth && t.wrap == WrapNone {
+		// Width changes can move RTL lines without changing their advances,
+		// heights or scroll extent. Refresh their geometry on demand.
+		for _, p := range t.paragraphs {
+			if p.layout != nil && max(width, p.width) != max(t.layoutWidth, p.width) {
+				p.measured = false
+			}
+		}
+	} else if width != t.layoutWidth {
 		t.retainViewportAnchor()
 		// Keep previous measured heights as estimates until their paragraphs
 		// are prepared for the new width. Resetting a wrapped paragraph to one
@@ -1599,8 +1626,14 @@ func (t *textEditor) layoutSingleLine(size geometry.Size) {
 		return
 	}
 	t.ensureFormat()
+	width := max(1, size.Width-t.horizontalPadding()-1)
+	if width < t.layoutWidth && t.owner.Focused() {
+		t.revealCaret = true
+	}
 	t.viewport = size
-	t.layoutWidth = textInputMeasureExtent
+	if !t.prepareWidth(width) {
+		return
+	}
 	p := t.paragraph(0)
 	if p != nil {
 		t.observedWidth = p.width
@@ -3117,10 +3150,7 @@ func (t *textEditor) ensurePlaceholder() *textPlaceholderLayout {
 	if c, ok := t.resolvedStyle("placeholder").ForegroundColor(); ok {
 		format.TextColor = c
 	}
-	width := t.layoutWidth
-	if format.WrapMode == WrapNone || width <= 0 {
-		width = textInputMeasureExtent
-	}
+	width := t.displayLayoutWidth(0)
 	cached := t.placeholderLayout
 	if cached != nil && (cached.format.Font != format.Font || cached.format.WrapMode != format.WrapMode ||
 		cached.format.TextAlign != format.TextAlign || cached.format.TabWidth != format.TabWidth || cached.width != width) {
@@ -3144,6 +3174,10 @@ func (t *textEditor) ensurePlaceholder() *textPlaceholderLayout {
 		if !valid() {
 			l.Destroy()
 			return nil
+		}
+		if format.WrapMode == WrapNone {
+			natural, _ := l.MeasureSize()
+			fitUnwrappedLayout(l, width, natural)
 		}
 		lines, _ := l.MeasureMetrics()
 		if !valid() {

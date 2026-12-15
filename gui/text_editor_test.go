@@ -1389,7 +1389,7 @@ func TestPlaceholderCacheStyleWidthAndUnmount(t *testing.T) {
 	w.SetWrapMode(WrapNone)
 	w.Arrange(geometry.Rect(0, 0, 200, 60))
 	w.Paint(&testTextInputPainter{})
-	if w.placeholderLayout.format.WrapMode != WrapNone || w.placeholderLayout.width != textInputMeasureExtent {
+	if w.placeholderLayout.format.WrapMode != WrapNone || w.placeholderLayout.width != 191 {
 		t.Fatal("hint ignored WrapNone")
 	}
 	third := w.placeholderLayout
@@ -1986,5 +1986,88 @@ func TestTextViewPaintThroughForwardingPainter(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// 模拟按段落方向靠右排版的后端，每个阿拉伯字母占 10 DIP。
+type rtlEditorTypography struct{ editorTypography }
+
+func (c *rtlEditorTypography) NewTextLayout(text string, format typography.TextFormat, width, height float32) (typography.TextLayout, error) {
+	l, err := c.editorTypography.NewTextLayout(text, format, width, height)
+	if err != nil || !strings.HasPrefix(text, "العربية") || format.WrapMode != WrapNone {
+		return l, err
+	}
+	p := l.(*testTextLayout)
+	p.resized = func() {
+		layoutEditorFixture(p)
+		p.lines[0].X = p.width - p.measureSize.Width
+		for i := range p.clusters {
+			cl := &p.clusters[i]
+			cl.X = p.width - cl.X - cl.Width
+			cl.Direction = typography.TextRightToLeft
+		}
+	}
+	p.resized()
+	return l, nil
+}
+
+func TestUnwrappedRTLViewport(t *testing.T) {
+	const text = "العربية"
+	for _, name := range []string{"TextInput", "TextView"} {
+		t.Run(name, func(t *testing.T) {
+			setTestApplication(t, &rtlEditorTypography{})
+			var w Widget
+			var e *textEditor
+			if name == "TextInput" {
+				v := NewTextInput()
+				w, e = v, v.textEditor
+			} else {
+				v := NewTextView()
+				v.SetWrapMode(WrapNone)
+				w, e = v, v.textEditor
+			}
+			win := testWindowWithSurface(&window{})
+			win.SetWidget(w)
+			t.Cleanup(func() { win.SetWidget(nil) })
+			arrange := func(width float32) { w.Arrange(geometry.Rect(0, 0, width+e.horizontalPadding()+1, 60)) }
+			e.setPlaceholder(text)
+			arrange(110)
+			if hint := e.ensurePlaceholder(); hint == nil {
+				t.Fatal("缺少占位文字")
+			} else if lines, _ := hint.layout.MeasureMetrics(); lines[0].X != 40 {
+				t.Errorf("占位文字 X=%g，期望 40", lines[0].X)
+			}
+			e.model.SetText(text)
+			e.setSelectionValue(TextSelection{Anchor: len(text), Caret: len(text)})
+			for _, width := range []float32{110, 50, 145} {
+				arrange(width)
+				p := e.paragraph(0)
+				native := p.layout.(*testTextLayout)
+				calls := native.metricsCalls
+				arrange(width)
+				if e.paragraph(0).layout != native || native.metricsCalls != calls {
+					t.Fatal("重复布局重新获取了段落度量")
+				}
+				want := max(width-70, 0)
+				if p.lines[0].X != want || p.lines[0].Width != 70 {
+					t.Fatalf("可用宽度 %g，行位置=%g 宽度=%g，期望 %g/70", width, p.lines[0].X, p.lines[0].Width, want)
+				}
+				r, ok := e.caretRect()
+				if !ok || r.X != e.padding.Left+want {
+					t.Fatalf("文末光标位置错误 %v", r)
+				}
+				if got := e.hitText(geometry.Point{X: r.X + 1 - e.offset.X, Y: r.Y + 5 - e.offset.Y}); got.Offset != len(text) {
+					t.Fatalf("文末命中错误 %v", got)
+				}
+			}
+			if name == "TextInput" {
+				win.SetFocusedWidget(w)
+				e.setSelectionValue(TextSelection{})
+				arrange(50)
+				if r, ok := e.viewportCaret(0, e.paragraph(0)); !ok || r.X != e.padding.Left+50 || e.offset.X != 20 {
+					t.Fatalf("缩窄后右侧光标不可见：%v，水平滚动 %g", r, e.offset.X)
+				}
+			}
+		})
 	}
 }
