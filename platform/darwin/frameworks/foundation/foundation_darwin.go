@@ -23,6 +23,8 @@ func InitFoundation() (err error) {
 	initNSDate()
 	initNSString()
 	initNSArray()
+	initNSData()
+	initNSDictionary()
 	initNSSet()
 	initNSNotification()
 	initNSBundle()
@@ -60,6 +62,83 @@ func (e NSError) Domain() string  { return Cast[NSString](e.Send(NSErrorSel.Doma
 func (e NSError) Code() NSInteger { return objc.Send[NSInteger](e.ID, NSErrorSel.Code) }
 func (e NSError) LocalizedDescription() string {
 	return Cast[NSString](e.Send(NSErrorSel.LocalizedDescription)).UTF8String()
+}
+
+// NSData
+
+func initNSData() {
+	NSDataClassId.Class = objc.GetClass("NSData")
+	NSDataSel.DataWithBytes = objc.RegisterName("dataWithBytes:length:")
+	NSDataSel.Length = objc.RegisterName("length")
+	NSDataSel.Bytes = objc.RegisterName("bytes")
+}
+
+var (
+	NSDataClassId NSDataClass
+	NSDataSel     struct {
+		DataWithBytes objc.SEL
+		Length        objc.SEL
+		Bytes         objc.SEL
+	}
+)
+
+type (
+	NativeData  struct{ NSObject }
+	NSDataClass struct{ NSObjectClass }
+)
+
+func NewNativeData(value []byte) NativeData {
+	var ptr unsafe.Pointer
+	if len(value) != 0 {
+		ptr = unsafe.Pointer(&value[0])
+	}
+	res := Cast[NativeData](NSDataClassId.Send(NSDataSel.DataWithBytes, ptr, uintptr(len(value))))
+	runtime.KeepAlive(value)
+	return res
+}
+
+func (d NativeData) Bytes() []byte {
+	if d.ID == 0 {
+		return nil
+	}
+	n := d.Length()
+	if n == 0 {
+		return []byte{}
+	}
+	if n > 64<<20 {
+		return nil
+	}
+	p := objc.Send[unsafe.Pointer](d.ID, NSDataSel.Bytes)
+	if p == nil {
+		return nil
+	}
+	return append([]byte(nil), unsafe.Slice((*byte)(p), n)...)
+}
+
+func (d NativeData) Length() uintptr {
+	if d.ID == 0 {
+		return 0
+	}
+	return objc.Send[uintptr](d.ID, NSDataSel.Length)
+}
+
+// NSDictionary
+
+type NSDictionaryClass struct{ NSObjectClass }
+
+var NSDictionaryClassId NSDictionaryClass
+var NSDictionarySel struct{ DictionaryWithObjects objc.SEL }
+
+func initNSDictionary() {
+	NSDictionaryClassId.Class = objc.GetClass("NSDictionary")
+	NSDictionarySel.DictionaryWithObjects = objc.RegisterName("dictionaryWithObjects:forKeys:count:")
+}
+
+func (c NSDictionaryClass) DictionaryWithObjects(values, keys []objc.ID) NSDictionary {
+	if len(values) != len(keys) {
+		panic("NSDictionary: key/value count mismatch")
+	}
+	return Cast[NSDictionary](c.Send(NSDictionarySel.DictionaryWithObjects, cgo.CSlice(values), cgo.CSlice(keys), uintptr(len(keys))))
 }
 
 // NSArray
@@ -285,14 +364,16 @@ type NSTimeInterval = float64
 func initNSString() {
 	NSStringClassId.Class = objc.GetClass("NSString")
 	NSStringSel.InitWithBytes = objc.RegisterName("initWithBytes:length:encoding:")
+	NSStringSel.DataUsingEncoding = objc.RegisterName("dataUsingEncoding:")
+	NSStringSel.Length = objc.RegisterName("length")
 	NSStringSel.Utf8String = objc.RegisterName("UTF8String")
 }
 
 var (
 	NSStringClassId NSStringClass
 	NSStringSel     struct {
-		InitWithBytes objc.SEL
-		Utf8String    objc.SEL
+		InitWithBytes                         objc.SEL
+		Utf8String, DataUsingEncoding, Length objc.SEL
 	}
 )
 
@@ -308,6 +389,12 @@ func (c NSStringClass) Alloc() NSString {
 func (s NSString) InitWithBytes(bytes []byte, encoding NSStringEncoding) NSString {
 	return Cast[NSString](s.Send(NSStringSel.InitWithBytes, cgo.CSlice(bytes), len(bytes), encoding))
 }
+
+func (s NSString) DataUsingEncoding(encoding NSStringEncoding) NativeData {
+	return Cast[NativeData](s.Send(NSStringSel.DataUsingEncoding, encoding))
+}
+
+func (s NSString) Length() uintptr { return objc.Send[uintptr](s.ID, NSStringSel.Length) }
 
 func (s NSString) UTF8String() string {
 	cStr := s.Send(NSStringSel.Utf8String)
