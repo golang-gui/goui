@@ -76,3 +76,16 @@ func (c clipboard) RequestData(formats []string, callback func(ClipboardData, er
 	}
 	c.clipboard.RequestData(formats, callback)
 }
+
+// The application keeps a reporting wrapper even for an unsupported backend.
+// Check the service without reading any clipboard contents.
+func clipboardAvailable() bool {
+	if App == nil {
+		return false
+	}
+	service := App.Clipboard()
+	if c, ok := service.(clipboard); ok {
+		return c.clipboard != nil
+	}
+	return service != nil
+}

@@ -104,6 +104,7 @@ func (t *TextInput) SetObscured(value bool) {
 	if t.Destroyed() || t.obscured == value {
 		return
 	}
+	t.endTouchSelection()
 	t.obscured = value
 	t.stopObscureHint()
 	t.refreshObscuring()
@@ -248,6 +249,9 @@ func (t *TextInput) Measure(c layout.Constraint) layout.Measurement {
 func (t *TextInput) Arrange(rect geometry.Rectangle) {
 	t.WidgetBase.Arrange(rect)
 	t.layoutSingleLine(rect.Size)
+	if t.touch != nil {
+		t.touch.refresh()
+	}
 }
 func (t *TextInput) Paint(p Painter) {
 	t.layoutSingleLine(t.Rect().Size)

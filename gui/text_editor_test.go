@@ -1503,12 +1503,17 @@ func (p *placeholderOrderPainter) FillRect(r geometry.Rectangle, b graphics.Brus
 	p.testTextInputPainter.FillRect(r, b)
 }
 
+func (p *placeholderOrderPainter) DrawLine(a, b geometry.Point, width float32, brush graphics.Brush) {
+	p.ops = append(p.ops, "caret")
+	p.testTextInputPainter.DrawLine(a, b, width, brush)
+}
+
 func TestPlaceholderCaretPaintedLast(t *testing.T) {
 	w, _, _ := newInputFixture(t, "")
 	w.SetPlaceholder("hint")
 	p := &placeholderOrderPainter{}
 	w.Paint(p)
-	if strings.Join(p.ops, ",") != "fill,hint,fill" {
+	if strings.Join(p.ops, ",") != "fill,hint,caret" {
 		t.Fatalf("paint order: %v", p.ops)
 	}
 }
@@ -1983,6 +1988,49 @@ func TestTextViewPaintThroughForwardingPainter(t *testing.T) {
 					}
 				} else if !bytes.Equal(rgba.Pix, direct.Pix) {
 					t.Fatalf("scale=%g offset=%g 透明转发改变了编辑器像素", scale, offset)
+				}
+			}
+		}
+	}
+}
+
+// 在透明底上采样竖线中段的整行，预乘 RGBA8 的 alpha 总和就是覆盖宽度。
+// 测试比例与宽度都可用 1/64 像素表示，允许两条抗锯齿边各有一个量化单位误差。
+func TestTextEditorCaretCoverage(t *testing.T) {
+	t.Setenv("GOUI_PIXEL_SNAP", "auto")
+	v, _, _ := newEditorFixture(t, "a中b")
+	App.SetStyleSheet(style.Sheet(
+		style.Name("text-view").Part("caret").ForegroundColor(color.Black),
+		style.Name("text-view").Part("selection-handle").ForegroundColor(color.RGBA{B: 255, A: 255})))
+	native, err := software.NewPainter(&widgetRenderSurface{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer native.Destroy()
+	for _, width := range []float32{1, 2} {
+		if width == 2 {
+			v.touch = &touchTextSelection{editor: v.textEditor}
+		}
+		for _, scale := range []float32{1, 1.5, 2.625, 3} {
+			for step := range 16 {
+				r := geometry.Rect(10+float32(step)/16, 2, 1, 12)
+				img, err := native.RenderImage(int(32*scale), int(16*scale), scale, func() {
+					p := newPainter(native, geometry.Rect(0, 0, 32, 16))
+					v.paintCaret(p, r)
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				total := 0
+				for x := range img.Bounds().Dx() {
+					c := img.(*image.RGBA).RGBAAt(x, int(8*scale))
+					if c.R != 0 || c.G != 0 || width == 1 && c.B != 0 || width == 2 && c.B != c.A {
+						t.Fatalf("光标颜色错误 width=%g pixel=%v", width, c)
+					}
+					total += int(c.A)
+				}
+				if math.Abs(float64(total)-float64(scale*width)*255) > 2 {
+					t.Fatalf("光标覆盖宽度不稳定 scale=%g step=%d width=%g got=%g", scale, step, width, float64(total)/255)
 				}
 			}
 		}

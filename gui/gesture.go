@@ -44,6 +44,7 @@ type GestureParticipation struct {
 	state      gestureState
 	joint      *gestureClaim
 	delivered  uint64
+	deadline   *timerRun
 }
 
 // JoinGesture enrolls a controller only while its PointerDown is being
@@ -106,6 +107,40 @@ func JoinGesture(ctx EventContext) *GestureParticipation {
 func (p *GestureParticipation) Claim() {
 	if p != nil && p.state == gesturePending && p.sequence.active && p.sequence.delivering {
 		p.state = gestureClaimed
+	}
+}
+
+// claimAfter competes for a stationary touch on the GUI thread. resolve builds
+// a fresh context from the live sequence, never retaining a borrowed context.
+func (p *GestureParticipation) claimAfter(delay time.Duration) {
+	s := p.sequence
+	if s.pressScheduler == nil || s.event.PointerType != events.PointerTypeTouch || p.state != gesturePending || p.deadline != nil {
+		return
+	}
+	run, err := s.pressScheduler.schedule(nil, delay, true, func() {
+		p.deadline = nil
+		if p.state != gesturePending || !s.valid(p) || s.winner != nil {
+			return
+		}
+		// A nested event loop may run timers in the middle of a sample. Leave
+		// resolution to the normal dispatch boundary in that case.
+		if s.event.EventType != events.PointerDown && s.event.EventType != events.PointerMove {
+			return
+		}
+		p.state = gestureClaimed
+		if !s.delivering && s.dispatcher.frame == nil {
+			s.resolve()
+		}
+	})
+	if err == nil {
+		p.deadline = run
+	}
+}
+
+func (p *GestureParticipation) stopDeadline() {
+	if p.deadline != nil {
+		p.sequence.pressScheduler.cancel(p.deadline)
+		p.deadline = nil
 	}
 }
 
@@ -246,6 +281,7 @@ func (s *gestureSequence) cancelMember(p *GestureParticipation, reason GestureCa
 	if p.state == gestureEnded {
 		return
 	}
+	p.stopDeadline()
 	p.state = gestureEnded
 	if s.winner == p {
 		s.winner = nil
@@ -323,6 +359,7 @@ func (s *gestureSequence) resolve() {
 		winner.joint.resolve()
 		return
 	}
+	winner.stopDeadline()
 	winner.state = gestureWon
 	s.winner = winner
 	for _, p := range slices.Clone(s.members) {
@@ -360,6 +397,7 @@ func (s *gestureSequence) takeOver() {
 		s.dispatcher.suppressUp = s.button
 	}
 	for _, p := range s.members {
+		p.stopDeadline()
 		p.state = gestureEnded
 	}
 }
@@ -394,6 +432,7 @@ func (d *EventDispatcher) finishGesture(s *gestureSequence, e events.PointerEven
 		s.active = false
 		for _, p := range s.members {
 			if p.state != gestureEnded {
+				p.stopDeadline()
 				p.state = gestureEnded
 				if p != s.winner {
 					p.controller.GestureCanceled(GestureRejected)
