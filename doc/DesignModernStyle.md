@@ -294,7 +294,7 @@ Windows amd64／macOS arm64 的 GUI 和 Modern 测试目标交叉编译通过。
 - 菜单内容只绘制项目，移除重复外壳；行解析 `menu-item`，内部 Label 独立解析
   `menu-item-text` 或 `menu-item-text-disabled`，不继承行的样式，排版资源归 Label。
 - 接入 StyleChanged，覆盖菜单自然尺寸、虚拟列表尺寸和文字资源。
-- 阴影／圆角外侧点击通过统一 DispatchEvent 发出 DismissRequest，不实现鼠标穿透。
+- 表面内的阴影／圆角外侧点击由菜单通过 DispatchEvent 处理，不实现鼠标穿透。
 - 透明能力不可用时由 PopoverMenu 降级为无外阴影的矩形；普通 Popover 保留显式错误。
 - macOS Popup 关闭系统阴影，避免重复；不影响普通 Window 原生阴影。
 

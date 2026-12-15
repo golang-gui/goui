@@ -166,58 +166,35 @@ SDK／frameworks／libs 仅包含原生类型、常量和调用绑定；工作�
 
 ## 5. GUI 定位请求
 
-Popover 公开定位策略；显示操作只使用当前配置，不隐式改变定位方式。
-MenuButton、PopoverMenu 和 widgets.DropDown 均通过公开接口提出请求，
-不访问 `popover` 私有定位字段，也不根据 `Position.Y == anchor.Height` 猜测语义。
-
-```go
-type PopoverPlacement uint8
-
-const (
-    PopoverPlacementPoint PopoverPlacement = iota
-    PopoverPlacementBottom
-)
-
-// Popover 接口中的定位部分
-Placement() PopoverPlacement
-SetPlacement(PopoverPlacement)
-Position() geometry.Point
-SetPosition(geometry.Point)
-Show() error
-```
-
-| 模式 | 输入含义 | 首版使用者 |
-|---|---|---|
-| Point（默认） | Position 为主体首选左上角，使用 anchor 局部 DIP | 普通 Popover、PopoverMenu.ShowAt |
-| Bottom | 完整 anchor 矩形，下方左对齐优先，允许翻转和平移 | MenuButton、widgets.DropDown |
+Popover 和 SharedPopover 的 [定位与避让](DesignPopup.md#定位与避让) 接口一致。
+Placement 是 Manual、Top、Bottom、Left 或 Right，Offset 在所有方向上生效。
+AutoAdjust 默认关闭。以下工作区查询、平移、翻转和受限测量规则仅在显式开启时适用。
 
 ### 5.1 配置契约
 
-- `Placement()` 和 `Position()` 返回用户请求，不返回实际退避结果。
-- `SetPlacement` 保留 Position；未知枚举值归一为默认 Point。
-- `SetPosition` 保留 Placement；Bottom 模式保存但忽略该坐标，切回 Point 后恢复使用。
-- 两个 setter 重复设置相同有效值时不请求更新；对象销毁后不再修改配置。
+- 未知方向归一为 Manual。三个属性独立，getter 始终返回用户请求。
+- 重复设置相同有效值不请求更新，对象销毁后不再修改配置。
 - 隐藏时仅保存配置，不创建原生窗口或查询工作区。
-- 可见期间有效配置变化通过现有 RequestLayout 请求下一次布局，连续配置可合并；
-  Bottom 模式仅修改 Position 不触发布局，不重新 Show 或重建原生 Popup。
-- `Show` 每次重新解析锚点和工作区，使用最新配置；失败、Hide 及原生资源释放均保留配置。
-- Bottom 是首选方向，实际位置可以在锚点上方；本轮不增加实际方向查询。
+- 可见期间通过 RequestLayout 合并下一次布局，不重新 Show 或重建原生 Popup。
+- Show 每次解析锚点，按需查询工作区。失败、Hide 及原生资源释放均保留配置。
+- Manual 使用偏移后的点选择工作区。方向定位使用锚点矩形中心选择工作区，
+  按原方向或翻转方向构造主体，再加上相同的 Offset。最后按需滑移。
 
 定位配置与显示动作的分离参考 GTK4 文档：
 [set_position](https://docs.gtk.org/gtk4/method.Popover.set_position.html)（查阅版本 4.23.3）
 将位置解释为可翻转的偏好；[popup](https://docs.gtk.org/gtk4/method.Popover.popup.html)
-（查阅版本 4.23.4）负责显示。采用其职责分离，不引入完整方向、锚点矩形、对齐和偏移接口。
+（查阅版本 4.23.4）负责显示。采用其职责分离，锚点子矩形保留为内部能力。
 
 ### 5.2 调用方与内部状态
 
-MenuButton 明确请求 Bottom，PopoverMenu.ShowAt 明确请求 Point；透明创建失败后
+菜单、DropDown 与 Tooltip 显式开启 AutoAdjust。MenuButton 请求 Bottom，PopoverMenu.ShowAt 请求 Manual；透明创建失败后
 替换为不透明 Popover 时重新应用同一策略和坐标。DropDown 打开时确保其 Popover
 为 Bottom，然后统一调用 Show；重复配置已有策略是无副作用的。
 
 删除 ShowBelow，不保留别名；该方法尚未发布。UI 继续复用控件行为，不增加
 定位状态机或修改 Root / BuildContext。
 
-普通 Popover 点定位继续有效，可进行工作区内平移及尺寸约束；没有明确方向语义时，
+普通 Popover 使用 Manual 并开启 AutoAdjust 时，可进行工作区内平移及尺寸约束；没有明确方向语义时，
 不猜测向上或向下翻转。
 
 内部必须分别保存：
@@ -340,7 +317,7 @@ GTK 4.18.6 的 [popup layout helper](https://github.com/GNOME/gtk/blob/4.18.6/gd
 - 原生表面的位置为退避后主体位置减去阴影左上占位。
 - 根 Widget 仍安排在表面内的 bodyRect。
 - Widget 输入沿用现有局部坐标转换，不重复减去桌面退避偏移。
-- 阴影／圆角外侧的模态关闭行为保持不变。
+- 表面内的阴影和圆角区域由具体控件解释。
 - 不增加 Painter 接口，不改变阴影算法或应用样式。
 
 ## 7. 创建、更新与原生尺寸反馈

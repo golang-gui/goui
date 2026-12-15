@@ -21,7 +21,8 @@ Window 与普通 Popover 的私有共享子槽各缓存一个普通 `*popover`�
 
 保留 `NewPopover(anchor, options)` 和 `NewSharedPopover(anchor)`；两者增加 SetAnchor。
 构造、SetAnchor 不创建原生资源，锚点可为 nil 或尚未挂载，Show 校验并返回失败。
-其他内容、样式、位置、Placement、Modal、AutoDismiss、输入和信号接口保持原有用途。
+空样式名使用无装饰表面，内容占用完整分配。每次切换客户端重新应用样式名，包括空值。
+显式选择 `popover` 可以使用主题定义的外壳。
 
 跨控件尺寸关系使用 `gui.MapSize(from, to, size)`，Popover 不提供专用锚点尺寸查询。
 共享客户端的内容在 Show 中挂载到实际 Root，隐藏测量前先建立所属 Surface 和内容倍率，
@@ -33,7 +34,7 @@ Popup、Painter 和当前内容，重新测量、分配和定位。详见
 
 SetAnchor 设置不同锚点时先更新请求配置，再结束旧显示，不自动重新显示。Closed 回调
 可以显式 Show，此时使用新配置；旧清理不得覆盖回调产生的新显示。相同锚点不操作。
-不重置 Position、Placement、样式和内容。解除旧锚点的卸载连接。
+不重置 Offset、Placement、AutoAdjust、样式和内容。解除旧锚点的卸载连接。
 
 ## Popover 的资源归属
 
@@ -56,6 +57,8 @@ SetAnchor 设置不同锚点时先更新请求配置，再结束旧显示，不�
 
 共享槽记录缓存 Popover、当前客户端、保留内容的客户端、请求代次和过渡状态。首次
 SharedPopover.Show 才创建。每次显示都完整设置当前内容、锚点和全部配置，含默认值。
+OutsidePress 和 OwnerFocus 只交给对应显示实例的客户端。监听器切换客户端或重开后，
+剩余监听器不会向新的显示实例转发旧事件。具体语义见 [输入与焦点](DesignPopup.md#输入与焦点)。
 
 B 替换 A：校验目标和模态准入 → Hide A → 完成关闭通知 → 检查代次 → 卸载旧内容 →
 应用 B 配置及内容 → 调用普通 Popover.Show。若 A.Closed 打开 C，B 取消并保留 C。
@@ -93,7 +96,11 @@ DirectComposition 解除旧 Visual 内容并 Commit/WaitForCommitCompletion，�
 SharedPopover 的 Auto 使用所属 Surface 的创建默认值；嵌套时沿用父 Popover 的
 实际承载，不向菜单、DropDown 或 Tooltip 增加单独配置。
 
-Native 创建阶段保留透明能力协商。Popup 或其 Painter 创建返回 ErrUnsupported /
+空样式的客户端需要透明表面。若上一客户端留下了不透明 Native 回退资源，下次显示
+空样式客户端时保留逻辑 Root，释放不兼容的呈现资源，重新申请透明目标。透明 Native
+不可用时，独立浮层可以直接使用 Overlay。已经显示的原生目标不会随样式变化切换。
+
+带样式的客户端在 Native 创建阶段保留透明能力协商。Popup 或其 Painter 创建返回 ErrUnsupported /
 ErrUnavailable 时，先尝试不透明 Native；仍不可用时，独立浮层可降级为 Overlay，
 恢复原透明意图，并按 owner 客户区及安全区重新测量定位。失败候选的回调先失效，
 再释放原生资源。普通创建错误、布局、定位和 Show 错误不触发降级；已显示 Native

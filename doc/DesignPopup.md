@@ -7,12 +7,28 @@
 普通 `gui.Overlay` 仍是布局容器，其子控件属于普通 Widget 树；Popover 的 Overlay
 呈现是 GUI 内核的浮层承载，不要求应用更换或包装自己的根 Widget。
 
+## 默认表面与显式外观
+
+Popover 与 SharedPopover 的空样式名表示无装饰。内容决定自然尺寸，使用完整表面。
+即使主题定义了 `popover` 规则，也不会自动填充背景、画边框或阴影、预留圆角安全区。
+内容树内部遵守 [ClipMode](DesignWidgetPainter.md#4-自动遍历)。允许外扩的子项也不能
+画出浮层表面。Overlay 未绘制的区域保留 Owner；Native 的透明目标清空为透明黑。
+视觉透明不会扩大输入穿透范围。
+
+需要原有外观时显式调用 `SetStyleName("popover")`。PopoverMenu、Tooltip 和 DropDown
+分别选择 `menu`、`tooltip` 和 `drop-down-popup`，继续使用已有装饰几何。
+`SetStyleName("")` 移除外壳并重新测量。显示中的样式变化不替换已创建的呈现资源。
+
+[Qt Quick Controls Popup](https://doc.qt.io/qt-6/qml-qtquick-controls-popup.html#popupType-prop)
+从 Qt 6.8 提供独立的 popupType 选择。GOUI 同样将呈现选择和外观分开，保留现有
+Widget 内容和显式样式，不为浮层增加另一棵背景控件树。
+
 ## 职责
 
 | 部分 | 职责 |
 | --- | --- |
 | PopoverMenu | 菜单模型、行布局、选择、激活、键盘导航、子菜单关系 |
-| Popover | Root、锚点、定位、外壳、逻辑焦点、模态、关闭和生命周期 |
+| Popover | Root、锚点、定位、外壳、逻辑焦点、模态、输入通知和生命周期 |
 | 私有外壳几何 | 主体、安全内容区、阴影占位和圆角主体命中 |
 | 私有呈现实现 | 实际目标、资源所有权、尺寸与位置提交、显示和绘制调度 |
 | SharedPopover | 客户端仲裁、最近呈现宿主的缓存、替换及句柄失效 |
@@ -39,7 +55,7 @@ type PopoverOptions struct {
 }
 ```
 
-`NewPopover(anchor, options)` 复制配置，nil 使用 Auto 和不透明外壳；构造不创建
+`NewPopover(anchor, options)` 复制配置，nil 和零值使用 Auto 和不透明表面；构造不创建
 呈现资源。承载没有运行时 setter，非法枚举由 Show 返回错误。
 
 宿主在创建时指定默认偏好：
@@ -82,20 +98,76 @@ UI 提供 WindowView.PopoverPresentation 与 SurfaceView.PopoverPresentation，�
 SharedPopover 保持 `NewSharedPopover(anchor)`，不增加每个菜单／下拉的承载开关。
 位于 Overlay Popover 内的菜单和下拉自然复用 Overlay 路径。普通 Popover 不占用共享槽。
 
-Transparent 独立于承载选择。不透明配置保持矩形外壳；透明配置允许圆角和外围阴影。
+Transparent 独立于承载选择和外观。默认不透明；需要透明表面时显式设置
+`PopoverOptions{Transparent: true}`。不透明的原生表面应指定背景样式或由内容完整覆盖。
 Native 要求原生 Alpha 能力，Overlay 使用正常 Alpha 合成，不要求 owner 自身透明。
-框架共享浮层保留 Native 创建阶段的透明／不透明协商，菜单不负责重试。
+带样式的共享浮层保留 Native 创建阶段的透明／不透明协商，空样式的客户端需要支持透明的承载。
+
+## 定位与避让
+
+Popover 和 SharedPopover 使用相同的定位接口。Placement 指定首选方向，
+Offset 表达 Anchor 局部 DIP 偏移，AutoAdjust 独立控制是否允许自动避让。
+
+```go
+type PopoverPlacement uint8
+
+const (
+    PopoverPlacementManual PopoverPlacement = iota
+    PopoverPlacementTop
+    PopoverPlacementBottom
+    PopoverPlacementLeft
+    PopoverPlacementRight
+)
+```
+
+两个接口均提供以下方法。
+
+```go
+Placement() PopoverPlacement
+SetPlacement(PopoverPlacement)
+Offset() geometry.Point
+SetOffset(geometry.Point)
+AutoAdjust() bool
+SetAutoAdjust(bool)
+```
+
+| Placement | 零偏移时的首选位置 |
+| --- | --- |
+| Manual（默认） | 以 Anchor 左上角为坐标原点，直接指定主体左上角 |
+| Top | Anchor 上方，左边缘对齐 |
+| Bottom | Anchor 下方，左边缘对齐 |
+| Left | Anchor 左侧，上边缘对齐 |
+| Right | Anchor 右侧，上边缘对齐 |
+
+Offset 默认为零，X 向右、Y 向下。翻转只改变首选方向，偏移仍按原坐标轴应用。Anchor 移动时跟随定位。重新测量、切换方向和
+避让均从当前配置重新计算，不把实际位置、原生取整结果或受限尺寸回写为下一次的首选值。
+SharedPopover 每次切换客户端时完整应用三项属性，包括零值。
+
+- AutoAdjust 默认关闭。按指定方向和偏移定位，不查询工作区进行退避，也不主动依据
+  SafeArea 缩小内容。Overlay 仍受宿主绘制边界限制，Native 仍受原生表面限制。
+- 开启后，Native 使用目标显示器工作区，Overlay 使用 Owner 客户区内的有效安全区域。
+  Manual 允许平移和限制尺寸，方向定位还允许翻转。空间不足时优先保留主体内容，
+  仅对可裁减的装饰收缩占位。受限内容由控件决定是否滚动。
+- Position 和 SetPosition 迁移为 Offset 和 SetOffset。原 PopoverPlacementPoint
+  需要保留边缘退避时使用 Manual 并开启 AutoAdjust。原 Bottom 调用方也需显式开启避让。
+
+| 场景 | Placement | AutoAdjust |
+| --- | --- | --- |
+| 右键菜单 | Manual，偏移为触发点 | 开启 |
+| MenuButton、Tooltip、DropDown | Bottom | 开启 |
+| 子菜单 | Right 或 Left | 开启 |
+| 需精确定位的文本操作工具栏、选择手柄 | Manual，由编辑器计算位置 | 关闭 |
 
 ## 几何与布局
 
-所有公共几何都是 DIP。Position 是 anchor-local 的主体原点，不包含阴影；
+所有公共几何都是 DIP。定位以主体为准，不包含阴影。
 内部转换到 owner-local，Widget 绘制和 Snapshot 保持各自 Root-local 坐标。
 
-Show 解析当前 owner 和可用区域，测量内容、计算阴影、提交尺寸、完成排列和定位。
+Show 解析当前 owner，按需查询可用区域，测量内容、计算阴影、提交尺寸、完成排列和定位。
 Native 的布局尺寸来自 SizeEvent／ClientSize 的实际观察；Overlay 使用 GUI 分配，
 不伪造原生 SizeEvent 或独立 backing 的观测。
 
-Native 使用已有 WorkAreaAt 查询和桌面边缘退避。Overlay 限制在 owner 客户区；
+开启 AutoAdjust 时，Native 使用已有 WorkAreaAt 查询和桌面边缘退避。Overlay 限制在 owner 客户区；
 宿主提供 WindowSafeArea 时使用其有效区域。不支持该能力时使用客户区，暂不可用
 或没有可用区域时返回错误；不把 SafeArea 解释为 IME 遮挡。
 
@@ -133,9 +205,36 @@ Overlay Show 请求 owner 帧，不嵌套同步绘制；替换客户端不会把
 
 ## 输入与焦点
 
-Popover 不抢原生焦点。Modal 控制 owner 输入独占，AutoDismiss 独立控制关闭请求；
-两者默认 false。外部按下、Escape 和 owner 失活按既有策略发出请求，由使用者决定 Hide。
-Closed 表示本次显示已结束，每次结束只发出一次。
+Popover 不抢原生焦点。Modal 控制 owner 输入独占，默认关闭。
+使用方通过信号决定何时调用 Hide 或 Destroy。
+
+两个接口提供相同的信号方法：
+
+```go
+ConnectOutsidePress(func(events.PointerEvent)) signal.Handle
+ConnectOwnerFocus(func(bool)) signal.Handle
+ConnectClosed(func()) signal.Handle
+```
+
+| 信号 | 语义 |
+| --- | --- |
+| OutsidePress | 显示期间，Owner 输入路由观察到表面外的 PointerDown。事件位置为 Owner 局部 DIP，涵盖鼠标、触摸和笔。Anchor 不自动豁免。 |
+| OwnerFocus | 显示期间，Owner 窗口获得或失去焦点，参数为新的焦点状态。编辑器等 Widget 间的焦点转移不触发此信号。 |
+| Closed | 一次显示实际结束后通知一次。重复隐藏已隐藏的表面不发出通知。 |
+
+OutsidePress 只覆盖 Owner 能观察的输入，不承诺跨窗口全局监听。已由其他浮动表面
+独立处理且未进入该 Owner 路由的按下不重复通知。表面内部的阴影和透明角由内容自行判断。
+
+模态与非模态均可观察外部按下。模态阻断底层交互，即使回调同步关闭表面，该次按下
+及其后续序列也不能激活底层控件。非模态允许原交互正常继续，回调改变控件树后须检查
+原目标是否仍有效，不能将同一次按下重新投递给新目标。信号没有消费或否决返回值。
+
+外部按下、Owner 失焦和 Escape 均不自动关闭。Escape 走已有键盘事件分发，遵守焦点、
+模态范围和已处理状态。非模态表面不因此接管 Owner 的键盘输入。
+
+Owner 销毁、Anchor 脱离有效树、呈现宿主消失或模态范围失效时，框架负责结束失效的
+显示并清理资源。回调可能隐藏、销毁、重新显示或替换客户端，后续处理须核对显示实例。
+SharedPopover 的输入和焦点通知仅交付对应显示实例，Closed 归属实际结束显示的客户端。
 
 Native 内容由自身表面接收指针事件。Overlay 输入先在真实 Surface 入口确定逻辑 Root，
 转换局部坐标后进入原有 EventDispatcher／EventController。不存在语义动作旁路。
@@ -146,6 +245,9 @@ Native 内容由自身表面接收指针事件。Overlay 输入先在真实 Surf
 - 键盘由 owner 转发给当前模态目标。非模态菜单由获得焦点的 anchor 明确转发。
 - 模态父 Popover 内的 modeless 菜单只能在父层当前按键分发范围内由焦点 anchor 转发；
   直接调用子层公开输入入口不能绕过模态所有权。
+- Native 和 Overlay 都只允许当前模态层及其子层接收指针、滚轮和原生手势。
+  按下父面板只向当前模态子层发出 OutsidePress，这次按下及后续抬起不会激活父控件。
+- owner 焦点事件从上到下依次通知当时可见的浮层。回调中新建或重开的浮层不接收旧事件。
 - 嵌套模态子层关闭后恢复最近仍可用的模态父层，不建立独立弹层的全局模态栈。
 
 CommitText 保持向有效逻辑焦点提交确认文本的能力，不表示原生 Popup IME 或移动
