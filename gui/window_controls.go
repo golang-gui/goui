@@ -170,6 +170,7 @@ func (b *captionButton) decorationBrush(c color.Color) graphics.Color {
 // Window arranges its tree from Chrome's resolved observation. Chrome never
 // reaches into this object; query and information signals carry the geometry.
 func (c *windowControls) layout() {
+	defer c.syncMapping()
 	bounds := c.info.ControlsBounds
 	visible := c.info.Controls == ChromeControlsCustom && !emptyRect(bounds)
 	if !visible {

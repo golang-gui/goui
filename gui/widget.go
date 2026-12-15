@@ -137,6 +137,8 @@ type Widget interface {
 
 	ConnectMount(func()) signal.Handle
 	ConnectUnmount(func()) signal.Handle
+	ConnectMap(func()) signal.Handle
+	ConnectUnmap(func()) signal.Handle
 
 	// Snapshot describes semantic content and state, not the concrete widget
 	// type or all layout details. See WidgetInfo for visibility and input limits.
@@ -194,6 +196,8 @@ type WidgetBase struct {
 	maxWidth, maxHeight float32 // self size preference; 0 = unbounded
 	mainWeight          float32 // main-axis extra-space share in a linear parent; 0 = hug
 	cursor              Cursor
+	mapped              bool
+	mapping             *signal.Signal1[bool]
 	mount               signal.Signal0
 	unmount             signal.Signal0
 	focusedSignal       signal.Signal1[bool]
@@ -273,22 +277,29 @@ func (w *WidgetBase) Visible() bool {
 }
 
 func (w *WidgetBase) SetVisible(visible bool) {
-	hidden := !visible
-	if w.hidden != hidden {
-		w.hidden = hidden
-		root := w.root()
-		modalChanged(root)
-		defer ensureModalRoot(root)
-		if hidden {
-			cancelTooltipSubtree(w.root(), w.self)
-			cancelGestureSubtree(w.root(), w.self)
-			if h, ok := w.root().(EventTarget); ok && focusWithin(h, w) {
-				clearSubtreeFocus(h, w)
-			}
-		}
-		w.RequestLayout()
-		w.requestSemanticUpdate()
+	if w.Visible() == visible {
+		return
 	}
+	w.hidden = !visible
+	defer w.syncMapping()
+	root := w.root()
+	modalChanged(root)
+	defer ensureModalRoot(root)
+	if w.hidden {
+		cancelTooltipSubtree(root, w.self)
+		cancelGestureSubtree(root, w.self)
+		if h, ok := root.(EventTarget); ok && focusWithin(h, w) {
+			clearSubtreeFocus(h, w)
+		}
+	} else if h, ok := root.(modalHost); ok && h.FocusedWidget() == nil {
+		if scope := modalScopeOf(h); scope != nil && w.isDescendant(w.self, scope.widget) {
+			// Revealing the content of an active scope can restore focus without
+			// changing the scope itself.
+			h.rootState().modal.pending = true
+		}
+	}
+	w.RequestLayout()
+	w.requestSemanticUpdate()
 }
 
 func (w *WidgetBase) Focusable() bool {
@@ -776,7 +787,7 @@ func IsDrawable(widget Widget) bool {
 
 func allocatedWidgetClip(widget Widget, clip geometry.Rectangle) (widgetOrigin, geometry.Rectangle) {
 	base := widget.base()
-	if base.destroyed || base.unmounting || !widget.Visible() {
+	if base.destroyed || base.unmounting || !windowVisible(widget) {
 		return widgetOrigin{}, geometry.Rectangle{}
 	}
 	var origin widgetOrigin
@@ -821,6 +832,82 @@ func (w *WidgetBase) ConnectMount(fn func()) signal.Handle {
 
 func (w *WidgetBase) ConnectUnmount(fn func()) signal.Handle {
 	return w.unmount.Connect(fn)
+}
+
+// IsVisible reports whether the widget and all its ancestors have Visible set.
+// The widget need not be attached to a host.
+func IsVisible(widget Widget) bool {
+	if widget == nil {
+		return false
+	}
+	for ; widget != nil; widget = widget.Parent() {
+		if !widget.Visible() {
+			return false
+		}
+	}
+	return true
+}
+
+// IsMapped reports whether the mounted widget participates in presentation.
+// Allocation, scrolling, clipping and occlusion do not affect mapping.
+func IsMapped(widget Widget) bool { return widget != nil && widget.base().mapped }
+
+// ConnectMap observes entry into presentation, before layout is guaranteed.
+func (w *WidgetBase) ConnectMap(fn func()) signal.Handle { return w.connectMapping(true, fn) }
+
+// ConnectUnmap observes departure from presentation, before Unmount if detached.
+func (w *WidgetBase) ConnectUnmap(fn func()) signal.Handle { return w.connectMapping(false, fn) }
+
+func (w *WidgetBase) connectMapping(mapped bool, fn func()) signal.Handle {
+	if w.mapping == nil {
+		w.mapping = new(signal.Signal1[bool])
+	}
+	return w.mapping.Connect(func(state bool) {
+		// Earlier listeners may have reversed this transition.
+		if state == mapped && w.mapped == state {
+			fn()
+		}
+	})
+}
+
+func syncRootMapping(widget Widget) {
+	if widget != nil {
+		widget.base().syncMapping()
+	}
+}
+
+func (w *WidgetBase) canMap() bool {
+	if w.self == nil || w.destroyed || w.unmounting || !windowVisible(w.self) {
+		return false
+	}
+	if parent := w.parentWidget; parent != nil && parent.base().self != nil {
+		return IsMapped(parent)
+	}
+	root := w.root()
+	if host, ok := root.(interface{ Visible() bool }); ok {
+		return host.Visible()
+	}
+	return root != nil
+}
+
+func (w *WidgetBase) syncMapping() {
+	mapped := w.canMap()
+	if mapped == w.mapped {
+		return
+	}
+	w.mapped = mapped
+	if w.mapping != nil {
+		w.mapping.Emit(mapped)
+	}
+	// A listener may detach, destroy or reverse the transition.
+	if w.mapped != mapped || w.self == nil {
+		return
+	}
+	for _, child := range slices.Clone(w.children) {
+		if child.Parent() == w.self {
+			child.base().syncMapping()
+		}
+	}
 }
 
 func (w *WidgetBase) requestSemanticUpdate() {
@@ -976,6 +1063,7 @@ func (w *WidgetBase) setParentInLayout(child, parent Widget, layoutOwner *Widget
 	}
 	w.updateEnabled()
 	if !rootChanged && oldRoot != nil {
+		w.syncMapping()
 		if h, ok := oldRoot.(EventTarget); ok && focusWithin(h, child.base()) {
 			focused := h.FocusedWidget()
 			if !h.SetFocusedWidget(focused) && h.FocusedWidget() == focused {
@@ -1131,7 +1219,7 @@ func (w *WidgetBase) destroy(widget Widget) {
 }
 
 func (w *WidgetBase) emitMountSubtree(widget Widget) {
-	if widget == nil || widget.base() != w || w.destroyed {
+	if widget == nil || widget.base() != w || w.destroyed || w.self != nil {
 		return
 	}
 	w.self = widget
@@ -1144,7 +1232,8 @@ func (w *WidgetBase) emitMountSubtree(widget Widget) {
 		}
 	}
 	w.mount.Emit()
-	if w.destroyed || widget.Root() == nil {
+	w.syncMapping()
+	if w.destroyed || w.self != widget || widget.Root() == nil {
 		return
 	}
 	for _, child := range slices.Clone(w.children) {
@@ -1155,10 +1244,11 @@ func (w *WidgetBase) emitMountSubtree(widget Widget) {
 }
 
 func (w *WidgetBase) emitUnmountSubtree(widget Widget) {
-	if widget == nil || widget.base() != w || w.unmounting {
+	if widget == nil || widget.base() != w || w.self == nil || w.unmounting {
 		return
 	}
 	w.unmounting = true
+	w.syncMapping()
 	modalChanged(w.root())
 	if w.modal != nil {
 		w.modal.unmount()
@@ -1607,15 +1697,17 @@ func enabledAncestor(widget Widget) Widget {
 }
 
 // windowVisible is the common layout, paint, picking and focus participation
-// gate. External presentation keeps the widget mounted and its Visible setting.
+// gate. A composite may keep its public visibility preference while hiding
+// its underlying WidgetBase. External presentation also keeps it mounted.
 func windowVisible(widget Widget) bool {
-	return widget != nil && widget.Visible() && !widget.base().windowHidden
+	return widget != nil && widget.Visible() && !widget.base().windowHidden && !widget.base().hidden
 }
 func (w *WidgetBase) setWindowHidden(hidden bool) {
 	if w.windowHidden == hidden {
 		return
 	}
 	w.windowHidden = hidden
+	defer w.syncMapping()
 	if hidden {
 		cancelTooltipSubtree(w.root(), w.self)
 		cancelGestureSubtree(w.root(), w.self)

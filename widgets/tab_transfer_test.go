@@ -574,6 +574,7 @@ type detachTestWindow struct {
 
 func (w *detachTestWindow) Widget() gui.Widget { return w.widget }
 
+func (*detachTestWindow) Visible() bool  { return true }
 func (*detachTestWindow) RequestLayout() {}
 
 func (*detachTestWindow) RequestPaint() error                        { return nil }

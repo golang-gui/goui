@@ -248,6 +248,8 @@ type Widget interface {
     RequestLayout()
     ConnectMount(func()) signal.Handle
     ConnectUnmount(func()) signal.Handle
+    ConnectMap(func()) signal.Handle
+    ConnectUnmap(func()) signal.Handle
 
     Snapshot() WidgetInfo
 }
@@ -1151,6 +1153,8 @@ Constructed -> Mounted -> Unmounted
 type Widget interface {
     ConnectMount(func()) signal.Handle
     ConnectUnmount(func()) signal.Handle
+    ConnectMap(func()) signal.Handle
+    ConnectUnmap(func()) signal.Handle
 }
 ```
 
@@ -1169,6 +1173,13 @@ type Widget interface {
 - `Destroy` 暂不作为公开 `Widget` 方法，窗口销毁和后续 View reconciler 使用 GUI 内部销毁流程清理控件树；
 - 控件被 unmount 或内部销毁时，如果它或其子树持有焦点，窗口需要清除焦点；
 - 控件被 unmount 或内部销毁时，`EventDispatcher` 需要清理 hover path、pressed 等与该子树相关的临时输入状态。
+
+呈现生命周期独立于挂载，挂载期间可以多次进入和退出呈现。
+
+- `Visible()` 只读自身设置。`gui.IsVisible(w)` 检查自身及祖先设置，未挂载也可能为真。
+- `gui.IsMapped(w)` 表示已挂载、宿主可见且整条祖先链允许在宿主内呈现。窗口显示或隐藏、Popover 打开或关闭、同一 Root 内移入隐藏容器都可能改变它。
+- Map 在自身 Mount 后触发，Unmap 在自身 Unmount 前触发。回调读取到新映射状态，连接时不补发。映射不保证布局完成或已绘制第一帧。
+- 遮挡、零尺寸和滚动裁剪不改变映射。需要判断当前分配和裁剪区域时使用 `gui.IsDrawable`。
 
 控制器生命周期：
 
