@@ -94,7 +94,7 @@ func NewMenuButton() *MenuButton {
 	keys.SetPhase(PhaseCapture)
 	keys.ConnectKeyDown(b.menuKey)
 	b.AddEventController(keys)
-	addButtonKeys(b, b.openMenu)
+	b.AddEventController(newButtonKeys(b, func(events.Key) { b.openMenu() }))
 	return b
 }
 

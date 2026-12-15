@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/layout"
@@ -77,6 +78,180 @@ func TestButtonKeyboardActivationAfterTab(t *testing.T) {
 			button.ConnectClicked(win.Destroy)
 			button.ConnectClicked(func() { t.Fatal("callback ran after destruction") })
 			press(0, false)
+		})
+	}
+}
+
+func TestButtonKeyboardFeedback(t *testing.T) {
+	for _, key := range []events.Key{events.KeySpace, events.KeyEnter} {
+		t.Run(fmt.Sprint(key), func(t *testing.T) {
+			q := newTimerTestQueue(t)
+			win := testWindowWithSurface(&window{})
+			win.app = q.app
+			defer win.Destroy()
+			b := NewButton()
+			win.SetWidget(b)
+			clicks := 0
+			b.ConnectClicked(func() {
+				clicks++
+				if !b.State().Has(style.Pressed | style.FocusVisible) {
+					t.Fatal("点击回调未观察到按下及键盘焦点")
+				}
+			})
+			_ = win.DispatchEvent(shortcutPress(events.KeyTab, 0))
+			down := func() { _ = win.DispatchEvent(shortcutPress(key, 0)) }
+			up := func() {
+				_ = win.DispatchEvent(events.KeyEvent{EventType: events.KeyUp, Key: key, Modifiers: events.ModifierShift})
+			}
+			down()
+			q.advance(20 * time.Millisecond)
+			up()
+			q.advance(43 * time.Millisecond)
+			if clicks != 1 || !b.State().Has(style.Pressed) || len(q.posts) != 0 {
+				t.Fatal("短按应立即点击并从按下起保留 64ms 反馈")
+			}
+			q.advance(time.Millisecond)
+			q.dispatch(t)
+			if b.State().Has(style.Pressed) || !b.FocusVisible() || clicks != 1 {
+				t.Fatal("短按结束后应只保留焦点")
+			}
+
+			// 上一轮定时唤醒已投递，新按下必须使其失效。
+			down()
+			up()
+			q.advance(64 * time.Millisecond)
+			down()
+			q.dispatch(t)
+			q.advance(time.Second)
+			_ = win.DispatchEvent(events.KeyEvent{EventType: events.KeyDown, Key: key, Repeat: true})
+			_ = win.DispatchEvent(events.KeyEvent{EventType: events.KeyUp, Key: events.KeyA})
+			if clicks != 3 || !b.State().Has(style.Pressed) {
+				t.Fatal("长按被旧回调或其他键打断，或发生重复点击")
+			}
+			up()
+			if clicks != 3 || b.State().Has(style.Pressed) || len(q.s.queue) != 0 {
+				t.Fatal("长按松开未立即结束")
+			}
+		})
+	}
+}
+
+func TestButtonKeyboardFeedbackCancellation(t *testing.T) {
+	for _, action := range []string{"转移焦点", "窗口失焦", "隐藏", "禁用", "卸载", "销毁"} {
+		t.Run(action, func(t *testing.T) {
+			for _, released := range []bool{false, true} {
+				q := newTimerTestQueue(t)
+				win := testWindowWithSurface(&window{})
+				win.app = q.app
+				defer win.Destroy()
+				b := NewButton()
+				group := NewButtonGroup()
+				group.AddChild(b)
+				group.AddChild(NewButton())
+				win.SetWidget(group)
+				_ = win.DispatchEvent(shortcutPress(events.KeyTab, 0))
+				_ = win.DispatchEvent(shortcutPress(events.KeySpace, 0))
+				if released {
+					_ = win.DispatchEvent(events.KeyEvent{EventType: events.KeyUp, Key: events.KeySpace})
+				}
+				if !b.State().Has(style.Pressed) {
+					t.Fatal("未建立反馈")
+				}
+				switch action {
+				case "转移焦点":
+					_ = win.DispatchEvent(shortcutPress(events.KeyTab, 0))
+				case "窗口失焦":
+					_ = win.DispatchEvent(events.FocusEvent{Focused: false})
+				case "隐藏":
+					group.SetVisible(false)
+				case "禁用":
+					group.SetEnabled(false)
+					group.SetEnabled(true)
+				case "卸载":
+					win.SetWidget(nil)
+				case "销毁":
+					win.Destroy()
+				}
+				if b.State().Has(style.Pressed) || len(q.s.queue) != 0 {
+					t.Fatalf("取消后仍保留键盘反馈，已松开=%v", released)
+				}
+			}
+		})
+	}
+}
+
+func TestButtonKeyboardFeedbackInPopover(t *testing.T) {
+	for _, action := range []string{"窗口失焦", "结束模态"} {
+		t.Run(action, func(t *testing.T) {
+			p, _, _, app := placementFixture(t, geometry.Rect(0, 0, 1000, 1000))
+			win := app.windows[0]
+			b := NewButton()
+			p.SetWidget(b)
+			p.SetModal(true)
+			if err := p.Show(); err != nil {
+				t.Fatal(err)
+			}
+			_ = win.DispatchEvent(shortcutPress(events.KeyTab, 0))
+			_ = win.DispatchEvent(shortcutPress(events.KeyEnter, 0))
+			if !b.State().Has(style.Pressed) {
+				t.Fatal("弹层内未建立键盘反馈")
+			}
+			if action == "窗口失焦" {
+				_ = win.DispatchEvent(events.FocusEvent{Focused: false})
+			} else {
+				p.SetModal(false)
+			}
+			if b.State().Has(style.Pressed) || !b.Focused() || !p.Visible() {
+				t.Fatal("弹层不再接收按键时应取消反馈并保留逻辑焦点")
+			}
+		})
+	}
+}
+
+func TestButtonKeyboardAndPointerFeedback(t *testing.T) {
+	for _, touch := range []bool{false, true} {
+		t.Run(fmt.Sprintf("touch=%t", touch), func(t *testing.T) {
+			q := newTimerTestQueue(t)
+			win := testWindowWithSurface(&window{})
+			win.app = q.app
+			defer win.Destroy()
+			b := NewButton()
+			win.SetWidget(b)
+			b.Arrange(geometry.Rect(0, 0, 80, 30))
+			pointer := func(kind events.EventType) {
+				if touch {
+					touchInput(t, win, 1, kind, 10, 10)
+				} else {
+					_ = win.DispatchEvent(events.PointerEvent{EventType: kind, Button: events.PointerButtonLeft, Position: geometry.Point{X: 10, Y: 10}})
+				}
+			}
+			_ = win.DispatchEvent(shortcutPress(events.KeyTab, 0))
+			_ = win.DispatchEvent(shortcutPress(events.KeySpace, 0))
+			pointer(events.PointerDown)
+			pointer(events.PointerUp)
+			q.advance(time.Second)
+			if touch {
+				q.dispatch(t)
+			}
+			if !b.State().Has(style.Pressed) {
+				t.Fatal("指针反馈结束不应清除键盘按下状态")
+			}
+			_ = win.DispatchEvent(shortcutPress(events.KeyEnter, 0))
+			q.advance(time.Second)
+			_ = win.DispatchEvent(events.KeyEvent{EventType: events.KeyUp, Key: events.KeySpace})
+			if !b.State().Has(style.Pressed) {
+				t.Fatal("Enter 仍按住时释放 Space 不应清除反馈")
+			}
+			pointer(events.PointerDown)
+			q.advance(time.Second)
+			_ = win.DispatchEvent(events.KeyEvent{EventType: events.KeyUp, Key: events.KeyEnter})
+			if !b.State().Has(style.Pressed) {
+				t.Fatal("释放键盘不应清除指针反馈")
+			}
+			pointer(events.PointerUp)
+			if b.State().Has(style.Pressed) {
+				t.Fatal("全部松开后仍保留按下状态")
+			}
 		})
 	}
 }
@@ -157,6 +332,14 @@ func TestButtonFocusVisiblePixels(t *testing.T) {
 				check(210, color.RGBA{R: 210, G: 210, B: 210, A: 255}, 0)
 				_ = win.DispatchEvent(shortcutPress(events.KeyTab, 0))
 				check(210, softBorder, 2)
+				if kind.name == "Button" {
+					for _, key := range []events.Key{events.KeySpace, events.KeyEnter} {
+						_ = win.DispatchEvent(shortcutPress(key, 0))
+						check(180, softBorder, 2)
+						_ = win.DispatchEvent(events.KeyEvent{EventType: events.KeyUp, Key: key})
+						check(210, softBorder, 2)
+					}
+				}
 				_ = win.DispatchEvent(events.PointerEvent{EventType: events.PointerMove, Position: geometry.Point{X: 10, Y: 10}})
 				check(230, softBorder, 2) // Hover background is untouched.
 				_ = win.DispatchEvent(events.PointerEvent{EventType: events.PointerDown, Position: geometry.Point{X: 10, Y: 10}, Button: events.PointerButtonLeft, Buttons: events.PointerButtonLeftDown})
