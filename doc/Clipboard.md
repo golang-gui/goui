@@ -4,10 +4,21 @@
 macOS general pasteboard。复制一次可以发布同一内容的多个表示。纯文本编辑控件
 继续使用 `SetText` 和 `RequestText`。
 
-Android 通过 [ClipboardManager](https://developer.android.com/reference/android/content/ClipboardManager)
-读写系统纯文本。写入只接受单一 text/plain 表示，多格式写入返回 ErrUnsupported。
-读取时仅提取首个 ClipData.Item 已有的文本，不解析 URI、Intent 或其他表示。
-读取受系统焦点与隐私策略限制，系统未提供主剪贴内容时按缺失处理。打开编辑菜单不会读取内容。
+移动端同样通过 Application 访问系统剪贴板。服务引用可以在激活前取得，准备阶段
+对 GUI 服务的访问报告 `gui.ErrAppNotReady`。激活后同一引用指向原生服务，
+创建失败时保留原始错误。Activity 或 Scene 重建不替换应用级服务。
+
+| 写入内容 | Android | iOS |
+|---|---|---|
+| 纯文本 | 支持 | 支持 |
+| 纯文本与 HTML | 支持 | 支持 |
+| 仅 HTML | ErrUnsupported | 支持 |
+| 私有 MIME 字节 | ErrUnsupported | 支持，映射与 macOS 相同 |
+
+两端读取外部多项目剪贴板时都只取首项，缺失表示不会从其他项目补齐。
+写入时先验证整个组合，不支持时不会只提交其中一部分。移动系统的写入方法
+没有持久化回执，成功表示所有请求的表示已提交且原生调用未报告错误。
+系统策略仍可能拒绝或随后清除内容。GOUI 不通过读回来确认写入。
 
 ## 数据与接口
 
@@ -31,8 +42,8 @@ err := app.Clipboard().SetData(data)
 
 `SetData` 替换剪贴板，成功时发布所有表示。HTML 和私有表示先于纯文本写入，应用
 提供纯文本时，接收方可主动选择它。发布前校验类型名、文本编码、格式数与总字节数。类型名使用无参数的 MIME，最长 120 字节。
-空集合是无效写入，空字节或空文本可以作为已有表示写入。每次最多 32 种格式、64 MiB
-数据。Win32 或 AppKit 在清空后若拒绝接收数据，会返回错误。原生接口没有回滚承诺。
+空集合是无效写入，空字节或空文本可以作为已有表示写入。公共上限是 32 种格式、64 MiB
+数据，各平台另受原生限制。Win32 或 AppKit 在清空后若拒绝接收数据，会返回错误。原生接口没有回滚承诺。
 
 `RequestData(formats, callback)` 只读取指定格式。可在同一次结果中先解码私有片段，
 版本不兼容时使用 HTML 或文本。格式缺失以 `ok == false` 表示。没有任何匹配时回调
@@ -84,6 +95,32 @@ X11 未接入 clipboard manager 的退出交接和 `PRIMARY`，源进程退出�
 [NSPasteboard](https://developer.apple.com/documentation/appkit/nspasteboard) ·
 [changeCount](https://developer.apple.com/documentation/appkit/nspasteboard/changecount)
 
+### Android
+
+每次操作根据当前 Activity 获取 [ClipboardManager](https://developer.android.com/reference/android/content/ClipboardManager)。
+纯文本使用 `ClipData.newPlainText`，HTML 使用 `newHtmlText`，后者要求调用者提供纯文本。
+GOUI 对 UTF-8 HTML 片段预检 800 KiB 上限。Binder 事务还要传输纯文本和元数据，
+共享缓冲区可能使更小的写入失败。详见 [ClipData.Item](https://developer.android.com/reference/android/content/ClipData.Item)
+和 [Binder 大小限制](https://developer.android.com/reference/android/os/TransactionTooLargeException)。
+
+每次读取最多调用一次 `getPrimaryClip`。即使 ClipDescription 只声明 HTML，
+也检查同一 Item 中已有的文本。不将 URI、Intent 转换成字符串，不触发外部文件读取。
+系统因焦点或隐私策略返回 null 时按内容缺失处理，原生异常作为错误交付。
+Android 13 起系统通常显示复制预览，框架不重复提示。应用不应使用普通复制发布机密内容。
+
+### iOS
+
+在 UIKit 主线程使用 [UIPasteboard.general](https://developer.apple.com/documentation/uikit/uipasteboard)。
+纯文本使用 `string`，多格式通过 `setItems:options:` 一次发布一个字典。
+文本用 NSString，HTML 和私有字节用 NSData。读取只请求首项中的目标表示，
+不会枚举并加载全部内容。读取前后对比 [changeCount](https://developer.apple.com/documentation/uikit/uipasteboard/changecount)，
+检测到变化时丢弃结果。UIKit 可能在事件循环结束时才更新计数，因此无法保证发现所有并发替换。
+
+iOS 16 起跨应用的程序化读取可能触发系统授权。应用应在用户主动请求时读取。
+系统未提供内容且没有明确错误时按缺失处理。编辑器优先使用系统编辑菜单的标准
+Paste 命令，详见[文本编辑](DesignTextEditing.md)。系统授权行为见
+[Apple WWDC22](https://developer.apple.com/videos/play/wwdc2022/10096/)。
+
 ## 验证与范围
 
 [GUI 窗口用例](../tests/window/gui/clipboard/main.go) 与
@@ -97,4 +134,7 @@ X11 未接入 clipboard manager 的退出交接和 `PRIMARY`，源进程退出�
 逻辑测试和目标编译不能替代跨进程交互。待补验收见 [Plan](Plan.md#文本剪贴板与拖放)。
 
 原生图片和文件列表互通将在同一接口上扩展。位图与 PNG、文件管理器与路径列表需要
-各自完成原生映射与交互验收。移动端、富文本控件、剪贴板变更通知和延迟渲染留待后续。
+各自完成原生映射与交互验收。Android 私有字节交换、富文本控件、剪贴板变更通知和延迟渲染留待后续。
+
+[触摸文本编辑用例](../tests/window/gui/text_touch/main.go)提供移动端写入和核对按钮，
+可与长按菜单、其他应用以及只读和密码输入框一起验收。
