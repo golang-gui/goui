@@ -16,7 +16,7 @@ go run ./tests/window/platform/mobile_build package /absolute/app-config.json
 - `base`：创建仓库外最小 main，只依赖固定入口和 FFI；调用 `goui-base export`。
   输出 `output/base/base.json` 及原生必需包归档，仍使用原版 Go runtime/cgo。
 - `native`：运行 `go generate`，将 Go 中内嵌的原生测试参考、最小 iOS main、Java
-  Typography helper 生成到 `output/generated`；仅编译测试 probe、iOS main、UIKit SDK 协议元数据和 Dex。
+  Typography helper 生成到 `output/generated`；仅编译测试 probe、iOS main、UIKit SDK 协议与输入桥接和 Dex。
   Android/iOS 窗口、生命周期、软件呈现、EGL/EAGL 均由平台 Go 包实现。
 - `build`：消费匹配归档与链接输入，将普通 Go 源码链接为 libgoui.so 或 Probe。
   不执行 `go generate`、cgo 或 SDK 编译器。可把上一步组件传到其他构建主机运行。
@@ -59,9 +59,9 @@ Android 另配置 java、androidJar、d8、aapt2、signer、key、cert、apksign
 
 Android 测试通过 ProbeApplication 初始化测试环境，只采集独立参考数据。mobile_start 是有意独立的原生
 启动参考；其他例程使用正式平台实现。生产代码没有测试 getter 或 goui_host_* 协议。
-iOS 的 Scene 类为 GoUIScene；独立启动参考使用 ProbeScene。UIKit 生成器仅保留
-系统协议元数据，以使 Go 注册的类可以正式声明协议。元数据对象没有窗口或回调
-实现，也不进入 runtime 基座；iOS 消费链接需同时传 main.o、uikit.o、probe.o。
+iOS 的 Scene 类为 GoUIScene；独立启动参考使用 ProbeScene。UIKit 生成器保留
+系统协议元数据及文本输入所需的 UIKit 类型和结构体桥接。该对象独立于 runtime
+基座，iOS 消费链接需同时传 main.o、uikit.o、probe.o。
 
 每阶段记录日志、receipt 和产物 SHA-256。消费阶段检查已复用固定入口、未执行
 cgo、未改写应用源目录；另保留拒绝编译器 PATH 的调用记录作为独立证据。

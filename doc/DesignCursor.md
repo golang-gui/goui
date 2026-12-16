@@ -138,7 +138,7 @@ gui.WidgetBase       控件的光标属性:Cursor()/SetCursor(Cursor);显式 get
 
 ### 3.2 为什么无 handler / 无总线事件
 
-IME 要把 commit/preedit **上行**给控件,所以有 `InputMethodHandler`。光标是**纯下行输出**:框架决定形状 → 平台设置,没有需要回调的平台输出。因此 `platform.Cursor` 只有 `SetShape`/`Destroy`,形状同 `Painter`(纯输出、不碰事件总线)。
+IME 要把 commit/preedit **上行**给控件,所以有 `InputMethodClient.Apply`。光标是**纯下行输出**:框架决定形状 → 平台设置,没有需要回调的平台输出。因此 `platform.Cursor` 只有 `SetShape`/`Destroy`,形状同 `Painter`(纯输出、不碰事件总线)。
 
 ## 4. 解析规则:就近覆盖(nearest-wins)
 
