@@ -26,6 +26,7 @@ import (
 
 // Window adapts UIKit's content window without exposing a native host protocol.
 type Window struct {
+	im *inputMethod
 	*mobile.Window
 	editMenu         *editMenu
 	state            *nativeState
@@ -191,6 +192,9 @@ func (h *nativeState) focus(scene ui.UIScene, active bool) {
 	}
 	if h.ownsScene(scene) && h.bound != nil {
 		h.bound.Source().Focused(active && h.window.ID != 0 && h.window.IsKeyWindow())
+		if active && h.bound != nil && h.bound.im != nil && h.bound.im.requested && !h.bound.im.view.Valid() {
+			_ = h.bound.im.Show()
+		}
 	}
 }
 
@@ -351,6 +355,9 @@ func (h *nativeState) visibility() {
 func (h *nativeState) disconnect() {
 	if h.bound != nil {
 		h.bound.closeEditMenu()
+		if h.bound != nil && h.bound.im != nil {
+			h.bound.im.detach()
+		}
 	}
 	h.gpu.Lock()
 	h.allowed = false

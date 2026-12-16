@@ -32,7 +32,8 @@ func (w *Window) ShowEditMenu(request common.EditMenu) error {
 		return common.ErrUnavailable
 	}
 	view := h.view
-	m := &editMenu{request: request, view: view, acquired: !view.IsFirstResponder()}
+	editing := w.im != nil && w.im.view.Valid() && w.im.view.IsFirstResponder()
+	m := &editMenu{request: request, view: view, acquired: !editing && !view.IsFirstResponder()}
 	m.interaction = ui.UIEditMenuInteractionClassId.New(view)
 	if !m.interaction.Valid() {
 		return common.ErrUnavailable

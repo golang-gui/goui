@@ -195,9 +195,6 @@ func (*Platform) OpenPath(string) error { return common.ErrUnsupported }
 func (*Platform) NewPopup(common.Window, geometry.Size, events.EventHandler, common.PopupOptions) (common.Popup, error) {
 	return nil, common.ErrUnsupported
 }
-func (*Platform) NewInputMethod(common.Window) (common.InputMethod, error) {
-	return nil, common.ErrUnsupported
-}
 func (*Platform) NewCursor(common.Surface) (common.Cursor, error) { return nil, common.ErrUnsupported }
 func (*Platform) NewDragDrop(common.Surface) (common.DragDrop, error) {
 	return nil, common.ErrUnsupported
