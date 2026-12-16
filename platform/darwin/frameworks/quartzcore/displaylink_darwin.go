@@ -7,8 +7,8 @@ import (
 )
 
 var CADisplayLinkClassId CADisplayLinkClass
-var CADisplayLinkSel struct{ DisplayLinkWithTarget, AddToRunLoop, SetPaused, Invalidate, SetPreferredFrameRateRange objc.SEL }
-var message uintptr
+var CADisplayLinkSel struct{ DisplayLinkWithTarget, AddToRunLoop, SetPaused, Invalidate, SetPreferredFrameRateRange, Timestamp objc.SEL }
+var message, currentMediaTime uintptr
 
 type CADisplayLinkClass struct{ NSObjectClass }
 type CADisplayLink struct{ NSObject }
@@ -23,7 +23,12 @@ func initCADisplayLink() error {
 	CADisplayLinkSel.SetPaused = objc.RegisterName("setPaused:")
 	CADisplayLinkSel.Invalidate = objc.RegisterName("invalidate")
 	CADisplayLinkSel.SetPreferredFrameRateRange = objc.RegisterName("setPreferredFrameRateRange:")
+	CADisplayLinkSel.Timestamp = objc.RegisterName("timestamp")
 	var err error
+	currentMediaTime, err = cgo.Dlsym(cgo.RTLD_DEFAULT, "CACurrentMediaTime")
+	if err != nil {
+		return err
+	}
 	message, err = cgo.Dlsym(cgo.RTLD_DEFAULT, "objc_msgSend")
 	return err
 }
@@ -36,7 +41,11 @@ func (l CADisplayLink) AddToRunLoop(loop NSRunLoop, mode NSRunLoopMode) {
 	l.Send(CADisplayLinkSel.AddToRunLoop, loop.ID, mode.ID)
 }
 func (l CADisplayLink) SetPaused(value bool) { l.Send(CADisplayLinkSel.SetPaused, value) }
-func (l CADisplayLink) Invalidate()          { l.Send(CADisplayLinkSel.Invalidate) }
+func (l CADisplayLink) Timestamp() float64 {
+	return objc.Send[float64](l.ID, CADisplayLinkSel.Timestamp)
+}
+func CACurrentMediaTime() float64   { return cgo.CallRet[float64](currentMediaTime) }
+func (l CADisplayLink) Invalidate() { l.Send(CADisplayLinkSel.Invalidate) }
 func (l CADisplayLink) SetPreferredFrameRateRange(value CAFrameRateRange) {
 	cgo.Call(message, l.ID, CADisplayLinkSel.SetPreferredFrameRateRange, value)
 }

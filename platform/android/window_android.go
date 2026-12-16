@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"github.com/goexlib/cgo"
@@ -17,6 +18,7 @@ import (
 	"github.com/golang-gui/goui/platform/internal/androidruntime"
 	"github.com/golang-gui/goui/platform/internal/frame"
 	"github.com/golang-gui/goui/platform/internal/mobile"
+	"golang.org/x/sys/unix"
 )
 
 // Window owns the logical adapter independently of Activity/target replacement.
@@ -27,7 +29,7 @@ type Window struct {
 	visible       atomic.Bool
 	choreographer uintptr
 	paintToken    uintptr
-	paintCallback func()
+	paintCallback func(time.Time)
 	paintPacer    frame.Pacer
 }
 
@@ -188,7 +190,7 @@ func (h *nativeApplication) applyVisibility() {
 // cancelling deletes ownership immediately, and the later callback is harmless.
 var paintTokens = map[uintptr]*Window{}
 var nextPaintToken uintptr
-var choreographerCallback = cgo.NewCallback(func(_ int64, token uintptr) {
+var choreographerCallback = cgo.NewCallback(func(stamp int64, token uintptr) {
 	withNativeThread(func() {
 		w := paintTokens[token]
 		delete(paintTokens, token)
@@ -198,12 +200,17 @@ var choreographerCallback = cgo.NewCallback(func(_ int64, token uintptr) {
 		fn := w.paintCallback
 		w.paintToken, w.paintCallback = 0, nil
 		if fn != nil {
-			w.loop.Deliver(fn)
+			var ts unix.Timespec
+			var at time.Time
+			if unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts) == nil {
+				at = frame.Sample(time.Now(), stamp, ts.Nano())
+			}
+			w.loop.Deliver(func() { fn(at) })
 		}
 	})
 })
 
-func (a windowHost) SchedulePaint(paint func()) {
+func (a windowHost) SchedulePaint(paint func(time.Time)) {
 	w := a.window
 	w.paintCallback = paint
 	if w.paintToken != 0 {
@@ -218,7 +225,7 @@ func (a windowHost) SchedulePaint(paint func()) {
 			fn := w.paintCallback
 			w.paintCallback = nil
 			if fn != nil {
-				fn()
+				fn(time.Time{})
 			}
 		})
 		return

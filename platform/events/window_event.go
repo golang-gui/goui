@@ -1,6 +1,10 @@
 package events
 
-import "github.com/golang-gui/goui/platform/common"
+import (
+	"time"
+
+	"github.com/golang-gui/goui/platform/common"
+)
 
 // SafeAreaEvent reports that a WindowSafeArea observation may have changed.
 // Query the capability for the current result, including availability. Native
@@ -66,7 +70,11 @@ func (e SizeEvent) Type() EventType {
 
 func (e SizeEvent) isEvent() {}
 
-type PaintEvent struct{}
+type PaintEvent struct {
+	// FrameTime is the native animation sample in Go's monotonic time domain.
+	// It is zero for notifications without a native frame timestamp.
+	FrameTime time.Time
+}
 
 func (e PaintEvent) Type() EventType {
 	return Paint

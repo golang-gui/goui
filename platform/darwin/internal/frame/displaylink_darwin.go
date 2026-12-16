@@ -1,9 +1,12 @@
 package frame
 
 import (
+	"time"
+
 	"github.com/ebitengine/purego/objc"
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/foundation"
 	"github.com/golang-gui/goui/platform/darwin/frameworks/quartzcore"
+	nativeframe "github.com/golang-gui/goui/platform/internal/frame"
 )
 
 // DisplayLink owns a native target and one reusable, normally paused link.
@@ -11,7 +14,7 @@ import (
 type DisplayLink struct {
 	link   quartzcore.CADisplayLink
 	target NSObject
-	paint  func()
+	paint  func(time.Time)
 }
 
 var displayTargets = map[objc.ID]*DisplayLink{}
@@ -36,10 +39,13 @@ func (d *DisplayLink) init(factory func(NSObject, objc.SEL) quartzcore.CADisplay
 		displayTargetClass, err = objc.RegisterClass("GouiDisplayTarget", NSObjectClassId.Class, nil, nil, []objc.MethodDef{{Cmd: displayTick, Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
 			AutoReleasePool(func() {
 				if d := displayTargets[self]; d != nil {
+					stamp := d.link.Timestamp()
+					now := quartzcore.CACurrentMediaTime()
+					at := nativeframe.Sample(time.Now(), int64(stamp*1e9), int64(now*1e9))
 					fn := d.paint
 					d.Cancel()
 					if fn != nil {
-						fn()
+						fn(at)
 					}
 				}
 			})
@@ -64,7 +70,7 @@ func (d *DisplayLink) init(factory func(NSObject, objc.SEL) quartzcore.CADisplay
 }
 
 // Request merges demand and unpauses the existing link for one native callback.
-func (d *DisplayLink) Request(paint func()) { d.paint = paint; d.link.SetPaused(false) }
+func (d *DisplayLink) Request(paint func(time.Time)) { d.paint = paint; d.link.SetPaused(false) }
 
 // Cancel drops pending demand without destroying the reusable native objects.
 func (d *DisplayLink) Cancel() {

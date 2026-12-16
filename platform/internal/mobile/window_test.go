@@ -313,19 +313,21 @@ func TestWindowCapturesScaleOverride(t *testing.T) {
 // 保留取消前的回调以模拟原生已投递、无法撤回的通知。
 type frameWindowHost struct {
 	testWindowHost
-	callbacks     []func()
+	callbacks     []func(time.Time)
 	cancellations int
 }
 
-func (h *frameWindowHost) SchedulePaint(fn func()) { h.callbacks = append(h.callbacks, fn) }
-func (h *frameWindowHost) CancelPaint()            { h.cancellations++ }
+func (h *frameWindowHost) SchedulePaint(fn func(time.Time)) { h.callbacks = append(h.callbacks, fn) }
+func (h *frameWindowHost) CancelPaint()                     { h.cancellations++ }
 func TestNativeFrameDemandAndTargetReplacement(t *testing.T) {
 	loop := newTestEventLoop(t)
 	defer loop.Destroy()
 	h := &frameWindowHost{}
 	paints := 0
+	var sample time.Time
 	w, err := NewWindow(loop, func(e events.Event) {
-		if e.Type() == events.Paint {
+		if event, ok := e.(events.PaintEvent); ok {
+			sample = event.FrameTime
 			paints++
 		}
 	}, h)
@@ -344,30 +346,31 @@ func TestNativeFrameDemandAndTargetReplacement(t *testing.T) {
 	old := h.callbacks[0]
 	w.setVisible(false)
 	w.setVisible(true)
-	old()
+	old(time.Time{})
 	if paints != 0 || !w.paintPending {
 		t.Fatal("旧可见周期回调消费了新请求")
 	}
-	h.callbacks[1]()
-	if paints != 1 || w.paintPending {
+	stamp := time.Now().Add(-time.Millisecond)
+	h.callbacks[1](stamp)
+	if paints != 1 || w.paintPending || sample != stamp {
 		t.Fatal("恢复未绘制一次")
 	}
 	_ = w.RequestPaint()
 	stale := h.callbacks[2]
 	w.detach(w.target)
 	w.attach(target(2), 100, 100, 1)
-	stale()
+	stale(time.Time{})
 	if paints != 1 || !w.paintPending {
 		t.Fatal("旧目标回调污染新目标")
 	}
-	h.callbacks[3]()
-	if paints != 2 {
+	h.callbacks[3](time.Time{})
+	if paints != 2 || !sample.IsZero() {
 		t.Fatal("目标替换未恢复")
 	}
 	_ = w.RequestPaint()
 	destroyed := h.callbacks[4]
 	w.Destroy()
-	destroyed()
+	destroyed(time.Time{})
 	if paints != 2 || h.closed != 1 || h.cancellations != 3 {
 		t.Fatalf("销毁未取消：paint=%d close=%d cancel=%d", paints, h.closed, h.cancellations)
 	}
