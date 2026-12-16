@@ -6,6 +6,7 @@ import (
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/core/signal"
+	"github.com/golang-gui/goui/gui/textedit"
 	"github.com/golang-gui/goui/platform"
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/style"
@@ -120,6 +121,7 @@ type surfaceBase struct {
 	focused        bool
 	imWidget       Widget // owner of the current binding, independent of pending focus
 	imRevision     uint64 // invalidates reentrant binding requests
+	imClient       *platform.InputMethodClient
 	imBinding      uint64 // changes only when a binding actually changes
 	imResetting    bool
 	activeIM       IMContext            // the focused text widget's context bound to the native IME; nil when none
@@ -191,7 +193,7 @@ func (w *surfaceBase) bind(native platform.Window) {
 	}
 	w.platformWindow, w.surface = native, native
 	w.transparent = native.Transparent()
-	input, _ := w.app.platform.NewInputMethod(native, w.onInputMethod)
+	input, _ := w.app.platform.NewInputMethod(native)
 	if w.destroyed {
 		if input != nil {
 			input.Destroy()
@@ -231,7 +233,7 @@ func (w *surfaceBase) paint() {
 	w.paintFrame(w.root, w.backgroundStyle())
 }
 
-// onInputMethod is the window's platform.InputMethodHandler: it routes native
+// onInputMethod routes native
 // input-method output to the focused widget's IMContext (see doc/DesignIME.md §3).
 func (w *surfaceBase) onInputMethod(r platform.InputMethodResult) {
 	previous := w.imBinding
@@ -425,6 +427,7 @@ func (w *surfaceBase) finishDestroy() {
 		root.base().destroy(root)
 	}
 	if w.inputMethod != nil {
+		w.imClient = nil
 		w.inputMethod.Destroy() // release the native input context before the window
 		w.inputMethod = nil
 	}
@@ -971,9 +974,30 @@ func sameIMContext(a, b IMContext) bool {
 	return a.contextIdentity() == b.contextIdentity()
 }
 
+func (w *surfaceBase) imMethod() platform.InputMethod {
+	if w.destroyed || w.imClient == nil {
+		return nil
+	}
+	return w.inputMethod
+}
+
 func (w *surfaceBase) imSetEnabled(enabled bool) {
-	if w.inputMethod != nil {
-		w.inputMethod.SetEnabled(enabled && !modalRootBlocked(w.owner()) && w.modalTarget == nil)
+	if w.inputMethod == nil {
+		return
+	}
+	ctx := w.activeIM
+	if enabled && ctx != nil && !modalRootBlocked(w.owner()) && w.modalTarget == nil {
+		w.imClient = w.newIMClient()
+		w.inputMethod.SetClient(w.imClient)
+		return
+	}
+	// A modal target can suspend input while the editor keeps GUI focus.
+	// Native Reset need not report an empty preedit. Revoke the binding first
+	// and cancel only the projection that belonged to this suspension.
+	w.imClient = nil
+	w.inputMethod.SetClient(nil)
+	if !w.destroyed && w.imClient == nil && ctx != nil && sameIMContext(ctx, w.activeIM) && ctx.hasPreedit() {
+		ctx.emitPreedit("", 0)
 	}
 }
 
@@ -1027,4 +1051,120 @@ func (w *surfaceBase) applyCursor() {
 	}
 	w.lastCursor = platformShape
 	w.cursor.SetShape(platformShape)
+}
+
+// Bind callbacks to this particular focus grant. A late native callback must
+// never resolve its target by looking up the window's new focused widget.
+func (w *surfaceBase) newIMClient() *platform.InputMethodClient {
+	client := new(platform.InputMethodClient)
+	ctx := w.activeIM.contextIdentity()
+	widget := w.focusedWidget
+	current := func() bool {
+		return !w.destroyed && w.imClient == client && w.focusedWidget == widget &&
+			widget != nil && !widget.base().destroyed && w.modalTarget == nil &&
+			!modalRootBlocked(w.owner()) && modalWidgetAllowed(widget)
+	}
+	t := ctx.editor
+	client.Apply = func(r platform.InputMethodResult) bool {
+		if w.imResetting || !current() {
+			return false
+		}
+		ensureModal(w.owner())
+		if !current() {
+			return false
+		}
+		if t != nil && (t.resettingIME || t.suspended || t.readOnly || !IsEnabled(widget)) {
+			return false
+		}
+		switch r.Kind {
+		case platform.InputMethodCommit:
+			if t == nil {
+				w.onInputMethod(r)
+				return current()
+			}
+			model, rev := t.model, t.model.Revision()
+			empty := r.Text == "" && t.selection.Anchor == t.selection.Caret
+			w.onInputMethod(r)
+			return current() && t.model == model && (model.Revision() == rev+1 || empty && model.Revision() == rev)
+		case platform.InputMethodPreedit:
+			w.onInputMethod(r)
+			if !current() {
+				return false
+			}
+			if t != nil && t.preedit != nil {
+				if r.HasSelection {
+					a := textedit.ClampOffset(r.Text, r.Anchor)
+					start := t.preedit.Replacement().Start
+					t.compositionSelection = TextSelection{Anchor: start + len(t.normalizeInput(r.Text[:a])), Caret: start + t.preedit.Caret()}
+				}
+				t.retainOnBlur = r.RetainOnBlur
+			}
+			return true
+		case platform.InputMethodCancel:
+			ctx.emitPreedit("", 0)
+			return true
+		}
+		if t == nil {
+			return false
+		}
+		return t.applyIM(r, current)
+	}
+	if t == nil {
+		return client
+	}
+	client.State = func() platform.InputMethodState {
+		if current() {
+			return t.imState()
+		}
+		return platform.InputMethodState{ComposingStart: -1, ComposingEnd: -1}
+	}
+	client.Text = func(start, end int) string {
+		if !current() {
+			return ""
+		}
+		return t.imText(start, end)
+	}
+	client.CaretRect = func(pos int) (geometry.Rectangle, bool) {
+		if !current() || pos < 0 || pos > t.imState().Length {
+			return geometry.Rectangle{}, false
+		}
+		index := t.displayLineAt(pos)
+		p := t.paragraph(index)
+		if !current() {
+			return geometry.Rectangle{}, false
+		}
+		caret, ok := t.documentPosition(index, p, textedit.Position{Offset: pos, Upstream: pos == t.displayCaret().Offset && t.caretUpstream})
+		return widgetCoordinates(widget).rect(caret.rect(float64(t.offset.X), float64(t.offset.Y))), ok
+	}
+	client.SelectionRects = func(start, end int) []geometry.Rectangle {
+		if !current() || start < 0 || start >= end || end > t.imState().Length {
+			return nil
+		}
+		origin := widgetCoordinates(widget)
+		var result []geometry.Rectangle
+		for i := max(t.displayLineAt(start), t.heights.At(max(0, t.offset.Y-t.padding.Top))); i < t.displayLineCount(); i++ {
+			if t.heights.Top64(i)+float64(t.padding.Top-t.offset.Y) >= float64(t.viewport.Height) {
+				break
+			}
+			rng := t.displayLineRange(i)
+			if rng.Start >= end {
+				break
+			}
+			if p := t.paragraphs[i]; p != nil && rng.End > start {
+				point := t.paragraphOrigin(i, p)
+				for _, rect := range t.visibleSelection(p, TextRange{Start: start - rng.Start, End: end - rng.Start}, point) {
+					result = append(result, origin.rect(rect.Translate(point)))
+				}
+			}
+		}
+		return result
+	}
+	client.PositionAt = func(point geometry.Point) (int, bool) {
+		if !current() {
+			return 0, false
+		}
+		pos := t.hitText(widgetCoordinates(widget).localPoint(point))
+		return pos.Offset, current()
+	}
+	return client
 }

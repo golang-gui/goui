@@ -46,7 +46,9 @@ type (
 	Clipboard          = common.Clipboard
 	ClipboardData      = common.ClipboardData
 	InputMethod        = common.InputMethod
-	InputMethodHandler = common.InputMethodHandler
+	InputMethodClient  = common.InputMethodClient
+	InputMethodChanges = common.InputMethodChanges
+	InputMethodState   = common.InputMethodState
 	InputMethodResult  = common.InputMethodResult
 	InputMethodKind    = common.InputMethodKind
 	Cursor             = common.Cursor
@@ -129,8 +131,19 @@ const (
 	ColorSchemeLight = common.ColorSchemeLight
 	ColorSchemeDark  = common.ColorSchemeDark
 
-	InputMethodCommit  = common.InputMethodCommit
-	InputMethodPreedit = common.InputMethodPreedit
+	InputMethodCommit            = common.InputMethodCommit
+	InputMethodReplace           = common.InputMethodReplace
+	InputMethodSelect            = common.InputMethodSelect
+	InputMethodMark              = common.InputMethodMark
+	InputMethodFinish            = common.InputMethodFinish
+	InputMethodCancel            = common.InputMethodCancel
+	InputMethodSubmit            = common.InputMethodSubmit
+	InputMethodDeleteSurrounding = common.InputMethodDeleteSurrounding
+	InputMethodDeleteBackward    = common.InputMethodDeleteBackward
+	InputMethodTextChanged       = common.InputMethodTextChanged
+	InputMethodSelectionChanged  = common.InputMethodSelectionChanged
+	InputMethodConfigChanged     = common.InputMethodConfigChanged
+	InputMethodPreedit           = common.InputMethodPreedit
 
 	CursorDefault           = common.CursorDefault
 	CursorText              = common.CursorText
@@ -206,10 +219,10 @@ type Platform interface {
 	NewPainter(surface Surface) (graphics.Painter, error)
 	NewSettings() (Settings, error)
 	NewClipboard() (Clipboard, error)
-	// NewInputMethod creates the text-composition (IME) capability for window.
-	// handler receives committed/preedit text. Returns ErrUnsupported when the
-	// platform or window does not support input methods.
-	NewInputMethod(window Window, handler InputMethodHandler) (InputMethod, error)
+	// NewInputMethod creates an unbound input method for window. Bind a
+	// client for each editing focus and destroy the method before the window.
+	// Unsupported platforms or windows return ErrUnsupported.
+	NewInputMethod(window Window) (InputMethod, error)
 	// NewCursor creates the mouse-cursor capability for a live Window or Popup.
 	// Returns ErrUnsupported when the platform or surface does not support
 	// cursor control. Destroy the capability before destroying its surface.

@@ -19,7 +19,7 @@ import (
 // protocol methods find this per-window state via windowForView(self).
 type inputMethod struct {
 	window            *Window
-	handler           common.InputMethodHandler
+	handler           func(common.InputMethodResult)
 	enabled           bool
 	marked            string             // current preedit
 	caret             geometry.Rectangle // caret rect in window-logical coordinates
@@ -29,12 +29,12 @@ type inputMethod struct {
 }
 
 // newInputMethod creates the cocoa input method for window.
-func newInputMethod(window common.Window, handler common.InputMethodHandler) (*inputMethod, error) {
+func newInputMethod(window common.Window) (*inputMethod, error) {
 	win, ok := window.(*Window)
 	if !ok {
 		return nil, errors.New("cocoa: invalid window for input method")
 	}
-	im := &inputMethod{window: win, handler: handler}
+	im := &inputMethod{window: win}
 	win.im = im
 	return im, nil
 }
@@ -246,3 +246,18 @@ func byteOffsetForUTF16(s string, utf16Pos int) int {
 	}
 	return offset
 }
+
+func (im *inputMethod) SetClient(client *common.InputMethodClient) {
+	if client == nil {
+		im.handler = nil
+		im.SetEnabled(false)
+		return
+	}
+	im.handler = func(r common.InputMethodResult) { client.Apply(r) }
+	im.SetEnabled(true)
+}
+
+// This backend consumes key events and the caret directly, without a document mirror.
+func (*inputMethod) Update(common.InputMethodChanges) {}
+func (*inputMethod) Show() error                      { return common.ErrUnsupported }
+func (*inputMethod) Hide() error                      { return common.ErrUnsupported }

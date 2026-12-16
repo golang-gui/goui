@@ -6,6 +6,7 @@ import (
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/core/signal"
+	"github.com/golang-gui/goui/platform"
 )
 
 // IMClient is implemented by widgets that accept text input. On every focus
@@ -45,6 +46,10 @@ type IMContext interface {
 	// composition on Escape.
 	Reset()
 
+	// Show and Hide request the system input panel without moving GUI focus.
+	Show() error
+	Hide() error
+
 	// Framework-internal
 	contextIdentity() *imContext
 	emitCommit(commit IMCommit)
@@ -75,10 +80,12 @@ func RefreshInputMethod(widget Widget) {
 type inputMethodHost interface {
 	imSetCaretRect(geometry.Rectangle)
 	imReset()
+	imMethod() platform.InputMethod
 }
 
 // imContext is the sole IMContext implementation.
 type imContext struct {
+	editor     *textEditor
 	commit     signal.Signal1[IMCommit]
 	preedit    signal.Signal2[string, int]
 	host       inputMethodHost // non-nil only while the owning widget is focused
@@ -106,6 +113,9 @@ func (c *imContext) SetCaretRect(rect geometry.Rectangle) {
 }
 
 func (c *imContext) Reset() {
+	if c.editor != nil && c.editor.preedit != nil {
+		c.editor.cancelPreedit(false)
+	}
 	c.preediting = false
 	if c.host != nil {
 		c.host.imReset()
@@ -187,4 +197,23 @@ func textInputFocus(root Root) (Widget, error) {
 		return nil, fmt.Errorf("commit text: no editable focus")
 	}
 	return focused, nil
+}
+
+func (c *imContext) method() platform.InputMethod {
+	if c.host == nil {
+		return nil
+	}
+	return c.host.imMethod()
+}
+func (c *imContext) Show() error {
+	if im := c.method(); im != nil {
+		return im.Show()
+	}
+	return platform.ErrUnavailable
+}
+func (c *imContext) Hide() error {
+	if im := c.method(); im != nil {
+		return im.Hide()
+	}
+	return platform.ErrUnavailable
 }

@@ -44,10 +44,13 @@ type shortcutIMEProbe struct {
 	resets  int
 }
 
-func (p *shortcutIMEProbe) SetEnabled(v bool)               { p.enabled = v }
-func (p *shortcutIMEProbe) SetCaretRect(geometry.Rectangle) {}
-func (p *shortcutIMEProbe) Reset()                          { p.resets++ }
-func (p *shortcutIMEProbe) Destroy()                        {}
+func (p *shortcutIMEProbe) SetClient(v *platform.InputMethodClient) { p.enabled = v != nil }
+func (*shortcutIMEProbe) Show() error                               { return nil }
+func (*shortcutIMEProbe) Hide() error                               { return nil }
+func (*shortcutIMEProbe) Update(platform.InputMethodChanges)        {}
+func (p *shortcutIMEProbe) SetCaretRect(geometry.Rectangle)         {}
+func (p *shortcutIMEProbe) Reset()                                  { p.resets++ }
+func (p *shortcutIMEProbe) Destroy()                                {}
 
 func TestShortcutNativeDefaultAndTextPriority(t *testing.T) {
 	for _, mods := range []events.Modifiers{0, events.ModifierOption, events.ModifierAltGraph, events.ModifierAltGraph | events.ModifierAlt, events.ModifierAltGraph | events.ModifierControl, events.ModifierControl | events.ModifierAlt} {

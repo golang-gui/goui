@@ -15,6 +15,7 @@ import (
 	"github.com/golang-gui/goui/internal/resource"
 	"github.com/golang-gui/goui/layout"
 	"github.com/golang-gui/goui/mlang"
+	"github.com/golang-gui/goui/platform"
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/typography"
@@ -285,6 +286,11 @@ type textEditor struct {
 	longFrame         signal.Handle
 	longPending       bool
 	longBudget        int
+
+	// Independent of the committed selection during native composition.
+	compositionSelection TextSelection
+	compositionOriginal  TextSelection
+	retainOnBlur         bool
 }
 
 // Only scalar natural-size results are retained here. Allocated paragraphs,
@@ -303,6 +309,7 @@ func newTextEditor(owner Widget, singleLine bool, padding geometry.Insets) *text
 	t.owner.SetCursor(CursorText)
 	t.setModel(NewTextModel(""))
 	t.im = NewIMContext()
+	t.im.contextIdentity().editor = t
 	t.im.ConnectCommit(t.onCommit)
 	t.im.ConnectPreedit(t.onPreedit)
 	t.input = &textEditController{EventControllerBase: NewEventControllerBase(PhaseTarget), view: t, now: time.Now}
@@ -353,6 +360,10 @@ func newTextEditor(owner Widget, singleLine bool, padding geometry.Insets) *text
 			// Losing logical focus revokes a pending paste. Window activation
 			// changes (including a system permission sheet) keep this target.
 			t.pasteRevision++
+			t.finishProvisional()
+			if t.owner.base().destroyed || t.suspended || t.owner.Focused() {
+				return
+			}
 			t.hideContextMenu()
 			t.cancelPreedit(false)
 			t.input.Reset()
@@ -389,6 +400,9 @@ func (t *textEditor) setModel(model *TextModel) {
 	}
 	t.disconnectModel()
 	t.model = model
+	if t.im != nil {
+		defer t.notifyIMText()
+	}
 	t.selection = TextSelection{}
 	t.caretUpstream = false
 	t.nextCommitAtomic = false
@@ -473,6 +487,7 @@ func (t *textEditor) setSelection(selection TextSelection, upstream, reveal bool
 		}
 	}
 	if changed {
+		t.notifyIMSelection()
 		t.updateContextMenu()
 		t.selectSignal.Emit(selection)
 	}
@@ -609,6 +624,7 @@ func (t *textEditor) modelChanged(change TextChange) {
 		return
 	}
 	t.seenRevision = change.Revision
+	defer t.notifyIMText()
 	if change.Revision == t.model.Revision() {
 		t.selection.Anchor = t.clampPosition(t.selection.Anchor)
 		t.selection.Caret = t.clampPosition(t.selection.Caret)
@@ -1463,7 +1479,7 @@ func (t *textEditor) paint(p Painter) {
 	scrollX, scrollY := float64(t.offset.X), float64(t.offset.Y)
 	selected := t.selection.Range()
 	if t.preedit != nil {
-		selected = TextRange{}
+		selected = t.compositionSelection.Range()
 	}
 	selectionColor, hasSelection := t.resolvedStyle("selection").BackgroundColor()
 	start := t.heights.At(max(0, t.offset.Y-t.padding.Top))
@@ -1745,6 +1761,7 @@ func (t *textEditor) connectInteractionTimers() {
 		t.windowFocusHandle = w.ConnectFocus(func(focused bool) {
 			if !focused {
 				t.input.Reset()
+				t.finishProvisional()
 				t.cancelPreedit(true)
 			}
 			if !t.owner.base().destroyed && !t.suspended {
@@ -1951,8 +1968,8 @@ func (t *textEditor) displayLineAt(offset int) int {
 }
 
 func (t *textEditor) displayCaret() textedit.Position {
-	if p := t.preedit; p != nil {
-		return textedit.Position{Offset: p.Replacement().Start + p.Caret(), Upstream: false}
+	if t.preedit != nil {
+		return textedit.Position{Offset: t.compositionSelection.Caret}
 	}
 	return textedit.Position{Offset: t.selection.Caret, Upstream: t.caretUpstream}
 }
@@ -1988,6 +2005,7 @@ func (t *textEditor) onPreedit(text string, caret int) {
 		p := t.preedit
 		removed := 0
 		if p == nil {
+			t.compositionOriginal = t.selection
 			p = textedit.NewProjection(t.model, t.selection)
 			removed = p.LastLine() - p.FirstLine() + 1
 			t.model.BreakUndoGroup()
@@ -1998,6 +2016,7 @@ func (t *textEditor) onPreedit(text string, caret int) {
 		t.preedit = p
 		t.spliceParagraphs(p.FirstLine(), removed, p.ParagraphCount())
 	}
+	t.compositionSelection = TextSelection{Anchor: t.preedit.Replacement().Start + caret, Caret: t.preedit.Replacement().Start + caret}
 	t.inputRevision++
 	t.nextCommitAtomic = true
 	t.syncBlink(true)
@@ -2013,8 +2032,8 @@ func (t *textEditor) onCommit(commit IMCommit) {
 	}
 	atomic := commit.Composed || t.preedit != nil || t.nextCommitAtomic
 	if p := t.preedit; p != nil {
-		t.selection = p.Selection()
 		t.cancelPreedit(false)
+		t.selection = p.Selection()
 	}
 	t.nextCommitAtomic = false
 	if edit, applied := t.replaceSelection(commit.Text, atomic); applied {
@@ -2031,6 +2050,10 @@ func (t *textEditor) cancelPreedit(resetNative bool) {
 		return
 	}
 	t.preedit = nil
+	t.selection = t.compositionOriginal
+	t.compositionSelection = TextSelection{}
+	t.retainOnBlur = false
+	t.im.contextIdentity().preediting = false
 	t.inputRevision++
 	t.spliceParagraphs(p.FirstLine(), p.ParagraphCount(), p.LastLine()-p.FirstLine()+1)
 	t.syncBlink(true)
@@ -2415,6 +2438,9 @@ func (c *textEditController) GestureAccepted(ctx EventContext) {
 			if n.valid() {
 				selection := c.view.selection
 				c.view.showTouchSelection(selection.Anchor != selection.Caret || repeat && selection == previous)
+				if n.valid() && !c.view.readOnly && c.view.owner.Focused() {
+					_ = c.view.im.Show()
+				}
 			}
 		}
 	}
@@ -2438,6 +2464,12 @@ func (c *textEditController) resetClicks() {
 
 func (c *textEditController) beginSelection(ctx EventContext, event events.PointerEvent, point geometry.Point) {
 	t := c.view
+	if t.retainOnBlur {
+		t.finishProvisional()
+		if t.owner.base().destroyed || t.suspended || !t.owner.Focused() {
+			return
+		}
+	}
 	t.hasDesiredX = false
 	model, epoch, revision := t.model, t.mountEpoch, t.model.Revision()
 	enabled := t.owner.base().enabledRevision
@@ -2547,6 +2579,15 @@ func (c *textEditController) HandleEvent(ctx EventContext) {
 	}
 	switch event := ctx.Event().(type) {
 	case events.EditMenuEvent:
+		if event.ID == 0 {
+			for _, action := range standardEdits {
+				if action.native == event.Command {
+					t.runEditCommand(action.editor)
+					ctx.StopPropagation()
+					return
+				}
+			}
+		}
 		if t.touch != nil && t.touch.handleEditMenu(event) {
 			ctx.StopPropagation()
 		}
@@ -2734,12 +2775,13 @@ func (t *textEditor) filterUserEdit(edit TextEdit) (TextEdit, bool) {
 	}
 	model, epoch, revision, selection := t.model, t.mountEpoch, t.model.Revision(), t.selection
 	inputRevision, enabledRevision := t.inputRevision, t.owner.base().enabledRevision
+	focused := t.owner.Focused()
 	in, err := textedit.NewInput(model, edit)
 	if err != nil {
 		return edit, false
 	}
 	text, accept := t.inputFilter(in)
-	if !accept || t.owner.base().destroyed || t.suspended || !IsEnabled(t.owner) || t.readOnly ||
+	if !accept || t.owner.base().destroyed || t.suspended || !IsEnabled(t.owner) || t.readOnly || focused != t.owner.Focused() ||
 		t.model != model || t.mountEpoch != epoch || model.Revision() != revision || t.selection != selection ||
 		t.inputRevision != inputRevision || t.owner.base().enabledRevision != enabledRevision {
 		return edit, false
@@ -3321,4 +3363,261 @@ func (t *textEditor) paintPlaceholder(p Painter, scrollX, scrollY float64) {
 		}
 	}
 	p.DrawTextLayout(origin, cached.layout)
+}
+
+func (t *textEditor) imState() platform.InputMethodState {
+	s := platform.InputMethodState{
+		Length: t.model.Len(), Anchor: t.selection.Anchor, Caret: t.selection.Caret,
+		ComposingStart: -1, ComposingEnd: -1,
+		Multiline: !t.singleLine, Obscured: t.obscured,
+	}
+	if p := t.preedit; p != nil {
+		r := p.Replacement()
+		s.ComposingStart, s.ComposingEnd = r.Start, r.Start+len(p.Text())
+		s.Length += s.ComposingEnd - r.End
+		s.Anchor, s.Caret = t.compositionSelection.Anchor, t.compositionSelection.Caret
+	}
+	return s
+}
+
+func (t *textEditor) imText(start, end int) string {
+	if start < 0 || end < start || end > t.imState().Length {
+		return ""
+	}
+	// The native adapter asks in bounded blocks, which can end within a rune.
+	for n := 0; n < 4 && end > start; n++ {
+		var value string
+		var err error
+		if p := t.preedit; p != nil {
+			value, err = p.Slice(t.model, TextRange{Start: start, End: end})
+		} else {
+			value, err = t.model.Slice(TextRange{Start: start, End: end})
+		}
+		if err == nil {
+			return value
+		}
+		end--
+	}
+	return ""
+}
+
+func (t *textEditor) notifyIM(change platform.InputMethodChanges) {
+	if im := t.im.contextIdentity().method(); im != nil {
+		im.Update(change)
+	}
+}
+func (t *textEditor) notifyIMText() {
+	t.notifyIM(platform.InputMethodTextChanged | platform.InputMethodSelectionChanged)
+}
+func (t *textEditor) notifyIMSelection() { t.notifyIM(platform.InputMethodSelectionChanged) }
+func (t *textEditor) notifyIMConfig()    { t.notifyIM(platform.InputMethodConfigChanged) }
+
+func (t *textEditor) applyIM(r platform.InputMethodResult, current func() bool) bool {
+	state := t.imState()
+	valid := func(at int) bool {
+		if at < 0 || at > state.Length {
+			return false
+		}
+		return at == state.Length || t.imText(at, min(at+4, state.Length)) != ""
+	}
+	switch r.Kind {
+	case platform.InputMethodFinish:
+		return t.finishIM(current)
+	case platform.InputMethodDeleteSurrounding:
+		if !valid(r.Start) || !valid(r.End) {
+			return false
+		}
+		return t.deleteIMSurrounding(state, r.Start, r.End, current)
+	case platform.InputMethodDeleteBackward:
+		a, b := min(state.Anchor, state.Caret), max(state.Anchor, state.Caret)
+		if t.preedit != nil {
+			if a == b && a > state.ComposingStart {
+				a = state.ComposingStart + textedit.ClampOffset(t.preedit.Text(), a-state.ComposingStart-1)
+			}
+			return t.applyIM(platform.InputMethodResult{Kind: platform.InputMethodReplace, Start: a, End: b}, current)
+		}
+		if a == b {
+			a = t.logicalAdjacent(a, false)
+		}
+		if a == b {
+			return true
+		}
+		_, ok := t.applyUserEdit(TextEdit{Range: TextRange{Start: a, End: b}}, false)
+		return ok && current()
+	case platform.InputMethodSubmit:
+		if !t.singleLine {
+			return false
+		}
+		if t.preedit != nil && !t.applyIM(platform.InputMethodResult{Kind: platform.InputMethodFinish}, current) {
+			return false
+		}
+		t.submitSignal.Emit()
+		return true
+	case platform.InputMethodSelect:
+		if !valid(r.Anchor) || !valid(r.Caret) {
+			return false
+		}
+		if p := t.preedit; p != nil {
+			p.SetCaret(r.Caret - state.ComposingStart)
+			t.compositionSelection = TextSelection{Anchor: r.Anchor, Caret: r.Caret}
+			t.inputRevision++
+			t.syncBlink(true)
+			t.requestCaretReveal()
+			if current() {
+				t.owner.RequestPaint()
+			}
+			return current()
+		}
+		t.setSelectionValue(TextSelection{Anchor: r.Anchor, Caret: r.Caret})
+		return true
+	case platform.InputMethodMark:
+		if r.End < r.Start || !valid(r.Start) || !valid(r.End) {
+			return false
+		}
+		if t.preedit != nil && !t.applyIM(platform.InputMethodResult{Kind: platform.InputMethodFinish}, current) {
+			return false
+		}
+		if r.Start == r.End {
+			return true
+		}
+		text := t.imText(r.Start, r.End)
+		original := t.selection
+		t.selection = TextSelection{Anchor: r.Start, Caret: r.End}
+		t.im.contextIdentity().emitPreedit(text, max(0, min(original.Caret-r.Start, len(text))))
+		if !current() || t.preedit == nil {
+			return false
+		}
+		t.compositionOriginal = original
+		t.compositionSelection = original
+		t.selection = original
+		return true
+	case platform.InputMethodReplace:
+		if r.End < r.Start || !valid(r.Start) || !valid(r.End) {
+			return false
+		}
+		if p := t.preedit; p != nil {
+			if r.Start >= state.ComposingStart && r.End <= state.ComposingEnd {
+				start, end := r.Start-state.ComposingStart, r.End-state.ComposingStart
+				text := p.Text()[:start] + r.Text + p.Text()[end:]
+				t.im.contextIdentity().emitPreedit(text, start+len(r.Text))
+				return true
+			}
+			if !t.applyIM(platform.InputMethodResult{Kind: platform.InputMethodFinish}, current) {
+				return false
+			}
+		}
+		t.nextCommitAtomic = false
+		edit, ok := t.filterUserEdit(TextEdit{Range: TextRange{Start: r.Start, End: r.End}, Text: r.Text})
+		if !ok || !current() {
+			return false
+		}
+		before := t.selection
+		after := TextSelection{Anchor: r.Start + len(edit.Text), Caret: r.Start + len(edit.Text)}
+		return t.applyIMBatch([]TextEdit{edit}, before, after, current)
+	}
+	return false
+}
+
+// A mobile predictive keyboard often marks the entire last word until a
+// separator arrives. Preserve it when a user moves the caret or focus.
+// Explicit resets and traditional desktop preedits still cancel.
+func (t *textEditor) finishProvisional() {
+	if !t.retainOnBlur || t.preedit == nil || t.readOnly || t.suspended || t.owner.base().destroyed || !IsEnabled(t.owner) {
+		return
+	}
+	model, epoch := t.model, t.mountEpoch
+	t.finishIM(func() bool { return !t.owner.base().destroyed && t.model == model && t.mountEpoch == epoch })
+}
+
+func (t *textEditor) finishIM(current func() bool) bool {
+	p := t.preedit
+	if p == nil {
+		return true
+	}
+	selection := t.compositionSelection
+	if original, _ := t.model.Slice(p.Replacement()); original == p.Text() {
+		t.cancelPreedit(false)
+		t.nextCommitAtomic = false
+		t.setSelection(selection, false, true)
+		return current()
+	}
+	model, rev := t.model, t.model.Revision()
+	t.im.contextIdentity().emitCommit(IMCommit{Text: p.Text(), Composed: true})
+	if !current() || t.model != model || model.Revision() != rev+1 || t.preedit != nil {
+		return false
+	}
+	if t.selection.Caret == p.Replacement().Start+len(p.Text()) && t.selection.Anchor == t.selection.Caret {
+		t.setSelection(selection, false, true)
+	}
+	return current()
+}
+
+// Surrounding deletion may have two disjoint parts. Validate both before
+// changing the model and publish one undo item, preserving the marked span.
+func (t *textEditor) deleteIMSurrounding(s platform.InputMethodState, start, end int, current func() bool) bool {
+	lo, hi := min(s.Anchor, s.Caret), max(s.Anchor, s.Caret)
+	p := t.preedit
+	if p != nil {
+		lo = min(lo, s.ComposingStart)
+		hi = max(hi, s.ComposingEnd)
+		end = p.ModelOffset(end, true)
+		hi = p.ModelOffset(hi, true)
+	}
+	if start > lo || end < hi {
+		return false
+	}
+	edits := make([]TextEdit, 0, 2)
+	for _, rng := range []TextRange{{Start: start, End: lo}, {Start: hi, End: end}} {
+		if rng.Start == rng.End {
+			continue
+		}
+		edit, ok := t.filterUserEdit(TextEdit{Range: rng})
+		if !ok || edit.Text != "" || !current() {
+			return false
+		}
+		edits = append(edits, edit)
+	}
+	if len(edits) == 0 {
+		return true
+	}
+	old, retain := t.compositionSelection, t.retainOnBlur
+	before := t.selection
+	if p != nil {
+		before = t.compositionOriginal
+		t.cancelPreedit(false)
+	}
+	after := before
+	for i := len(edits) - 1; i >= 0; i-- {
+		after.Anchor = textedit.MapOffset(after.Anchor, edits[i])
+		after.Caret = textedit.MapOffset(after.Caret, edits[i])
+	}
+	if !t.applyIMBatch(edits, before, after, current) {
+		return false
+	}
+	if p != nil {
+		delta := lo - start
+		r := p.Replacement()
+		t.selection = TextSelection{Anchor: r.Start - delta, Caret: r.End - delta}
+		t.im.contextIdentity().emitPreedit(p.Text(), p.Caret())
+		if !current() || t.preedit == nil {
+			return false
+		}
+		t.selection = after
+		t.compositionOriginal = after
+		t.retainOnBlur = retain
+		t.compositionSelection = TextSelection{Anchor: old.Anchor - delta, Caret: old.Caret - delta}
+	}
+	return true
+}
+
+func (t *textEditor) applyIMBatch(edits []TextEdit, before, after TextSelection, current func() bool) bool {
+	model, rev, input := t.model, t.model.Revision(), t.inputRevision
+	if err := model.ApplyBatch(edits, textedit.BatchOptions{BeforeSelection: &before, AfterSelection: &after, Source: t.editOwner}); err != nil {
+		return false
+	}
+	if !current() || t.model != model || model.Revision() != rev+1 || t.inputRevision != input {
+		return false
+	}
+	t.setSelection(after, false, true)
+	return current()
 }

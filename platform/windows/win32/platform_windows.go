@@ -155,8 +155,8 @@ func newSoftwarePainter(surface common.Surface) (graphics.Painter, error) {
 	return software.NewPainter(surface)
 }
 
-func (p *Platform) NewInputMethod(window common.Window, handler common.InputMethodHandler) (common.InputMethod, error) {
-	im, err := newInputMethod(window, handler)
+func (p *Platform) NewInputMethod(window common.Window) (common.InputMethod, error) {
+	im, err := newInputMethod(window)
 	if err != nil {
 		return nil, err
 	}

@@ -62,6 +62,7 @@ func run(letters bool) error {
 	defer loop.Destroy()
 	var w platform.Window
 	var im platform.InputMethod
+	var client platform.InputMethodClient
 	keys, commits := 0, 0
 	title := func() {
 		if w != nil {
@@ -92,8 +93,8 @@ func run(letters bool) error {
 				case events.KeyX:
 					im.Reset()
 				case events.KeyY:
-					im.SetEnabled(false)
-					im.SetEnabled(true)
+					im.SetClient(nil)
+					im.SetClient(&client)
 				case events.KeyF12:
 					loop.Quit()
 				}
@@ -107,19 +108,21 @@ func run(letters bool) error {
 		return err
 	}
 	defer w.Destroy()
-	im, err = p.NewInputMethod(w, func(result platform.InputMethodResult) {
+	im, err = p.NewInputMethod(w)
+	client.Apply = func(result platform.InputMethodResult) bool {
 		if result.Kind == platform.InputMethodCommit {
 			commits++
 			data, _ := json.Marshal(map[string]any{"text": result.Text, "composed": result.Composed})
 			fmt.Println("COMMIT", string(data))
 			title()
 		}
-	})
+		return true
+	}
 	if err != nil {
 		return err
 	}
 	defer im.Destroy()
-	im.SetEnabled(true)
+	im.SetClient(&client)
 	title()
 	if err := w.(platform.WindowManagement).Show(); err != nil {
 		return err

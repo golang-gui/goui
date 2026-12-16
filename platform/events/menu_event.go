@@ -10,7 +10,8 @@ func (MenuEvent) Type() EventType { return MenuActivate }
 func (MenuEvent) isEvent()        {}
 
 // EditMenuEvent identifies a native editing session. Command is a single
-// action, or zero for a dismissal without selection.
+// action, or zero for a dismissal without selection. ID zero denotes a
+// command issued directly by the focused native input connection.
 type EditMenuEvent struct {
 	ID      uint64
 	Command common.EditCommand

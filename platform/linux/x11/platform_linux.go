@@ -322,8 +322,8 @@ func (p *Platform) NewPainter(surface common.Surface) (painter graphics.Painter,
 	}
 }
 
-func (p *Platform) NewInputMethod(window common.Window, handler common.InputMethodHandler) (common.InputMethod, error) {
-	im, err := p.newInputMethod(window, handler)
+func (p *Platform) NewInputMethod(window common.Window) (common.InputMethod, error) {
+	im, err := p.newInputMethod(window)
 	if err != nil {
 		return nil, err
 	}

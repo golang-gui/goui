@@ -16,7 +16,7 @@ import (
 var errNoInputMethod = errors.New("x11: no input method available")
 
 // newInputMethod creates the x11 input method for window.
-func (p *Platform) newInputMethod(window common.Window, handler common.InputMethodHandler) (*inputMethod, error) {
+func (p *Platform) newInputMethod(window common.Window) (*inputMethod, error) {
 	if p.im == 0 {
 		return nil, errNoInputMethod
 	}
@@ -36,7 +36,7 @@ func (p *Platform) newInputMethod(window common.Window, handler common.InputMeth
 	if ic == 0 {
 		return nil, errNoInputMethod
 	}
-	im := &inputMethod{window: win, ic: ic, handler: handler}
+	im := &inputMethod{window: win, ic: ic}
 	inputContexts[ic] = im
 	win.im = im
 	return im, nil
@@ -46,7 +46,7 @@ func (p *Platform) newInputMethod(window common.Window, handler common.InputMeth
 type inputMethod struct {
 	window         *Window
 	ic             xlib.XIC
-	handler        common.InputMethodHandler
+	handler        func(common.InputMethodResult)
 	enabled        bool
 	revision       uint64 // Reset, enable changes and destruction invalidate pending text
 	spotX          int16  // last pushed candidate spot (physical px), deduped
@@ -352,3 +352,18 @@ func flushPreedit() {
 		}
 	}
 }
+
+func (im *inputMethod) SetClient(client *common.InputMethodClient) {
+	if client == nil {
+		im.handler = nil
+		im.SetEnabled(false)
+		return
+	}
+	im.handler = func(r common.InputMethodResult) { client.Apply(r) }
+	im.SetEnabled(true)
+}
+
+// This backend consumes key events and the caret directly, without a document mirror.
+func (*inputMethod) Update(common.InputMethodChanges) {}
+func (*inputMethod) Show() error                      { return common.ErrUnsupported }
+func (*inputMethod) Hide() error                      { return common.ErrUnsupported }

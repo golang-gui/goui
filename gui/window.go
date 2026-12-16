@@ -205,7 +205,7 @@ func newWindow(app *application, options WindowOptions) (*window, error) {
 	// Text input is optional. Without a native input method, navigation still
 	// uses KeyEvent, but GUI does not invent characters from physical keys.
 	// Commit/preedit are routed to the focused widget's IMContext.
-	win.inputMethod, _ = app.platform.NewInputMethod(platformWindow, win.onInputMethod)
+	win.inputMethod, _ = app.platform.NewInputMethod(platformWindow)
 
 	// Cursor is an optional platform capability; nil means the platform controls
 	// the cursor itself (no dynamic per-widget cursor support).

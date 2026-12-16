@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/golang-gui/goui/core/geometry"
+	"github.com/golang-gui/goui/gui/textedit"
 	"github.com/golang-gui/goui/platform"
 	"github.com/golang-gui/goui/platform/events"
 )
@@ -70,8 +71,7 @@ func TestWindowBindsAndRoutesIMEToFocusedTextInput(t *testing.T) {
 		t.Fatal("window should bind the focused text input's IMContext")
 	}
 
-	// win.onInputMethod is the platform InputMethodHandler; native commit/preedit
-	// route through it to the focused widget's IMContext.
+	// 原生提交和预编辑通过窗口绑定转发给当前编辑器。
 
 	// Commit inserts real text.
 	win.onInputMethod(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "你好"})
@@ -494,5 +494,139 @@ func TestPointerFocusPolicyPreservesInputMethodAndSelection(t *testing.T) {
 	root.SetCanContainFocus(true)
 	if lost != 1 || win.FocusedWidget() != nil {
 		t.Fatal("重复配置发送失焦，或恢复配置自动聚焦")
+	}
+}
+
+// 使用与生产窗口相同的绑定，保留旧客户端以模拟平台延迟回调。
+func imeBinding(t *testing.T, text string) (*window, *TextInput, *platform.InputMethodClient) {
+	t.Helper()
+	win := testWindowWithSurface(&window{})
+	win.inputMethod = &shortcutIMEProbe{}
+	input := NewTextInput()
+	input.SetText(text)
+	win.SetWidget(input)
+	if !win.SetFocusedWidget(input) || win.imClient == nil {
+		t.Fatal("未绑定编辑器")
+	}
+	t.Cleanup(win.Destroy)
+	return win, input, win.imClient
+}
+
+func TestIMEProjectedQueriesAndFinish(t *testing.T) {
+	_, field, c := imeBinding(t, "a中z")
+	field.SetSelection(TextSelection{Anchor: 4, Caret: 1})
+	if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodPreedit, Text: "ni", Anchor: 0, Caret: 2, HasSelection: true}) {
+		t.Fatal("组合失败")
+	}
+	s := c.State()
+	if s.Length != 4 || s.Anchor != 1 || s.Caret != 3 || s.ComposingStart != 1 || s.ComposingEnd != 3 || field.Text() != "a中z" || c.Text(0, 4) != "aniz" {
+		t.Fatal("预编辑泄漏或范围错误", s, field.Text(), c.Text(0, 4))
+	}
+	if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodCancel}) || field.Text() != "a中z" || field.Selection() != (TextSelection{Anchor: 4, Caret: 1}) {
+		t.Fatal("取消未还原反向选区")
+	}
+	c.Apply(platform.InputMethodResult{Kind: platform.InputMethodPreedit, Text: "你好", Caret: 3})
+	if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodFinish}) || field.Text() != "a你好z" || field.Selection().Caret != 4 {
+		t.Fatal("结束组合丢失文本或光标", field.Text(), field.Selection())
+	}
+	field.undo(false)
+	if field.Text() != "a中z" {
+		t.Fatal("组合未作为一次操作撤销")
+	}
+}
+
+func TestIMEBlurAndStaleClient(t *testing.T) {
+	win, field, c := imeBinding(t, "abc")
+	c.Apply(platform.InputMethodResult{Kind: platform.InputMethodPreedit, Text: "hi", HasSelection: true, RetainOnBlur: true, Anchor: 2, Caret: 2})
+	win.SetFocusedWidget(nil)
+	if field.Text() != "abchi" {
+		t.Fatal("移动输入法的待确认单词在切换焦点时被丢弃", field.Text())
+	}
+	win.SetFocusedWidget(field)
+	if c.Apply(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "stale"}) || c.Text(0, 1) != "" || field.Text() != "abchi" {
+		t.Fatal("失效客户端操作了新会话")
+	}
+	fresh := win.imClient
+	fresh.Apply(platform.InputMethodResult{Kind: platform.InputMethodPreedit, Text: "x", Caret: 1})
+	win.SetFocusedWidget(nil)
+	if field.Text() != "abchi" {
+		t.Fatal("普通桌面预编辑在失焦时被误提交")
+	}
+}
+
+func TestIMESelectionReplacementAndSurroundingDelete(t *testing.T) {
+	_, field, c := imeBinding(t, "a你好z")
+	if c.Apply(platform.InputMethodResult{Kind: platform.InputMethodSelect, Anchor: 3, Caret: 4}) {
+		t.Fatal("接受了切开 UTF-8 的位置")
+	}
+	if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodSelect, Anchor: 7, Caret: 1}) {
+		t.Fatal("反向选择失败")
+	}
+	if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodDeleteSurrounding, Start: 0, End: 8}) || field.Text() != "你好" || field.Selection() != (TextSelection{Anchor: 6, Caret: 0}) {
+		t.Fatal("未保留反向选区", field.Text(), field.Selection())
+	}
+	field.undo(false)
+	if field.Text() != "a你好z" {
+		t.Fatal("两侧删除未合并成一个撤销步骤")
+	}
+	if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodReplace, Start: 1, End: 7, Text: "😀"}) || field.Text() != "a😀z" || field.Selection().Caret != 5 {
+		t.Fatal("替换错误", field.Text(), field.Selection())
+	}
+	field.SetReadOnly(true)
+	if c.Apply(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "bad"}) {
+		t.Fatal("只读编辑器接受了提交")
+	}
+}
+
+func TestIMEReconvertAndCancel(t *testing.T) {
+	_, field, c := imeBinding(t, "abcde")
+	if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodMark, Start: 1, End: 3}) || c.State().Caret != 5 || c.Text(0, 5) != "abcde" {
+		t.Fatal("标记原有范围改变了选区", c.State())
+	}
+	c.Apply(platform.InputMethodResult{Kind: platform.InputMethodPreedit, Text: "中", Caret: 3})
+	if c.Text(0, 6) != "a中de" {
+		t.Fatal("重新组合没有替换指定范围")
+	}
+	c.Apply(platform.InputMethodResult{Kind: platform.InputMethodCancel})
+	if field.Selection().Caret != 5 || field.Text() != "abcde" {
+		t.Fatal("取消重新组合没有还原原始光标")
+	}
+}
+
+func TestIMEFilterAndReentrantFocus(t *testing.T) {
+	win, field, c := imeBinding(t, "ab")
+	field.SetInputFilter(func(textedit.Input) (string, bool) { return "", false })
+	if c.Apply(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "no"}) || field.Text() != "ab" {
+		t.Fatal("过滤拒绝后返回成功或写入文本")
+	}
+	field.SetInputFilter(func(textedit.Input) (string, bool) { win.SetFocusedWidget(nil); return "stale", true })
+	if c.Apply(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "old"}) || field.Text() != "ab" {
+		t.Fatal("过滤回调切换焦点后旧提交仍生效")
+	}
+}
+
+func TestIMEDeleteAroundProjectionAndReset(t *testing.T) {
+	_, field, c := imeBinding(t, "A你好B")
+	field.SetSelection(TextSelection{Anchor: 1, Caret: 7})
+	c.Apply(platform.InputMethodResult{Kind: platform.InputMethodPreedit, Text: "t", Caret: 1, RetainOnBlur: true})
+	if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodDeleteSurrounding, Start: 0, End: 3}) || c.Text(0, 1) != "t" || c.State().ComposingStart != 0 || field.Text() != "你好" {
+		t.Fatal("删除组合区两侧时丢失了投影或修改了选区", field.Text(), c.State())
+	}
+	field.IMContext().Reset()
+	if c.State().ComposingStart != -1 || c.Text(0, 6) != "你好" || field.Selection() != (TextSelection{Anchor: 0, Caret: 6}) {
+		t.Fatal("显式重置应取消组合并恢复选区", c.State())
+	}
+}
+
+func TestIMEClientModalIsolation(t *testing.T) {
+	win, field, c := imeBinding(t, "start")
+	c.Apply(platform.InputMethodResult{Kind: platform.InputMethodPreedit, Text: "word", Caret: 4, RetainOnBlur: true})
+	win.SetModalTarget(&shortcutModal{})
+	if c.Apply(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "late"}) || win.imClient != nil {
+		t.Fatal("模态窗口未中止输入")
+	}
+	win.SetModalTarget(nil)
+	if win.imClient == nil || win.imClient == c || win.imClient.State().ComposingStart != -1 || field.Text() != "start" {
+		t.Fatal("恢复输入后保留了已经撤销的组合", field.Text(), field.preedit)
 	}
 }
