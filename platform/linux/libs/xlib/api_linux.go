@@ -71,6 +71,9 @@ var (
 	xPutImage                = libx11.NewSymbol("XPutImage")
 	xFree                    = libx11.NewSymbol("XFree")
 	xLookupKeysym            = libx11.NewSymbol("XLookupKeysym")
+	xkbAllocKeyboard         = libx11.NewSymbol("XkbAllocKeyboard")
+	xkbGetNames              = libx11.NewSymbol("XkbGetNames")
+	xkbFreeKeyboard          = libx11.NewSymbol("XkbFreeKeyboard")
 	xkbLookupKeySym          = libx11.NewSymbol("XkbLookupKeySym")
 	xkbKeysymToModifiers     = libx11.NewSymbol("XkbKeysymToModifiers")
 	xRefreshKeyboardMapping  = libx11.NewSymbol("XRefreshKeyboardMapping")
@@ -469,6 +472,27 @@ func (d Display) XkbLookupKeySym(keycode uint8, state uint32) (sym KeySym, modif
 	ret, _, _ := xkbLookupKeySym.CallRaw(uintptr(d), uintptr(keycode), uintptr(state),
 		uintptr(cgo.Pointer(&modifiers)), uintptr(cgo.Pointer(&sym)))
 	ok = ret != 0
+	return
+}
+
+// XkbKeyNames copies the core keyboard's four-byte XKB names, indexed by
+// keycode. Missing names are zero. The native description is never retained.
+func (d Display) XkbKeyNames() (names [256][4]byte) {
+	const (
+		useCoreKbd   = 0x0100
+		keyNamesMask = 1 << 9
+	)
+	desc := cgo.CallRet[*xkbDesc](xkbAllocKeyboard.Addr())
+	if desc == nil {
+		return
+	}
+	defer cgo.Call(xkbFreeKeyboard.Addr(), desc, uint32(0), True)
+	desc.device = useCoreKbd
+	if cgo.CallRet[int32](xkbGetNames.Addr(), d, uint32(keyNamesMask), desc) != 0 ||
+		desc.names == nil || desc.names.keys == nil {
+		return
+	}
+	copy(names[:], unsafe.Slice(desc.names.keys, int(desc.maxKeyCode)+1))
 	return
 }
 
