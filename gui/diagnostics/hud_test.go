@@ -29,9 +29,9 @@ func (a *hudApplication) NewTimer() *gui.Timer { return new(gui.Timer) }
 
 type hudTypography struct {
 	typography.Context
-	created, destroyed int
-	fail               bool
-	failAt             int
+	created, destroyed, resizes int
+	fail                        bool
+	failAt                      int
 }
 
 func (c *hudTypography) NewTextLayout(text string, format typography.TextFormat, width, height float32) (typography.TextLayout, error) {
@@ -53,11 +53,17 @@ type hudLayout struct {
 func (l *hudLayout) Text() string                  { return l.text }
 func (l *hudLayout) Format() typography.TextFormat { return l.format }
 func (l *hudLayout) Size() (float32, float32)      { return l.width, l.height }
-func (l *hudLayout) SetSize(width, height float32) { l.width, l.height = width, height }
-func (l *hudLayout) Destroy()                      { l.owner.destroyed++ }
+func (l *hudLayout) SetSize(width, height float32) {
+	if l.width != width || l.height != height {
+		l.owner.resizes++
+	}
+	l.width, l.height = width, height
+}
+func (l *hudLayout) Destroy() { l.owner.destroyed++ }
 
 func (l *hudLayout) MeasureSize() (width, height float32) {
 	lines := strings.Split(l.text, "\n")
+	rows := len(lines)
 	for _, line := range lines {
 		var w float32
 		for _, r := range line {
@@ -71,9 +77,14 @@ func (l *hudLayout) MeasureSize() (width, height float32) {
 				w += 6
 			}
 		}
+		// 模拟受限宽度下的自动换行，不能通过直接读取折行后的宽度扩列。
+		if w > l.width && l.format.WrapMode == typography.WrapWordChar {
+			rows++
+			w = l.width
+		}
 		width = max(width, w)
 	}
-	return width, float32(len(lines)) * 15
+	return width, float32(rows) * 15
 }
 
 type hudWindow struct {
@@ -159,10 +170,14 @@ func TestHUDColumnsAlignAndKeepWidth(t *testing.T) {
 		t.Fatal("列间距、上下位置或右侧内边距错误", labels.origin, values.origin, p.background)
 	}
 	initial := h.size
+	initialResizes := a.typo.resizes
 	source.sample.Root.FPS = 120.0
 	source.sample.Frame.Total = 123450 * time.Microsecond
 	h.updated = time.Time{}
 	h.draw(p, geometry.Rectangle{})
+	if a.typo.resizes != initialResizes {
+		t.Fatal("普通数值更新重复调整排版宽度", a.typo.resizes-initialResizes)
+	}
 	if h.size != initial || a.typo.created-a.typo.destroyed != 2 {
 		t.Fatal("普通数值变化使浮窗变宽或重复保留文字资源", initial, h.size)
 	}
@@ -370,10 +385,17 @@ func TestHUDIdleRepaintsOnceAndResumes(t *testing.T) {
 	if w.paints != 2 || h.timer.Active() {
 		t.Fatal("清零形成了持续刷新循环")
 	}
-	// 下一次普通绘制恢复采样，并允许下一轮静止清零。
-	source.sample.Root.FPS = 30
+	// 恢复时最近完成的帧是清零帧；必须等普通帧完成后再显示其读数。
+	prior, queries := h.layout, source.queries
+	source.sample.Frame.Total = 39 * time.Millisecond
 	h.draw(p, bounds)
-	if h.idle || !strings.HasPrefix(h.layout.Text(), "30.0\n") {
+	if h.idle || h.layout != prior || source.queries != queries || w.paints != 2 {
+		t.Fatal("恢复首帧读取或显示了清零帧，或自行请求了绘制")
+	}
+	source.sample.Root.FPS = 30
+	source.sample.Frame.Total = 4 * time.Millisecond
+	h.draw(p, bounds)
+	if h.idle || !strings.HasPrefix(h.layout.Text(), "30.0\n4.00 ms\n") {
 		t.Fatal("普通绘制后未恢复统计", h.layout.Text())
 	}
 	h.lastPaint = time.Now().Add(-2 * hudIdleInterval)
