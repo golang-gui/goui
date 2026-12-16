@@ -215,3 +215,22 @@ func TestEventLoopQuitWaitsForReentrantNativeObservation(t *testing.T) {
 		t.Fatal("观察返回后未确认退出")
 	}
 }
+
+func TestBeforeExitOnNativeThread(t *testing.T) {
+	loop := newTestEventLoop(t)
+	defer loop.Destroy()
+	count := 0
+	loop.BeforeExit = func() {
+		if !loop.current() {
+			t.Error("清理回调未在原生线程运行")
+		}
+		count++
+		loop.Post(func() { t.Error("退出清理期间不应接受新任务") })
+		loop.Quit()
+	}
+	loop.Post(func() { go loop.Quit() })
+	loop.Run()
+	if count != 1 {
+		t.Fatalf("退出清理执行 %d 次", count)
+	}
+}
