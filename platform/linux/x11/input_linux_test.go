@@ -164,12 +164,16 @@ func TestX11RepeatClearsOnFocusOut(t *testing.T) {
 	w := &Window{} // 无原生句柄，下方焦点分发仅验证逻辑
 	platform, windowMap = nil, map[xlib.Window]*Window{1: w}
 	w.trackKey(71, true, false)
+	w.pressedShortcuts[38] = events.KeyA
 	var event xlib.Event
 	event.Type = xlib.FocusOut
 	event.AnyEvent().Window = 1
 	handleEvent(event)
 	if w.modifierKeys != [32]byte{} || w.pressedKeys[71] || w.trackKey(71, true, false) {
 		t.Fatal("first press after focus loss was treated as repeat")
+	}
+	if w.pressedShortcuts[38] != events.KeyUnknown {
+		t.Fatal("失焦后保留了快捷键回退状态")
 	}
 }
 
@@ -521,6 +525,106 @@ func TestXIMouseButtonsAndScrollOnlyMotion(t *testing.T) {
 		e.Detail = number
 		if _, _, ok := p.xiPointer(w, xi.ButtonPress, e); ok {
 			t.Fatal("轮按钮重复交付PointerDown", number)
+		}
+	}
+}
+
+func TestX11ShortcutLetters(t *testing.T) {
+	const cyrillic = 0x6c6
+	// 键码仅是当前测试映射的索引。列为布局组，行分别模拟不同的物理键。
+	for _, tc := range []struct {
+		name    string
+		symbols map[uint8][4]xlib.KeySym
+		group   int
+		want    map[int]events.Key
+	}{
+		{"法语优先于美式", map[uint8][4]xlib.KeySym{
+			24: {'a', cyrillic, 'q'}, 38: {'q', cyrillic, 'a'},
+			47: {'m', cyrillic, ';'}, 58: {',', cyrillic, 'm'},
+		}, 1, map[int]events.Key{24: events.KeyA, 38: events.KeyQ, 47: events.KeyM, 58: events.KeyUnknown}},
+		{"德语布局在后", map[uint8][4]xlib.KeySym{
+			29: {cyrillic, 'z'}, 52: {cyrillic, 'y'},
+		}, 0, map[int]events.Key{29: events.KeyZ, 52: events.KeyY}},
+		{"当前组已有土耳其语 i", map[uint8][4]xlib.KeySym{
+			31: {'i', 0x2b9}, 48: {'\'', 'i'},
+		}, 1, map[int]events.Key{31: events.KeyUnknown, 48: events.KeyUnknown}},
+		{"不为死键、空键或已知标点补字母", map[uint8][4]xlib.KeySym{
+			21: {'e', 0xfe52}, 22: {'f', 0}, 23: {'k', ','}, 24: {'z', 0x01000444},
+		}, 1, map[int]events.Key{21: events.KeyUnknown, 22: events.KeyUnknown, 23: events.KeyUnknown, 24: events.KeyZ}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			keys := buildShortcutLetters(func(code uint8, state uint32) (xlib.KeySym, uint32, bool) {
+				sym := tc.symbols[code][keyboardGroup(state)]
+				return sym, 0, sym != 0
+			}, func() [256][4]byte {
+				t.Fatal("存在拉丁字母时不应查询物理键名")
+				return [256][4]byte{}
+			})
+			for code, want := range tc.want {
+				if got := keys[tc.group][code]; got != want {
+					t.Errorf("键码 %d 回退为 %v，期望 %v", code, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestX11ShortcutPositionFallback(t *testing.T) {
+	// 故意使用与 evdev 不同的键码，验证位置取自服务端的 XKB 键名。
+	cases := []struct {
+		name string
+		want events.Key
+	}{
+		{"AC01", events.KeyA}, {"AB01", events.KeyZ}, {"AB02", events.KeyX},
+		{"AB03", events.KeyC}, {"AB04", events.KeyV}, {"AD06", events.KeyY},
+		{"AD10", events.KeyP}, {"AC10", events.KeyUnknown}, {"FK01", events.KeyUnknown},
+	}
+	keys := buildShortcutLetters(func(code uint8, state uint32) (xlib.KeySym, uint32, bool) {
+		return 0x6c6, 0, true
+	}, func() (names [256][4]byte) {
+		for i, tc := range cases {
+			copy(names[i+60][:], tc.name)
+		}
+		return
+	})
+	for i, tc := range cases {
+		if got := keys[0][i+60]; got != tc.want {
+			t.Errorf("键名 %s 回退为 %v，期望 %v", tc.name, got, tc.want)
+		}
+	}
+	if keys[0][38] != events.KeyUnknown {
+		t.Fatal("没有键名时猜测了美式数字键码")
+	}
+}
+
+func TestX11ShortcutKeyLifetime(t *testing.T) {
+	previous := platform
+	t.Cleanup(func() { platform = previous })
+	platform = &Platform{shortcutLetters: &shortcutLetters{}, altGraphMasks: [4]uint32{1: xlib.Mod3Mask}}
+	platform.shortcutLetters[1][38] = events.KeyA
+	const group = 1 << 13
+	const ctrl = group | xlib.ControlMask
+	w := &Window{}
+	for _, state := range []uint32{group, ctrl | xlib.Mod3Mask, ctrl | xlib.Mod1Mask, ctrl | xlib.Mod4Mask} {
+		if got := w.resolveShortcut(events.KeyUnknown, 38, state, events.KeyDown, false); got != events.KeyUnknown {
+			t.Errorf("修饰状态 %#x 意外回退到 %v", state, got)
+		}
+	}
+	if got := w.resolveShortcut(events.KeyQ, 38, ctrl, events.KeyDown, false); got != events.KeyQ {
+		t.Fatal("覆盖了当前布局的逻辑键")
+	}
+	for _, state := range []uint32{ctrl, ctrl | xlib.ShiftMask | xlib.LockMask} {
+		if got := w.resolveShortcut(events.KeyUnknown, 38, state, events.KeyDown, false); got != events.KeyA {
+			t.Fatalf("首次按下 %v", got)
+		}
+		if got := w.resolveShortcut(events.KeyUnknown, 38, group, events.KeyDown, true); got != events.KeyA {
+			t.Fatalf("自动重复 %v", got)
+		}
+		if got := w.resolveShortcut(events.KeyUnknown, 38, group, events.KeyUp, false); got != events.KeyA {
+			t.Fatalf("先松开 Ctrl 后释放字母 %v", got)
+		}
+		if got := w.resolveShortcut(events.KeyUnknown, 38, ctrl, events.KeyUp, false); got != events.KeyUnknown {
+			t.Fatal("孤立释放继承上次回退")
 		}
 	}
 }

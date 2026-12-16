@@ -106,7 +106,7 @@ func (w *Window) handleKey(eventType events.EventType, event *xlib.KeyEvent, rep
 		return
 	}
 
-	key, location := keyFromNativeEvent(event)
+	key, location := w.eventKey(eventType, event, repeat)
 	var handled bool
 	w.emitEvent(events.KeyEvent{
 		EventType: eventType,
@@ -136,6 +136,33 @@ func (w *Window) trackKey(code uint32, down, filtered bool) bool {
 		w.modifierKeys[code/8] &^= mask
 	}
 	return repeat
+}
+
+func (w *Window) eventKey(eventType events.EventType, event *xlib.KeyEvent, repeat bool) (events.Key, events.KeyLocation) {
+	key, location := keyFromNativeEvent(event)
+	return w.resolveShortcut(key, event.KeyCode, event.State, eventType, repeat), location
+}
+
+// Keep a borrowed letter through release even if Ctrl was released first.
+// The native modifier state and standard location are unchanged.
+func (w *Window) resolveShortcut(key events.Key, code, state uint32, eventType events.EventType, repeat bool) events.Key {
+	if code == 0 || code >= uint32(len(w.pressedShortcuts)) {
+		return key
+	}
+	saved := w.pressedShortcuts[code]
+	if eventType == events.KeyDown && !repeat {
+		saved = events.KeyUnknown
+		if key == events.KeyUnknown {
+			saved = platform.shortcutLetter(code, state)
+		}
+		w.pressedShortcuts[code] = saved
+	} else if eventType == events.KeyUp {
+		w.pressedShortcuts[code] = events.KeyUnknown
+	}
+	if saved != events.KeyUnknown {
+		return saved
+	}
+	return key
 }
 
 func keyFromNativeEvent(event *xlib.KeyEvent) (events.Key, events.KeyLocation) {
