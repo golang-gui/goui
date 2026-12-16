@@ -36,6 +36,7 @@ type Window struct {
 	gestureID        uint64
 	nativePinches    map[int32]nativePinch
 	pressedKeys      [256]bool
+	pressedShortcuts [256]events.Key
 	modifierKeys     [32]byte // separate from XIM-delivered repeat tracking
 	wid              xlib.Window
 	visual           *xlib.Visual
@@ -511,6 +512,7 @@ func handleEvent(event xlib.Event) {
 	if event.Type == xlib.MappingNotify {
 		xlib.RefreshKeyboardMapping(event.MappingEvent())
 		if platform != nil {
+			platform.shortcutLetters = nil
 			platform.numLockMask = platform.detectNumLockMask()
 			platform.refreshModifierMapping()
 		}
@@ -527,6 +529,7 @@ func handleEvent(event xlib.Event) {
 		// A keyboard grab can hide releases without changing X input focus.
 		if w := windowMap[event.AnyEvent().Window]; w != nil {
 			w.pressedKeys = [256]bool{}
+			w.pressedShortcuts = [256]events.Key{}
 			w.modifierKeys = [32]byte{}
 			w.dragPress = false
 		}

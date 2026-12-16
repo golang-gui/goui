@@ -130,7 +130,7 @@ func (im *inputMethod) handleKey(event *xlib.KeyEvent, repeat bool) {
 		return
 	}
 
-	key, location := keyFromNativeEvent(event)
+	key, location := im.window.eventKey(events.KeyDown, event, repeat)
 	im.dispatchKeyText(events.KeyEvent{
 		EventType: events.KeyDown, Key: key, Code: events.KeyCodeUnknown, Location: location,
 		Modifiers: im.window.keyModifiers(events.KeyDown, key, event.KeyCode, event.State),

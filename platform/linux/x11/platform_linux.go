@@ -93,6 +93,7 @@ type Platform struct {
 	clipboard           *clipboard
 	selectionWatches    map[xlib.Window]selectionWatch
 	numLockMask         uint32
+	shortcutLetters     *shortcutLetters
 	altGraphMasks       [4]uint32   // XKB effective group -> Level3 modifier mask
 	modifierMasks       [256]uint32 // native modifier map indexed by keycode
 	im                  xlib.XIM    // display input method; 0 when none is available

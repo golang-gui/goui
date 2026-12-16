@@ -269,10 +269,12 @@ const KeyCodeUnknown KeyCode = 0
 
 type KeyEvent struct {
 	EventType EventType
-	// Key identifies the logical key, not its physical US keyboard position.
-	// A-Z follow the active layout and ignore letter case. Text and composed
-	// characters are delivered separately by the input method. Unsupported
-	// characters may report KeyUnknown; Code is reserved for physical keys.
+	// Key identifies the logical key. A-Z follow the active layout and ignore
+	// case. For unresolved Ctrl or Ctrl+Shift letters, X11 can use another
+	// configured layout, or US positions if none provides ASCII letters.
+	// Text and composed characters are delivered separately by the input
+	// method. Unsupported characters may report KeyUnknown. Code is reserved
+	// for physical keys.
 	Key       Key
 	Code      KeyCode
 	Location  KeyLocation
