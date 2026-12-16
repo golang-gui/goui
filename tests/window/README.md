@@ -49,6 +49,7 @@
 | 声明式进度显示与重建连续性 | [widgets/ui_progress_bar](widgets/ui_progress_bar/main.go) | 三平台；四种模式、单向忙等待、隐藏恢复、亮暗／主题色、ID 身份与重建不重启 Timer；1x/2x |
 | 窗口工作区 / 相对定位与实际位置查询 | [gui/window_position](gui/window_position/main.go) | 三平台；`-auto` 无装饰位置断言，`-chrome=native/integrated` 人工核对外框、客户区与手动移动后 Position；1x/2x |
 | UI 窗口 ID 查询 / 定位 / 重建与同 ID 重建窗口 | [ui/window_position](ui/window_position/main.go) | 三平台；Native 装饰、按钮/F1–F6 与 F8；定位后另行查询，重建不重置用户移动的位置；1x/2x |
+| X11 按键、布局回退与 XIM 默认处理 | [platform/keydefault](platform/keydefault/main_linux.go) | Linux/X11；独立会话下使用 `-letters` 检查非拉丁布局快捷键 |
 | 原生按键消费与 WM_CHAR 默认处理 | [platform/keydefault](platform/keydefault/main_windows.go) | Windows；自动断言，自建不可见窗口；不替代布局/IME 手动验收 |
 | 原生消息同步回调与 Go 栈地址稳定性 | [platform/message_reentry](platform/message_reentry/main_windows.go) | Windows x64；隐藏窗口自动断言 GetMessage/PeekMessage 重入、回复内容和错误/退出契约；无需 Painter |
 | 左右修饰键、双侧释放及焦点恢复 | [platform/modifiers](platform/modifiers/main.go) | 三平台；逐事件断言，F8 普通场景 / S 外部按住后切入；无需 Painter |
