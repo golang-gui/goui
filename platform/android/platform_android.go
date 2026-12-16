@@ -60,6 +60,9 @@ func (p *Platform) Destroy() {
 		p.settings.destroy()
 	}
 	p.destroyed = true
+	if p.loop != nil {
+		p.loop.reads.close()
+	}
 	p.windowHandler = nil
 	androidApplication.onHostReady = nil
 	if p.window != nil {
