@@ -9,7 +9,7 @@ import (
 
 var framework utils.Framework
 var EAGLContextClassId EAGLContextClass
-var EAGLContextSel struct{ InitWithAPI, SetCurrentContext, RenderbufferStorage, PresentRenderbuffer objc.SEL }
+var EAGLContextSel struct{ InitWithAPI, CurrentContext, SetCurrentContext, RenderbufferStorage, PresentRenderbuffer objc.SEL }
 
 func InitOpenGLES() (err error) {
 	framework, err = utils.LoadSystemFramework("OpenGLES")
@@ -18,6 +18,7 @@ func InitOpenGLES() (err error) {
 	}
 	EAGLContextClassId.Class = objc.GetClass("EAGLContext")
 	EAGLContextSel.InitWithAPI = objc.RegisterName("initWithAPI:")
+	EAGLContextSel.CurrentContext = objc.RegisterName("currentContext")
 	EAGLContextSel.SetCurrentContext = objc.RegisterName("setCurrentContext:")
 	EAGLContextSel.RenderbufferStorage = objc.RegisterName("renderbufferStorage:fromDrawable:")
 	EAGLContextSel.PresentRenderbuffer = objc.RegisterName("presentRenderbuffer:")
@@ -33,6 +34,9 @@ type EAGLContextClass struct{ NSObjectClass }
 type EAGLContext struct{ NSObject }
 
 func (c EAGLContextClass) Alloc() EAGLContext { return Cast[EAGLContext](c.Send(NSObjectSel.Alloc)) }
+func (c EAGLContextClass) CurrentContext() EAGLContext {
+	return Cast[EAGLContext](c.Send(EAGLContextSel.CurrentContext))
+}
 func (c EAGLContextClass) SetCurrentContext(context EAGLContext) bool {
 	return objc.Send[bool](c.ID(), EAGLContextSel.SetCurrentContext, context.ID)
 }
