@@ -1,7 +1,7 @@
 //go:build android
 
 // Android GUI 首个内容窗口验收，不依赖 DevServer。环境与维护者打包方式见 README.md。
-// 初始状态：NativeActivity、Software、系统默认比例；普通 NewApplication/NewWindow，
+// 初始状态：GOUIActivity、Software、系统默认比例；普通 NewApplication/NewWindow，
 // Label、Button、TextInput 和纯色块在 Run 前创建，未暴露任何桌面窗口模拟能力。
 // 自动步骤：普通 Timer 更新文本；首帧后经 Window.DispatchEvent 点击按钮一次。
 // 操作：旋转横/竖屏，Home 后重新打开；预期同 PID/GOUI 线程、同控件树、一次点击，

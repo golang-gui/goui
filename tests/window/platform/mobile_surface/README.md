@@ -1,13 +1,13 @@
 # 移动端窗口与 Software 表面
 
 环境：Go 1.25.8、第三阶段 purego/cgo 修复的显式 workspace；Android ARM64
-NativeActivity 或 iOS ARM64 Simulator/Device。维护者需要 NDK/Xcode 制作组件，
+GOUIActivity 或 iOS ARM64 Simulator/Device。维护者需要 NDK/Xcode 制作组件，
 消费端只需匹配基座、链接输入和工具；本例不是完整 GUI/UI 移动支持。
 
 构建：使用 [mobile_build](../mobile_build/README.md)，fixture=mobile_surface。
 固定入口、FFI 和 runtime 基座独立制作；Go 平台包承担窗口及呈现。测试 probe
 内嵌本目录 generate.go，通过 go generate 输出到仓库外；Android 使用
-func_name=probe_onCreate 包装正式 NativeActivity 入口，iOS 使用最小 main 和
+ProbeApplication 初始化测试环境，保留正式 GOUIActivity 入口，iOS 使用最小 main 和
 GoUIScene。SDK、签名、组件和产物均放仓库外；消费构建不调用原生编译器。
 
 初始画面：浅色背景，左上蓝色圆角矩形，下方绿色缓存图片，右下红色标记。

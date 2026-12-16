@@ -57,8 +57,7 @@ Android 使用 `target=android`、`variant=device`，另提供 `java`、`android
 原生编译器。组件发布/下载、许可审核和正式签名仍是后续工作。
 
 维护者制作、固定入口归档、Go 生成器、链接与签名的完整步骤见
-[mobile_build](../mobile_build/README.md)。Android 测试通过 NativeActivity 的
-func_name=probe_onCreate 包装真实入口，仅采集独立参考；iOS 最小 main 调用
+[mobile_build](../mobile_build/README.md)。Android 测试通过 ProbeApplication 初始化测试环境，仅采集独立参考；iOS 最小 main 调用
 固定 goui_run，UIKit 类和 Scene 回调由 Go 注册。原生参考源内嵌 generate.go，
 通过 go generate 输出到仓库外，不再维护独立 C/Objective-C 文件或 Python 脚本。
 

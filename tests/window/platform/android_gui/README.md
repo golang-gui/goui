@@ -6,7 +6,7 @@ Android 基础宿主不实现 WindowManagement，`gui.Window.Show` 会返回不�
 平台绘制原型继续使用 mobile_paint / mobile_surface 验证。
 
 本例从普通 `gui.NewApplication` 进入 Android 工厂，使用生产 Android Typography、
-Software 与 NativeActivity 宿主。它验证 GUI 接入，不替代移动输入或完整平台验收。
+Software 与 GOUIActivity 宿主。它验证 GUI 接入，不替代移动输入或完整平台验收。
 
 环境：Go 1.25.8、Android API 29+ ARM64；首次运行记录实际 API、屏幕及比例。
 维护者使用 [mobile_build](../mobile_build/README.md)，fixture=android_gui，
@@ -14,7 +14,7 @@ Software 与 NativeActivity 宿主。它验证 GUI 接入，不替代移动输�
 输出仓库外；Go 平台包实现窗口和生命周期。消费阶段不运行 C 编译器或 javac。
 
 
-安装 `output/probe.apk`，启动 `org.golanggui.androidgui/android.app.NativeActivity`。
+安装 `output/probe.apk`，启动 `org.golanggui.androidgui/org.golanggui.platform.GOUIActivity`。
 初始出现标题、多语言文本、动态计数、按钮、输入框和绿色块。普通 Timer 更新文字，
 首帧后通过 `Window.DispatchEvent` 的按下/抬起完成一次按钮激活；不绕过事件路径。
 按钮的真实触摸与输入框 IME 尚未接入，不能将本例自动点击当作触摸验收。
