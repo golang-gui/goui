@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"os"
 	"runtime"
 	"slices"
+	"strconv"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -21,6 +24,7 @@ import (
 	"github.com/golang-gui/goui/platform/internal/xerrors"
 	"github.com/golang-gui/goui/platform/linux/libs/xrandr"
 	"github.com/golang-gui/goui/platform/linux/libs/xrender"
+	"github.com/golang-gui/goui/platform/linux/libs/xsync"
 
 	"github.com/golang-gui/goui/platform/linux/libs/glx"
 	"github.com/golang-gui/goui/platform/linux/libs/xlib"
@@ -1387,4 +1391,156 @@ func (w *Window) framePeriod() time.Duration {
 		}
 	}
 	return w.paintPeriod
+}
+
+type resizeSyncState uint8
+
+const (
+	resizeSyncNone resizeSyncState = iota
+	resizeSyncWaitConfigure
+	resizeSyncWaitPaint
+)
+
+// resizeSync owns the EWMH _NET_WM_SYNC_REQUEST state for one top-level
+// window. It deliberately stays in the X11 layer: renderers only need to
+// finish presenting before the synchronous PaintEvent callback returns.
+type resizeSync struct {
+	counter xsync.Counter
+	value   xsync.Value
+	state   resizeSyncState
+}
+
+func (s *resizeSync) initialize(display xlib.Display, window xlib.Window, property xlib.Atom) bool {
+	if display == 0 || window == 0 || property == 0 || s.counter != 0 {
+		return false
+	}
+
+	s.counter = xsync.CreateCounter(display, xsync.Value{})
+	if s.counter == 0 {
+		return false
+	}
+
+	// XChangeProperty's format is 32 bits on the wire, but Xlib expects each
+	// format-32 element to occupy a native-long slot in client memory.
+	counter := uintptr(s.counter)
+	display.ChangeProperty(
+		window,
+		property,
+		xlib.AtomCardinal,
+		32,
+		xlib.PropModeReplace,
+		cgo.Pointer(&counter),
+		1,
+	)
+	return true
+}
+
+func (s *resizeSync) request(lo uint32, hi int32) {
+	if s.counter == 0 {
+		return
+	}
+	s.value = xsync.Value{Lo: lo, Hi: hi}
+	s.state = resizeSyncWaitConfigure
+}
+
+// configured pairs the most recently received sync request with its following
+// ConfigureNotify, as required by EWMH. It reports whether a paint is needed to
+// complete the handshake.
+func (s *resizeSync) configured() bool {
+	if s.state != resizeSyncWaitConfigure {
+		return false
+	}
+	s.state = resizeSyncWaitPaint
+	return true
+}
+
+func (s *resizeSync) finishPaint() (xsync.Counter, xsync.Value, bool) {
+	if s.state != resizeSyncWaitPaint {
+		return 0, xsync.Value{}, false
+	}
+	value := s.value
+	s.value = xsync.Value{}
+	s.state = resizeSyncNone
+	if s.counter == 0 {
+		return 0, xsync.Value{}, false
+	}
+	return s.counter, value, true
+}
+
+func (s *resizeSync) complete(display xlib.Display) {
+	counter, value, ok := s.finishPaint()
+	if !ok {
+		return
+	}
+	xsync.SetCounter(display, counter, value)
+	// Paint tasks run after the native-event drain, so there may be no later X11
+	// event processing to flush the acknowledgement promptly.
+	display.Flush()
+}
+
+func (s *resizeSync) destroy(display xlib.Display) {
+	counter := s.counter
+	*s = resizeSync{}
+	if counter != 0 {
+		xsync.DestroyCounter(display, counter)
+	}
+}
+
+// X11 has no per-window scale factor. We derive a single display-global scale
+// and cache it. Dynamic changes (XSETTINGS/Xft.dpi updates) are not yet
+// applied to window geometry. Settings and cursors share an X11 subscription;
+// TODO(hidpi): dynamic scale change -> synthesize SizeEvent.
+var scaleCache struct {
+	once  sync.Once
+	value float32
+}
+
+// currentScale returns the display-global logical->physical scale factor.
+func currentScale() float32 {
+	scaleCache.once.Do(func() {
+		scaleCache.value = detectScale()
+	})
+	return scaleCache.value
+}
+
+// physical converts a logical size to a physical pixel count, clamped to >= 1.
+func physical(logical, scale float32) int {
+	if p := int(logical * scale); p >= 1 {
+		return p
+	}
+	return 1
+}
+
+func detectScale() float32 {
+	// Explicit override via environment variable.
+	if scale := common.GetPreferScale(); scale > 0 {
+		return scale
+	}
+	// Explicit override, honoring the common GDK_SCALE convention.
+	if v := os.Getenv("GDK_SCALE"); v != "" {
+		if f, err := strconv.ParseFloat(v, 32); err == nil && f > 0 {
+			return float32(f)
+		}
+	}
+
+	// Read native XSETTINGS directly. Window scale remains a startup snapshot;
+	// dynamic geometry scaling is a separate contract.
+	if platform != nil && platform.display != 0 {
+		if dpi, err := platform.desktopSettings().integer("Xft/DPI"); err == nil && dpi > 0 {
+			return float32(dpi) / 1024 / 96
+		}
+		resources := platform.display.InternAtom("RESOURCE_MANAGER", false)
+		data := cursorProperty(platform.display, platform.display.DefaultRootWindow(), resources, xlib.AtomString)
+		if db := xlib.GetStringDatabase(string(data)); db != 0 {
+			defer db.Destroy()
+			if value, ok := db.GetResource("Xft.dpi", "Xft.Dpi"); ok {
+				if dpi, err := strconv.ParseFloat(value, 32); err == nil && dpi > 0 && !math.IsInf(dpi, 0) {
+					return float32(dpi) / 96
+				}
+			}
+		}
+	}
+
+	// 96dpi = 1x is the X11 baseline fact, not an invented default.
+	return 1
 }
