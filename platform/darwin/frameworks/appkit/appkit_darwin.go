@@ -740,6 +740,7 @@ func initNSEvent() {
 	NSEventSel.HasPreciseScrollingDeltas = objc.RegisterName("hasPreciseScrollingDeltas")
 	NSEventSel.KeyCode = objc.RegisterName("keyCode")
 	NSEventSel.IsARepeat = objc.RegisterName("isARepeat")
+	NSEventSel.Characters = objc.RegisterName("characters")
 	NSEventSel.CharactersIgnoringModifiers = objc.RegisterName("charactersIgnoringModifiers")
 	NSEventSel.AddLocalMonitor = objc.RegisterName("addLocalMonitorForEventsMatchingMask:handler:")
 	NSEventSel.RemoveMonitor = objc.RegisterName("removeMonitor:")
@@ -767,6 +768,7 @@ var (
 		HasPreciseScrollingDeltas     objc.SEL
 		KeyCode                       objc.SEL
 		IsARepeat                     objc.SEL
+		Characters                    objc.SEL
 		CharactersIgnoringModifiers   objc.SEL
 		AddLocalMonitor               objc.SEL
 		RemoveMonitor                 objc.SEL
@@ -900,6 +902,11 @@ func (e NSEvent) KeyCode() uint16 {
 
 func (e NSEvent) IsARepeat() bool {
 	return objc.Send[bool](e.ID, NSEventSel.IsARepeat)
+}
+
+func (e NSEvent) Characters() (s NSString) {
+	s.ID = e.Send(NSEventSel.Characters)
+	return
 }
 
 func (e NSEvent) CharactersIgnoringModifiers() (s NSString) {
