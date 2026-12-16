@@ -1,9 +1,10 @@
 package android
 
 import (
+	"testing"
+
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/platform/android/sdk"
-	"testing"
 )
 
 func TestLegacySystemBarInsetsExcludeKeyboard(t *testing.T) {
