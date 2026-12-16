@@ -612,6 +612,12 @@ ScrollView 维护真实的小数 DIP 偏移和可见范围。普通内容的实�
 `(-ScrollX, -ScrollY)`。虚拟内容通过 `LayoutVisible(viewport, offset)` 确定
 应实现的行或段落。布局、命中、Reveal、语义快照和 IME 始终使用这份逻辑几何。
 
+普通内容仅滚动位置改变时，ScrollView 仍向内容调用 `Arrange` 并提交新的负偏移。
+`WidgetBase.Arrange` 在尺寸相同、已有有效排列且仅位置变化时，保留子控件的
+局部矩形，跳过布局管理器的重复排列。自定义控件的 `Arrange` 仍能观察位置变化。
+影响子树分配的变化必须通过 `RequestLayout` 通知，单独的 Measure 查询不会满足
+这项需求。完整布局和 Scrollable 的可见范围更新仍执行正常路径。
+
 固定工具栏、表头和侧栏优先放在相应滚动轴的视口之外，由父布局组合。需要独立
 摆放滚动条时，用 `scroll.BindScroll(layout.DirectionHorizontal, bar)` 或纵向
 绑定。将对应内置条的策略设为 `ScrollBarHidden` 仍可滚动。ScrollView 负责
