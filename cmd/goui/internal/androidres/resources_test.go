@@ -37,7 +37,7 @@ func readPool(t *testing.T, b []byte) []string {
 }
 
 func TestManifest(t *testing.T) {
-	input := `<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.example.App" android:versionCode="42"><uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/><application android:label="中文 🐹 &amp; العربية" android:debuggable="false" android:icon="@mipmap/app_icon" android:theme="@android:style/Theme.Material.Light.NoActionBar"/></manifest>`
+	input := `<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.example.App" android:versionCode="42"><uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/><application android:label="中文 🐹 &amp; العربية" android:debuggable="false" android:icon="@mipmap/app_icon" android:theme="@android:style/Theme.Material.Light.NoActionBar"><provider android:authorities="org.example.App.goui.clipboard" android:exported="false" android:grantUriPermissions="true"/></application></manifest>`
 	b, err := Manifest([]byte(input))
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +68,15 @@ func TestManifest(t *testing.T) {
 				if data != 42 {
 					t.Fatal("版本号错误")
 				}
-			case "debuggable":
+			case "authorities":
+				if b[a+15] != 3 || strings[data] != "org.example.App.goui.clipboard" {
+					t.Fatal("Provider authority 编码错误")
+				}
+			case "grantUriPermissions":
+				if b[a+15] != 18 || data == 0 {
+					t.Fatal("未启用 URI 授权")
+				}
+			case "debuggable", "exported":
 				if b[a+15] != 18 || data != 0 {
 					t.Fatal("布尔值编码错误")
 				}
@@ -87,7 +95,7 @@ func TestManifest(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"package", "minSdkVersion", "targetSdkVersion", "versionCode", "debuggable", "label", "icon", "theme"} {
+	for _, name := range []string{"package", "minSdkVersion", "targetSdkVersion", "versionCode", "debuggable", "label", "icon", "theme", "authorities", "exported", "grantUriPermissions"} {
 		if !seen[name] {
 			t.Fatalf("缺少属性 %s", name)
 		}

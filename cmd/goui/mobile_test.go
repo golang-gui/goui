@@ -565,13 +565,21 @@ func TestMobileResources(t *testing.T) {
 	c.Android.Internet = true
 	c.IOS.MinimumVersion = "15.0"
 	xmlData := mobileManifest(c)
-	decoder := xml.NewDecoder(strings.NewReader(string(xmlData)))
-	for {
-		if _, err := decoder.Token(); err == io.EOF {
-			break
-		} else if err != nil {
-			t.Fatal(err)
-		}
+	var manifest struct {
+		Providers []struct {
+			Name      string `xml:"name,attr"`
+			Authority string `xml:"authorities,attr"`
+			Exported  string `xml:"exported,attr"`
+			Grant     string `xml:"grantUriPermissions,attr"`
+		} `xml:"application>provider"`
+	}
+	if err := xml.Unmarshal(xmlData, &manifest); err != nil || len(manifest.Providers) != 1 {
+		t.Fatal("生产包缺少剪贴板 Provider", err)
+	}
+	provider := manifest.Providers[0]
+	if provider.Name != "org.golanggui.platform.ClipboardProvider" || provider.Authority != c.ID+".goui.clipboard" ||
+		provider.Exported != "false" || provider.Grant != "true" {
+		t.Fatalf("剪贴板 Provider 声明错误 %+v", provider)
 	}
 	if strings.Contains(string(xmlData), "probe_onCreate") || !strings.Contains(string(xmlData), "android.permission.INTERNET") {
 		t.Fatal("必须使用生产入口与明确的权限声明")
@@ -584,7 +592,7 @@ func TestMobileResources(t *testing.T) {
 		if !strings.Contains(string(data), "GoUIScene") || strings.Contains(string(data), "ProbeScene") {
 			t.Fatal("Scene 声明不正确")
 		}
-		decoder = xml.NewDecoder(strings.NewReader(string(data)))
+		decoder := xml.NewDecoder(strings.NewReader(string(data)))
 		for {
 			if _, err := decoder.Token(); err == io.EOF {
 				break
