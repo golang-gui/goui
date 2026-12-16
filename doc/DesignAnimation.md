@@ -71,18 +71,27 @@ https://api.flutter.dev/flutter/animation/AnimationController-class.html 。
 ConnectFrame(func(now time.Time)) signal.Handle
 ```
 
-Window、Popover 分别拥有帧信号；同帧所有回调收到同一个带单调时间信息的
-time.Now 采样值。它不是实际或预测呈现时间。帧回调允许更新 Widget、请求布局、
+Window、Popover 分别拥有帧信号。平台可用 `events.PaintEvent.FrameTime` 提供映射到
+Go 单调时间域的原生帧时间。Android 使用 Choreographer 的 frameTimeNanos，
+iOS 和支持 CADisplayLink 的 macOS 使用 timestamp。以同一原生时钟的当前值
+计算样本年龄，从 `time.Now()` 扣除该时长，保留 Go 单调时间读数。无原生帧时间的
+通知使用零值，包括普通 WM_PAINT、X11 重绘、兼容 Pacer 和移动同步重绘。
+GUI 对缺失或未来的样本回退到当前时间，防止同一 Root 时间倒退。同一帧的观察者
+与 Overlay 共享采样时间，不能据此推断实际或预测呈现时刻。
+普通 Timer、输入时间戳和 CPU 性能统计各自保留原时间来源。
+帧回调允许更新 Widget、请求布局、
 替换内容或关闭窗口；回调后重新取得内容并检查存活及 surfaceEpoch。
 销毁后连接无效，当前帧剩余回调不得操作已销毁对象。复用 signal.Handle，
 不增加 DisconnectAll。RenderWidget 不发送帧信号，Paint 只读动画缓存值。
 
-请求、更新、布局、绘制都在 GUI 线程。帧内 RequestPaint 只保留后续需求，
-当前绘制返回后才安排平台请求。dirty 在帧开始消费，布局/绘制中新产生的
-请求不得在帧结束清除。重入 PaintEvent 只记录需求，不递归执行帧。
+请求、更新、布局、绘制都在 GUI 线程。帧内 RequestPaint 记录后续需求。
+更新回调与状态样式处理完成后、进入布局前，Root 提交已知续帧请求。Overlay
+更新产生的需求在共享 Painter.Begin 前转交宿主。布局或绘制中新增的需求由帧末
+兜底，提前提交失败时保留 dirty 到帧末重试。dirty 只在下一帧实际开始时消费。
+重入 PaintEvent 可能已消费原生预约，清除 pending 并保留需求，不递归执行帧。
 
 GUI 合并 dirty 和待处理请求，不设固定帧率或 GUI 帧计时器。每 Root 至多一个
-待处理平台请求；帧内新需求在本帧结束后交给 Surface.RequestPaint。平台负责选取
+待处理平台请求，绘制过程中允许已有一次后续预约。平台负责选取
 绘制机会，原生曝光/尺寸 PaintEvent 和 Popover 的同步首帧准备保持原路径。
 慢帧按实际经过时间取值，不补播、不积压，也不将每次请求当作必达的一帧。
 
@@ -145,7 +154,7 @@ Android 跟随 Choreographer 实际回调，不猜测固定最大值，也不为
   源码复用/暂停 CADisplayLink，Avalonia 12.2.1 的
   [DisplayLinkTimer](https://github.com/AvaloniaUI/Avalonia/blob/12.2.1/src/iOS/Avalonia.iOS/DisplayLinkTimer.cs)
   也处理高刷新范围与闲置暂停。采用资源复用和按需回调，保留 GOUI 的单线程帧阶段及
-  time.Now 采样契约，不搬入渲染线程或预测呈现时间。
+  同帧共享时间的契约，不引入渲染线程或预测呈现时间。
 - 原生契约：[NSWindow DisplayLink](https://developer.apple.com/documentation/appkit/nswindow/displaylink(target:selector:))、
   [ProMotion 声明](https://developer.apple.com/documentation/quartzcore/optimizing-iphone-and-ipad-apps-to-support-promotion-displays)、
   [Android Choreographer](https://developer.android.com/ndk/reference/group/choreographer)。
