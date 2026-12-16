@@ -23,6 +23,7 @@ import (
 
 // Window owns the logical adapter independently of Activity/target replacement.
 type Window struct {
+	im *inputMethod
 	*mobile.Window
 	application   *nativeApplication
 	loop          *EventLoop

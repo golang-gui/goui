@@ -16,11 +16,20 @@ import android.graphics.PixelFormat;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.inputmethod.*;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.graphics.Matrix;
+import android.graphics.Rect;
 import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.WindowInsets;
+import java.util.Collections;
+import java.util.Set;
+import java.util.WeakHashMap;
 
 // The Activity owns one view. The native application can outlive both.
 public final class GOUIActivity extends Activity {
@@ -28,6 +37,9 @@ public final class GOUIActivity extends Activity {
 
     private long token;
     private native long nativeCreate(SurfaceView view, int sdk, int density);
+    private static native int[] nativeIMState(long token,long id);
+    private static native String nativeIMText(long token,long id,int start,int end);
+    private static native boolean nativeIMEdit(long token,long id,int op,int a,int b,String text);
     private static native void nativeStarted(long token, boolean started);
     private static native void nativeFocus(long token, boolean focused);
     private static native void nativeDensity(long token, int dpi);
@@ -80,7 +92,299 @@ public final class GOUIActivity extends Activity {
             getHolder().addCallback(this);
         }
 
-        // surfaceChanged always follows creation and provides the sized target.
+        private static final int COMMIT = 0, PREEDIT = 1, REPLACE = 2, SELECT = 3, MARK = 4, FINISH = 5, SUBMIT = 7,
+                                 KEY_DOWN = 100, KEY_UP = 101, DELETE = 102, DELETE_POINTS = 103, MENU = 104;
+        private long binding;
+        // Android can discard a newly created connection and keep using an earlier one.
+        // It may also omit closeConnection, so the view must not keep connections alive.
+        private final Set<Connection> connections = Collections.newSetFromMap(new WeakHashMap<>());
+        private final InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
+        private final Rect cursor = new Rect();
+
+        // Invalidate the old binding before restartInput can synchronously close its connections.
+        private boolean input(long id, int action, int x, int y, int width, int height) {
+            switch (action) {
+                case 0:
+                    binding = id;
+                    connections.clear();
+                    cursor.set(x, y, x + width, y + height);
+                    if (id == 0) imm.hideSoftInputFromWindow(getWindowToken(), 0);
+                    imm.restartInput(this);
+                    break;
+                case 1:
+                    if (binding != id || id == 0 || !hasWindowFocus()) return false;
+                    requestFocus();
+                    return imm.showSoftInput(this, 0);
+                case 2:
+                    return imm.hideSoftInputFromWindow(getWindowToken(), 0);
+                case 3:
+                    if (binding == id) push(false);
+                    break;
+                case 4:
+                    if (binding != id) return false;
+                    cursor.set(x, y, x + width, y + height);
+                    push(true);
+                    break;
+            }
+            return true;
+        }
+
+        @Override
+        public boolean onCheckIsTextEditor() {
+            return binding != 0;
+        }
+        @Override
+        public InputConnection onCreateInputConnection(EditorInfo info) {
+            if (binding == 0) return null;
+            int[] s = nativeIMState(token, binding);
+            if (s == null) return null;
+            boolean multi = s[5] != 0, secure = s[6] != 0;
+            info.inputType = InputType.TYPE_CLASS_TEXT;
+            if (multi) info.inputType |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+            if (secure)
+                info.inputType |= InputType.TYPE_TEXT_VARIATION_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+            info.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                    | (multi ? EditorInfo.IME_ACTION_NONE : EditorInfo.IME_ACTION_DONE);
+            if (secure) info.imeOptions |= EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+            info.initialSelStart = s[1];
+            info.initialSelEnd = s[2];
+            Connection result = new Connection(binding);
+            connections.add(result);
+            if (Build.VERSION.SDK_INT >= 30 && !secure) {
+                int from = Math.max(0, Math.min(s[1], s[2]) - 1024);
+                int to = Math.min(s[0], Math.max(s[1], s[2]) + 1024);
+                if (to - from <= 4096) {
+                    String prefix = result.text(from, Math.min(s[1], s[2]));
+                    if (prefix == null) return result;
+                    from = Math.min(s[1], s[2]) - prefix.length();
+                    String text = result.text(from, to);
+                    if (text != null) info.setInitialSurroundingSubText(text, from);
+                }
+            }
+            return result;
+        }
+
+        @Override
+        public boolean onKeyDown(int code, KeyEvent event) {
+            if (binding == 0) return super.onKeyDown(code, event);
+            long target = binding;
+            if (nativeIMEdit(token, target, KEY_DOWN, code, event.getMetaState(), null) || binding != target)
+                return true;
+            int c = event.getUnicodeChar();
+            if (c >= 32 && Character.isValidCodePoint(c) && !event.isCtrlPressed() && !event.isMetaPressed())
+                return nativeIMEdit(token, binding, COMMIT, 0, 0, new String(Character.toChars(c)));
+            return super.onKeyDown(code, event);
+        }
+        @Override
+        public boolean onKeyUp(int code, KeyEvent event) {
+            return (binding != 0 && nativeIMEdit(token, binding, KEY_UP, code, event.getMetaState(), null))
+                    || super.onKeyUp(code, event);
+        }
+
+        // Selection and cursor updates target the view. Extracted text requests
+        // carry a token supplied by each subscribing connection.
+        private void push(boolean cursorOnly) {
+            boolean selectionSent = cursorOnly, anchorSent = false;
+            for (Connection c : connections.toArray(new Connection[0])) {
+                if (!c.live() || c.batch != 0) continue;
+                if (!selectionSent) {
+                    int[] s = c.state();
+                    if (s == null) return;
+                    imm.updateSelection(this, s[1], s[2], s[3], s[4]);
+                    selectionSent = true;
+                }
+                if (!cursorOnly && c.monitor != null) {
+                    ExtractedTextRequest r = c.monitor;
+                    ExtractedText e = c.getExtractedText(r, 0);
+                    if (e != null) imm.updateExtractedText(this, r.token, e);
+                }
+                if (!anchorSent && c.monitorCursor) {
+                    c.anchor();
+                    anchorSent = true;
+                }
+            }
+        }
+
+        private final class Connection extends BaseInputConnection {
+            private final long id;
+            private int batch;
+            private boolean monitorCursor;
+            private ExtractedTextRequest monitor;
+            Connection(long value) {
+                super(GOUIView.this, true);
+                id = value;
+            }
+            private boolean live() { return token != 0 && binding == id && connections.contains(this); }
+            private int[] state() { return live() ? nativeIMState(token, id) : null; }
+            private String text(int a, int b) { return live() ? nativeIMText(token, id, a, b) : null; }
+            private boolean edit(int op, int a, int b, CharSequence value) {
+                if (!live()) return false;
+                boolean ok = nativeIMEdit(token, id, op, a, b, value == null ? null : value.toString());
+                if (batch == 0 && live()) push(false);
+                return ok;
+            }
+            void anchor() {
+                int[] s = state();
+                if (s == null || cursor.isEmpty()) return;
+                Matrix m = new Matrix();
+                int[] origin = new int[2];
+                getLocationOnScreen(origin);
+                m.setTranslate(origin[0], origin[1]);
+                CursorAnchorInfo.Builder b =
+                        new CursorAnchorInfo.Builder()
+                                .setMatrix(m)
+                                .setSelectionRange(s[1], s[2])
+                                .setInsertionMarkerLocation(cursor.left, cursor.top, cursor.bottom, cursor.bottom,
+                                        CursorAnchorInfo.FLAG_HAS_VISIBLE_REGION);
+                if (s[3] >= 0 && s[6] == 0) b.setComposingText(s[3], text(s[3], s[4]));
+                imm.updateCursorAnchorInfo(GOUIView.this, b.build());
+            }
+            @Override
+            public boolean requestCursorUpdates(int mode) {
+                if (!live() || (mode & ~(CURSOR_UPDATE_IMMEDIATE | CURSOR_UPDATE_MONITOR)) != 0) return false;
+                monitorCursor = (mode & CURSOR_UPDATE_MONITOR) != 0;
+                if ((mode & CURSOR_UPDATE_IMMEDIATE) != 0) anchor();
+                return true;
+            }
+            @Override
+            public boolean beginBatchEdit() {
+                if (!live()) return false;
+                batch++;
+                return true;
+            }
+            @Override
+            public boolean endBatchEdit() {
+                if (!live() || batch == 0) return false;
+                if (--batch == 0) push(false);
+                return batch > 0;
+            }
+            @Override
+            public void closeConnection() {
+                // BaseInputConnection calls finishComposingText. It must not
+                // finish a composition now owned by another connection.
+                connections.remove(this);
+                batch = 0;
+                monitor = null;
+                monitorCursor = false;
+                super.closeConnection();
+            }
+            @Override
+            public CharSequence getTextBeforeCursor(int n, int flags) {
+                int[] s = state();
+                if (s == null || n < 0) return null;
+                int i = Math.min(s[1], s[2]);
+                return text(Math.max(0, i - n), i);
+            }
+            @Override
+            public CharSequence getTextAfterCursor(int n, int flags) {
+                int[] s = state();
+                if (s == null || n < 0) return null;
+                int i = Math.max(s[1], s[2]);
+                return text(i, i + Math.min(s[0] - i, n));
+            }
+            @Override
+            public CharSequence getSelectedText(int flags) {
+                int[] s = state();
+                return s == null || s[1] == s[2] ? null : text(Math.min(s[1], s[2]), Math.max(s[1], s[2]));
+            }
+            @Override
+            public SurroundingText getSurroundingText(int before, int after, int flags) {
+                int[] s = state();
+                if (s == null || before < 0 || after < 0 || s[6] != 0) return null;
+                int left = Math.min(s[1], s[2]), right = Math.max(s[1], s[2]);
+                int from = Math.max(0, left - before), to = right + Math.min(s[0] - right, after);
+                String prefix = text(from, left);
+                if (prefix == null) return null;
+                from = left - prefix.length();
+                String content = text(from, to);
+                return content == null ? null : new SurroundingText(content, s[1] - from, s[2] - from, from);
+            }
+            @Override
+            public int getCursorCapsMode(int reqModes) {
+                CharSequence p = getTextBeforeCursor(512, 0);
+                return p == null ? 0 : TextUtils.getCapsMode(p, p.length(), reqModes);
+            }
+            @Override
+            public ExtractedText getExtractedText(ExtractedTextRequest r, int flags) {
+                int[] s = state();
+                if (s == null || s[6] != 0 || s[0] > 16384) return null;
+                if ((flags & GET_EXTRACTED_TEXT_MONITOR) != 0) monitor = r;
+                ExtractedText e = new ExtractedText();
+                e.text = text(0, s[0]);
+                e.partialStartOffset = -1;
+                e.partialEndOffset = -1;
+                e.selectionStart = s[1];
+                e.selectionEnd = s[2];
+                if (s[5] == 0) e.flags = ExtractedText.FLAG_SINGLE_LINE;
+                return e;
+            }
+            @Override
+            public boolean setSelection(int a, int b) {
+                return edit(SELECT, a, b, null);
+            }
+            @Override
+            public boolean setComposingRegion(int a, int b) {
+                return edit(MARK, a, b, null);
+            }
+            @Override
+            public boolean finishComposingText() {
+                return edit(FINISH, 0, 0, null);
+            }
+            private boolean replace(CharSequence value, int pos, boolean composing) {
+                int[] s = state();
+                if (s == null || value == null) return false;
+                int start = s[3] >= 0 ? s[3] : Math.min(s[1], s[2]);
+                beginBatchEdit();
+                try {
+                    boolean ok = edit(composing && value.length() > 0 ? PREEDIT : COMMIT, value.length(),
+                            value.length(), value);
+                    if (!ok || pos == 1) return ok;
+                    int[] next = state();
+                    if (next == null) return false;
+                    long target = pos > 0 ? (long) next[2] + pos - 1 : (long) start + pos;
+                    int caret = (int) Math.max(0, Math.min(target, next[0]));
+                    return setSelection(caret, caret);
+                } finally {
+                    endBatchEdit();
+                }
+            }
+            @Override
+            public boolean commitText(CharSequence t, int p) {
+                return replace(t, p, false);
+            }
+            @Override
+            public boolean setComposingText(CharSequence t, int p) {
+                return replace(t, p, true);
+            }
+            @Override
+            public boolean deleteSurroundingText(int a, int b) {
+                return edit(DELETE, a, b, null);
+            }
+            @Override
+            public boolean deleteSurroundingTextInCodePoints(int a, int b) {
+                return edit(DELETE_POINTS, a, b, null);
+            }
+            @Override
+            public boolean performEditorAction(int action) {
+                if (action != EditorInfo.IME_ACTION_DONE) return false;
+                boolean ok = edit(SUBMIT, 0, 0, null);
+                if (ok && live()) imm.hideSoftInputFromWindow(getWindowToken(), 0);
+                return ok;
+            }
+            @Override
+            public boolean sendKeyEvent(KeyEvent event) {
+                return live() && GOUIView.this.dispatchKeyEvent(event);
+            }
+            @Override
+            public boolean performContextMenuAction(int action) {
+                if (action == android.R.id.selectAll) return edit(MENU, 8, 0, null);
+                if (action == android.R.id.copy) return edit(MENU, 2, 0, null);
+                if (action == android.R.id.paste) return edit(MENU, 4, 0, null);
+                if (action == android.R.id.cut) return edit(MENU, 1, 0, null);
+                return false;
+            }
+        }
+
         @Override public void surfaceCreated(SurfaceHolder holder) {}
 
         @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
