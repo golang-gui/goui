@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/platform/common"
 	"github.com/golang-gui/goui/platform/events"
 )
@@ -26,6 +27,7 @@ type Window struct {
 	scaleOverride                                float32
 	visible, destroyed, paintDirty, paintPending bool
 	paintEpoch                                   uint64
+	targetLost                                   signal.Signal0
 }
 
 // Host is the Go platform adapter. No native window protocol crosses this interface.
@@ -152,6 +154,7 @@ func (w *Window) Destroy() {
 	if w.target != nil {
 		w.target.revoke()
 		w.target = nil
+		w.targetLost.Emit()
 	}
 	if w.source != nil {
 		w.source.Close()
@@ -231,6 +234,9 @@ func (w *Window) attach(target *surfaceTarget, width, height int32, scale float3
 	if override := w.scaleOverride; override > 0 {
 		scale = override
 	}
+	if w.target != nil {
+		w.targetLost.Emit()
+	}
 	w.target, w.state = target, common.SurfaceState{Ready: true, Generation: target.generation}
 	w.size = events.SizeEvent{Width: float32(width) / scale, Height: float32(height) / scale, PixelWidth: float32(width), PixelHeight: float32(height)}
 	w.emit(events.SurfaceEvent{State: w.SurfaceState()})
@@ -249,6 +255,7 @@ func (w *Window) detach(target *surfaceTarget) {
 	w.cancelPaint()
 	w.target = nil
 	w.state.Ready = false
+	w.targetLost.Emit()
 	w.paintDirty = true
 	w.emit(events.SurfaceEvent{State: w.state})
 }
