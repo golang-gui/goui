@@ -4,6 +4,9 @@ import "github.com/goexlib/cgo"
 
 var (
 	libegl                  = cgo.NewLazyLibrary("libEGL.so")
+	eglGetCurrentContext    = libegl.NewSymbol("eglGetCurrentContext")
+	eglGetCurrentDisplay    = libegl.NewSymbol("eglGetCurrentDisplay")
+	eglGetCurrentSurface    = libegl.NewSymbol("eglGetCurrentSurface")
 	eglGetDisplay           = libegl.NewSymbol("eglGetDisplay")
 	eglInitialize           = libegl.NewSymbol("eglInitialize")
 	eglTerminate            = libegl.NewSymbol("eglTerminate")
@@ -20,6 +23,12 @@ var (
 	eglGetError             = libegl.NewSymbol("eglGetError")
 	eglGetProcAddress       = libegl.NewSymbol("eglGetProcAddress")
 )
+
+func GetCurrentContext() Context { return cgo.CallRet[Context](eglGetCurrentContext.Addr()) }
+func GetCurrentDisplay() Display { return cgo.CallRet[Display](eglGetCurrentDisplay.Addr()) }
+func GetCurrentSurface(which int32) Surface {
+	return cgo.CallRet[Surface](eglGetCurrentSurface.Addr(), which)
+}
 
 func GetDisplay(native uintptr) Display { return cgo.CallRet[Display](eglGetDisplay.Addr(), native) }
 

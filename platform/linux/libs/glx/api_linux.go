@@ -10,7 +10,12 @@ import (
 var (
 	libgl = cgo.NewLazyLibrary("libGL.so.1")
 
-	glXGetFBConfigs          = libgl.NewSymbol("glXGetFBConfigs")
+	glXGetFBConfigs = libgl.NewSymbol("glXGetFBConfigs")
+
+	glXGetCurrentContext      = libgl.NewSymbol("glXGetCurrentContext")
+	glXGetCurrentDrawable     = libgl.NewSymbol("glXGetCurrentDrawable")
+	glXGetCurrentReadDrawable = libgl.NewSymbol("glXGetCurrentReadDrawable")
+
 	glXGetCurrentDisplay     = libgl.NewSymbol("glXGetCurrentDisplay")
 	glXGetFBConfigAttrib     = libgl.NewSymbol("glXGetFBConfigAttrib")
 	glXGetClientString       = libgl.NewSymbol("glXGetClientString")
@@ -46,6 +51,14 @@ func init() {
 // GetCurrentDisplay returns the display of the calling thread's current GLX context.
 func GetCurrentDisplay() xlib.Display {
 	return cgo.CallRet[xlib.Display](glXGetCurrentDisplay.Addr())
+}
+
+func GetCurrentContext() Context { return cgo.CallRet[Context](glXGetCurrentContext.Addr()) }
+func GetCurrentDrawable() xlib.Drawable {
+	return cgo.CallRet[xlib.Drawable](glXGetCurrentDrawable.Addr())
+}
+func GetCurrentReadDrawable() xlib.Drawable {
+	return cgo.CallRet[xlib.Drawable](glXGetCurrentReadDrawable.Addr())
 }
 
 func GetFBConfigs(display xlib.Display, screen int) []FBConfig {

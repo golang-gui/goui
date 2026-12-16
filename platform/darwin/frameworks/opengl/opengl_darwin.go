@@ -34,6 +34,7 @@ func initNSOpenGLContext() {
 	NSOpenGLContextSel.Update = objc.RegisterName("update")
 	NSOpenGLContextSel.FlushBuffer = objc.RegisterName("flushBuffer")
 	NSOpenGLContextSel.MakeCurrentContext = objc.RegisterName("makeCurrentContext")
+	NSOpenGLContextSel.CurrentContext = objc.RegisterName("currentContext")
 	NSOpenGLContextSel.ClearCurrentContext = objc.RegisterName("clearCurrentContext")
 }
 
@@ -47,6 +48,7 @@ var (
 		Update              objc.SEL
 		FlushBuffer         objc.SEL
 		MakeCurrentContext  objc.SEL
+		CurrentContext      objc.SEL
 		ClearCurrentContext objc.SEL
 	}
 )
@@ -58,6 +60,11 @@ type (
 
 func (c NSOpenGLContextClass) Alloc() (inst NSOpenGLContext) {
 	inst.NSObject = c.NSObjectClass.Alloc()
+	return
+}
+
+func (c NSOpenGLContextClass) CurrentContext() (context NSOpenGLContext) {
+	context.ID = c.Send(NSOpenGLContextSel.CurrentContext)
 	return
 }
 

@@ -1,6 +1,8 @@
 package egl
 
 const (
+	Draw                 int32   = 0x3059
+	Read                 int32   = 0x305A
 	False                Boolean = 0
 	True                 Boolean = 1
 	Success              int32   = 0x3000
