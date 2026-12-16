@@ -15,17 +15,20 @@ type MenuShortcut struct {
 // nonzero. Hidden entries are omitted by the caller. Native objects never own
 // application model pointers. Children are exclusive with leaf activation.
 type MenuItem struct {
-	ID                                   uint64
-	Title                                string
-	Enabled, Separator, Checked, Submenu bool
-	Shortcut                             MenuShortcut
-	Children                             []MenuItem
+	ID       uint64
+	Title    string
+	Shortcut MenuShortcut
+	Children []MenuItem
 	// AppMenuOrder requests native application-menu placement, ordered from one.
 	// Zero retains normal placement. A selected submenu moves with its children;
 	// selected subtrees must not overlap. Backends without an application menu
 	// retain the original tree. This is presentation data, not an action role.
 	// Positive orders must be unique and cannot select separator entries.
 	AppMenuOrder int
+	Enabled      bool
+	Separator    bool
+	Checked      bool
+	Submenu      bool
 }
 
 // WindowMenuBar is an optional capability of the same native Window, with no
