@@ -114,6 +114,9 @@ func (c nsglContext) Name() string {
 
 func (c nsglContext) Destroy() {
 	AutoReleasePool(func() {
+		if !c.object.IsNil() && NSOpenGLContextClassId.CurrentContext().ID == c.object.ID {
+			NSOpenGLContextClassId.ClearCurrentContext()
+		}
 		if !c.pixelFormat.IsNil() {
 			c.pixelFormat.Release()
 			c.pixelFormat.ID = 0
@@ -130,7 +133,9 @@ func (c nsglContext) MakeCurrent() error {
 		return ErrSurfaceUnavailable
 	}
 	AutoReleasePool(func() {
-		c.object.MakeCurrentContext()
+		if NSOpenGLContextClassId.CurrentContext().ID != c.object.ID {
+			c.object.MakeCurrentContext()
+		}
 		c.object.Update()
 	})
 	return nil
