@@ -3,6 +3,7 @@ package opengl
 import (
 	"fmt"
 
+	"github.com/golang-gui/goui/core/signal"
 	native "github.com/golang-gui/goui/platform/android/libs/android"
 	"github.com/golang-gui/goui/platform/android/libs/egl"
 	"github.com/golang-gui/goui/platform/android/libs/gles"
@@ -21,7 +22,8 @@ type eglContext struct {
 	generation       uint64
 	visual           int32
 	target           common.NativeTarget
-	current          bool
+	current          bool // an active borrow, independent of the thread binding
+	targetLost       signal.Handle
 }
 
 func newContext(win NativeWindow, share Context, config Config) (Context, error) {
@@ -64,11 +66,15 @@ func newContext(win NativeWindow, share Context, config Config) (Context, error)
 		c.Destroy()
 		return nil, err
 	}
+	c.targetLost = watchTarget(window, c.dropSurface)
 	return c, nil
 }
 func (*eglContext) Name() string { return "OpenGL ES 3" }
 func (c *eglContext) dropSurface() {
 	if c.surface != 0 {
+		if egl.GetCurrentContext() == c.context && (egl.GetCurrentSurface(egl.Draw) == c.surface || egl.GetCurrentSurface(egl.Read) == c.surface) {
+			_ = c.unbind()
+		}
 		egl.DestroySurface(c.display, c.surface)
 		c.surface = 0
 	}
@@ -113,7 +119,9 @@ func (c *eglContext) MakeCurrent() error {
 		}
 		surface = c.surface
 	}
-	if surface == 0 || egl.MakeCurrent(c.display, surface, surface, c.context) == 0 {
+	bound := egl.GetCurrentContext() == c.context && egl.GetCurrentDisplay() == c.display &&
+		egl.GetCurrentSurface(egl.Draw) == surface && egl.GetCurrentSurface(egl.Read) == surface
+	if surface == 0 || (!bound && egl.MakeCurrent(c.display, surface, surface, c.context) == 0) {
 		err := fmt.Errorf("android: bind EGL context: %#x", egl.GetError())
 		if c.target != nil {
 			c.target.Release()
@@ -124,15 +132,30 @@ func (c *eglContext) MakeCurrent() error {
 	c.current = true
 	return nil
 }
-func (c *eglContext) ClearCurrent() error {
-	var err error
-	if c.current {
-		gles.Flush()
-		if egl.MakeCurrent(c.display, 0, 0, 0) == 0 {
-			err = fmt.Errorf("android: unbind EGL: %#x", egl.GetError())
-		}
-		c.current = false
+func (c *eglContext) releaseFrame() {
+	_ = c.finish(c.targetLost != nil && c.target != nil)
+}
+
+func (c *eglContext) ClearCurrent() error { return c.finish(false) }
+
+func (c *eglContext) unbind() error {
+	if egl.MakeCurrent(c.display, 0, 0, 0) == 0 {
+		return fmt.Errorf("android: unbind EGL: %#x", egl.GetError())
 	}
+	return nil
+}
+
+func (c *eglContext) finish(keep bool) error {
+	var err error
+	if c.context != 0 && egl.GetCurrentContext() == c.context {
+		if c.current {
+			gles.Flush()
+		}
+		if !keep {
+			err = c.unbind()
+		}
+	}
+	c.current = false
 	if c.target != nil {
 		c.target.Release()
 		c.target = nil
@@ -171,6 +194,10 @@ func (c *eglContext) GetExtensions() string {
 	return gles.GetString(gles.Extensions)
 }
 func (c *eglContext) Destroy() {
+	if c.targetLost != nil {
+		c.targetLost.Disconnect()
+		c.targetLost = nil
+	}
 	_ = c.ClearCurrent()
 	c.dropSurface()
 	if c.scratch != 0 {

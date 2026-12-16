@@ -125,6 +125,9 @@ func (c wglContext) Name() string {
 
 func (c wglContext) Destroy() {
 	if c.hrc != 0 {
+		if wgl.GetCurrentContext() == c.hrc {
+			_ = c.ClearCurrent()
+		}
 		wgl.DeleteContext(c.hrc)
 	}
 	if c.hdc != 0 {
@@ -135,6 +138,9 @@ func (c wglContext) Destroy() {
 func (c wglContext) MakeCurrent() error {
 	if c.window != nil && c.window.NativeHandle() == 0 {
 		return ErrSurfaceUnavailable
+	}
+	if wgl.GetCurrentContext() == c.hrc && wgl.GetCurrentDC() == c.hdc {
+		return nil
 	}
 	return wgl.MakeCurrent(c.hdc, c.hrc)
 }

@@ -77,6 +77,8 @@ func (i *imageResource) Destroy() {
 // NewPainter creates an OpenGL painter for win. The caller must lock the owning
 // OS thread before creating the window and keep all painter operations, including
 // Destroy, on that thread. The painter must be destroyed before the window.
+// A completed frame may leave the painter context current on this thread.
+// Other OpenGL users must bind their own context before issuing commands.
 func NewPainter(win NativeWindow) (_ graphics.Painter, err error) {
 	p := new(Painter)
 	p.snapPolicy = common.GetPixelSnapMode()
@@ -343,7 +345,16 @@ func (p *Painter) End() {
 		p.vg.CancelFrame()
 		return
 	}
-	defer p.ctx.ClearCurrent()
+	presented := false
+	defer func() {
+		// A successful frame can keep the thread binding. Mobile contexts
+		// still have to drain work and release the per-frame target lease.
+		if !presented {
+			_ = p.ctx.ClearCurrent()
+		} else if c, ok := p.ctx.(interface{ releaseFrame() }); ok {
+			c.releaseFrame()
+		}
+	}()
 	defer func() {
 		// Discard any commands left if EndFrame panicked before submission.
 		p.vg.CancelFrame()
@@ -357,7 +368,7 @@ func (p *Painter) End() {
 	}
 	p.vg.EndFrame()
 	if p.surfaceAvailable() {
-		p.ctx.SwapBuffers()
+		presented = p.ctx.SwapBuffers() == nil
 	}
 }
 

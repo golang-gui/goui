@@ -5,6 +5,7 @@ import (
 	"runtime"
 
 	"github.com/goexlib/cgo"
+	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/platform/common"
 	gl "github.com/golang-gui/goui/platform/darwin/frameworks/opengles"
 	qc "github.com/golang-gui/goui/platform/darwin/frameworks/quartzcore"
@@ -29,7 +30,8 @@ type eaglContext struct {
 	scratch, drawable [3]uint32
 	generation        uint64
 	target            common.NativeTarget
-	current           bool
+	current           bool // owns the GPU gate for the active operation
+	targetLost        signal.Handle
 }
 
 func newContext(win NativeWindow, share Context, config Config) (Context, error) {
@@ -49,7 +51,9 @@ func newContext(win NativeWindow, share Context, config Config) (Context, error)
 	if context.ID == 0 {
 		return nil, fmt.Errorf("ios: create EAGL ES3 context")
 	}
-	return &eaglContext{window: window, context: context}, nil
+	c := &eaglContext{window: window, context: context}
+	c.targetLost = watchTarget(window, func() { _ = c.ClearCurrent() })
+	return c, nil
 }
 func (*eaglContext) Name() string { return "OpenGL ES 3" }
 func deleteFramebuffer(ids *[3]uint32) {
@@ -109,7 +113,7 @@ func (c *eaglContext) MakeCurrent() (result error) {
 		c.window.UnlockGPU()
 		return ErrSurfaceUnavailable
 	}
-	if !gl.EAGLContextClassId.SetCurrentContext(c.context) {
+	if gl.EAGLContextClassId.CurrentContext().ID != c.context.ID && !gl.EAGLContextClassId.SetCurrentContext(c.context) {
 		c.window.UnlockGPU()
 		return fmt.Errorf("ios: bind EAGL context")
 	}
@@ -142,18 +146,30 @@ func (c *eaglContext) MakeCurrent() (result error) {
 	gl.BindFramebuffer(0x8d40, c.drawable[0])
 	return nil
 }
-func (c *eaglContext) ClearCurrent() error {
-	if !c.current {
-		return nil
+func (c *eaglContext) releaseFrame() {
+	_ = c.finish(c.targetLost != nil && c.target != nil)
+}
+
+func (c *eaglContext) ClearCurrent() error { return c.finish(false) }
+
+func (c *eaglContext) finish(keep bool) error {
+	ok := true
+	if c.context.ID != 0 && gl.EAGLContextClassId.CurrentContext().ID == c.context.ID {
+		if c.current {
+			gl.Finish()
+		}
+		if !keep {
+			ok = gl.EAGLContextClassId.SetCurrentContext(gl.EAGLContext{})
+		}
 	}
-	gl.Finish()
-	ok := gl.EAGLContextClassId.SetCurrentContext(gl.EAGLContext{})
 	if c.target != nil {
 		c.target.Release()
 		c.target = nil
 	}
-	c.current = false
-	c.window.UnlockGPU()
+	if c.current {
+		c.current = false
+		c.window.UnlockGPU()
+	}
 	if !ok {
 		return fmt.Errorf("ios: unbind EAGL context")
 	}
@@ -178,6 +194,10 @@ func (c *eaglContext) GetExtensions() string {
 	return cgo.GoString(gl.GetString(0x1f03))
 }
 func (c *eaglContext) Destroy() {
+	if c.targetLost != nil {
+		c.targetLost.Disconnect()
+		c.targetLost = nil
+	}
 	_ = c.ClearCurrent()
 	allowed := c.window.LockGPU()
 	defer c.window.UnlockGPU()

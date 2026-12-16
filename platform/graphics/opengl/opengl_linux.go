@@ -115,6 +115,9 @@ func newContext(win NativeWindow, share Context, _ Config) (_ Context, err error
 }
 
 func (c *glxContext) Destroy() {
+	if c.handle != 0 && glx.GetCurrentContext() == c.handle {
+		_ = c.ClearCurrent()
+	}
 	if c.resource != 0 {
 		trap := c.beginResourceCall()
 		glx.DestroyPbuffer(platform.display, c.resource)
@@ -176,6 +179,10 @@ func (c *glxContext) MakeCurrent() error {
 		return errors.New("GLX context is destroyed")
 	}
 	drawable := xlib.Drawable(c.drawable)
+	if glx.GetCurrentContext() == c.handle && glx.GetCurrentDisplay() == platform.display &&
+		glx.GetCurrentDrawable() == drawable && glx.GetCurrentReadDrawable() == drawable {
+		return nil
+	}
 	trap := c.beginSurfaceCall()
 	ok := glx.MakeContextCurrent(platform.display, drawable, drawable, c.handle)
 	trap.End()

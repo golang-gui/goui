@@ -2,7 +2,19 @@
 
 package opengl
 
-import "github.com/golang-gui/goui/platform/common"
+import (
+	"github.com/golang-gui/goui/core/signal"
+	"github.com/golang-gui/goui/platform/common"
+	"github.com/golang-gui/goui/platform/internal/mobile"
+)
+
+// Only keep bindings when the host can revoke them on this context's thread.
+func watchTarget(win mobileNativeWindow, release func()) signal.Handle {
+	if host, ok := win.(interface{ Source() *mobile.Source }); ok {
+		return host.Source().ConnectTargetLost(release)
+	}
+	return nil
+}
 
 // mobileNativeWindow borrows drawing targets without depending on a concrete
 // platform window. Context owns its EGL/EAGL resources; Window owns the target.
