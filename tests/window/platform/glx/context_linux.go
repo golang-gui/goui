@@ -11,6 +11,7 @@ import (
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/graphics/opengl"
+	"github.com/golang-gui/goui/platform/linux/libs/glx"
 )
 
 func checkGLXMakeCurrentReuse(plat platform.Platform) {
@@ -45,6 +46,40 @@ func checkGLXMakeCurrentReuse(plat platform.Platform) {
 	}()
 	if testErr != nil {
 		panic(testErr)
+	}
+}
+
+func checkPainterBinding(plat platform.Platform) {
+	var painters [2]graphics.Painter
+	var contexts [2]glx.Context
+	for i := range painters {
+		win, err := plat.NewWindow(geometry.Size{Width: 160, Height: 120}, func(platform.Event) {}, platform.WindowOptions{})
+		if err != nil {
+			panic(err)
+		}
+		defer win.Destroy()
+		painters[i], err = opengl.NewPainter(win)
+		if err != nil {
+			panic(err)
+		}
+		defer painters[i].Destroy()
+		if glx.GetCurrentContext() != 0 {
+			panic("创建后仍绑定上下文")
+		}
+	}
+	for _, i := range []int{0, 0, 1, 1, 0, 1} {
+		p := painters[i]
+		p.Begin(160, 120, 1)
+		current := glx.GetCurrentContext()
+		if current == 0 || current == contexts[1-i] || contexts[i] != 0 && current != contexts[i] {
+			panic("窗口未正确切换至自己的上下文")
+		}
+		contexts[i] = current
+		p.Clear(graphics.RGB(80, 140, 200))
+		p.End()
+		if glx.GetCurrentContext() != current || glx.GetCurrentDrawable() == 0 || glx.GetCurrentReadDrawable() != glx.GetCurrentDrawable() {
+			panic("连续绘制时没有保留正确的读写目标")
+		}
 	}
 }
 
