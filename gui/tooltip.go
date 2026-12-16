@@ -271,11 +271,19 @@ func (t *tooltipState) afterEvent(host EventTarget, event events.Event, pointerM
 		} else if t.host == host && t.keyboard {
 			t.dismiss(false)
 		}
-	case events.KeyEvent:
-		if e.EventType == events.KeyDown && e.Key == events.KeyTab {
-			t.consider(host, true, geometry.Point{})
-		}
 	}
+}
+
+// A completed Tab traversal starts keyboard help even if the same anchor
+// just lost its hover help to Tab (or to Shift before Shift+Tab).
+func (t *tooltipState) afterTab(host EventTarget) {
+	if !t.eligible(host) {
+		return
+	}
+	if !t.keyboard {
+		t.blocked = nil
+	}
+	t.consider(host, true, geometry.Point{})
 }
 
 func (t *tooltipState) refresh(layoutChanged bool) {

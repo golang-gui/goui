@@ -509,3 +509,66 @@ func TestTooltipStationaryPointerKeepsKeyboardHelp(t *testing.T) {
 		t.Fatal("真实移动没有切换为鼠标提示")
 	}
 }
+
+func TestTooltipTabOnHoveredButton(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		wait    time.Duration
+		reverse bool
+		dismiss events.Key
+	}{
+		{"悬停等待中", 300 * time.Millisecond, false, events.KeySpace},
+		{"悬停已显示", tooltipDelay, false, events.KeyEnter},
+		{"反向导航", tooltipDelay, true, events.KeyEscape},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, _, _, q, _ := tooltipFixture(t)
+			b := NewButton()
+			b.SetChild(NewLabel("content"))
+			b.SetTooltip("button help")
+			clicks := 0
+			b.ConnectClicked(func() { clicks++ })
+			w.SetWidget(b)
+			b.Arrange(geometry.Rect(20, 20, 180, 60))
+			key := func(kind events.EventType, key events.Key, mods events.Modifiers) {
+				t.Helper()
+				if err := w.DispatchEvent(events.KeyEvent{EventType: kind, Key: key, Modifiers: mods}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tooltipMove(t, w, 110, 50)
+			tooltipAdvance(t, q, tc.wait)
+			if w.tooltip.target != b || w.tooltip.keyboard || (len(w.Popovers()) == 1) != (tc.wait == tooltipDelay) {
+				t.Fatal("未建立预期的鼠标悬停提示")
+			}
+			var mods events.Modifiers
+			if tc.reverse {
+				mods = events.ModifierShift
+				key(events.KeyDown, events.KeyShift, mods)
+			}
+			key(events.KeyDown, events.KeyTab, mods)
+			key(events.KeyUp, events.KeyTab, mods)
+			if tc.reverse {
+				key(events.KeyUp, events.KeyShift, 0)
+			}
+			tooltipAdvance(t, q, 699*time.Millisecond)
+			if !b.FocusVisible() || len(w.Popovers()) != 0 {
+				t.Fatal("Tab 没有获得可见焦点，或沿用了旧悬停计时")
+			}
+			tooltipAdvance(t, q, time.Millisecond)
+			if !w.tooltip.keyboard || w.tooltip.target != b || len(w.Popovers()) != 1 {
+				t.Fatal("Tab 聚焦同一按钮后没有重新显示键盘提示")
+			}
+			key(events.KeyDown, tc.dismiss, 0)
+			key(events.KeyUp, tc.dismiss, 0)
+			tooltipMove(t, w, 110, 50)
+			tooltipAdvance(t, q, time.Second)
+			if len(w.Popovers()) != 0 || !b.FocusVisible() || w.tooltip.timer.Active() {
+				t.Fatal("关闭后静止鼠标重新触发了提示或改变了焦点")
+			}
+			if tc.dismiss == events.KeyEscape && clicks != 0 || tc.dismiss != events.KeyEscape && clicks != 1 {
+				t.Fatalf("按键激活次数错误：%d", clicks)
+			}
+		})
+	}
+}
