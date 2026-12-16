@@ -33,6 +33,7 @@ type nativeApplication struct {
 
 // activityState owns global references until replacement or destruction.
 type activityState struct {
+	input                         jni.Method
 	token                         int64
 	object                        sdk.Activity
 	view                          sdk.View
@@ -91,6 +92,9 @@ func onCreate(environment, object, content uintptr, version, dpi int32) (token i
 		a := &activityState{token: token, object: sdk.Activity(activity), view: sdk.View(view), sdkVersion: version, density: displayDensity(dpi)}
 		h.activity = a
 		a.safeAreaErr = sdk.InitWindowInsets(env, version)
+		if w := h.bound; w != nil && w.im != nil && w.im.input.Client != nil {
+			w.im.restart()
+		}
 		if h.onHostReady != nil {
 			h.onHostReady()
 		}
@@ -191,6 +195,9 @@ func (h *nativeApplication) registerCallbacks(env jni.Env, activity sdk.Activity
 	bind("nativeSurface", "(JLandroid/view/Surface;)V", h.onSurface)
 	bind("nativeRedraw", "(J)V", h.onRedraw)
 	bind("nativeTouch", "(JLandroid/view/MotionEvent;J)Z", h.onTouch)
+	bind("nativeIMState", "(JJ)[I", h.imState)
+	bind("nativeIMText", "(JJII)Ljava/lang/String;", h.imText)
+	bind("nativeIMEdit", "(JJIIILjava/lang/String;)Z", h.imEdit)
 	status := env.RegisterNatives(class, methods)
 	if err := env.Exception(); err != nil {
 		return err

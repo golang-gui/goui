@@ -118,3 +118,8 @@ func (s *Source) PointerFrame(e events.PointerFrameEvent) {
 func (s *Source) EditMenu(event events.EditMenuEvent) {
 	s.window.loop.Deliver(func() { s.window.emit(event) })
 }
+
+// Key forwards a native hardware or IME-generated key through the same window.
+func (s *Source) Key(event events.KeyEvent) {
+	s.window.loop.Deliver(func() { s.window.emit(event) })
+}
