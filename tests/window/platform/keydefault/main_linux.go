@@ -6,14 +6,24 @@
 // 启动：go run ./tests/window/platform/keydefault；不使用 GUI、Painter 或 DevServer。
 // 初始：原生空白窗口，标题显示按键与提交计数，stdout 输出 READY、KEY、COMMIT。
 // 操作与预期：
+//
 //  1. 聚焦窗口，输入 a、数字和标点：每次有一次 KEY，再有一次 COMMIT。
+//
 //  2. Ctrl+,、Ctrl+1、Alt+1、Alt+2 被原生事件回调消费，只输出 KEY，无文字提交；
 //     按住时 KEY 的 Repeat 反映实际重复，重复也不能提交文字。
+//
 //  3. Ctrl+9 故意不消费，平台允许其普通查询结果提交；GUI 是否接收由上层决定。
+//
 //  4. 普通 x 在按键回调中 Reset，普通 y 关闭再启用输入法；两者只输出 KEY，
 //     不能将此前查到的 x/y 提交；随后普通字符仍能提交。
+//
 //  5. 实际布局的 AltGr、死键／Compose 和中文组合继续正常提交；真正的组合
 //     COMMIT 不要求产生额外的物理 KEY，不能据其文字内容猜来源。
+//
+//  6. 加 -letters，在独立会话中切换到 ru：单按 ф 应为 KeyUnknown 并提交 ф；
+//     Ctrl+ф 应为 KeyA、handled=true，先松 Ctrl 再松 ф，UP 仍为 KeyA，无文字提交。
+//     依次检查 Ctrl+C/X/V/Z/Y、Ctrl+Shift+Z 及长按重复。切换为 fr,ru 的俄语组，
+//     Ctrl+A 应跟随法语 A 位置，法语逗号位置不能与 M 同时触发 Ctrl+M。
 //
 // 平台差异：本入口仅验证 X11，Windows 入口验证原生消息队列。
 // 副作用：仅创建自己的窗口并输出日志，不修改系统键盘布局或输入法配置。
@@ -22,6 +32,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"log"
 
@@ -31,12 +42,14 @@ import (
 )
 
 func main() {
-	if err := run(); err != nil {
+	letters := flag.Bool("letters", false, "消费 Ctrl 字母快捷键并记录释放事件")
+	flag.Parse()
+	if err := run(*letters); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run() error {
+func run(letters bool) error {
 	p, err := platform.NewPlatform("x11", "org.golang-gui.KeyDefaultProbe")
 	if err != nil {
 		return err
@@ -61,9 +74,15 @@ func run() error {
 		if _, close := event.(events.CloseEvent); close {
 			loop.Quit()
 		}
+		if key, ok := event.(events.KeyEvent); ok && key.EventType == events.KeyUp && letters {
+			fmt.Printf("UP key=%d mods=%d\n", key.Key, key.Modifiers)
+		}
 		if key, ok := event.(events.KeyEvent); ok && key.EventType == events.KeyDown {
 			keys++
 			mods := key.Modifiers &^ events.ModifierShift
+			if letters && mods == events.ModifierControl && key.Key >= events.KeyA && key.Key <= events.KeyZ {
+				key.PreventDefault()
+			}
 			if mods == events.ModifierControl && (key.Key == events.KeyComma || key.Key == events.Key1) ||
 				mods == events.ModifierAlt && (key.Key == events.Key1 || key.Key == events.Key2) {
 				key.PreventDefault()
