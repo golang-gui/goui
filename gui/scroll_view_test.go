@@ -3484,3 +3484,82 @@ func TestScrollViewTouchInertiaScaledSpeedLimits(t *testing.T) {
 		t.Fatal("缩放后的初速绕过启动阈值")
 	}
 }
+
+type scrollArrangeProbe struct {
+	mockWidget
+	arranges  int
+	onArrange func()
+}
+
+func (c *scrollArrangeProbe) Arrange(rect geometry.Rectangle) {
+	c.arranges++
+	c.mockWidget.Arrange(rect)
+	if c.onArrange != nil {
+		c.onArrange()
+	}
+}
+
+type scrollArrangeBox struct {
+	*LinearBox
+	positions []geometry.Point
+}
+
+func (b *scrollArrangeBox) Arrange(rect geometry.Rectangle) {
+	b.positions = append(b.positions, rect.Pos)
+	b.LinearBox.Arrange(rect)
+}
+
+func TestScrollViewMovesArrangedContent(t *testing.T) {
+	sv := NewScrollView()
+	sv.SetDirection(ScrollVertical)
+	box := &scrollArrangeBox{LinearBox: NewLinearBox(layout.DirectionVertical)}
+	child := &scrollArrangeProbe{mockWidget: mockWidget{size: geometry.Size{Width: 60, Height: 500}}}
+	box.AddChild(child)
+	sv.SetChild(box)
+	bounds := geometry.Rect(0, 0, 100, 100)
+	sv.Arrange(bounds)
+	initial := child.arranges
+	if initial == 0 {
+		t.Fatal("初次分配未排列子树")
+	}
+	childRect := child.Rect()
+	for _, y := range []float32{.25, 31.75, 10} {
+		sv.SetScrollY(y)
+		if box.positions[len(box.positions)-1].Y != -y || box.Rect().Y != -y || child.Rect() != childRect || child.arranges != initial {
+			t.Fatalf("滚动 %g 后位置或排列次数错误: %v %v %d", y, box.positions, child.Rect(), child.arranges)
+		}
+	}
+	// 仅测量不能清除尚未完成的排列需求。
+	child.size.Height = 450
+	child.RequestLayout()
+	sv.Measure(layout.Tight(bounds.Size))
+	child.onArrange = func() { child.onArrange = nil; child.RequestLayout() }
+	sv.SetScrollY(20)
+	if child.arranges != initial+1 || child.Rect().Height != 450 {
+		t.Fatalf("后代失效丢失: %d %v", child.arranges, child.Rect())
+	}
+	sv.SetScrollY(21)
+	if child.arranges != initial+2 {
+		t.Fatal("排列中的再次失效丢失")
+	}
+	sv.Arrange(bounds)
+	if child.arranges <= initial+2 {
+		t.Fatal("完整布局被跳过")
+	}
+}
+
+func BenchmarkScrollViewMoveContent(b *testing.B) {
+	sv := NewScrollView()
+	sv.SetDirection(ScrollVertical)
+	box := NewLinearBox(layout.DirectionVertical)
+	for range 64 {
+		box.AddChild(&mockWidget{size: geometry.Size{Width: 60, Height: 40}})
+	}
+	sv.SetChild(box)
+	sv.Arrange(geometry.Rect(0, 0, 400, 600))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		sv.SetScrollY(float32(i%1000) + .25)
+	}
+}
