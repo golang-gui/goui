@@ -217,6 +217,13 @@ func (b *rootBase) prepareOverlays() []*popover {
 			p.finishOverlayFrame()
 			continue
 		}
+		if p.paintDirty && !p.frameSuspended && p.frameEpoch == p.surfaceEpoch {
+			// An overlay updates after its owner. Forward animation demand
+			// while the shared drawing target has not begun rendering yet.
+			if p.submitFrame() == nil && b.frameEpoch == b.surfaceEpoch {
+				_ = b.submitFrame()
+			}
+		}
 		p.updateStateStyles()
 		if p.destroyed || !p.visible {
 			p.finishOverlayFrame()

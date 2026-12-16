@@ -3869,3 +3869,26 @@ func TestPopoverOverlayAdjustmentOptIn(t *testing.T) {
 		t.Fatal("开启避让后应受宿主限制", p.requestedSize, p.requestedPosition)
 	}
 }
+
+func TestOverlayArmsOwnerBeforePainting(t *testing.T) {
+	w, p, _, _ := overlayFixture(t, 1)
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	var shared time.Time
+	p.ConnectFrame(func(at time.Time) {
+		shared = at
+		_ = p.RequestPaint()
+	})
+	checked := false
+	p.ConnectBeforePaint(func() {
+		checked = true
+		if !w.framePending || !w.paintDirty {
+			t.Fatal("仅浮层有动画，宿主未在绘制前预约")
+		}
+	})
+	w.paint()
+	if !checked || shared.IsZero() || shared != w.lastFrame {
+		t.Fatal("浮层没有使用宿主帧时钟")
+	}
+}
