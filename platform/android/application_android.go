@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"syscall"
-	"unsafe"
 
 	"github.com/goexlib/cgo"
 	"github.com/golang-gui/goui/core/geometry"
@@ -23,28 +22,24 @@ import (
 type nativeApplication struct {
 	dispatcher    nativeDispatcher
 	activity      *activityState
-	callbacks     native.ActivityCallbacks
-	inputCallback uintptr
+	nextActivity  int64
 	touches       mobile.Touches
 	inputRevision uint64
 	initialized   bool
 	bound         *Window
 	target        drawingTarget
 	onHostReady   func()
-	safeAreaNext  int64
 }
 
-// activityState borrows system objects only until the matching destroy callback.
+// activityState owns global references until replacement or destruction.
 type activityState struct {
-	native                        *native.Activity
-	input                         uintptr
+	token                         int64
+	object                        sdk.Activity
+	view                          sdk.View
+	sdkVersion                    int32
 	started, focused              bool
 	density                       float32
-	safeAreaView                  sdk.View
-	safeAreaPeer                  jni.Object
-	safeAreaToken                 int64
-	safeAreaQueued                bool
-	safeAreaKnown                 bool
+	safeAreaQueued, safeAreaKnown bool
 	safeArea                      geometry.Rectangle
 	safeAreaErr                   error
 	safeAreaWidth, safeAreaHeight int32
@@ -68,26 +63,34 @@ func withNativeThread(fn func()) {
 	fn()
 }
 
-func onCreate(address, _ uintptr, _ uintptr) {
+func onCreate(environment, object, content uintptr, version, dpi int32) (token int64) {
 	withNativeThread(func() {
 		h := &androidApplication
-		n := (*native.Activity)(cgo.Pointer(address))
-		if n == nil || n.Callbacks == nil {
-			panic("android: invalid native Activity")
-		}
+		env := jni.Env(environment)
 		if !h.initialized {
-			if err := h.initialize(n); err != nil {
+			if err := h.initialize(env, sdk.Activity(object)); err != nil {
 				panic(err)
 			}
 		}
 		if previous := h.activity; previous != nil {
-			h.detachActivity(previous)
+			h.detachActivity(env, previous)
 		}
-		a := &activityState{native: n, density: 1}
+		// Both Java arguments are local to nativeCreate. The Activity and
+		// its view are retained together until replacement or destruction.
+		activity := env.NewGlobalRef(jni.Object(object))
+		if err := env.Exception(); err != nil || activity == 0 {
+			panic("android: retain Activity")
+		}
+		view := env.NewGlobalRef(jni.Object(content))
+		if err := env.Exception(); err != nil || view == 0 {
+			env.DeleteGlobalRef(activity)
+			panic("android: retain SurfaceView")
+		}
+		h.nextActivity++
+		token = h.nextActivity
+		a := &activityState{token: token, object: sdk.Activity(activity), view: sdk.View(view), sdkVersion: version, density: displayDensity(dpi)}
 		h.activity = a
-		*n.Callbacks = h.callbacks
-		h.configure(a)
-		h.startSafeArea(a)
+		a.safeAreaErr = sdk.InitWindowInsets(env, version)
 		if h.onHostReady != nil {
 			h.onHostReady()
 		}
@@ -95,14 +98,18 @@ func onCreate(address, _ uintptr, _ uintptr) {
 			panic("android: application main is not registered")
 		}
 	})
+	return
 }
 
-func (h *nativeApplication) initialize(n *native.Activity) error {
-	env := jni.Env(n.Env)
+func (h *nativeApplication) initialize(env jni.Env, activity sdk.Activity) error {
+	vm, status := env.GetJavaVM()
+	if status != jni.OK || vm == 0 {
+		return fmt.Errorf("android: GetJavaVM: %d", status)
+	}
 	if err := sdk.Init(env); err != nil {
 		return err
 	}
-	loader, err := sdk.Activity(n.Object).GetClassLoader(env)
+	loader, err := activity.GetClassLoader(env)
 	if err != nil {
 		return err
 	}
@@ -117,12 +124,12 @@ func (h *nativeApplication) initialize(n *native.Activity) error {
 	if global == 0 {
 		return fmt.Errorf("android: retain class loader failed")
 	}
-	if err := androidruntime.Initialize(jni.VM(n.VM), sdk.ClassLoader(global)); err != nil {
+	if err := androidruntime.Initialize(vm, sdk.ClassLoader(global)); err != nil {
 		env.DeleteGlobalRef(global)
 		return err
 	}
 	if os.Getenv("TMPDIR") == "" {
-		cache, err := activityCacheDirectory(env, sdk.Activity(n.Object))
+		cache, err := activityCacheDirectory(env, activity)
 		if err != nil {
 			return err
 		}
@@ -133,7 +140,9 @@ func (h *nativeApplication) initialize(n *native.Activity) error {
 	if err := h.dispatcher.initialize(); err != nil {
 		return err
 	}
-	h.initCallbacks()
+	if err := h.registerCallbacks(env, activity); err != nil {
+		return err
+	}
 	h.initialized = true
 	return nil
 }
@@ -156,141 +165,130 @@ func activityCacheDirectory(env jni.Env, activity sdk.Activity) (string, error) 
 	return path, nil
 }
 
-func (h *nativeApplication) activityFor(address uintptr) *activityState {
-	a := h.activity
-	if a == nil || uintptr(unsafe.Pointer(a.native)) != address {
-		return nil
+// Late callbacks from a replaced Activity never own the current view.
+func (h *nativeApplication) activityFor(token int64) *activityState {
+	if a := h.activity; a != nil && a.token == token {
+		return a
 	}
-	return a
+	return nil
 }
-func (h *nativeApplication) initCallbacks() {
-	h.callbacks.OnStart = cgo.NewCallback(h.onStart)
-	h.callbacks.OnStop = cgo.NewCallback(h.onStop)
-	h.callbacks.OnDestroy = cgo.NewCallback(h.onDestroy)
-	h.callbacks.OnWindowFocusChanged = cgo.NewCallback(h.onFocus)
-	h.callbacks.OnConfigurationChanged = cgo.NewCallback(h.onConfiguration)
-	h.callbacks.OnNativeWindowCreated = cgo.NewCallback(h.onWindowCreated)
-	h.callbacks.OnNativeWindowResized = cgo.NewCallback(h.onWindowResized)
-	h.callbacks.OnNativeWindowRedrawNeeded = cgo.NewCallback(h.onWindowRedraw)
-	h.callbacks.OnNativeWindowDestroyed = cgo.NewCallback(h.onWindowDestroyed)
-	h.callbacks.OnInputQueueCreated = cgo.NewCallback(h.onInputCreated)
-	h.callbacks.OnInputQueueDestroyed = cgo.NewCallback(h.onInputDestroyed)
-	h.inputCallback = cgo.NewCallback(h.onInput)
+
+func (h *nativeApplication) registerCallbacks(env jni.Env, activity sdk.Activity) error {
+	class := env.GetObjectClass(jni.Object(activity))
+	if err := env.Exception(); err != nil {
+		return err
+	}
+	defer env.DeleteLocalRef(class)
+	var methods []jni.NativeMethod
+	bind := func(name, signature string, fn any) {
+		methods = append(methods, jni.NativeMethod{Name: cgo.CStringTemp(name), Signature: cgo.CStringTemp(signature), Function: cgo.NewCallback(fn)})
+	}
+	bind("nativeStarted", "(JZ)V", h.onStarted)
+	bind("nativeFocus", "(JZ)V", h.onFocus)
+	bind("nativeDensity", "(JI)V", h.onDensity)
+	bind("nativeDestroy", "(J)V", h.onDestroy)
+	bind("nativeInsets", "(J)V", h.onInsets)
+	bind("nativeSurface", "(JLandroid/view/Surface;)V", h.onSurface)
+	bind("nativeRedraw", "(J)V", h.onRedraw)
+	bind("nativeTouch", "(JLandroid/view/MotionEvent;J)Z", h.onTouch)
+	status := env.RegisterNatives(class, methods)
+	if err := env.Exception(); err != nil {
+		return err
+	}
+	if status != jni.OK {
+		return fmt.Errorf("android: register Activity callbacks: %d", status)
+	}
+	return nil
 }
-func (h *nativeApplication) onStart(address uintptr) {
+
+func (h *nativeApplication) onStarted(_ jni.Env, _ jni.Object, token int64, started uint8) {
 	withNativeThread(func() {
-		if a := h.activityFor(address); a != nil {
-			a.started = true
-			h.applyVisibility()
-		}
-	})
-}
-func (h *nativeApplication) onStop(address uintptr) {
-	withNativeThread(func() {
-		if a := h.activityFor(address); a != nil {
-			a.started = false
-			h.cancelTouches()
-			if h.activity != a {
+		if a := h.activityFor(token); a != nil {
+			a.started = started != 0
+			if a.started {
+				h.applyVisibility()
 				return
 			}
-			if w := h.bound; w != nil {
-				w.Source().Visible(false)
+			h.cancelTouches()
+			if h.activity == a && h.bound != nil {
+				h.bound.Source().Visible(false)
 			}
 		}
 	})
 }
-func (h *nativeApplication) onFocus(address uintptr, focused int32) {
+
+func (h *nativeApplication) onFocus(_ jni.Env, _ jni.Object, token int64, focused uint8) {
 	withNativeThread(func() {
-		if a := h.activityFor(address); a != nil {
+		if a := h.activityFor(token); a != nil {
 			a.focused = focused != 0
 			if !a.focused {
 				h.cancelTouches()
 			}
-			if h.activity != a {
-				return
-			}
-			if w := h.bound; w != nil {
-				w.Source().Focused(a.focused)
+			if h.activity == a && h.bound != nil {
+				h.bound.Source().Focused(a.focused)
 			}
 		}
 	})
 }
-func (h *nativeApplication) onConfiguration(address uintptr) {
+
+func displayDensity(dpi int32) float32 {
+	if dpi <= 0 || dpi >= native.ConfigurationDensityAny {
+		return 1
+	}
+	return float32(dpi) / float32(native.ConfigurationDensityDefault)
+}
+
+func (h *nativeApplication) onDensity(_ jni.Env, _ jni.Object, token int64, dpi int32) {
 	withNativeThread(func() {
-		if a := h.activityFor(address); a != nil {
-			h.configure(a)
+		if a := h.activityFor(token); a != nil && a.density != displayDensity(dpi) {
+			a.density = displayDensity(dpi)
+			h.updateTarget(h.target.handle, true)
 		}
 	})
 }
-func (h *nativeApplication) onDestroy(address uintptr) {
+
+func (h *nativeApplication) onInsets(_ jni.Env, _ jni.Object, token int64) {
 	withNativeThread(func() {
-		if a := h.activityFor(address); a != nil {
-			h.detachActivity(a)
+		if a := h.activityFor(token); a != nil {
+			h.queueSafeArea(a)
 		}
 	})
 }
-func (h *nativeApplication) detachActivity(a *activityState) {
-	if h.activity != a {
+
+func (h *nativeApplication) onDestroy(env jni.Env, _ jni.Object, token int64) {
+	withNativeThread(func() {
+		if a := h.activityFor(token); a != nil {
+			h.detachActivity(env, a)
+		}
+	})
+}
+
+func (h *nativeApplication) detachActivity(env jni.Env, a *activityState) {
+	h.activity = nil
+	defer env.DeleteGlobalRef(jni.Object(a.object))
+	defer env.DeleteGlobalRef(jni.Object(a.view))
+	h.releaseSurface()
+	if h.activity != nil {
 		return
 	}
-	h.activity = nil
-	a.closeSafeArea()
-	a.detachInput()
-	h.updateTarget(0, false)
-	if w := h.bound; w != nil {
+	h.cancelTouches()
+	if w := h.bound; w != nil && h.activity == nil {
 		w.Source().Visible(false)
-		w.Source().Focused(false)
-	}
-	if h.activity == nil {
-		if w := h.bound; w != nil && !w.Destroyed() {
+		if h.bound == w && h.activity == nil {
+			w.Source().Focused(false)
+		}
+		if h.bound == w && h.activity == nil {
 			w.Source().SafeAreaChanged()
 		}
 	}
 }
-func (h *nativeApplication) configure(a *activityState) {
-	if h.activity != a {
-		return
-	}
-	config := native.ConfigurationNew()
-	if config == 0 {
-		panic("android: read configuration")
-	}
-	native.ConfigurationFromAssetManager(config, a.native.AssetManager)
-	dpi := native.ConfigurationGetDensity(config)
-	native.ConfigurationDelete(config)
-	density := float32(1)
-	if dpi > 0 && dpi < native.ConfigurationDensityAny {
-		density = float32(dpi) / float32(native.ConfigurationDensityDefault)
-	}
-	if density != a.density {
-		a.density = density
-		h.updateTarget(h.target.handle, true)
-	}
-}
 
 func (a *activityState) setVisible(visible bool) (bool, error) {
-	env := jni.Env(a.native.Env)
-	if env.PushLocalFrame(8) != jni.OK {
-		if err := env.Exception(); err != nil {
-			return false, err
-		}
-		return false, fmt.Errorf("android: create Activity local frame")
-	}
-	defer env.PopLocalFrame(0)
-	window, err := sdk.Activity(a.native.Object).GetWindow(env)
+	env, err := androidruntime.Environment()
 	if err != nil {
 		return false, err
 	}
-	if window == 0 {
-		return false, fmt.Errorf("android: Activity window unavailable")
-	}
-	view, err := window.GetDecorView(env)
-	if err != nil {
-		return false, err
-	}
-	if view == 0 {
-		return false, fmt.Errorf("android: Activity decor view unavailable")
-	}
+	view := a.view
 	value := sdk.ViewInvisible
 	if visible {
 		value = sdk.ViewVisible

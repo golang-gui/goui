@@ -41,3 +41,22 @@ func TestSafeAreaUsesSizeEventScaleDivision(t *testing.T) {
 		}
 	}
 }
+
+func TestContentSafeAreaInSurfaceCoordinates(t *testing.T) {
+	edges := sdk.Insets{Left: 24, Top: 72, Bottom: 96}
+	for _, tc := range []struct {
+		name   string
+		origin [2]int32
+		w, h   int32
+		want   geometry.Rectangle
+	}{
+		{"边到边", [2]int32{}, 1080, 1920, geometry.Rect(24, 72, 1056, 1752)},
+		{"系统已避让", [2]int32{24, 72}, 1056, 1752, geometry.Rect(0, 0, 1056, 1752)},
+		{"部分避让", [2]int32{0, 40}, 1080, 1800, geometry.Rect(24, 32, 1056, 1752)},
+		{"裁到子表面", [2]int32{50, 100}, 620, 940, geometry.Rect(0, 0, 620, 940)},
+	} {
+		if got := contentSafeArea(1080, 1920, tc.origin, tc.w, tc.h, edges); got != tc.want {
+			t.Errorf("%s 安全区=%v，期望 %v", tc.name, got, tc.want)
+		}
+	}
+}

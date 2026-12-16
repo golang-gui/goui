@@ -47,6 +47,7 @@ const (
 	slotGetFloatArrayRegion       = 205
 	slotSetIntArrayRegion         = 211
 	slotRegisterNatives           = 215
+	slotGetJavaVM                 = 219
 	slotGetStringRegion           = 220
 	slotExceptionCheck            = 228
 )
@@ -179,4 +180,9 @@ func slicePointer[T any](values []T) *T {
 		return nil
 	}
 	return &values[0]
+}
+
+func (e Env) GetJavaVM() (vm VM, status int32) {
+	status = cgo.CallRet[int32](function(uintptr(e), slotGetJavaVM), e, &vm)
+	return
 }

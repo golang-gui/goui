@@ -10,8 +10,6 @@ const (
 )
 
 const (
-	InputEventTypeMotion          int32 = 2
-	InputSourceTouchscreen        int32 = 0x1002
 	MotionActionMask              int32 = 0xff
 	MotionActionPointerIndexMask  int32 = 0xff00
 	MotionActionPointerIndexShift       = 8
