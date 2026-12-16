@@ -601,8 +601,9 @@ func (b *menuBar) handleKeyEquivalent(menu NSMenu, event NSEvent, target *objc.I
 	if b.destroyed || b.handlingKey || m == nil || m.destroyed || m.owner != b.current || m.owner.closed || event.Type() != NSEventTypeKeyDown {
 		return false
 	}
-	key, _ := keyFromMacEvent(event)
-	if !m.shortcutInMenu(menu, key, modifiersFromFlags(event.ModifierFlags())) {
+	modifiers := modifiersFromFlags(event.ModifierFlags())
+	key, _ := keyFromMacEvent(event, modifiers)
+	if !m.shortcutInMenu(menu, key, modifiers) {
 		return false
 	}
 	b.deliverKeyEquivalent(m, event)

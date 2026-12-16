@@ -307,7 +307,7 @@ func (w *Window) emitKey(eventType events.EventType, event NSEvent, repeat bool)
 }
 
 func (w *Window) emitKeyWithModifiers(eventType events.EventType, event NSEvent, modifiers events.Modifiers, repeat bool) {
-	key, location := keyFromMacEvent(event)
+	key, location := keyFromMacEvent(event, modifiers)
 	var handled bool
 	w.emitEvent(events.KeyEvent{
 		EventType: eventType,
@@ -406,16 +406,18 @@ func keyFromMacKeyCode(code uint16) (events.Key, events.KeyLocation) {
 	return events.KeyUnknown, events.KeyLocationStandard
 }
 
-// Letter identities follow the active layout, not the US keycap at keyCode.
-// AppKit ignores Control/Option here but preserves Shift; both letter cases
-// identify the same key. Non-ASCII text remains IME input, not a guessed A-Z.
-// Non-letter keys retain their existing identity (including keypad keys).
-func logicalMacKey(physical events.Key, location events.KeyLocation, characters string) events.Key {
+// Some layouts switch to a different alphabet or key arrangement while
+// Command is held. Prefer that letter even when the base letter is also
+// ASCII (Dvorak-QWERTY Command). Leave text delivery to the input context.
+func logicalMacKey(physical events.Key, location events.KeyLocation, base, command string) events.Key {
 	if location == events.KeyLocationNumpad || physical < events.KeyA || physical > events.KeyBackquote {
 		return physical
 	}
-	if len(characters) == 1 {
-		c := characters[0]
+	for _, text := range [...]string{command, base} {
+		if len(text) != 1 {
+			continue
+		}
+		c := text[0]
 		if c >= 'a' && c <= 'z' {
 			return events.KeyA + events.Key(c-'a')
 		}
@@ -543,14 +545,17 @@ var macKeyCodeMap = map[uint16]macKey{
 	126: {events.KeyArrowUp, events.KeyLocationStandard},
 }
 
-func keyFromMacEvent(event NSEvent) (events.Key, events.KeyLocation) {
+func keyFromMacEvent(event NSEvent, modifiers events.Modifiers) (events.Key, events.KeyLocation) {
 	key, location := keyFromMacKeyCode(event.KeyCode())
-	// flagsChanged is not a character-bearing event. AppKit raises an
-	// exception if charactersIgnoringModifiers is read from it.
-	if modifierForKey(key) == 0 {
-		key = logicalMacKey(key, location, event.CharactersIgnoringModifiers().UTF8String())
+	// AppKit raises an exception on character access during flagsChanged.
+	if modifierForKey(key) != 0 {
+		return key, location
 	}
-	return key, location
+	var command string
+	if modifiers&^events.ModifierShift == events.ModifierCommand {
+		command = event.Characters().UTF8String()
+	}
+	return logicalMacKey(key, location, event.CharactersIgnoringModifiers().UTF8String(), command), location
 }
 
 var directTouchClass NSGestureRecognizerClass

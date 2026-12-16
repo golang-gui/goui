@@ -28,8 +28,32 @@ func TestLogicalMacLetters(t *testing.T) {
 		{76, "\r", events.KeyNumpadEnter},
 	} {
 		physical, location := keyFromMacKeyCode(tt.code)
-		if got := logicalMacKey(physical, location, tt.text); got != tt.want {
+		if got := logicalMacKey(physical, location, tt.text, ""); got != tt.want {
 			t.Fatalf("code %d text %q: %v, want %v", tt.code, tt.text, got, tt.want)
+		}
+	}
+}
+
+func TestMacCommandLetters(t *testing.T) {
+	for _, tc := range []struct {
+		code          uint16
+		base, command string
+		want          events.Key
+	}{
+		{0, "ф", "a", events.KeyA},  // 俄语
+		{8, "ψ", "c", events.KeyC},  // 希腊语
+		{9, "د", "v", events.KeyV},  // 阿拉伯语
+		{6, "Я", "Z", events.KeyZ},  // Command+Shift
+		{8, "j", "c", events.KeyC},  // Dvorak-QWERTY Command
+		{34, "c", "c", events.KeyC}, // 普通 Dvorak
+		{0, "q", "", events.KeyQ},   // 没有可用的 Command 字母时保留当前布局
+		{0, "q", "ab", events.KeyQ},
+		{0, "ф", "ф", events.KeyUnknown},
+		{76, "\r", "a", events.KeyNumpadEnter},
+	} {
+		physical, location := keyFromMacKeyCode(tc.code)
+		if got := logicalMacKey(physical, location, tc.base, tc.command); got != tc.want {
+			t.Errorf("键码 %d，基础字符 %q，Command 字符 %q，得到 %v，期望 %v", tc.code, tc.base, tc.command, got, tc.want)
 		}
 	}
 }
