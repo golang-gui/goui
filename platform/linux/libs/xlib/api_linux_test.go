@@ -27,6 +27,17 @@ func TestMappingEventABI(t *testing.T) {
 	}
 }
 
+func TestXkbKeyNamesABI(t *testing.T) {
+	// XKBstr.h 的 LP64 布局。只读取两个结构体的前缀，键名不以 NUL 结尾。
+	var desc xkbDesc
+	var names xkbNames
+	if unsafe.Offsetof(desc.device) != 10 || unsafe.Offsetof(desc.maxKeyCode) != 13 ||
+		unsafe.Offsetof(desc.names) != 48 || unsafe.Offsetof(names.keys) != 456 ||
+		unsafe.Sizeof(*names.keys) != 4 {
+		t.Fatal("XKB 键名字段与 XKBstr.h 不匹配")
+	}
+}
+
 func TestKeyboardMappingEventABI(t *testing.T) {
 	// Xlib.h 的 LP64 XMappingEvent 布局，适用 Linux amd64/arm64。
 	var event MappingEvent

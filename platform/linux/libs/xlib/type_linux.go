@@ -149,6 +149,23 @@ type Window ID
 
 type KeyCode byte
 
+// Prefixes of XkbDescRec and XkbNamesRec through the fields read by XkbKeyNames.
+type xkbDesc struct {
+	display                              Display
+	flags, device                        uint16
+	minKeyCode, maxKeyCode               KeyCode
+	controls, server, client, indicators uintptr
+	names                                *xkbNames
+}
+
+type xkbNames struct {
+	keycodes, geometry, symbols, types, compat Atom
+	virtualMods                                [16]Atom
+	indicators                                 [32]Atom
+	groups                                     [4]Atom
+	keys                                       *[4]byte
+}
+
 type VisualID ID
 
 type Visual struct {
