@@ -394,7 +394,10 @@ context + CAEAGLLayer drawable FBO + 私有 scratch FBO。所有 GL 调用和 co
 这些组件仍属于 platform，不加入最小 runtime/cgo 基座。
 
 common.NativeTarget 表达可释放的原生目标借用。mobile.Window.AcquireTarget
-在绑定前取得同代目标；Context.ClearCurrent 后释放。原生撤销先拒绝新借用，
+在窗口帧开始时取得同代目标，并在每帧结束时释放。成功提交后，能在所属
+线程获知目标撤销的宿主可保留当前上下文绑定，不能跨帧保留目标借用。
+下帧重新借用目标并核对真实绑定，目标丢失时解除自身绑定并清理旧窗口表面。
+显式 ClearCurrent、初始化和帧外资源操作继续在结束时解除绑定。原生撤销先拒绝新借用，
 再等待已开始的 GPU 帧或 Software present；不等待 GOUI 消息循环处理丢失事件。
 绑定期间不得同步等待原生 UI 线程，也必须先结束绘制再 Destroy Window。
 TryRLock 拒绝撤销中的嵌套借用/Draw，避免持有旧借用时被排队 writer 阻塞。
@@ -402,9 +405,8 @@ TryRLock 拒绝撤销中的嵌套借用/Draw，避免持有旧借用时被排队
 窗口目标替换重新建立 EGL surface / EAGL drawable，不重建逻辑窗口、context
 或 graphics.Image。Painter 构造结束主动解绑，避免首帧之前仍占用目标借用。
 iOS 另有原生执行锁，覆盖没有窗口目标的 scratch 操作；进入后台和 Scene 断开
-关闭执行许可并等待当前操作结束。首版每次解绑用 glFinish 排空 GPU 后清除
-当前 context，确保后台回调返回后没有遗留命令。这是明确的保守实现，尚未做
-性能结论；后续可设计专门的停绘屏障，不能直接移除同步保证。
+关闭执行许可并等待当前操作结束。每帧仍用 glFinish 排空 GPU，再释放目标借用
+和执行锁；复用线程绑定不能延长执行锁的持有时间。
 
 GLES 固定 RGBA8/depth24/stencil8，不支持 MSAA、共享 context、stereo 或 sRGB
 请求；iOS swap interval 返回 Unsupported。iOS 首轮在前台 target Ready 后创建
