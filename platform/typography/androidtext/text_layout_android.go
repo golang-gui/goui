@@ -14,17 +14,18 @@ import (
 )
 
 type TextLayout struct {
-	native        layoutPeer
-	fonts         *fontCollection
-	raster        textRaster
-	text          string
-	format        typography.TextFormat
-	width, height float32
-	positions     utils.StringPosition
-	life          lifecycle.Layout
-	valid         bool
-	lines         []typography.TextLine
-	clusters      []typography.TextCluster
+	native                        layoutPeer
+	fonts                         *fontCollection
+	raster                        textRaster
+	text                          string
+	format                        typography.TextFormat
+	width, height                 float32
+	positions                     utils.StringPosition
+	life                          lifecycle.Layout
+	sizeValid, metricsValid       bool
+	measuredWidth, measuredHeight float32
+	lines                         []typography.TextLine
+	clusters                      []typography.TextCluster
 }
 
 func (t *TextLayout) Destroy() {
@@ -55,7 +56,7 @@ func (t *TextLayout) ConnectChanged(fn func()) signal.Handle { return t.life.Con
 func (t *TextLayout) ConnectDestroy(fn func()) signal.Handle { return t.life.ConnectDestroy(fn) }
 func (t *TextLayout) changed(metrics bool) {
 	if metrics {
-		t.valid = false
+		t.sizeValid, t.metricsValid = false, false
 		t.lines = nil
 		t.clusters = nil
 	}
@@ -189,8 +190,8 @@ func (t *TextLayout) SetPlaceholder(start int, metrics *typography.PlaceholderMe
 	}
 	t.changed(true)
 }
-func (t *TextLayout) prepare() {
-	if t.valid {
+func (t *TextLayout) prepareMetrics() {
+	if t.metricsValid {
 		return
 	}
 	e := frame()
@@ -225,10 +226,18 @@ func (t *TextLayout) prepare() {
 	}
 	t.lines = lines
 	t.clusters = clusters
-	t.valid = true
+	t.metricsValid = true
+	if !t.sizeValid {
+		var w, h float32
+		for _, line := range lines {
+			w = max(w, line.Width)
+			h = max(h, line.Y+line.Height)
+		}
+		t.measuredWidth, t.measuredHeight, t.sizeValid = w, h, true
+	}
 }
 func (t *TextLayout) MeasureMetrics() ([]typography.TextLine, []typography.TextCluster) {
-	t.prepare()
+	t.prepareMetrics()
 	lines, clusters := slices.Clone(t.lines), slices.Clone(t.clusters)
 	offset := 0
 	for i := range lines {
@@ -240,13 +249,17 @@ func (t *TextLayout) MeasureMetrics() ([]typography.TextLine, []typography.TextC
 	}
 	return lines, clusters
 }
-func (t *TextLayout) MeasureSize() (width, height float32) {
-	t.prepare()
-	for _, line := range t.lines {
-		width = max(width, line.Width)
-		height = max(height, line.Y+line.Height)
+func (t *TextLayout) MeasureSize() (float32, float32) {
+	if !t.sizeValid {
+		e := frame()
+		defer e.PopLocalFrame(0)
+		w, h, err := t.native.measureSize(e)
+		if err != nil {
+			panic(err)
+		}
+		t.measuredWidth, t.measuredHeight, t.sizeValid = w, h, true
 	}
-	return
+	return t.measuredWidth, t.measuredHeight
 }
 
 var _ typography.TextLayout = (*TextLayout)(nil)

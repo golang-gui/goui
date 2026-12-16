@@ -125,6 +125,14 @@ func verifyBackend(directory string) backendResult {
 			result.check("native-reference-cases", len(references) == 4, len(references))
 			for _, reference := range references {
 				t := create(reference.Text, 220)
+				// 先测尺寸，避免完整度量的缓存遮蔽独立尺寸路径。
+				w, h := t.MeasureSize()
+				var wantW, wantH float32
+				for _, line := range reference.Lines {
+					wantW = max(wantW, line.Width)
+					wantH = max(wantH, line.Y+line.Height)
+				}
+				result.check("native-size", closeX(w, wantW) && closeX(h, wantH), fmt.Sprintf("%s got=%g×%g want=%g×%g", reference.Text, w, h, wantW, wantH))
 				lines, clusters := t.MeasureMetrics()
 				g := textedit.NewGeometry(lines, clusters, len(reference.Text), 1)
 				result.check("native-line-count", len(lines) == len(reference.Lines), reference.Text)
@@ -155,6 +163,44 @@ func verifyBackend(directory string) backendResult {
 				}
 				t.Destroy()
 			}
+		})
+		result.run("size-cache", func() {
+			t := create("Go\ttext 123\nA\ufffcB", 500)
+			defer t.Destroy()
+			// 每次变更后先走尺寸路径，再用交互行几何核对。复测时不应分配。
+			checkSize := func(name string) (float32, float32) {
+				w, h := t.MeasureSize()
+				allocs := testing.AllocsPerRun(50, func() { t.MeasureSize() })
+				result.check("size-cache:"+name, allocs == 0, allocs)
+				lines, _ := t.MeasureMetrics()
+				var lw, lh float32
+				for _, l := range lines {
+					lw = max(lw, l.Width)
+					lh = max(lh, l.Y+l.Height)
+				}
+				result.check("size-lines:"+name, w == lw && h == lh, fmt.Sprintf("size=%g×%g lines=%g×%g", w, h, lw, lh))
+				return w, h
+			}
+			_, initial := checkSize("initial")
+			t.SetSize(56, 300)
+			_, wrapped := checkSize("width")
+			result.check("size-wrapped", wrapped > initial, wrapped)
+			t.SetWrapMode(typography.WrapNone)
+			_, unwrapped := checkSize("wrap")
+			result.check("size-unwrapped", unwrapped == initial, unwrapped)
+			t.SetTabWidth(96)
+			checkSize("tab")
+			t.SetTextFont(0, 2, typography.FontInfo{Family: "Go", Size: 32})
+			_, large := checkSize("font")
+			result.check("size-font", large > initial, large)
+			t.SetPlaceholder(len("Go\ttext 123\nA"), &typography.PlaceholderMetrics{Width: 240, Height: 80, Baseline: 60})
+			w, h := checkSize("placeholder")
+			result.check("size-placeholder", w >= 240 && h > large, []float32{w, h})
+			t.SetTextAlignment(typography.TextAlignEnd)
+			checkSize("alignment")
+			t.SetSize(400, 300)
+			t.MeasureMetrics()
+			result.check("size-after-metrics", testing.AllocsPerRun(50, func() { t.MeasureSize() }) == 0, t.Text())
 		})
 		result.run("metrics", func() {
 			for _, text := range []string{"", "A\nB\n", "ABC אבג DEF", "a\u0301😀👩‍💻🇨🇳", "a\u200b\u200bB", "ffi office", "किक्ष", "العربية"} {
