@@ -13,7 +13,7 @@ import (
 // inputMethod is the win32 InputMethod: IMM32 driving composition for a window.
 type inputMethod struct {
 	window   *Window
-	handler  common.InputMethodHandler
+	handler  func(common.InputMethodResult)
 	enabled  bool
 	savedIMC winapi.HIMC // context detached while IME is disabled (non-text focus)
 	spot     winapi.RECT // last pushed caret rect (client physical px), deduped
@@ -22,12 +22,12 @@ type inputMethod struct {
 }
 
 // newInputMethod creates the IMM32 input method for window.
-func newInputMethod(window common.Window, handler common.InputMethodHandler) (*inputMethod, error) {
+func newInputMethod(window common.Window) (*inputMethod, error) {
 	win, ok := window.(*Window)
 	if !ok || win.hwnd == 0 {
 		return nil, errors.New("win32: invalid window for input method")
 	}
-	im := &inputMethod{window: win, handler: handler}
+	im := &inputMethod{window: win}
 	win.im = im // WndProc routes WM_IME_* to this
 	return im, nil
 }
@@ -205,3 +205,18 @@ func imeByteCaret(text string, utf16Pos int) int {
 	}
 	return len(string(utf16.Decode(units[:utf16Pos])))
 }
+
+func (im *inputMethod) SetClient(client *common.InputMethodClient) {
+	if client == nil {
+		im.handler = nil
+		im.SetEnabled(false)
+		return
+	}
+	im.handler = func(r common.InputMethodResult) { client.Apply(r) }
+	im.SetEnabled(true)
+}
+
+// This backend consumes key events and the caret directly, without a document mirror.
+func (*inputMethod) Update(common.InputMethodChanges) {}
+func (*inputMethod) Show() error                      { return common.ErrUnsupported }
+func (*inputMethod) Hide() error                      { return common.ErrUnsupported }

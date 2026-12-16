@@ -544,9 +544,10 @@ func TestTextViewPreeditLifecycleAndPasteInvalidation(t *testing.T) {
 	}
 }
 
-type textResetProbe struct{ reset func() }
-
-func (p *textResetProbe) SetEnabled(bool) {}
+type textResetProbe struct {
+	shortcutIMEProbe
+	reset func()
+}
 
 func (p *textResetProbe) SetCaretRect(geometry.Rectangle) {}
 

@@ -106,6 +106,7 @@ func (t *TextInput) SetObscured(value bool) {
 	}
 	t.endTouchSelection()
 	t.obscured = value
+	defer t.notifyIMConfig()
 	t.stopObscureHint()
 	t.refreshObscuring()
 }

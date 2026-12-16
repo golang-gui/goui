@@ -65,7 +65,9 @@ func run() error {
 		return err
 	}
 	defer w.Destroy()
-	im, err := p.NewInputMethod(w, func(r platform.InputMethodResult) {
+	var client platform.InputMethodClient
+	im, err := p.NewInputMethod(w)
+	client.Apply = func(r platform.InputMethodResult) bool {
 		if r.Kind == platform.InputMethodCommit {
 			text += r.Text
 			loop.Post(func() {
@@ -75,12 +77,13 @@ func run() error {
 				loop.Quit()
 			})
 		}
-	})
+		return true
+	}
 	if err != nil {
 		return err
 	}
 	defer im.Destroy()
-	im.SetEnabled(true)
+	im.SetClient(&client)
 	loop.Post(func() {
 		hwnd := winapi.HWND(w.NativeHandle())
 		for _, key := range []struct {

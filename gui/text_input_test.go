@@ -529,7 +529,7 @@ func TestTextInputNativeCommitDoesNotDuplicateKeyEvents(t *testing.T) {
 		t.Fatalf("physical keys must not guess characters: %q", input.Text())
 	}
 	// Keep the original ASCII insertion assertion, now through the same
-	// InputMethodHandler used by native windows instead of a US key map.
+	// InputMethodClient used by native windows instead of a US key map.
 	for _, text := range []string{"h", "I", " ", "1"} {
 		win.onInputMethod(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: text})
 	}
