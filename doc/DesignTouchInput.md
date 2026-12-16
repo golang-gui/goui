@@ -160,7 +160,7 @@ Snapshot 继续使用现有焦点、按压、选区、边界、动作及滚动�
 
 ## 6. 平台入口与资源
 
-Android AInputQueue 和 UIKit 回调都归属原生 UI 主线程。先提取原生消息中的
+Android SurfaceView 触摸回调和 UIKit 回调都归属原生 UI 主线程。先提取原生消息中的
 普通 Go 值，再同步进入现有调度；不额外建立 GUI goroutine、事件总线或同步桥。
 同一原生消息的变化集合通过 PointerFrameEvent 交付；单点原生协议仍逐事件交付。
 框架不跨消息等待或合并采样。详见第 9 节。
@@ -173,10 +173,11 @@ Android AInputQueue 和 UIKit 回调都归属原生 UI 主线程。先提取原�
   事件允许清理先前手指接触，即使原生 tool 分类已经变化。
 - 取内容坐标并按 density 换算 DIP；设置 GOUI_PLAT_SCALE 时采用覆盖后的客户区
   比例，与布局和 SafeArea 一致，不添加经验状态栏偏移。
-- 遵守 preDispatch/finish：复制事实后结束原生借用，再进入可能销毁队列的外部
-  回调。handled 表示适配层支持该原生流，不取决于 Widget StopPropagation。
-- 队列撤销、失活/停止、逻辑宿主关闭或隐藏取消活动接触。逐条交付核对 Activity、
-  队列、宿主及输入代次；旧消息不进入新输入流。
+- GOUIView.onTouchEvent 只转发触摸屏的 MotionEvent。JNI 在回调期间复制当前样本，
+  不保留事件对象。API 34 起使用 getEventTimeNanos，较早系统的毫秒时间转换为纳秒。
+  适配层接收手指序列后返回 true，其他输入保留 View 默认处理。
+- 绘制表面撤销、失活/停止、逻辑宿主关闭或隐藏取消活动接触。回调核对 Activity
+  实例 token，旧消息不进入新输入流。
 
 ### iOS
 

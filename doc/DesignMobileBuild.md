@@ -313,13 +313,14 @@ golink v0.2.1 已公开发布，并通过全新模块缓存下载核验。SDK �
 ### 5.1 原生输出与资源
 
 调用既有 mobilebase.Build，输出 Android arm64 c-shared ELF。固定导出为
-ANativeActivity_onCreate，生产 manifest 使用系统 NativeActivity 默认入口；不带
+`Java_org_golanggui_platform_GOUIActivity_nativeCreate`，生产 manifest 声明
+`org.golanggui.platform.GOUIActivity`，由普通 Activity 加载 libgoui.so。不带
 测试 probe_onCreate、探针符号或测试 Activity。基础生产包结构为：
 
 ```text
 AndroidManifest.xml          # Go 编码的二进制 manifest
 resources.arsc / res/        # 名称、图标、必要系统主题资源
-classes.dex                 # 实际使用 Android 排版时带 helper
+classes.dex                 # GOUIActivity、SurfaceView 与排版辅助类
 lib/arm64-v8a/libgoui.so
 META-INF/                   # 如签名方案需要
 ```

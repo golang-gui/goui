@@ -168,19 +168,17 @@ BuildContext 增加控件特例，也不在 Build 期间读取原生区域。
 ## 原生接入与支持条件
 
 Android API30+ 使用当前可见 systemBars/displayCutout Insets，并按适用条件合并
-waterfall Insets。同侧取最大值，不相加。基于 NativeActivity 实际窗口、DecorView
-位置及尺寸换算到绘制客户区，再转换为 DIP；不使用屏幕尺寸猜测。
+waterfall Insets。同侧取最大值，不相加。从 DecorView 尺寸和根窗口 Insets 得到安全矩形，
+减去 SurfaceView 在窗口中的原点，裁到当前绘制客户区，再转换为 DIP；不使用屏幕尺寸猜测。
 
 API29 对照 AndroidX 的兼容契约，使用当前 system-window Insets、root stable
 Insets、系统 UI 标志和 DisplayCutout。底部 system-window Insets 可能混入 IME，
 需要按稳定底部约束分离；这是兼容推导，不能等同于 API30 的类型化原生查询。
 
 本机制不额外合并 IME 或系统手势保留区；原生实际调整客户区尺寸时仍反映该事实。
-NativeActivity.onContentRectChanged 仅来自内容 View 位置/尺寸变化，不足以代替
-Insets 监听。GOUI 私有 Java 监听保留默认 Insets 应用，使用整数 token 识别宿主，
-通过现有 Go 队列合并观察；旧 token 失效后才能移除监听与释放引用。类和注册函数
-归进程，View/监听引用归 Activity。源码保存在 Go 字符串，维护者生成合并 Dex，
-消费者不增加 Java/NDK 要求。监听组件 ABI 为 1，文字组件 ABI 保持 3。
+GOUIView 在 onApplyWindowInsets 和位置、尺寸变化时通知 Go，保留默认 Insets 处理。
+GOUI 只合并当前 Activity 的观察，按实际 SurfaceView 局部坐标交付，避免重复避让。
+Java 源码保存在 Go 字符串，维护者生成合并 Dex，消费者不增加 Java/NDK 要求。
 
 iOS 使用实际内容 UIView 的 safeAreaLayoutGuide.layoutFrame，减去 bounds.origin，
 接入 safeAreaInsetsDidChange 与 viewDidLayoutSubviews。按现有 backing scale 和
