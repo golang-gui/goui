@@ -18,7 +18,7 @@ import (
 
 // 只属于手工touch用例；帧热路径记录值，4 Hz整理显示，停止后保留最后两秒。
 // 不请求连续帧，不把回调频率或Painter.End返回当作显示器呈现频率。
-var scrollClockLabel = "处理时刻"
+const scrollClockLabel = "动画时钟"
 
 const diagnosticWindow = 2 * time.Second
 
