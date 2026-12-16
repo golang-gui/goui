@@ -221,6 +221,8 @@ type WidgetBase struct {
 	measureConstraint   layout.Constraint
 	measureResult       layout.Measurement
 	measureValid        bool
+	arrangeValid        bool // A measure query cannot satisfy an outstanding layout request.
+	scrollMove          bool // Scoped to the content allocation for a pure scroll.
 	recyclingChildren   bool // automatic tree changes stay inside a recycled row
 	styleValid          bool // zero value requests the first framework notification
 	destroyed           bool
@@ -599,7 +601,14 @@ func (w *WidgetBase) SetMainWeight(v float32) {
 }
 
 func (w *WidgetBase) Arrange(rect geometry.Rectangle) {
+	// A manager receives a local rectangle. Translating its parent during
+	// scrolling changes neither that rectangle nor the children's allocations.
+	if w.scrollMove && w.arrangeValid && w.rect.Size == rect.Size && w.rect.Pos != rect.Pos {
+		w.rect = rect
+		return
+	}
 	w.rect = rect
+	w.arrangeValid = true // A child can invalidate layout during Arrange.
 	if w.layoutManager != nil {
 		w.layoutManager.Arrange(w.visibleChildren(), geometry.Rect(0, 0, rect.Width, rect.Height))
 	}
@@ -687,9 +696,10 @@ func (w *WidgetBase) RequestLayout() {
 // need an owner/self pointer: its own cache is local and parentWidget provides
 // the upward path.
 func (w *WidgetBase) invalidateMeasureToRoot() {
-	w.measureValid = false
+	w.measureValid, w.arrangeValid = false, false
 	for parent := w.parentWidget; parent != nil; parent = parent.Parent() {
-		parent.base().measureValid = false
+		base := parent.base()
+		base.measureValid, base.arrangeValid = false, false
 	}
 }
 
@@ -700,7 +710,7 @@ func invalidateStyleSubtree(widget Widget) {
 		return
 	}
 	widget.base().styleValid = false
-	widget.base().measureValid = false
+	widget.base().measureValid, widget.base().arrangeValid = false, false
 	for _, child := range widget.Children() {
 		invalidateStyleSubtree(child)
 	}
@@ -1203,7 +1213,7 @@ func (w *WidgetBase) requestChildLayout(widget Widget, layoutOwner *WidgetBase) 
 	for current := w; current != nil; {
 		if current == layoutOwner || current.recyclingChildren {
 			for local := w; ; local = local.parentWidget.base() {
-				local.measureValid = false
+				local.measureValid, local.arrangeValid = false, false
 				if local == current {
 					break
 				}
@@ -1606,7 +1616,7 @@ func (w *WidgetBase) propagateEnabled(oldEnabled bool) {
 		if !base.isEnabled() {
 			base.state &^= style.Hovered | style.Pressed | style.DropActive
 		}
-		base.styleValid, base.measureValid = false, false
+		base.styleValid, base.measureValid, base.arrangeValid = false, false, false
 		changes = append(changes, enabledChange{base, base.enabledRevision})
 		for _, child := range base.children {
 			b := child.base()

@@ -617,7 +617,7 @@ func (sv *ScrollView) applyScrollPosition(position geometry.Point) {
 	}
 	sv.scrollX, sv.scrollY = position.X, position.Y
 	sv.clampScroll()
-	sv.arrangeContent()
+	sv.arrangeContent(true)
 	sv.syncBars()
 	sv.RequestPaint()
 }
@@ -913,7 +913,7 @@ func (sv *ScrollView) Arrange(rect geometry.Rectangle) {
 	sv.clampScroll()
 	for range 3 {
 		area, x, y := sv.contentAreaSize(), sv.scrollX, sv.scrollY
-		sv.arrangeContent()
+		sv.arrangeContent(false)
 		if !sv.refreshContentSize() {
 			break
 		}
@@ -953,7 +953,7 @@ func (sv *ScrollView) refreshContentSize() bool {
 	return true
 }
 
-func (sv *ScrollView) arrangeContent() {
+func (sv *ScrollView) arrangeContent(moving bool) {
 	sv.layoutDepth++
 	defer sv.finishContentLayout()
 	if !ensureWidgetStyle(sv.content) {
@@ -964,6 +964,12 @@ func (sv *ScrollView) arrangeContent() {
 		sv.content.Arrange(geometry.Rect(0, 0, area.Width, area.Height))
 		sc.LayoutVisible(area, geometry.Point{X: sv.scrollX, Y: sv.scrollY})
 	} else {
+		// Always dispatch Arrange to the content, including custom widgets.
+		// Only WidgetBase can reuse its manager's existing local allocations.
+		base := sv.content.base()
+		old := base.scrollMove
+		base.scrollMove = moving
+		defer func() { base.scrollMove = old }()
 		sv.content.Arrange(geometry.Rect(-sv.scrollX, -sv.scrollY, sv.contentWidth, sv.contentHeight))
 	}
 }
