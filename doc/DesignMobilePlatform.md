@@ -583,13 +583,18 @@ Go/汇编直接导出与 .syso 的对照实验见 [PlanMobileBuild 第 17 节](P
 - platform/mobile/base（包名 base，调用方别名 mobilebase）：维护者导出、基座清单、构建驱动与链接工具
   实现；与运行时启动分包，platform/mobile 不导入此子包。
 - platform/mobile：公开 RegisterMain，构建工具在临时 overlay 中生成注册；最小
-  标准 cgo 导出包把 goui_run 和 NativeActivity 创建参数交给 internal/mobileentry。
+  标准 cgo 导出包把 goui_run 和 GOUIActivity 的 JNI 创建参数交给 internal/mobileentry。
 - internal/mobileentry：一次性启动与 Go 线程附加；不处理窗口、绘图或原生事件。
   iOS 的 NativeRun 由 ios 包安装，在真实系统主线程调用 UIApplicationMain；Android
-  由 android 包安装 NativeCreate，接收 ANativeActivity 后立即返回系统循环。
+  由 android 包安装 NativeCreate，从首次创建回调取得 VM 和应用 ClassLoader，
+  在原生主线程注册 Java 回调。每次创建单独保留 Activity 和 SurfaceView 的全局引用，
+  替换和销毁时释放。旧实例的整数 token 无法撤销新宿主。
 - internal/mobile：共享 Go 队列、逻辑 Window、Source 和绘制租约。Source 是 Go 内部
   观察入口，负责同步撤销许可并将窗口状态投递 Go 队列，不定义 C 事件包或窗口 ABI。
-- android：拥有 NativeActivity/Looper 回调、JNI 附加、Activity 重建与 NDK 软件提交。
+- android：拥有普通 Activity/Looper 回调、JNI 附加、Activity 重建与 NDK 软件提交。
+  SurfaceView 在 surfaceChanged 回调中提供已经确定尺寸的 Surface。每次
+  ANativeWindow_fromSurface 都取得一个引用，即使地址与上次相同也要平衡释放。
+  surfaceDestroyed 返回前同步撤销绘制租约，先断开旧目标再释放所持引用。
   libs/android、libs/libc、libs/egl、libs/jni 只表达原生 API。
 - darwin/ios：拥有 UIApplication/Scene delegate、UIKit 对象、主线程投递、CGImage
   软件提交、drawable 层和 GPU 生命周期许可。原生绑定在 frameworks 中。
@@ -598,7 +603,7 @@ Go/汇编直接导出与 .syso 的对照实验见 [PlanMobileBuild 第 17 节](P
   android/ios 窗口包，不再反向委托窗口 NewGLContext，也不查询私有宿主符号。
 
 生产中不再存在 goui_host_* C 窗口/图形协议。两端有自己的 Window/EventLoop 类型，
-共享部分不包含 UIKit、JNI、NDK、EGL 或 EAGL。UIKit 与 NativeActivity 系统线程不等待
+共享部分不包含 UIKit、JNI、NDK、EGL 或 EAGL。UIKit 与 Activity 系统线程不等待
 整个 Go main；应用 main 和绘图运行在锁定的 Go 工作线程。
 
 ### 原生对象与资源
@@ -649,7 +654,7 @@ Java Typography helper 仍是独立组件，不混入 runtime 基座。测试 C/
 和 LLVM 参数适配器。CGO_ENABLED 是内部构建细节，承诺是用户无需原生工具链，
 而不是禁止维护者复用标准 cgo 归档。正式组件分发、真机、触摸/IME 与商店验收尚未完成。
 
-原生约束依据：[NativeActivity 自定义入口](https://developer.android.com/reference/android/app/NativeActivity#META_DATA_FUNC_NAME)、
+原生约束依据：[SurfaceHolder.Callback](https://developer.android.com/reference/android/view/SurfaceHolder.Callback)、[NDK Surface 引用](https://developer.android.com/ndk/reference/group/native-activity)、
 [Apple OpenGL ES 线程约束](https://developer.apple.com/library/archive/documentation/3DDrawing/Conceptual/OpenGLES_ProgrammingGuide/ConcurrencyandOpenGLES/ConcurrencyandOpenGLES.html)。
 UIKit 对象按系统主线程调用；Go 运行验证结果与链接结果分别记录，不作跨设备推定。
 
