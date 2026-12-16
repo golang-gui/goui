@@ -7,19 +7,21 @@ type ClipData jni.Object
 
 var clipboardInitialization classBindings
 var clipMethods struct {
-	class                                                           jni.Object
-	set, get, plain, html, count, item, text, htmlText, stringValue jni.Method
+	class, itemClass                                                     jni.Object
+	newClip, newItem, getURI, description, primaryDescription, timestamp jni.Method
+	set, get, plain, html, count, item, text, htmlText, stringValue      jni.Method
 }
 
 func InitClipboard(env jni.Env) error {
 	if err := InitSettings(env); err != nil {
 		return err
 	}
-	return clipboardInitialization.init(env, initClipboardManager, initClipData, initClipItem, initCharSequence)
+	return clipboardInitialization.init(env, initClipboardManager, initClipData, initClipItem, initClipDescription, initCharSequence)
 }
 
 func initClipboardManager(env jni.Env) (jni.Object, error) {
 	return bindClass(env, "android/content/ClipboardManager", []methodBinding{
+		{"getPrimaryClipDescription", "()Landroid/content/ClipDescription;", &clipMethods.primaryDescription},
 		{"getPrimaryClip", "()Landroid/content/ClipData;", &clipMethods.get},
 		{"setPrimaryClip", "(Landroid/content/ClipData;)V", &clipMethods.set},
 	})
@@ -27,6 +29,8 @@ func initClipboardManager(env jni.Env) (jni.Object, error) {
 
 func initClipData(env jni.Env) (jni.Object, error) {
 	class, err := bindClass(env, "android/content/ClipData", []methodBinding{
+		{"<init>", "(Ljava/lang/CharSequence;[Ljava/lang/String;Landroid/content/ClipData$Item;)V", &clipMethods.newClip},
+		{"getDescription", "()Landroid/content/ClipDescription;", &clipMethods.description},
 		{"getItemCount", "()I", &clipMethods.count},
 		{"getItemAt", "(I)Landroid/content/ClipData$Item;", &clipMethods.item},
 	}, []methodBinding{
@@ -38,10 +42,18 @@ func initClipData(env jni.Env) (jni.Object, error) {
 }
 
 func initClipItem(env jni.Env) (jni.Object, error) {
-	return bindClass(env, "android/content/ClipData$Item", []methodBinding{
+	class, err := bindClass(env, "android/content/ClipData$Item", []methodBinding{
+		{"<init>", "(Ljava/lang/CharSequence;Ljava/lang/String;Landroid/content/Intent;Landroid/net/Uri;)V", &clipMethods.newItem},
+		{"getUri", "()Landroid/net/Uri;", &clipMethods.getURI},
 		{"getText", "()Ljava/lang/CharSequence;", &clipMethods.text},
 		{"getHtmlText", "()Ljava/lang/String;", &clipMethods.htmlText},
 	})
+	clipMethods.itemClass = class
+	return class, err
+}
+
+func initClipDescription(env jni.Env) (jni.Object, error) {
+	return bindClass(env, "android/content/ClipDescription", []methodBinding{{"getTimestamp", "()J", &clipMethods.timestamp}})
 }
 
 func initCharSequence(env jni.Env) (jni.Object, error) {
@@ -104,4 +116,53 @@ func (i ClipItem) Text(env jni.Env) (jni.Object, error) {
 func (i ClipItem) HTMLText(env jni.Env) (jni.Object, error) {
 	value := env.CallObjectMethodA(jni.Object(i), clipMethods.htmlText)
 	return value, env.Exception()
+}
+
+func NewURIClip(env jni.Env, formats []string, text, html *string, uri URI) (ClipData, error) {
+	var plain, markup jni.Object
+	if text != nil {
+		plain = env.NewString(*text)
+		if err := env.Exception(); err != nil {
+			return 0, err
+		}
+	}
+	if html != nil {
+		markup = env.NewString(*html)
+		if err := env.Exception(); err != nil {
+			return 0, err
+		}
+	}
+	item := env.NewObjectA(clipMethods.itemClass, clipMethods.newItem, jni.Ref(plain), jni.Ref(markup), jni.Ref(0), jni.Ref(jni.Object(uri)))
+	if err := env.Exception(); err != nil || item == 0 {
+		return 0, err
+	}
+	names := env.Strings(formats)
+	if err := env.Exception(); err != nil || names == 0 {
+		return 0, err
+	}
+	clip := env.NewObjectA(clipMethods.class, clipMethods.newClip, jni.Ref(0), jni.Ref(names), jni.Ref(item))
+	return ClipData(clip), env.Exception()
+}
+
+func (i ClipItem) URI(env jni.Env) (URI, error) {
+	v := env.CallObjectMethodA(jni.Object(i), clipMethods.getURI)
+	return URI(v), env.Exception()
+}
+
+func clipTimestamp(env jni.Env, object jni.Object, method jni.Method) (int64, error) {
+	d := env.CallObjectMethodA(object, method)
+	if err := env.Exception(); err != nil || d == 0 {
+		return 0, err
+	}
+	defer env.DeleteLocalRef(d)
+	t := env.CallLongMethodA(d, clipMethods.timestamp)
+	return t, env.Exception()
+}
+
+func (d ClipData) Timestamp(env jni.Env) (int64, error) {
+	return clipTimestamp(env, jni.Object(d), clipMethods.description)
+}
+
+func (m ClipboardManager) PrimaryTimestamp(env jni.Env) (int64, error) {
+	return clipTimestamp(env, jni.Object(m), clipMethods.primaryDescription)
 }

@@ -563,6 +563,7 @@ JNI_SLOT(FindClass,6); JNI_SLOT(ExceptionOccurred,15); JNI_SLOT(ExceptionClear,1
 JNI_SLOT(PushLocalFrame,19); JNI_SLOT(PopLocalFrame,20); JNI_SLOT(NewGlobalRef,21);
 JNI_SLOT(DeleteGlobalRef,22); JNI_SLOT(DeleteLocalRef,23); JNI_SLOT(NewObjectA,30);
 JNI_SLOT(GetObjectClass,31); JNI_SLOT(GetMethodID,33); JNI_SLOT(CallObjectMethodA,36);
+JNI_SLOT(CallLongMethodA,54);
 JNI_SLOT(CallVoidMethodA,63); JNI_SLOT(GetStaticMethodID,113); JNI_SLOT(CallStaticObjectMethodA,116);
 JNI_SLOT(NewString,163); JNI_SLOT(GetStringLength,164); JNI_SLOT(GetArrayLength,171);
 JNI_SLOT(NewObjectArray,172); JNI_SLOT(GetObjectArrayElement,173); JNI_SLOT(SetObjectArrayElement,174);

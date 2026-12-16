@@ -26,6 +26,7 @@ const (
 	slotCallObjectMethodA         = 36
 	slotCallBooleanMethodA        = 39
 	slotCallIntMethodA            = 51
+	slotCallLongMethodA           = 54
 	slotCallFloatMethodA          = 57
 	slotCallVoidMethodA           = 63
 	slotGetFieldID                = 94
@@ -137,6 +138,9 @@ func (e Env) CallObjectMethodA(obj Object, method Method, args ...Value) Object 
 }
 func (e Env) CallStaticObjectMethodA(obj Object, method Method, args ...Value) Object {
 	return cgo.CallRet[Object](function(uintptr(e), slotCallStaticObjectMethodA), e, obj, method, valuesPointer(args))
+}
+func (e Env) CallLongMethodA(obj Object, method Method, args ...Value) int64 {
+	return cgo.CallRet[int64](function(uintptr(e), slotCallLongMethodA), e, obj, method, valuesPointer(args))
 }
 func (e Env) CallIntMethodA(obj Object, method Method, args ...Value) int32 {
 	return cgo.CallRet[int32](function(uintptr(e), slotCallIntMethodA), e, obj, method, valuesPointer(args))

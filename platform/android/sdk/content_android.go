@@ -22,7 +22,7 @@ const (
 	AttrFontFamily     int32 = 0x010103ac
 )
 
-var contextMethods struct{ getApplicationContext, getSystemService, getResources, obtainStyledAttributes, obtainResourceAttributes jni.Method }
+var contextMethods struct{ getPackageName, getContentResolver, checkUriPermission, getApplicationContext, getSystemService, getResources, obtainStyledAttributes, obtainResourceAttributes jni.Method }
 var resourcesClass jni.Object
 var resourcesMethods struct{ getSystem, getConfiguration, getDisplayMetrics, getResourceTypeName jni.Method }
 var configurationMethods struct{ getLocales jni.Method }
@@ -31,6 +31,9 @@ var typedArrayMethods struct{ getResourceID, getString, getInt, getDimensionPixe
 
 func initContext(env jni.Env) (jni.Object, error) {
 	return bindClass(env, "android/content/Context", []methodBinding{
+		{"getPackageName", "()Ljava/lang/String;", &contextMethods.getPackageName},
+		{"getContentResolver", "()Landroid/content/ContentResolver;", &contextMethods.getContentResolver},
+		{"checkUriPermission", "(Landroid/net/Uri;III)I", &contextMethods.checkUriPermission},
 		{"getApplicationContext", "()Landroid/content/Context;", &contextMethods.getApplicationContext},
 		{"getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &contextMethods.getSystemService},
 		{"getResources", "()Landroid/content/res/Resources;", &contextMethods.getResources},
@@ -171,4 +174,23 @@ func (a TypedArray) GetDimensionPixelSize(env jni.Env, index, fallback int32) (i
 func (a TypedArray) Recycle(env jni.Env) error {
 	env.CallVoidMethodA(jni.Object(a), typedArrayMethods.recycle)
 	return env.Exception()
+}
+
+func (c Context) GetPackageName(env jni.Env) (string, error) {
+	value := env.CallObjectMethodA(jni.Object(c), contextMethods.getPackageName)
+	if err := env.Exception(); err != nil || value == 0 {
+		return "", err
+	}
+	defer env.DeleteLocalRef(value)
+	return env.String(value), env.Exception()
+}
+
+func (c Context) GetContentResolver(env jni.Env) (ContentResolver, error) {
+	value := env.CallObjectMethodA(jni.Object(c), contextMethods.getContentResolver)
+	return ContentResolver(value), env.Exception()
+}
+
+func (c Context) CheckURIPermission(env jni.Env, uri URI, pid, uid, flags int32) (int32, error) {
+	v := env.CallIntMethodA(jni.Object(c), contextMethods.checkUriPermission, jni.Ref(jni.Object(uri)), jni.Int(pid), jni.Int(uid), jni.Int(flags))
+	return v, env.Exception()
 }
