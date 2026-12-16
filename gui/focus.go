@@ -107,6 +107,9 @@ func (d *EventDispatcher) navigateTab(host EventTarget, event events.Event) {
 	// Focus notifications may remove the target or deliberately redirect focus.
 	if host.FocusedWidget() == next && !next.base().destroyed && next.Root() != nil {
 		revealFocusedWidget(host, next)
+		if tips := tooltipsFor(host); tips != nil {
+			tips.afterTab(host)
+		}
 	}
 }
 
