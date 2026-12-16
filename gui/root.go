@@ -84,6 +84,7 @@ type rootBase struct {
 	frameDestroyed bool
 	frameEpoch     uint64
 	lastFrame      time.Time
+	paintTime      time.Time // scoped to the current platform notification
 	frameCapture   *diagnostic.FrameRecord
 	frameTrace     *frameTrace
 	frameRequester paintRequester
@@ -416,6 +417,8 @@ func (b *rootBase) renderWidgetImage(widget Widget, scale float32) (image.Image,
 }
 
 // ConnectFrame observes updates before layout and paint on the GUI thread.
+// The sample uses the native frame clock when available, otherwise the
+// current monotonic time. It is not a presentation timestamp.
 // Connecting does not request a frame. RenderWidget does not emit this signal.
 func (b *rootBase) ConnectFrame(fn func(time.Time)) signal.Handle {
 	if b.frameDestroyed {
@@ -459,6 +462,13 @@ func (b *rootBase) submitFrame() error {
 	return nil
 }
 
+func (b *rootBase) paintAt(at time.Time, paint func()) {
+	previous := b.paintTime
+	b.paintTime = at
+	defer func() { b.paintTime = previous }()
+	paint()
+}
+
 func (b *rootBase) beginFrame() bool {
 	if b.frameDestroyed || b.frameSuspended {
 		return false
@@ -475,7 +485,17 @@ func (b *rootBase) beginFrame() bool {
 	}
 	b.framePending, b.paintDirty = false, false
 	b.framePainting = true
-	b.lastFrame, b.frameEpoch = b.frameNow(), b.surfaceEpoch
+	now := b.frameNow()
+	at := b.paintTime
+	if at.IsZero() || at.After(now) {
+		at = now
+	}
+	// A synchronous repaint may have sampled a later time than the
+	// native callback that follows it. Never move animations backwards.
+	if at.Before(b.lastFrame) {
+		at = b.lastFrame
+	}
+	b.lastFrame, b.frameEpoch = at, b.surfaceEpoch
 	b.frameCapture = b.beginDiagnosticFrame()
 	ready := false
 	if b.beginTraceFrame() {

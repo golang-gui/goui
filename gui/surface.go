@@ -689,9 +689,9 @@ func (w *surfaceBase) DispatchEvent(event events.Event) error {
 		w.managed().stateChanged.Emit(event.State)
 	case events.PaintEvent:
 		if host := w.managed(); host != nil {
-			host.paint()
+			w.paintAt(event.FrameTime, host.paint)
 		} else {
-			w.paint()
+			w.paintAt(event.FrameTime, w.paint)
 		}
 	case events.PointerEvent:
 		err := w.dispatcher.DispatchEvent(w.owner(), event)

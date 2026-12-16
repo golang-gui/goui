@@ -1182,7 +1182,7 @@ func (p *popover) onEvent(event platform.Event) {
 		p.reposition() // correct native rounding against the completed snapshot
 		p.requestLayout()
 	case events.PaintEvent:
-		p.paint()
+		p.paintAt(e.FrameTime, p.paint)
 	default:
 		_ = p.DispatchEvent(event)
 	}
