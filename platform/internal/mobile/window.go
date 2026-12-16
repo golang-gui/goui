@@ -5,6 +5,7 @@ import (
 	"image"
 	"math"
 	"sync"
+	"time"
 
 	"github.com/golang-gui/goui/platform/common"
 	"github.com/golang-gui/goui/platform/events"
@@ -36,7 +37,7 @@ type Host interface {
 // PaintHost supplies native one-shot frame opportunities on the UI thread.
 // CancelPaint cancels demand, retaining any reusable native scheduling resource.
 type PaintHost interface {
-	SchedulePaint(func())
+	SchedulePaint(func(time.Time))
 	CancelPaint()
 }
 
@@ -173,7 +174,7 @@ func (w *Window) RequestPaint() error {
 	}
 	w.paintPending = true
 	generation, epoch := w.state.Generation, w.paintEpoch
-	paint := func() {
+	paint := func(at time.Time) {
 		if epoch != w.paintEpoch {
 			return
 		}
@@ -190,13 +191,13 @@ func (w *Window) RequestPaint() error {
 		}
 		if w.paintDirty {
 			w.paintDirty = false
-			w.emit(events.PaintEvent{})
+			w.emit(events.PaintEvent{FrameTime: at})
 		}
 	}
 	if host, ok := w.native.(PaintHost); ok {
 		host.SchedulePaint(paint)
 	} else {
-		w.loop.Post(paint)
+		w.loop.Post(func() { paint(time.Time{}) })
 	}
 	return nil
 }

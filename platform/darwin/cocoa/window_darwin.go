@@ -3,6 +3,7 @@ package cocoa
 import (
 	"fmt"
 	"image"
+	"time"
 
 	"github.com/ebitengine/purego/objc"
 
@@ -43,6 +44,7 @@ type Window struct {
 	displayLink      darwinframe.DisplayLink
 	displayLinkTried bool
 	paintPacer       frame.Pacer
+	paintTime        time.Time
 	paintQueued      bool // one native invalidation awaiting the main run loop
 	closed           bool
 	closing          bool // AppKit is already inside close; do not call it recursively
@@ -346,6 +348,7 @@ func (w *Window) Show() (err error) {
 }
 
 func (w *Window) Hide() error {
+	w.paintTime = time.Time{}
 	w.displayLink.Cancel()
 	w.paintPacer.Reset()
 	w.resize = nil
@@ -382,7 +385,7 @@ func (w *Window) RequestPaint() error {
 		}
 	}
 	if w.displayLink.Ready() {
-		w.displayLink.Request(w.schedulePaint)
+		w.displayLink.Request(func(at time.Time) { w.paintTime = at; w.schedulePaint() })
 	} else if platform.loop != nil {
 		hz := 0.0
 		if screen := w.window.Screen(); screen.Valid() && screen.RespondsToSelector("maximumFramesPerSecond") {
@@ -678,7 +681,9 @@ func drawRect(self NSView, rect NSRect) {
 			hz = float64(screen.MaximumFramesPerSecond())
 		}
 		window.paintPacer.Painted(frame.Interval(hz))
-		window.emitEvent(events.PaintEvent{})
+		at := window.paintTime
+		window.paintTime = time.Time{}
+		window.emitEvent(events.PaintEvent{FrameTime: at})
 	}
 }
 
@@ -1148,6 +1153,7 @@ func (w *Window) finishStateRequest(fullscreen, failed bool) {
 func (w *Window) notifyState() {
 	state := w.State()
 	if state == common.WindowStateHidden || state == common.WindowStateMinimized {
+		w.paintTime = time.Time{}
 		w.displayLink.Cancel()
 		w.paintPacer.Reset()
 		w.cancelTouches()

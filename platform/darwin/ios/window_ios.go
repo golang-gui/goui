@@ -451,7 +451,7 @@ func (a windowHost) Close() {
 	})
 }
 
-func (a windowHost) SchedulePaint(paint func()) {
+func (a windowHost) SchedulePaint(paint func(time.Time)) {
 	w := a.window
 	if !w.displayLinkTried {
 		w.displayLinkTried = true
@@ -469,9 +469,9 @@ func (a windowHost) SchedulePaint(paint func()) {
 			}
 		}
 
-		w.displayLink.Request(func() { onSystemThread(func() { loop.Deliver(paint) }) })
+		w.displayLink.Request(func(at time.Time) { onSystemThread(func() { loop.Deliver(func() { paint(at) }) }) })
 	} else {
-		w.paintPacer.Request(frame.Interval(0), loop.Post, func() { w.paintPacer.Painted(frame.Interval(0)); paint() })
+		w.paintPacer.Request(frame.Interval(0), loop.Post, func() { w.paintPacer.Painted(frame.Interval(0)); paint(time.Time{}) })
 	}
 }
 
