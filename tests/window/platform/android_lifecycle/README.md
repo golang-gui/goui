@@ -14,7 +14,7 @@ adb shell setprop debug.checkjni 1
 adb install -r /tmp/android-lifecycle.apk
 adb shell am force-stop org.golanggui.AndroidLifecycle
 adb shell pm clear org.golanggui.AndroidLifecycle
-adb shell am start -W -n org.golanggui.AndroidLifecycle/android.app.NativeActivity
+adb shell am start -W -n org.golanggui.AndroidLifecycle/org.golanggui.platform.GOUIActivity
 adb shell run-as org.golanggui.AndroidLifecycle cat cache/lifecycle.json
 ```
 

@@ -247,7 +247,7 @@ func (b *builder) native() error {
 	}
 	generated := filepath.Join(b.root, "generated")
 	env := environment(map[string]string{"GOUI_GENERATE_DIR": generated, "GOWORK": work, "GOTOOLCHAIN": "local", "GOFLAGS": ""})
-	if err = b.command("generate", env, b.repo, b.config.Go, "generate", "./platform/mobile", "./platform/typography/androidtext", "./tests/window/platform/"+b.config.Fixture); err != nil {
+	if err = b.command("generate", env, b.repo, b.config.Go, "generate", "./platform/mobile", "./platform/android", "./platform/typography/androidtext", "./tests/window/platform/"+b.config.Fixture); err != nil {
 		return err
 	}
 	extension := "android.c"
@@ -295,6 +295,27 @@ func (b *builder) native() error {
 		return err
 	}
 	java = append(java, extra...)
+	if b.config.Fixture != "mobile_start" {
+		host, err := filesWithSuffix(filepath.Join(generated, "platform/android/java"), ".java")
+		if err != nil {
+			return err
+		}
+		// 仅为测试收集沙箱路径和线程事实，Activity 与正常打包路径完全相同。
+		probe := filepath.Join(generated, "ProbeApplication.java")
+		if err := os.WriteFile(probe, []byte(`package org.golanggui.platform;
+public final class ProbeApplication extends android.app.Application {
+    private native void prepare(String files);
+    @Override public void onCreate() {
+        super.onCreate();
+        System.loadLibrary("goui");
+        prepare(getFilesDir().getAbsolutePath());
+    }
+}
+`), 0600); err != nil {
+			return err
+		}
+		java = append(append(java, host...), probe)
+	}
 	if err = b.command("native-java", nil, b.repo, append([]string{b.config.Java, "-m", "jdk.compiler/com.sun.tools.javac.Main", "--release", "8", "-classpath", b.config.AndroidJar, "-d", classes}, java...)...); err != nil {
 		return err
 	}
@@ -410,11 +431,16 @@ func (b *builder) pack() error {
 }
 func (b *builder) packAndroid() error {
 	id := map[string]string{"mobile_paint": "mobilepaint", "mobile_surface": "mobilesurface", "mobile_start": "mobilestart", "android_gui": "androidgui", "android_text": "androidtext"}[b.config.Fixture]
+	app := `android:name="org.golanggui.platform.ProbeApplication"`
+	activity := `<activity android:name="org.golanggui.platform.GOUIActivity" android:exported="true">`
+	if b.config.Fixture == "mobile_start" {
+		app, activity = "", `<activity android:name="android.app.NativeActivity" android:exported="true"><meta-data android:name="android.app.lib_name" android:value="goui"/><meta-data android:name="android.app.func_name" android:value="probe_onCreate"/>`
+	}
 	manifest := fmt.Sprintf(`<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.golanggui.%s" android:versionCode="1" android:versionName="0.0.1">
 <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
-<application android:label="GOUI Mobile Probe" android:hasCode="true" android:debuggable="true" android:allowBackup="false" android:extractNativeLibs="true" android:theme="@android:style/Theme.Material.Light.NoActionBar">
-<activity android:name="android.app.NativeActivity" android:exported="true"><meta-data android:name="android.app.lib_name" android:value="goui"/><meta-data android:name="android.app.func_name" android:value="probe_onCreate"/>
-<intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application></manifest>`, id)
+<application %s android:label="GOUI Mobile Probe" android:hasCode="true" android:debuggable="true" android:allowBackup="false" android:extractNativeLibs="true" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+%s
+<intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application></manifest>`, id, app, activity)
 	path := filepath.Join(b.root, "AndroidManifest.xml")
 	if err := os.WriteFile(path, []byte(manifest), 0644); err != nil {
 		return err

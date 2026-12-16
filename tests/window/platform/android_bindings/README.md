@@ -34,7 +34,7 @@ adb shell setprop debug.checkjni 1
 adb install -r /tmp/goui-android-bindings/bindings.apk
 adb shell am force-stop org.golanggui.AndroidBindings
 adb shell pm clear org.golanggui.AndroidBindings
-adb shell am start -W -n org.golanggui.AndroidBindings/android.app.NativeActivity
+adb shell am start -W -n org.golanggui.AndroidBindings/org.golanggui.platform.GOUIActivity
 adb shell run-as org.golanggui.AndroidBindings cat cache/bindings.json
 ```
 
@@ -95,7 +95,7 @@ EGL 参数存储、eventfd 并发累积与耗尽由包内测试覆盖。
 
 ## 复位与退出
 
-完成后应用可能保留空白 NativeActivity；显式停止并卸载自己的测试应用，关闭只为
+完成后应用可能保留空白 GOUIActivity；显式停止并卸载自己的测试应用，关闭只为
 本次验收启动的模拟器，不停止共享设备或其他应用：
 
 ```sh

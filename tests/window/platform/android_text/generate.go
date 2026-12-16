@@ -548,7 +548,8 @@ public final class TextProbe {
 }
 `,
 		"native/android.c": `// 测试包装：复用正式宿主，仅增加从 Go 线程调用 Java 能力测试的固定入口。
-#include <android/native_activity.h>
+#include <jni.h>
+#include <android/native_window.h>
 #include <android/bitmap.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -566,13 +567,12 @@ JNI_SLOT(CallVoidMethodA,63); JNI_SLOT(GetStaticMethodID,113); JNI_SLOT(CallStat
 JNI_SLOT(NewString,163); JNI_SLOT(GetStringLength,164); JNI_SLOT(GetArrayLength,171);
 JNI_SLOT(NewObjectArray,172); JNI_SLOT(GetObjectArrayElement,173); JNI_SLOT(SetObjectArrayElement,174);
 JNI_SLOT(NewIntArray,179); JNI_SLOT(GetIntArrayRegion,203); JNI_SLOT(GetFloatArrayRegion,205);
-JNI_SLOT(SetIntArrayRegion,211); JNI_SLOT(GetStringRegion,220); JNI_SLOT(ExceptionCheck,228);
+JNI_SLOT(SetIntArrayRegion,211); JNI_SLOT(GetJavaVM,219); JNI_SLOT(GetStringRegion,220); JNI_SLOT(ExceptionCheck,228);
 _Static_assert(offsetof(struct JNIInvokeInterface,GetEnv)==6*sizeof(void*),"JavaVM GetEnv");
 _Static_assert(offsetof(struct JNIInvokeInterface,AttachCurrentThreadAsDaemon)==7*sizeof(void*),"JavaVM attach");
 _Static_assert(offsetof(struct JNIInvokeInterface,DetachCurrentThread)==5*sizeof(void*),"JavaVM detach");
 _Static_assert(sizeof(jvalue)==8 && sizeof(AndroidBitmapInfo)==20 && offsetof(AndroidBitmapInfo,flags)==16,"JNI/bitmap layout");
 
-extern void ANativeActivity_onCreate(ANativeActivity *, void *, size_t);
 static JavaVM *vm;
 static jclass probe;
 static jobject context;
@@ -586,7 +586,7 @@ typedef struct {
 _Static_assert(sizeof(ProbeBitmap)==32 && offsetof(ProbeBitmap,pixels)==16,"test bitmap ABI");
 
 __attribute__((visibility("default"))) const char *probe_directory(void) { return directory; }
-// 测试自行保留 NativeActivity 交付的 VM，不依赖生产宿主的私有导出符号。
+// 测试通过 Application 保留进程的 VM，不依赖生产宿主的私有导出符号。
 __attribute__((visibility("default"))) JavaVM *probe_java_vm(void) { return vm; }
 __attribute__((visibility("default"))) int32_t probe_reference(void) {
     JNIEnv *env=NULL;
@@ -621,15 +621,19 @@ pop: (*env)->PopLocalFrame(env,NULL);
 done: if(attached)(*vm)->DetachCurrentThread(vm);return out;
 }
 
-__attribute__((visibility("default"))) void probe_onCreate(ANativeActivity *a,void *saved,size_t size) {
+JNIEXPORT void JNICALL Java_org_golanggui_platform_ProbeApplication_prepare(JNIEnv *env,jobject application,jstring pathString) {
+    const char *files = (*env)->GetStringUTFChars(env,pathString,NULL);
+    if (!files) return;
+
     // 引用归测试进程所有，保留至进程结束；不保留 Activity 或其 JNIEnv。
     if(!probe){
-        JNIEnv *env=a->env;vm=a->vm;directory=strdup(a->internalDataPath);
-        jclass activityClass=(*env)->GetObjectClass(env,a->clazz);
+        if ((*env)->GetJavaVM(env,&vm) != JNI_OK) abort();
+        directory=strdup(files);
+        jclass activityClass=(*env)->GetObjectClass(env,application);
         jmethodID getContext=(*env)->GetMethodID(env,activityClass,"getApplicationContext","()Landroid/content/Context;");
-        jobject app=(*env)->CallObjectMethod(env,a->clazz,getContext);context=(*env)->NewGlobalRef(env,app);
+        jobject app=(*env)->CallObjectMethod(env,application,getContext);context=(*env)->NewGlobalRef(env,app);
         jmethodID getLoader=(*env)->GetMethodID(env,activityClass,"getClassLoader","()Ljava/lang/ClassLoader;");
-        jobject loader=(*env)->CallObjectMethod(env,a->clazz,getLoader);
+        jobject loader=(*env)->CallObjectMethod(env,application,getLoader);
         jclass loaderClass=(*env)->GetObjectClass(env,loader);
         jmethodID load=(*env)->GetMethodID(env,loaderClass,"loadClass","(Ljava/lang/String;)Ljava/lang/Class;");
         jstring name=(*env)->NewStringUTF(env,"org.golanggui.androidtext.TextProbe");
@@ -639,7 +643,7 @@ __attribute__((visibility("default"))) void probe_onCreate(ANativeActivity *a,vo
         (*env)->DeleteLocalRef(env,cls);(*env)->DeleteLocalRef(env,name);(*env)->DeleteLocalRef(env,loaderClass);
         (*env)->DeleteLocalRef(env,loader);(*env)->DeleteLocalRef(env,app);(*env)->DeleteLocalRef(env,activityClass);
     }
-    ANativeActivity_onCreate(a,saved,size);
+    (*env)->ReleaseStringUTFChars(env,pathString,files);
 }
 `,
 	})

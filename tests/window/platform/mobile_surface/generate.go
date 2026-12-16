@@ -30,13 +30,18 @@ func main() {
 @end
 `,
 		"native/android.c": `// 测试包装仅提供私有数据路径；窗口/事件循环/呈现全部来自正式平台宿主。
-#include <android/native_activity.h>
+#include <jni.h>
+#include <android/native_window.h>
 #include <stdlib.h>
 #include <string.h>
-extern void ANativeActivity_onCreate(ANativeActivity*,void*,size_t);
 static char *path;
 __attribute__((visibility("default"))) const char *probe_data_dir(void){return path;}
-void probe_onCreate(ANativeActivity *a,void *saved,size_t size){if(!path)path=strdup(a->internalDataPath);ANativeActivity_onCreate(a,saved,size);}
+JNIEXPORT void JNICALL Java_org_golanggui_platform_ProbeApplication_prepare(JNIEnv *env,jobject application,jstring pathString) {
+    const char *files = (*env)->GetStringUTFChars(env,pathString,NULL);
+    if (!files) return;
+    if(!path)path=strdup(files);
+    (*env)->ReleaseStringUTFChars(env,pathString,files);
+}
 `,
 		"native/ios.m": `// 数据目录只供独立测试，不改变正式平台宿主的 UIKit 生命周期。
 #import <Foundation/Foundation.h>

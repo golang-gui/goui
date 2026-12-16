@@ -5,7 +5,7 @@
 早期 HarfBuzz 等价实验继续保留并独立报告，不据此判定交互能力失败。
 
 环境：Android ARM64、API 29 及以上；已验证的移动 FFI/基座分支、Go 1.25.8、
-NativeActivity 正式宿主和 Software。程序含 Java 测试 helper，所以测试 APK
+GOUIActivity 正式宿主和 Software。程序含 Java 测试 helper，所以测试 APK
 hasCode=true。Go 用户代码不使用 import C，不访问系统私有文字库或 DevServer。
 
 维护者准备：可使用 NDK 编译测试包装、Java 11 的 jdk.compiler 和 D8 制作 Dex；
@@ -45,11 +45,10 @@ hasCode=true。Go 用户代码不使用 import C，不访问系统私有文字�
 ```
 
 窗口和生命周期由 platform/android 的 Go 实现承担；原生测试参考与 Java helper
-内嵌 Go 生成器，通过 go generate 输出仓库外。NativeActivity 使用
-func_name=probe_onCreate 包装真实固定入口；不再编译单独的生产 C 宿主。
+内嵌 Go 生成器，通过 go generate 输出仓库外。ProbeApplication 收集沙箱路径和 VM，GOUIActivity 使用正式入口；不再编译单独的生产 C 宿主。
 
 启动：安装输出目录的 probe.apk，然后启动
-org.golanggui.androidtext/android.app.NativeActivity。初始画面是浅色背景的多语言
+org.golanggui.androidtext/org.golanggui.platform.GOUIActivity。初始画面是浅色背景的多语言
 文字，包括 Latin、中、日、韩、阿拉伯、希伯来、印地语和 emoji；下方给出
 后端与交互失败数。主画面由 androidtext.Context/TextLayout 经 Software 的
 DrawTextLayout 绘制；files/text.png 保留独立系统 Canvas 参考图，不能把它
@@ -126,7 +125,7 @@ JSON、截图和日志放在仓库外；本例 helper 的进程级 Java 引用�
 正式 JNI 后端的对象释放、异常转换和状态失效需要单独生命周期回归，
 不能仅凭本例的原生参考像素通过作出结论。
 
-2026-11-09 维护：JNI 子项从本测试包装保留的 NativeActivity JavaVM 获取当前 Env，
+2026-11-09 维护：JNI 子项从本测试包装保留的 GOUIActivity JavaVM 获取当前 Env，
 不再查找已删除的生产导出 goui_android_java_vm；没有恢复生产测试入口或删除断言。
 Android API30 ARM64/Software/1x、CheckJNI 复验：170 项后端、18 组/3814 项交互、
 54 项基础检查通过，历史 9 项 shaping 差异独立保留。Context 先销毁、多布局和缓存

@@ -57,8 +57,7 @@ Android 另配置 java、androidJar、d8、aapt2、signer、key、cert、apksign
 维护阶段通过系统 HarfBuzz 制作独立 shaping 参考；不加载 Android 私有排版库。
 密钥与 SDK 不入库。需要额外打包资源时使用 `assets` 指定已有资源目录。
 
-Android 测试通过 `android.app.func_name=probe_onCreate` 包装真正的
-ANativeActivity_onCreate，只采集独立参考数据。mobile_start 是有意独立的原生
+Android 测试通过 ProbeApplication 初始化测试环境，只采集独立参考数据。mobile_start 是有意独立的原生
 启动参考；其他例程使用正式平台实现。生产代码没有测试 getter 或 goui_host_* 协议。
 iOS 的 Scene 类为 GoUIScene；独立启动参考使用 ProbeScene。UIKit 生成器仅保留
 系统协议元数据，以使 Go 注册的类可以正式声明协议。元数据对象没有窗口或回调
