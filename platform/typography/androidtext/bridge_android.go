@@ -10,7 +10,7 @@ import (
 )
 
 const nativeUnits float32 = 64
-const componentABI int32 = 3
+const componentABI int32 = 4
 
 // layoutPeer binds GOUI's batch adapter, not Android SDK classes. The adapter
 // owns only native text/layout state; font registration and raster storage are Go-owned.
@@ -18,10 +18,10 @@ type layoutPeer jni.Object
 
 var javaLayout struct {
 	sync.Once
-	err                                                                       error
-	class                                                                     jni.Object
-	constructor, close, setSize, setAlignment, setWrap, setTabWidth           jni.Method
-	setFont, setColor, setUnderline, setStrike, setPlaceholder, metrics, draw jni.Method
+	err                                                                                    error
+	class                                                                                  jni.Object
+	constructor, close, setSize, setAlignment, setWrap, setTabWidth                        jni.Method
+	setFont, setColor, setUnderline, setStrike, setPlaceholder, measureSize, metrics, draw jni.Method
 }
 
 func initBridge(e jni.Env) error {
@@ -61,6 +61,7 @@ func initBridge(e jni.Env) error {
 			{"setFont", "(IILandroid/graphics/Typeface;F)V", &javaLayout.setFont},
 			{"setColor", "(III)V", &javaLayout.setColor}, {"setUnderline", "(IIZ)V", &javaLayout.setUnderline},
 			{"setStrike", "(IIZ)V", &javaLayout.setStrike}, {"setPlaceholder", "(IIFFF)V", &javaLayout.setPlaceholder},
+			{"measureSize", "()[F", &javaLayout.measureSize},
 			{"metrics", "()[Ljava/lang/Object;", &javaLayout.metrics}, {"draw", "(Landroid/graphics/Canvas;)V", &javaLayout.draw},
 		} {
 			method := e.GetMethodID(class, binding.name, binding.signature)
@@ -157,6 +158,21 @@ func (p layoutPeer) setPlaceholder(e jni.Env, start, present int32, w, h, baseli
 }
 func (p layoutPeer) draw(e jni.Env, canvas sdk.Canvas) error {
 	return p.invoke(e, javaLayout.draw, jni.Ref(jni.Object(canvas)))
+}
+
+func (p layoutPeer) measureSize(e jni.Env) (float32, float32, error) {
+	array := e.CallObjectMethodA(jni.Object(p), javaLayout.measureSize)
+	if err := e.Exception(); err != nil {
+		return 0, 0, err
+	}
+	size := e.Floats(array)
+	if err := e.Exception(); err != nil {
+		return 0, 0, err
+	}
+	if len(size) != 2 {
+		return 0, 0, fmt.Errorf("androidtext: invalid size packet")
+	}
+	return size[0] / nativeUnits, size[1] / nativeUnits, nil
 }
 
 // nativeMetrics is the private batch ABI: UTF-16 indices and native coordinates.

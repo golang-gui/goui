@@ -26,13 +26,13 @@ import java.util.Locale;
 import java.util.TreeSet;
 
 public final class LayoutEngine {
-    public static int abiVersion() { return 3; }
+    public static int abiVersion() { return 4; }
     // Native batch work only. Go supplies all text sizes and geometry in native units.
     private static final float SPACING_PRECISION = 64;
     private final String original;
     private final SpannableString text;
     private final TextPaint paint;
-    private final ArrayList<Integer> boundaries = new ArrayList<>();
+    private ArrayList<Integer> boundaries;
     private final ArrayList<Paragraph> paragraphs = new ArrayList<>();
     private float width, height, tabWidth;
     private int wrap, alignment;
@@ -45,11 +45,9 @@ public final class LayoutEngine {
     }
 
     public LayoutEngine(int version,SpannableString text,TextPaint paint,int wrap,int alignment,float width,float height,float tabWidth) {
-        if(version!=3)throw new IllegalArgumentException("Typography component ABI mismatch");
+        if(version!=abiVersion())throw new IllegalArgumentException("Typography component ABI mismatch");
         this.text=text;this.original=text.toString();this.paint=paint;
         this.width=width;this.height=height;this.tabWidth=tabWidth;this.wrap=wrap;this.alignment=alignment;
-        BreakIterator iterator=BreakIterator.getCharacterInstance(Locale.ROOT);iterator.setText(original);
-        for(int i=iterator.first();i!=BreakIterator.DONE;i=iterator.next())boundaries.add(i);
     }
 
     public void close() { paragraphs.clear(); }
@@ -153,7 +151,29 @@ public final class LayoutEngine {
         dirty=false;
     }
 
-    public Object[] metrics(){prepare();return LayoutMetrics.read(paragraphs,boundaries,text);}
+    // Use the same line geometry as LayoutMetrics, without building selection paths.
+    public float[] measureSize(){
+        prepare();
+        float w=0,h=0;
+        for(Paragraph p:paragraphs)for(int i=0;i<p.layout.getLineCount();i++){
+            RectF r=lineBounds(p.layout,i);
+            w=Math.max(w,r.width());
+            h=Math.max(h,(r.top+p.y)+r.height());
+        }
+        return new float[]{w,h};
+    }
+
+    public Object[] metrics(){
+        prepare();
+        // Grapheme boundaries depend only on the immutable text.
+        if(boundaries==null){
+            BreakIterator iterator=BreakIterator.getCharacterInstance(Locale.ROOT);
+            iterator.setText(original);
+            boundaries=new ArrayList<>();
+            for(int i=iterator.first();i!=BreakIterator.DONE;i=iterator.next())boundaries.add(i);
+        }
+        return LayoutMetrics.read(paragraphs,boundaries,text);
+    }
     public void draw(Canvas canvas){
         prepare();
         for(Paragraph p:paragraphs){canvas.save();try{canvas.translate(p.x,p.y);p.layout.draw(canvas);}finally{canvas.restore();}}
