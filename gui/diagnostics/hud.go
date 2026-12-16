@@ -28,22 +28,22 @@ const (
 // After one second without drawing, one repaint changes FPS to zero. The other
 // readings retain the last completed sample; no continuous frame loop is added.
 type HUD struct {
-	capture    *Capture
-	window     gui.Surface
-	position   geometry.Point
-	paint      signal.Handle
-	destroy    signal.Handle
-	labels     typography.TextLayout
-	layout     typography.TextLayout
-	labelWidth float32
-	valueWidth float32
-	size       geometry.Size
-	updated    time.Time
-	timer      *gui.Timer
-	timeout    signal.Handle
-	lastPaint  time.Time
-	idle       bool
-	idlePaint  bool
+	capture                 *Capture
+	window                  gui.Surface
+	position                geometry.Point
+	paint                   signal.Handle
+	destroy                 signal.Handle
+	labels                  typography.TextLayout
+	layout                  typography.TextLayout
+	labelWidth, labelHeight float32
+	valueWidth              float32
+	size                    geometry.Size
+	updated                 time.Time
+	timer                   *gui.Timer
+	timeout                 signal.Handle
+	lastPaint               time.Time
+	idle                    bool
+	idlePaint               bool
 }
 
 // ShowHUD displays one overlay for window in this active capture. Repeated
@@ -158,7 +158,9 @@ func (h *HUD) setValues(text string) error {
 		Font: typography.FontInfo{Size: 9}, TextColor: graphics.RGB(245, 247, 250),
 		TextAlign: typography.TextAlignEnd, WrapMode: typography.WrapWordChar,
 	}
-	layout, err := context.NewTextLayout(text, format, 1024, 512)
+	// Start at the final column width so ordinary updates only need one layout.
+	valueWidth := max(hudValueWidth, h.valueWidth)
+	layout, err := context.NewTextLayout(text, format, valueWidth, 512)
 	if err != nil {
 		return fmt.Errorf("diagnostics HUD text: %w", err)
 	}
@@ -169,22 +171,26 @@ func (h *HUD) setValues(text string) error {
 			layout.Destroy()
 			return fmt.Errorf("diagnostics HUD labels: %w", err)
 		}
-		w, _ := labels.MeasureSize()
-		h.labels, h.labelWidth = labels, float32(math.Ceil(float64(w)))
+		w, height := labels.MeasureSize()
+		h.labels, h.labelWidth, h.labelHeight = labels, float32(math.Ceil(float64(w))), height
 		labels.SetSize(h.labelWidth, 512)
 	}
 	w, height := layout.MeasureSize()
-	// Keep the right edge stable as readings change, growing only for values
-	// that exceed the reserved column. Whole DIP widths leave room for native
-	// layout constraints that have coarser precision than glyph advances.
-	valueWidth := max(hudValueWidth, h.valueWidth, float32(math.Ceil(float64(w))))
-	layout.SetSize(valueWidth, 512)
+	// Both columns have six rows in the same font. A wrapped reading needs
+	// its natural width before we can grow the column and restore alignment.
+	if height > h.labelHeight || w > valueWidth {
+		if height > h.labelHeight {
+			layout.SetSize(1024, 512)
+			w, height = layout.MeasureSize()
+		}
+		valueWidth = max(valueWidth, float32(math.Ceil(float64(w))))
+		layout.SetSize(valueWidth, 512)
+	}
 	if h.layout != nil {
 		h.layout.Destroy()
 	}
 	h.layout, h.valueWidth = layout, valueWidth
-	_, labelHeight := h.labels.MeasureSize()
-	h.size = geometry.Size{Width: h.labelWidth + hudColumnGap + valueWidth + 20, Height: max(height, labelHeight) + 16}
+	h.size = geometry.Size{Width: h.labelWidth + hudColumnGap + valueWidth + 20, Height: max(height, h.labelHeight) + 16}
 	return nil
 }
 
@@ -193,6 +199,7 @@ func (h *HUD) draw(p gui.Painter, _ geometry.Rectangle) {
 		return
 	}
 	now := time.Now()
+	resuming := h.idle && !h.idlePaint
 	if h.idlePaint {
 		// This repaint only clears FPS. It must not restart its own idle timer.
 		h.idlePaint = false
@@ -206,7 +213,9 @@ func (h *HUD) draw(p gui.Painter, _ geometry.Rectangle) {
 			_ = h.timer.StartOnce(hudIdleInterval)
 		}
 	}
-	if h.updated.IsZero() || now.Sub(h.updated) >= hudInterval {
+	// On resume the most recent sample is the HUD's own zero-FPS repaint.
+	// Reuse the displayed values until a normal frame has finished.
+	if !resuming && (h.updated.IsZero() || now.Sub(h.updated) >= hudInterval) {
 		h.updated = now
 		sample, ok := h.capture.session.ReadRoot(h.window)
 		if h.idle {
@@ -242,7 +251,7 @@ func (h *HUD) onIdle() {
 	h.idle, h.idlePaint = true, true
 	h.updated = time.Time{}
 	if err := h.window.RequestPaint(); err != nil {
-		h.idlePaint = false
+		h.idle, h.idlePaint = false, false
 	}
 }
 
