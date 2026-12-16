@@ -11,8 +11,8 @@ import (
 	"github.com/golang-gui/goui/platform/internal/mimetype"
 )
 
-// ErrClipboardTimeout means the selection owner did not complete a read within
-// the backend's deadline (currently five seconds on X11).
+// ErrClipboardTimeout means a read exceeded the backend's deadline
+// (currently five seconds for X11 selections and Android URI streams).
 var ErrClipboardTimeout = errors.New("clipboard: read timed out")
 
 // ErrClipboardChanged means the clipboard contents changed during a read.
@@ -145,6 +145,7 @@ type Clipboard interface {
 	// multi-format read, the result contains only the first available format
 	// in request order. A changed offer observed during the read is an error.
 	// Read callbacks are invoked exactly once on the platform thread and may
-	// run synchronously. X11 reads require a live event loop and fail on exit.
+	// run synchronously. X11 reads and Android URI reads require a live
+	// event loop and fail on exit.
 	RequestData(formats []string, callback func(ClipboardData, error))
 }

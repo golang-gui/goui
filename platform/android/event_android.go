@@ -15,6 +15,7 @@ import (
 type EventLoop struct {
 	*mobile.EventLoop
 	dispatcher *nativeDispatcher
+	reads      clipboardReads
 }
 
 // nativeDispatcher survives Activity replacement. It owns the wakeup; EventLoop
@@ -47,7 +48,9 @@ func newEventLoop(d *nativeDispatcher) (*EventLoop, error) {
 	if !d.loop.CompareAndSwap(nil, loop) {
 		return nil, fmt.Errorf("android: dispatcher already has an event loop")
 	}
-	return &EventLoop{EventLoop: loop, dispatcher: d}, nil
+	l := &EventLoop{EventLoop: loop, dispatcher: d}
+	loop.BeforeExit = l.reads.close
+	return l, nil
 }
 func (l *EventLoop) Destroy() {
 	l.EventLoop.Destroy()

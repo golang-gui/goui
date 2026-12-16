@@ -2,20 +2,18 @@ package android
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/golang-gui/goui/platform/common"
 )
 
-// ClipData.Item requires an explicit plain representation for HTML. Reject
-// unsupported combinations before contacting the service or copying payloads.
+// ClipData.Item requires an explicit plain representation for HTML.
 func validateClip(data common.ClipboardData) error {
 	if err := data.Validate(); err != nil {
 		return err
 	}
-	formats := data.Formats()
-	// Formats lists text/plain last.
-	if formats[len(formats)-1] != common.ClipboardText ||
-		len(formats) > 2 || len(formats) == 2 && formats[0] != common.ClipboardHTML {
+	names := data.Formats()
+	if slices.Contains(names, common.ClipboardHTML) && !slices.Contains(names, common.ClipboardText) {
 		return common.ErrUnsupported
 	}
 	return nil

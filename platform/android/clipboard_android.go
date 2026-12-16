@@ -2,7 +2,8 @@ package android
 
 import (
 	"errors"
-	"slices"
+	"os"
+	"path/filepath"
 
 	"github.com/golang-gui/goui/platform/android/libs/jni"
 	"github.com/golang-gui/goui/platform/android/sdk"
@@ -32,7 +33,7 @@ func (c clipboard) withManager(fn func(jni.Env, sdk.ClipboardManager) error) err
 	if err = sdk.InitClipboard(env); err != nil {
 		return err
 	}
-	if env.PushLocalFrame(16) != jni.OK {
+	if env.PushLocalFrame(48) != jni.OK {
 		if err = env.Exception(); err != nil {
 			return err
 		}
@@ -59,7 +60,7 @@ func (c clipboard) SetData(data common.ClipboardData) error {
 	if err := validateClip(data); err != nil {
 		return err
 	}
-	text, _ := data.Text()
+	text, hasText := data.Text()
 	html, rich := data.Bytes(common.ClipboardHTML)
 	if err := validateClipboardHTML(html); err != nil {
 		return err
@@ -67,7 +68,58 @@ func (c clipboard) SetData(data common.ClipboardData) error {
 	return c.withManager(func(env jni.Env, m sdk.ClipboardManager) error {
 		var clip sdk.ClipData
 		var err error
-		if rich {
+		names := data.Formats()
+		if streams := streamFormats(names); len(streams) > 0 {
+			if err = sdk.InitContentResolver(env); err != nil {
+				return err
+			}
+			activity := androidApplication.activity.object
+			pkg, err := sdk.Context(activity).GetPackageName(env)
+			if err != nil {
+				return err
+			}
+			if pkg == "" {
+				return common.ErrUnavailable
+			}
+			cache, err := activityCacheDirectory(env, activity)
+			if err != nil {
+				return err
+			}
+			token, err := publishClip(cache, data, streams)
+			if err != nil {
+				return err
+			}
+			// Until submission, no consumer can have acquired this URI.
+			submitted := false
+			defer func() {
+				if !submitted {
+					_ = os.RemoveAll(filepath.Join(cache, clipDirectory, token))
+				}
+			}()
+			uri, err := sdk.ParseURI(env, "content://"+pkg+".goui.clipboard/v1/"+token)
+			if err != nil {
+				return err
+			}
+			if uri == 0 {
+				return common.ErrUnavailable
+			}
+			var plain, markup *string
+			if hasText {
+				plain = &text
+			}
+			if rich {
+				s := string(html)
+				markup = &s
+			}
+			clip, err = sdk.NewURIClip(env, names, plain, markup, uri)
+			if err != nil {
+				return err
+			}
+			if clip == 0 {
+				return common.ErrUnavailable
+			}
+			submitted = true
+		} else if rich {
 			clip, err = sdk.NewHTMLText(env, text, string(html))
 		} else {
 			clip, err = sdk.NewPlainText(env, text)
@@ -92,7 +144,8 @@ func (c clipboard) RequestText(callback func(string, error)) {
 func (c clipboard) RequestData(formats []string, callback func(common.ClipboardData, error)) {
 	var data common.ClipboardData
 	names, err := common.ClipboardFormats(formats)
-	if err == nil && (slices.Contains(names, common.ClipboardText) || slices.Contains(names, common.ClipboardHTML)) {
+	async := false
+	if err == nil {
 		err = c.withManager(func(env jni.Env, m sdk.ClipboardManager) error {
 			clip, err := m.GetPrimaryClip(env)
 			if err != nil || clip == 0 {
@@ -134,11 +187,37 @@ func (c clipboard) RequestData(formats []string, callback func(common.ClipboardD
 				}
 				data.SetBytes(name, []byte(text))
 			}
-			return validateClipRead(data)
+			if err := validateClipRead(data); err != nil {
+				return err
+			}
+			streams := streamFormats(names)
+			if len(streams) == 0 {
+				return nil
+			}
+			uri, err := item.URI(env)
+			if err != nil || uri == 0 {
+				return err
+			}
+			if err = sdk.InitContentResolver(env); err != nil {
+				return err
+			}
+			scheme, err := uri.Scheme(env)
+			if err != nil || scheme != "content" {
+				return err
+			}
+			stamp, err := clip.Timestamp(env)
+			if err != nil {
+				return err
+			}
+			err = c.readStreams(env, uri, stamp, streams, data, remaining, callback)
+			async = err == nil
+			return err
 		})
 	}
 	if err != nil {
 		data = common.ClipboardData{}
 	}
-	callback(data, err)
+	if !async {
+		callback(data, err)
+	}
 }
