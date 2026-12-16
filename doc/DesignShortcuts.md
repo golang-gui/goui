@@ -92,22 +92,31 @@ KeyDown/KeyUp，未来单独接入返回/导航能力，不伪造键盘事件；
 ## 基础布局适配与 GUI Key
 
 - 平台 KeyA–KeyZ 表示逻辑字母，忽略字母大小写但保留 Shift 修饰位。文字和组合字符
-  仍走 IME，不从 KeyEvent 猜输入字符串。不支持的非 ASCII 字母不映射成固定美式字母。
+  仍走 IME，不从 KeyEvent 猜输入字符串。普通输入中的非 ASCII 字母保留原有身份。
 - Windows 保留 WM_KEYDOWN 的虚拟键：它已经过当前键盘布局翻译，不根据 scan code
   重建字母。见 [Windows Keyboard Input Overview](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-keyboard-input)。
-- macOS 字母来源改为 NSEvent.charactersIgnoringModifiers，固定 keyCode 表只用于
-  基础键分类、非字母键和左右位置。字母可来自原美式标点位置；Shift 大写仍对应同一字母。
-  [Apple 文档](https://developer.apple.com/documentation/appkit/nsevent/charactersignoringmodifiers)
-  明确该属性忽略 Shift 以外修饰键，可用于基于字符的键盘等价操作。
+- macOS 的 Command 和 Command+Shift 组合优先采用 [NSEvent.characters](https://developer.apple.com/documentation/appkit/nsevent/characters)
+  返回的单个 ASCII 字母，保留布局自身的 Command 映射。例如俄语布局下 ⌘A 使用 A，
+  Dvorak-QWERTY Command 布局下 ⌘C 使用 C，即使同一位置的基础字母是 J。
+  若没有可用的 Command 字母，或组合含 Control、Option，仍按
+  [charactersIgnoringModifiers](https://developer.apple.com/documentation/appkit/nsevent/charactersignoringmodifiers)
+  识别基础字母。菜单等价键与窗口按键使用相同规则。Shift 保留为修饰位，文字仍由输入上下文提交。
 - X11 使用 core state 中的有效 XKB group、level 0 查询逻辑键，KeyDown、KeyUp 和
   IME 未消费的按键共用 XkbLookupKeySym 路径，保留每个键自己的 group 回绕规则；
   MappingNotify 刷新键盘映射、NumLock 和 AltGraph 掩码。文字继续使用 XIM。
   参见 [XKB library specification](https://www.x.org/archive/X11R7.7/doc/libX11/XKB/xkblib.html)。
-- X11 通过 XkbKeysymToModifiers 查询 ISO_Level3_Shift 的实际修饰掩码，不假定 Mod5。
+- X11 按事件布局组和原生修饰键映射查询 ISO_Level3_Shift 的实际修饰掩码，不假定 Mod5。
   单键报告 KeyAltGraph、位置 Standard（keysym 不能证明它位于键盘右侧）。事件包含
   ModifierAltGraph，避免 Control+Level3 被误匹配为普通 Control；未扩展为任意 XKB 层级系统。
-- 适配范围是 AZERTY/QWERTZ 等拉丁字母布局及大小写；不宣称非拉丁布局的美式快捷键
-  回退、全部标点组合、任意 Unicode 快捷键或布局无关物理按键已支持。KeyCode 仍保留。
+- X11 对 IME 未消费的 Ctrl 或 Ctrl+Shift 组合提供字母快捷键回退。当前组已识别的
+  逻辑键始终优先。仅当字符键无法识别时，按 XKB 布局配置顺序查找同一位置的 A–Z。
+  每个字母只借用第一个位置，当前组已有的字母不再借用。例如在 `fr,ru` 的俄语组，
+  Ctrl+A 跟随法语 A 的位置。普通输入、AltGraph、Ctrl+Alt、死键及组合提交不触发回退。
+- 全部布局组的 level 0 均无 ASCII 字母时（如仅配置 `ru`），根据服务器提供的 XKB
+  标准键位名（如 AC01）按美式 QWERTY 位置回退。缺少有效键名时保留 KeyUnknown。
+  首次需要回退时建立映射，MappingNotify 后失效。回退字母随同一次按下、重复和释放
+  保持一致，修饰位反映各次事件的实际状态；失焦时清除当前窗口的按下记录。
+- 此规则不扩展到任意 Unicode 快捷键、全部标点组合或物理按键 API。KeyCode 仍保留。
 - `gui.Key` 是独立类型，通过 `Resolve() (events.Key, bool)` 转换。普通键直接对应；
   KeyAlt 在 macOS 对应 Option，KeyPrimary 对应 Command（其余桌面对应 Control），
   Win/Super/Command/Option/AltGraph 仅在对应平台匹配。Unknown、未知枚举和不支持的平台返回 false。
