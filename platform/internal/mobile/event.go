@@ -6,11 +6,14 @@ import "sync"
 // goroutine; Dispatch and native observations execute on the system UI thread.
 // Post and Quit are safe from any goroutine. A loop may run only once.
 type EventLoop struct {
-	mu      sync.Mutex
-	tasks   []func()
-	wake    func()
-	current func() bool
-	quit    chan struct{}
+	// BeforeExit is installed before Run. It releases pending native
+	// operations on the UI thread after admission closes, before Run returns.
+	BeforeExit func()
+	mu         sync.Mutex
+	tasks      []func()
+	wake       func()
+	current    func() bool
+	quit       chan struct{}
 
 	stopped     bool
 	running     bool
@@ -94,6 +97,14 @@ func (l *EventLoop) Dispatch() {
 		return
 	}
 	if l.stopped {
+		if fn := l.BeforeExit; fn != nil {
+			l.BeforeExit = nil
+			l.dispatching = true
+			l.mu.Unlock()
+			fn()
+			l.mu.Lock()
+			l.dispatching = false
+		}
 		l.finish()
 		l.mu.Unlock()
 		return
