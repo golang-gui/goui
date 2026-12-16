@@ -6,6 +6,7 @@ import (
 
 	"github.com/goexlib/cgo"
 	native "github.com/golang-gui/goui/platform/android/libs/android"
+	"github.com/golang-gui/goui/platform/android/libs/jni"
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/internal/frame"
 	"github.com/golang-gui/goui/platform/internal/mobile"
@@ -23,7 +24,7 @@ type Window struct {
 	paintPacer    frame.Pacer
 }
 
-// drawingTarget contains borrowed native facts. Generation belongs to the
+// drawingTarget owns one acquired ANativeWindow. Generation belongs to the
 // logical host and must not restart when Android replaces its Activity.
 type drawingTarget struct {
 	handle        uintptr
@@ -87,45 +88,50 @@ func (a windowHost) Close() {
 	})
 }
 
-func (h *nativeApplication) onWindowCreated(address, window uintptr) {
+func (h *nativeApplication) onSurface(env jni.Env, _ jni.Object, token int64, surface jni.Object) {
 	withNativeThread(func() {
-		if h.activityFor(address) == nil {
-			return
-		}
-		if native.NativeWindowSetBuffersGeometry(window, 0, 0, native.WindowFormatRGBX8888) != 0 {
-			panic("android: set software buffer format")
-		}
-		h.updateTarget(window, false)
-	})
-}
-func (h *nativeApplication) onWindowResized(address, window uintptr) {
-	withNativeThread(func() {
-		if h.activityFor(address) != nil {
-			h.updateTarget(window, false)
-		}
-	})
-}
-func (h *nativeApplication) onWindowRedraw(address, window uintptr) {
-	withNativeThread(func() {
-		a := h.activityFor(address)
+		a := h.activityFor(token)
 		if a == nil {
 			return
 		}
-		h.updateTarget(window, false)
-		if h.activity == a && h.target.handle == window {
-			if w := h.bound; w != nil {
-				w.Source().Redraw()
+		if surface == 0 {
+			h.releaseSurface()
+			if h.activity == a {
+				h.cancelTouches()
 			}
+			return
 		}
+		window := native.NativeWindowFromSurface(uintptr(env), uintptr(surface))
+		if err := env.Exception(); err != nil {
+			panic(err)
+		}
+		if window == 0 {
+			h.releaseSurface()
+			return
+		}
+		// fromSurface acquires even when a resize returns the same window.
+		if old := h.target.handle; old != 0 {
+			defer native.NativeWindowRelease(old)
+		}
+		h.updateTarget(window, false)
 	})
 }
-func (h *nativeApplication) onWindowDestroyed(address, window uintptr) {
+
+func (h *nativeApplication) releaseSurface() {
+	if previous := h.target.handle; previous != 0 {
+		h.updateTarget(0, false)
+		native.NativeWindowRelease(previous)
+	}
+}
+
+func (h *nativeApplication) onRedraw(_ jni.Env, _ jni.Object, token int64) {
 	withNativeThread(func() {
-		if h.activityFor(address) != nil && h.target.handle == window {
-			h.updateTarget(0, false)
+		if h.activityFor(token) != nil && h.target.handle != 0 && h.bound != nil {
+			h.bound.Source().Redraw()
 		}
 	})
 }
+
 func (h *nativeApplication) updateTarget(handle uintptr, force bool) {
 	var width, height int32
 	if handle != 0 {

@@ -38,7 +38,7 @@ func (c clipboard) withManager(fn func(jni.Env, sdk.ClipboardManager) error) err
 		return common.ErrUnavailable
 	}
 	defer env.PopLocalFrame(0)
-	service, err := sdk.Context(androidApplication.activity.native.Object).GetSystemService(env, "clipboard")
+	service, err := sdk.Context(androidApplication.activity.object).GetSystemService(env, "clipboard")
 	if err != nil {
 		return err
 	}

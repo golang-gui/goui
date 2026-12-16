@@ -23,7 +23,7 @@ var textInitialization classBindings
 var settingsInitialization, fontSettingsInitialization, localeManagerInitialization classBindings
 
 func Init(env jni.Env) error {
-	return initialization.init(env, initActivity, initWindow, initView, initFile, initClassLoader)
+	return initialization.init(env, initActivity, initWindow, initView, initMotionEvent, initFile, initClassLoader)
 }
 
 // InitText loads the public text, font and software drawing classes on demand.

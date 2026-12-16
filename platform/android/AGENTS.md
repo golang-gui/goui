@@ -21,16 +21,16 @@
 
 ## 线程、所有权与回调
 
-- ANativeActivity 回调已经位于系统 UI 主线程；Go 回调固定进入的线程后执行，LockOSThread
+- GOUIActivity 生命周期和 SurfaceView 回调已经位于系统 UI 主线程；Go 回调固定进入的线程后执行，LockOSThread
   不负责切换到 UI 线程。Go 启动入口只准备并等待，GUI 工作通过系统 Looper 执行。
 - 分清进程调度设施、Activity 实例、逻辑 Window 和 NativeWindow 绘制目标的寿命。
   Activity/目标重建不销毁逻辑内容，目标代次跨 Activity 递增；进程唤醒设施不随 Activity 关闭。
-- 回调应确认所属 Activity/输入队列/NativeWindow，不能由旧实例的清理修改当前实例。
+- 回调应确认所属 Activity、SurfaceView 和 NativeWindow，不能由旧实例的清理修改当前实例。
   发出事件或调用原生方法可能重入；继续访问前核实当前 Activity、Window 与目标仍然有效。
 - JNI 局部引用在当前调用/显式 local frame 内使用；长期引用使用 global ref，由明确所有者释放。
   Java 调用失败后先处理异常，再调用其他普通 JNI 方法；空对象与异常分别按原生契约处理。
-- ANativeActivity 和其 Java Activity 对象由系统借用；不自行销毁系统对象。NativeWindow
-  在销毁回调返回前撤销使用许可；Acquire/Release 仅用于明确拥有的原生引用。
+- Activity 与 SurfaceView 的全局引用归当前实例。ANativeWindow_fromSurface 每次返回
+  的有效引用都需要 release，销毁回调返回前撤销绘制许可。
 - EGL 资源分步创建，失败先保存原生错误再回滚本次资源。Display 的共享与终止归属必须明确，
   不能按每个 Painter 的寿命盲目 Terminate 进程共享 Display。
 

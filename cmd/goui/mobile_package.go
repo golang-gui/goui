@@ -38,7 +38,7 @@ func mobileManifest(c *config) []byte {
 	return []byte(fmt.Sprintf(`<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="%s" android:versionCode="%d" android:versionName="%s">
 <uses-sdk android:minSdkVersion="%d" android:targetSdkVersion="%d"/>%s
 <application android:label="%s" android:icon="@mipmap/app_icon" android:hasCode="true" android:debuggable="%t" android:allowBackup="false" android:extractNativeLibs="true" android:theme="@android:style/Theme.Material.Light.NoActionBar">
-<activity android:name="android.app.NativeActivity" android:exported="true"><meta-data android:name="android.app.lib_name" android:value="goui"/>
+<activity android:name="org.golanggui.platform.GOUIActivity" android:exported="true">
 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application></manifest>
 `, mobileXML(c.ID), c.Build, mobileXML(c.Version), c.Android.MinSDK, c.Android.TargetSDK, permission, mobileXML(c.Name), c.Android.Debuggable))
 }

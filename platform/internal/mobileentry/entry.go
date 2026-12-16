@@ -58,7 +58,7 @@ func (e *entryPoint) start() bool {
 // NativeRun and NativeCreate are installed by platform packages during init.
 // They receive native entry on the system thread; neither is a window protocol.
 var NativeRun func() int
-var NativeCreate func(activity, saved, size uintptr)
+var NativeCreate func(env, activity, view uintptr, sdk, density int32) int64
 
 // SetThread attaches facilities needed during bootstrap. This is not the GUI
 // executor: mobile event loops dispatch runtime work on the native UI thread.
@@ -79,9 +79,9 @@ func Run() int {
 }
 
 // Create receives Android's fixed native entry after package initialization.
-func Create(activity, saved, size uintptr) {
+func Create(env, activity, view uintptr, sdk, density int32) int64 {
 	if NativeCreate == nil {
 		panic("mobile: Android native entry is not registered")
 	}
-	NativeCreate(activity, saved, size)
+	return NativeCreate(env, activity, view, sdk, density)
 }

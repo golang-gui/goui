@@ -361,6 +361,9 @@ func TestAndroidGoPackaging(t *testing.T) {
 	c := testConfig(t)
 	c.Name = "测试 🐹 & العربية"
 	c.Android.MinSDK, c.Android.TargetSDK = 29, 35
+	if manifest := string(mobileManifest(c)); !strings.Contains(manifest, `android:name="org.golanggui.platform.GOUIActivity"`) || strings.Contains(manifest, "android.app.NativeActivity") {
+		t.Fatal("Android 入口错误", manifest)
+	}
 	root := t.TempDir()
 	dex := filepath.Join(root, "classes.dex")
 	if err := os.WriteFile(dex, []byte("dex fixture"), 0600); err != nil {

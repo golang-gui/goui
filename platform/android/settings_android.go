@@ -69,7 +69,7 @@ func (s *Settings) Language() (string, error) {
 		if androidApplication.activity == nil {
 			return "", common.ErrUnavailable
 		}
-		s.apiVersion = androidApplication.activity.native.SDKVersion
+		s.apiVersion = androidApplication.activity.sdkVersion
 	}
 	var locales sdk.LocaleList
 	if s.apiVersion >= 33 {
@@ -80,7 +80,7 @@ func (s *Settings) Language() (string, error) {
 			if androidApplication.activity == nil {
 				return "", common.ErrUnavailable
 			}
-			context, err := sdk.Context(androidApplication.activity.native.Object).GetApplicationContext(env)
+			context, err := sdk.Context(androidApplication.activity.object).GetApplicationContext(env)
 			if err != nil {
 				return "", err
 			}
@@ -227,7 +227,7 @@ func textAttributes(env jni.Env) (attributes, appearance sdk.TypedArray, err err
 	if androidApplication.activity == nil {
 		return 0, 0, common.ErrUnavailable
 	}
-	context := sdk.Context(androidApplication.activity.native.Object)
+	context := sdk.Context(androidApplication.activity.object)
 	attrs := []int32{sdk.AttrTextAppearance, sdk.AttrTextSize, sdk.AttrTypeface, sdk.AttrFontFamily}
 	attributes, err = context.ObtainStyledAttributes(env, attrs, sdk.AttrTextViewStyle, 0)
 	if err != nil {
@@ -283,7 +283,7 @@ func (s *Settings) FontFamily() (family string, err error) {
 			return "", e
 		}
 		if resource != 0 {
-			resources, e := sdk.Context(androidApplication.activity.native.Object).GetResources(env)
+			resources, e := sdk.Context(androidApplication.activity.object).GetResources(env)
 			if e != nil {
 				return "", e
 			}
@@ -356,7 +356,7 @@ func (s *Settings) FontSize() (size float32, err error) {
 	if pixels <= 0 {
 		return 0, fmt.Errorf("android: ordinary text size unavailable")
 	}
-	resources, err := sdk.Context(androidApplication.activity.native.Object).GetResources(env)
+	resources, err := sdk.Context(androidApplication.activity.object).GetResources(env)
 	if err != nil {
 		return 0, err
 	}
