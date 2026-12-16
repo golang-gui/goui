@@ -4,6 +4,7 @@ import (
 	"image"
 	"sync"
 
+	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/internal/input"
 )
@@ -17,6 +18,16 @@ type Source struct {
 	current    *surfaceTarget
 	generation uint64
 	closed     bool
+}
+
+// ConnectTargetLost releases cached native bindings on the owning thread
+// after leases drain and before GUI callbacks can use a replacement target.
+// Off-thread consumers must release their binding at the end of each frame.
+func (s *Source) ConnectTargetLost(fn func()) signal.Handle {
+	if !s.window.loop.current() {
+		return nil
+	}
+	return s.window.targetLost.Connect(fn)
 }
 
 // Source returns the platform's native-observation sink.

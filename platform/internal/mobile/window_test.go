@@ -423,3 +423,41 @@ func TestTouchesIdentityAndCancellation(t *testing.T) {
 		t.Fatal("取消后新接触丢失")
 	}
 }
+
+func TestTargetLostBeforeReplacementAndDestroy(t *testing.T) {
+	loop := newTestEventLoop(t)
+	defer loop.Destroy()
+	var order []string
+	w, err := NewWindow(loop, func(e events.Event) {
+		if s, ok := e.(events.SurfaceEvent); ok {
+			if s.State.Ready {
+				order = append(order, "ready")
+			} else {
+				order = append(order, "lost")
+			}
+		}
+	}, &testWindowHost{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := w.Source()
+	if src.ConnectTargetLost(func() {}) != nil {
+		t.Fatal("不能在其他线程登记绑定清理")
+	}
+	loop.Post(func() {
+		h := src.ConnectTargetLost(func() { order = append(order, "release") })
+		defer h.Disconnect()
+		src.Attach(9, 1, 100, 100, 1, nil)
+		src.Attach(9, 2, 100, 100, 1, nil)
+		src.Revoke()
+		src.Revoke()
+		src.Attach(9, 3, 100, 100, 1, nil)
+		w.Destroy()
+		loop.Quit()
+	})
+	loop.Run()
+	want := []string{"ready", "release", "ready", "release", "lost", "ready", "release"}
+	if !reflect.DeepEqual(order, want) {
+		t.Fatalf("目标清理次序=%v, 预期=%v", order, want)
+	}
+}
