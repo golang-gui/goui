@@ -448,7 +448,7 @@ func (b *rootBase) frameNow() time.Time {
 }
 
 func (b *rootBase) submitFrame() error {
-	if !b.paintDirty || b.frameDestroyed || b.frameSuspended || b.frameRequester == nil || !b.surfaceReady() {
+	if !b.paintDirty || b.framePending || b.frameDestroyed || b.frameSuspended || b.frameRequester == nil || !b.surfaceReady() {
 		return nil
 	}
 	b.framePending = true
@@ -468,7 +468,9 @@ func (b *rootBase) beginFrame() bool {
 		return false
 	}
 	if b.framePainting {
-		b.paintDirty = true
+		// A synchronous redraw may have consumed a previously armed notification.
+		// Leave a fresh request for the outer frame instead of nesting painters.
+		b.framePending, b.paintDirty = false, true
 		return false
 	}
 	b.framePending, b.paintDirty = false, false
@@ -502,6 +504,9 @@ func (b *rootBase) beginFrame() bool {
 		b.endFrame()
 		return false
 	}
+	// Arm known demand before layout and presentation can delay the next
+	// native frame. On failure the demand survives for endFrame to retry.
+	_ = b.submitFrame()
 	ready = true
 	return true
 }
@@ -513,10 +518,8 @@ func (b *rootBase) endFrame() {
 	}
 	b.endTraceFrame()
 	b.framePainting = false
-	if b.paintDirty && !b.frameDestroyed && !b.frameSuspended {
-		if err := b.requestPaint(b.frameRequester); err != nil {
-			log.Printf("goui: request frame: %v", err)
-		}
+	if err := b.submitFrame(); err != nil {
+		log.Printf("goui: request frame: %v", err)
 	}
 }
 

@@ -540,3 +540,47 @@ func TestRootAcceptsVariableNativeFrameCadence(t *testing.T) {
 	}
 	b.destroyFrames()
 }
+
+func TestRootSchedulesContinuationBeforeLayout(t *testing.T) {
+	for _, mode := range []string{"normal", "failed", "redraw", "replaced", "hidden"} {
+		t.Run(mode, func(t *testing.T) {
+			b := new(rootBase)
+			r := new(frameRequesterTest)
+			b.ConnectFrame(func(time.Time) {
+				for range 4 {
+					_ = b.requestPaint(r)
+				}
+				if r.requests != 0 {
+					t.Fatal("帧更新中提前打断了回调")
+				}
+			})
+			if mode == "failed" {
+				r.err = errors.New("预约失败")
+			}
+			if !b.beginFrame() || !b.paintDirty || r.requests != 1 || b.framePending != (r.err == nil) {
+				t.Fatal("帧更新结束时未合并并预约续帧")
+			}
+			r.err = nil
+			_ = b.requestPaint(r)
+			want := 1
+			switch mode {
+			case "failed":
+				want = 2
+			case "redraw":
+				if b.beginFrame() {
+					t.Fatal("同步重绘重入了正在执行的帧")
+				}
+				want = 2
+			case "replaced":
+				b.surfaceChanged()
+				want = 2
+			case "hidden":
+				b.suspendFrames()
+			}
+			b.endFrame()
+			if r.requests != want || !b.paintDirty || b.framePending == (mode == "hidden") {
+				t.Fatalf("帧结束请求错误 requests=%d pending=%v", r.requests, b.framePending)
+			}
+		})
+	}
+}
