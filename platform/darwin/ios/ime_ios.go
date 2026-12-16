@@ -1,0 +1,205 @@
+package ios
+
+import (
+	"sync"
+
+	"github.com/golang-gui/goui/core/geometry"
+	"github.com/golang-gui/goui/platform/common"
+	cg "github.com/golang-gui/goui/platform/darwin/frameworks/core_graphics"
+	. "github.com/golang-gui/goui/platform/darwin/frameworks/foundation"
+	ui "github.com/golang-gui/goui/platform/darwin/frameworks/uikit"
+	"github.com/golang-gui/goui/platform/internal/mobile"
+)
+
+type inputMethod struct {
+	window     *Window
+	input      mobile.Input
+	view       ui.UIView
+	generation uintptr
+	caret      geometry.Rectangle
+	requested  bool
+}
+
+var initInput = sync.OnceValue(func() error { return ui.ImplementTextInput(inputOverrides()) })
+
+func (*Platform) NewInputMethod(window common.Window) (common.InputMethod, error) {
+	w, ok := window.(*Window)
+	if !ok || w == nil || w.Destroyed() || w.im != nil {
+		return nil, common.ErrUnavailable
+	}
+	if err := initInput(); err != nil {
+		return nil, err
+	}
+	im := &inputMethod{window: w}
+	w.im = im
+	return im, nil
+}
+
+func (im *inputMethod) detach() {
+	v := im.view
+	im.view = ui.UIView{}
+	if v.Valid() {
+		if v.IsFirstResponder() {
+			v.ResignFirstResponder()
+		}
+		v.RemoveInputView()
+	}
+}
+func (im *inputMethod) SetClient(client *common.InputMethodClient) {
+	if im.window == nil || client == im.input.Client {
+		return
+	}
+	im.input.Bind(client)
+	im.generation++
+	im.caret = geometry.Rectangle{}
+	if client == nil {
+		im.requested = false
+	}
+	im.detach()
+	if im.requested && im.input.Client == client {
+		_ = im.Show()
+	}
+}
+
+func (im *inputMethod) Show() error {
+	w := im.window
+	if w == nil || w.Destroyed() || im.input.Client == nil {
+		return common.ErrUnavailable
+	}
+	h := w.state
+	if h.bound != w || !h.view.Valid() || !h.foreground || !h.window.IsKeyWindow() {
+		return common.ErrUnavailable
+	}
+	im.requested = true
+	if !im.view.Valid() {
+		state := im.input.State()
+		im.view = h.view.NewInputView(state.Obscured, state.Multiline)
+	}
+	if !im.view.Valid() || !im.view.BecomeFirstResponder() {
+		return common.ErrUnavailable
+	}
+	return nil
+}
+func (im *inputMethod) Hide() error {
+	im.requested = false
+	if im.view.Valid() && im.view.IsFirstResponder() && !im.view.ResignFirstResponder() {
+		return common.ErrUnavailable
+	}
+	return nil
+}
+func (im *inputMethod) Reset() {
+	if im.input.Editing {
+		return
+	}
+	im.generation++
+	im.input.Changed(common.InputMethodTextChanged)
+	if im.view.Valid() {
+		im.view.NotifyInput(true, true)
+	}
+}
+func (im *inputMethod) SetCaretRect(rect geometry.Rectangle) { im.caret = rect }
+func (im *inputMethod) Update(changes common.InputMethodChanges) {
+	im.input.Changed(changes)
+	if im.input.Editing || !im.view.Valid() {
+		return
+	}
+	if changes&common.InputMethodConfigChanged != 0 {
+		im.generation++
+		im.detach()
+		if im.requested {
+			_ = im.Show()
+		}
+		return
+	}
+	im.view.NotifyInput(changes&common.InputMethodTextChanged != 0, changes&common.InputMethodSelectionChanged != 0)
+}
+func (im *inputMethod) Destroy() {
+	if w := im.window; w != nil {
+		w.im = nil
+		im.window = nil
+	}
+	im.input.Bind(nil)
+	im.requested = false
+	im.detach()
+}
+
+func withInput(v ID, fn func(*inputMethod)) {
+	onSystemThread(func() {
+		w := iosHost.bound
+		if w == nil || w.Destroyed() || w.im == nil || !iosHost.foreground || !w.im.requested || w.im.view.ID != v || w.im.input.Client == nil {
+			return
+		}
+		fn(w.im)
+	})
+}
+func (im *inputMethod) scale() float64 {
+	if s := common.GetPreferScale(); s > 0 && im.window.state.scale > 0 {
+		return float64(s / im.window.state.scale)
+	}
+	return 1
+}
+
+func inputOverrides() ui.UITextInputOverride {
+	edit := func(v ID, kind common.InputMethodKind, a, b int, text string) {
+		withInput(v, func(im *inputMethod) { im.input.Edit(kind, a, b, text) })
+	}
+	return ui.UITextInputOverride{
+		State: func(v ID) (s ui.TextState) {
+			withInput(v, func(im *inputMethod) {
+				value := im.input.State()
+				s = ui.TextState{Length: value.Length, Anchor: value.Anchor, Caret: value.Caret, Start: value.ComposingStart, End: value.ComposingEnd, Generation: im.generation}
+			})
+			return
+		},
+		Text: func(v ID, a, b int) (text string) {
+			withInput(v, func(im *inputMethod) { text = im.input.Text(a, b) })
+			return
+		},
+		Insert: func(v ID, text string) {
+			withInput(v, func(im *inputMethod) {
+				kind := common.InputMethodCommit
+				if text == "\n" && !im.input.State().Multiline {
+					kind = common.InputMethodSubmit
+				}
+				if im.input.Edit(kind, 0, 0, text) && kind == common.InputMethodSubmit && im.view.ID == v {
+					_ = im.Hide()
+				}
+			})
+		},
+		Delete: func(v ID) { edit(v, common.InputMethodDeleteBackward, 0, 0, "") },
+		Selection: func(v ID, a, b int) (rects []cg.CGRect) {
+			withInput(v, func(im *inputMethod) {
+				client, scale := im.input.Client, im.scale()
+				if client.SelectionRects == nil {
+					return
+				}
+				for _, r := range client.SelectionRects(im.input.Byte(a), im.input.Byte(b)) {
+					rects = append(rects, cg.CGRectMake(float64(r.X)*scale, float64(r.Y)*scale, float64(r.Width)*scale, float64(r.Height)*scale))
+				}
+			})
+			return
+		},
+		Select:  func(v ID, a, b int) { edit(v, common.InputMethodSelect, a, b, "") },
+		Replace: func(v ID, a, b int, t string) { edit(v, common.InputMethodReplace, a, b, t) },
+		Mark:    func(v ID, t string, a, b int) { edit(v, common.InputMethodPreedit, a, b, t) },
+		Finish:  func(v ID) { edit(v, common.InputMethodFinish, 0, 0, "") },
+		Caret: func(v ID, at int) (rect cg.CGRect) {
+			withInput(v, func(im *inputMethod) {
+				scale := im.scale()
+				r, ok := im.input.Caret(at)
+				if !ok {
+					r = im.caret
+				}
+				rect = cg.CGRectMake(float64(r.X)*scale, float64(r.Y)*scale, float64(r.Width)*scale, float64(r.Height)*scale)
+			})
+			return
+		},
+		Hit: func(v ID, p cg.CGPoint) (at int) {
+			withInput(v, func(im *inputMethod) {
+				scale := im.scale()
+				at = im.input.Hit(geometry.Point{X: float32(p.X / scale), Y: float32(p.Y / scale)})
+			})
+			return
+		},
+	}
+}
