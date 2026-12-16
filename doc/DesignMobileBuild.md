@@ -281,6 +281,9 @@ GNU hash、RELRO、16 KiB LOAD 对齐并导出可见符号，省略非加载 DWA
 
 GOUI 直接调用 golink v0.2.1 的 Link，传入目标 ios/arm64、IOSOptions
 （variant/minimum/sdk）、完整 Go c-archive、平台入口/协议对象和显式 TBD。
+UIKit 的 `uikit.o` 包含文本输入协议元数据、原生位置与范围对象、选区矩形及
+结构体参数和返回值的桥接。与 Android 的输入连接一样，原生适配代码和对应的
+Go 绑定须一起更新。文本模型、编辑行为和响应者生命周期由 Go 管理。
 原生 Go/FFI 支撑继续使用精确版本基座，不修改 runtime、UIKit、文字或 GUI。
 消费者不需要下载独立 golink、LLVM 或 Apple 编译器；标准 Go external-archive
 仍用 Go pack 写出，最终链接由 Go 功能包完成。
@@ -320,7 +323,7 @@ golink v0.2.1 已公开发布，并通过全新模块缓存下载核验。SDK �
 ```text
 AndroidManifest.xml          # Go 编码的二进制 manifest
 resources.arsc / res/        # 名称、图标、必要系统主题资源
-classes.dex                 # GOUIActivity、SurfaceView、ClipboardProvider 与排版辅助类
+classes.dex                 # GOUIActivity、SurfaceView、输入连接、ClipboardProvider 与排版辅助类
 lib/arm64-v8a/libgoui.so
 META-INF/                   # 如签名方案需要
 ```
