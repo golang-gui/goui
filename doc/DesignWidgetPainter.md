@@ -97,6 +97,11 @@ Painter 的有效期是当前同步回调，包括 `Widget.Paint`、`DrawingArea
 生命周期管理，可以跨帧持有。`DrawingArea` 使用当前控件的 Painter，
 其图片遵循相同资源契约；Painter 本身不得逃逸回调。
 
+OpenGL Painter 在成功提交窗口帧后可保留当前线程的上下文绑定。下次绘制重新检查
+实际上下文和目标，窗口切换、目标替换或其他代码改变绑定时按需重新绑定。混用原生
+OpenGL 的调用方应在使用前显式绑定自己的上下文。帧外资源操作、显式 ClearCurrent
+和销毁继续清理相应绑定。上下文复用不会延长移动平台单帧绘制许可的寿命。
+
 `SetPixelSnap` 使用 `PixelSnapAuto`、`PixelSnapNone` 和 `PixelSnapPrefer` 控制自动
 像素对齐。每次帧、离屏绘制以及 GUI 绘制回调都从局部 `Auto` 开始，再由 Painter 保存的策略
 解析。`common.GetPixelSnapMode()` 每次读取并解析当前环境变量 `GOUI_PIXEL_SNAP`；
