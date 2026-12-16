@@ -1,13 +1,20 @@
 package android
 
 import (
+	"fmt"
 	"image"
 	"sync/atomic"
+	"unsafe"
 
 	"github.com/goexlib/cgo"
+	"github.com/golang-gui/goui/core/geometry"
 	native "github.com/golang-gui/goui/platform/android/libs/android"
 	"github.com/golang-gui/goui/platform/android/libs/jni"
+	"github.com/golang-gui/goui/platform/android/sdk"
+	"github.com/golang-gui/goui/platform/common"
 	"github.com/golang-gui/goui/platform/events"
+	"github.com/golang-gui/goui/platform/graphics"
+	"github.com/golang-gui/goui/platform/internal/androidruntime"
 	"github.com/golang-gui/goui/platform/internal/frame"
 	"github.com/golang-gui/goui/platform/internal/mobile"
 )
@@ -226,4 +233,221 @@ func (a windowHost) CancelPaint() {
 	delete(paintTokens, w.paintToken)
 	w.paintToken, w.paintCallback = 0, nil
 	w.paintPacer.Reset()
+}
+
+func present(window uintptr, img image.Image) (result error) {
+	pixels, ok := graphics.ToBitmap(img, graphics.PixelFormatRGBA)
+	if !ok {
+		pixels = graphics.CopyToBitmap(img, graphics.PixelFormatRGBA, nil)
+	}
+	var buffer native.WindowBuffer
+	if native.NativeWindowLock(window, &buffer, nil) != 0 {
+		return common.ErrUnavailable
+	}
+	defer func() {
+		if native.NativeWindowUnlockAndPost(window) != 0 && result == nil {
+			result = common.ErrUnavailable
+		}
+	}()
+	if buffer.Bits == 0 || buffer.Width <= 0 || buffer.Height <= 0 || int64(buffer.Stride)*int64(buffer.Height) > int64(^uint(0)>>1)/4 || buffer.Stride < buffer.Width || (buffer.Format != 1 && buffer.Format != 2) {
+		return fmt.Errorf("android: invalid native window buffer")
+	}
+	dst := unsafe.Slice((*byte)(cgo.Pointer(buffer.Bits)), int(buffer.Stride)*int(buffer.Height)*4)
+	columns, rows := min(pixels.Width, int(buffer.Width)), min(pixels.Height, int(buffer.Height))
+	for y := 0; y < int(buffer.Height); y++ {
+		row := dst[y*int(buffer.Stride)*4:][:int(buffer.Width)*4]
+		clear(row)
+		if y < rows {
+			copy(row[:columns*4], pixels.Pixels[y*pixels.Stride:][:columns*4])
+		}
+		for x := 0; x < int(buffer.Width); x++ {
+			row[x*4+3] = 255
+		}
+	}
+	return nil
+}
+
+func (h *nativeApplication) queueSafeArea(a *activityState) {
+	loop := h.dispatcher.loop.Load()
+	if h.activity != a || loop == nil || a.safeAreaQueued || a.view == 0 {
+		return
+	}
+	a.safeAreaQueued = true
+	loop.Post(func() {
+		a.safeAreaQueued = false
+		if h.activity == a && a.view != 0 {
+			h.refreshSafeArea(a)
+		}
+	})
+}
+
+func (h *nativeApplication) refreshSafeArea(a *activityState) {
+	area, err := h.querySafeArea(a)
+	if h.activity != a {
+		return
+	}
+	known := err == nil
+	changed := a.safeAreaKnown != known || known && a.safeArea != area
+	// Preserve native errors without repeatedly notifying for the same failure.
+	a.safeArea, a.safeAreaKnown, a.safeAreaErr = area, known, err
+	if known {
+		a.safeAreaWidth, a.safeAreaHeight = h.target.width, h.target.height
+	}
+	if changed {
+		if w := h.bound; w != nil && !w.Destroyed() {
+			w.Source().SafeAreaChanged()
+		}
+	}
+}
+
+func (h *nativeApplication) querySafeArea(a *activityState) (geometry.Rectangle, error) {
+	if h.activity != a || a.view == 0 || h.target.width <= 0 || h.target.height <= 0 {
+		return geometry.Rectangle{}, common.ErrUnavailable
+	}
+	env, err := androidruntime.Environment()
+	if err != nil {
+		return geometry.Rectangle{}, err
+	}
+	if err := sdk.InitWindowInsets(env, a.sdkVersion); err != nil {
+		return geometry.Rectangle{}, err
+	}
+	window, err := a.object.GetWindow(env)
+	if err != nil {
+		return geometry.Rectangle{}, err
+	}
+	if window == 0 {
+		return geometry.Rectangle{}, common.ErrUnavailable
+	}
+	defer env.DeleteLocalRef(jni.Object(window))
+	view, err := window.GetDecorView(env)
+	if err != nil {
+		return geometry.Rectangle{}, err
+	}
+	if view == 0 {
+		return geometry.Rectangle{}, common.ErrUnavailable
+	}
+	defer env.DeleteLocalRef(jni.Object(view))
+	width, err := view.GetWidth(env)
+	if err != nil {
+		return geometry.Rectangle{}, err
+	}
+	height, err := view.GetHeight(env)
+	if err != nil {
+		return geometry.Rectangle{}, err
+	}
+	if width <= 0 || height <= 0 {
+		return geometry.Rectangle{}, common.ErrUnavailable
+	}
+	location, err := a.view.GetLocationInWindow(env)
+	if err != nil {
+		return geometry.Rectangle{}, err
+	}
+	insets, err := view.GetRootWindowInsets(env)
+	if err != nil {
+		return geometry.Rectangle{}, err
+	}
+	if insets == 0 {
+		return geometry.Rectangle{}, common.ErrUnavailable
+	}
+	defer env.DeleteLocalRef(jni.Object(insets))
+	var edges sdk.Insets
+	if a.sdkVersion >= 30 {
+		edges, err = insets.GetInsets(env, sdk.InsetsSystemBars|sdk.InsetsDisplayCutout)
+	} else {
+		// AndroidX's API29 compatibility contract separates the keyboard using
+		// root stable bottom insets and honors the legacy system UI flags.
+		edges, err = insets.GetSystemWindowInsets(env)
+		if err != nil {
+			return geometry.Rectangle{}, err
+		}
+		stable, e := insets.GetStableInsets(env)
+		if e != nil {
+			return geometry.Rectangle{}, e
+		}
+		flags, e := view.GetSystemUiVisibility(env)
+		if e != nil {
+			return geometry.Rectangle{}, e
+		}
+		edges = legacySystemBarInsets(edges, stable, flags&sdk.SystemUIFlagFullscreen != 0, flags&sdk.SystemUIFlagHideNavigation != 0)
+	}
+	if err != nil {
+		return geometry.Rectangle{}, err
+	}
+	cutout, err := insets.GetDisplayCutout(env)
+	if err != nil {
+		return geometry.Rectangle{}, err
+	}
+	if cutout != 0 {
+		defer env.DeleteLocalRef(jni.Object(cutout))
+		var extra sdk.Insets
+		if a.sdkVersion >= 30 {
+			extra, err = cutout.GetWaterfallInsets(env)
+		} else {
+			extra, err = cutout.GetSafeInsets(env)
+		}
+		if err != nil {
+			return geometry.Rectangle{}, err
+		}
+		edges = sdk.Insets{Left: max(edges.Left, extra.Left), Top: max(edges.Top, extra.Top), Right: max(edges.Right, extra.Right), Bottom: max(edges.Bottom, extra.Bottom)}
+	}
+	if edges.Left < 0 || edges.Top < 0 || edges.Right < 0 || edges.Bottom < 0 {
+		return geometry.Rectangle{}, fmt.Errorf("android: invalid native window insets")
+	}
+	// Root insets describe the window. The SurfaceView may already have
+	// been inset by the window decor, especially before API 35.
+	return contentSafeArea(width, height, location, h.target.width, h.target.height, edges), nil
+}
+
+// SafeArea returns a completed native observation in the current client DIP.
+func (w *Window) SafeArea() (geometry.Rectangle, error) {
+	h := w.application
+	a := h.activity
+	if w.Destroyed() || h.bound != w || a == nil {
+		return geometry.Rectangle{}, common.ErrUnavailable
+	}
+	if !a.safeAreaKnown {
+		if a.safeAreaErr != nil {
+			return geometry.Rectangle{}, a.safeAreaErr
+		}
+		return geometry.Rectangle{}, common.ErrUnavailable
+	}
+	scale := a.density
+	if override := common.GetPreferScale(); override > 0 {
+		scale = override
+	}
+	if scale <= 0 {
+		return geometry.Rectangle{}, common.ErrUnavailable
+	}
+	return scaledSafeArea(a.safeArea, scale), nil
+}
+
+var _ common.WindowSafeArea = (*Window)(nil)
+
+// legacySystemBarInsets follows AndroidX's pre-30 decomposition with known
+// root stable insets. DisplayCutout is combined separately after this step.
+func legacySystemBarInsets(system, stable sdk.Insets, hideStatus, hideNavigation bool) sdk.Insets {
+	system.Bottom = min(system.Bottom, stable.Bottom)
+	if hideStatus {
+		system.Top = 0
+	}
+	if hideNavigation {
+		system.Left, system.Right, system.Bottom = 0, 0, 0
+	}
+	return system
+}
+
+func scaledSafeArea(area geometry.Rectangle, scale float32) geometry.Rectangle {
+	// SizeEvent divides backing extents by scale. Convert matching endpoints
+	// the same way; a rounded reciprocal can move a full edge by one ULP.
+	x0, y0 := area.X/scale, area.Y/scale
+	x1, y1 := (area.X+area.Width)/scale, (area.Y+area.Height)/scale
+	return geometry.Rect(x0, y0, x1-x0, y1-y0)
+}
+
+func contentSafeArea(width, height int32, origin [2]int32, surfaceWidth, surfaceHeight int32, edges sdk.Insets) geometry.Rectangle {
+	x0 := min(max(edges.Left-origin[0], 0), surfaceWidth)
+	y0 := min(max(edges.Top-origin[1], 0), surfaceHeight)
+	x1 := min(max(width-edges.Right-origin[0], x0), surfaceWidth)
+	y1 := min(max(height-edges.Bottom-origin[1], y0), surfaceHeight)
+	return geometry.Rect(float32(x0), float32(y0), float32(x1-x0), float32(y1-y0))
 }
