@@ -13,7 +13,7 @@ macOS general pasteboard。复制一次可以发布同一内容的多个表示�
 | 纯文本 | 支持 | 支持 |
 | 纯文本与 HTML | 支持 | 支持 |
 | 仅 HTML | ErrUnsupported | 支持 |
-| 私有 MIME 字节 | ErrUnsupported | 支持，映射与 macOS 相同 |
+| 私有 MIME 字节 | 支持，通过只读 content URI 共享 | 支持，映射与 macOS 相同 |
 
 两端读取外部多项目剪贴板时都只取首项，缺失表示不会从其他项目补齐。
 写入时先验证整个组合，不支持时不会只提交其中一部分。移动系统的写入方法
@@ -103,9 +103,33 @@ GOUI 对 UTF-8 HTML 片段预检 800 KiB 上限。Binder 事务还要传输纯�
 共享缓冲区可能使更小的写入失败。详见 [ClipData.Item](https://developer.android.com/reference/android/content/ClipData.Item)
 和 [Binder 大小限制](https://developer.android.com/reference/android/os/TransactionTooLargeException)。
 
+图片和私有数据等其他 MIME 表示以原始字节发布，可单独写入或与文本组合。
+含 HTML 的组合仍须显式提供纯文本。所有表示在同一个 `ClipData.Item` 中，
+文本与 HTML 直接存入字段，其他表示共用一个 `content://<应用 ID>.goui.clipboard/v1/<随机标识>`。
+`ClipDescription` 列出全部格式。只读 [ContentProvider](https://developer.android.com/reference/android/content/ContentProvider)
+不对外导出，由系统按 URI 授予读取权限。普通文件读取默认选择图片类中按 MIME 名称
+排序的第一种，没有图片时选择其余流中按名称排序的第一种。支持按 MIME 查询和打开指定流。
+
+`SetData` 在调用线程同步写入应用私有缓存，所有流准备好后才向系统提交。
+大数据可能阻塞界面。每次发布流都使用独立的 128 位随机标识，读取无需启动 Activity 或 Go 应用。
+快照满 24 小时后停止提供，后续写入流时清理过期项并按发布时间淘汰旧项，
+最多保留 64 份、共 128 MiB 的已发布流数据。系统也可能提前清理缓存、撤销授权或清空剪贴板。
+这些限制独立于单次操作的 64 MiB 上限。
+
 每次读取最多调用一次 `getPrimaryClip`。即使 ClipDescription 只声明 HTML，
-也检查同一 Item 中已有的文本。不将 URI、Intent 转换成字符串，不触发外部文件读取。
-系统因焦点或隐私策略返回 null 时按内容缺失处理，原生异常作为错误交付。
+也检查同一 Item 中已有的文本。只请求文本或 HTML 时不打开 URI，不将 URI、Intent
+转换成字符串。系统因焦点或隐私策略返回 null 时按内容缺失处理，原生异常作为错误交付。
+
+显式请求其他格式时只处理首项的 `content` URI。除本应用的剪贴板 Provider 外，
+须确认系统授予了 URI 读取权限。工作线程通过
+[ContentResolver](https://developer.android.com/reference/android/content/ContentResolver)
+的 `getType` 和 `getStreamTypes` 协商格式，按实际偏移和声明长度读取指定流。
+进程最多同时执行四个读取任务，超出时返回 `ErrUnavailable`。流读取期限为五秒，
+超时返回 `ErrClipboardTimeout` 并尝试取消。外部 Provider 未响应取消时仍占用任务名额。
+事件循环退出时未完成的请求返回 `ErrUnavailable`，结果均在 UI 线程交付一次。
+读取前后可观察到的 [时间戳](https://developer.android.com/reference/android/content/ClipDescription#getTimestamp())
+变化会导致 `ErrClipboardChanged`。时间戳不可用或相同的并发替换可能无法检测。
+
 Android 13 起系统通常显示复制预览，框架不重复提示。应用不应使用普通复制发布机密内容。
 
 ### iOS
@@ -134,7 +158,8 @@ Paste 命令，详见[文本编辑](DesignTextEditing.md)。系统授权行为�
 逻辑测试和目标编译不能替代跨进程交互。待补验收见 [Plan](Plan.md#文本剪贴板与拖放)。
 
 原生图片和文件列表互通将在同一接口上扩展。位图与 PNG、文件管理器与路径列表需要
-各自完成原生映射与交互验收。Android 私有字节交换、富文本控件、剪贴板变更通知和延迟渲染留待后续。
+各自完成原生映射与交互验收。Android 可以按 MIME 交换已编码的图片字节，不做位图转码。
+富文本控件、剪贴板变更通知和延迟渲染留待后续。
 
 [触摸文本编辑用例](../tests/window/gui/text_touch/main.go)提供移动端写入和核对按钮，
 可与长按菜单、其他应用以及只读和密码输入框一起验收。

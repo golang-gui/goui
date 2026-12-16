@@ -485,5 +485,5 @@ Changed 和自动重建；没有增加设置事件、通知接口或协调层特
 Android 和 iOS 共用应用级 [Clipboard](Clipboard.md)。编辑器可以通过
 `platform.WindowEditMenu` 请求呈现标准编辑命令，具体输入路径和回退约定见
 [文本编辑](DesignTextEditing.md)。真机复核应分别覆盖跨应用粘贴、授权拒绝、
-切换编辑目标、宿主重建和原生菜单关闭。Android 的 URI 共享与大型数据访问
-需要单独复核授权、读取线程和资源过期，不能用内存缓存代替系统交换。
+切换编辑目标、宿主重建和原生菜单关闭。Android 通过只读 ContentProvider 共享首项的多种 MIME 表示。
+真机复核还需覆盖发送进程被回收后的读取、URI 授权与撤销、缓存过期、慢速数据源和大数据写入时的交互响应。
