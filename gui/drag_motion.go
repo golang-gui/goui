@@ -256,12 +256,12 @@ func (b *rootBase) advanceDragScroll(now time.Time) {
 		return
 	}
 	x, y, vx, vy := b.dragScrollAxes()
-	seconds := float32(min(now.Sub(s.last), 100*time.Millisecond).Seconds())
-	s.last = now
-	if seconds <= 0 {
+	if !now.After(s.last) {
 		b.syncDragScroll()
 		return
 	}
+	seconds := float32(min(now.Sub(s.last), 100*time.Millisecond).Seconds())
+	s.last = now
 	if x != s.x {
 		s.fraction.X = 0
 	}

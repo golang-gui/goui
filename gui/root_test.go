@@ -584,3 +584,33 @@ func TestRootSchedulesContinuationBeforeLayout(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeAnimationTime(t *testing.T) {
+	now := time.Now()
+	b := rootBase{app: &application{timers: newTimerScheduler(func(func()) {}, func() time.Time { return now })}}
+	var first, second time.Time
+	b.ConnectFrame(func(t time.Time) { first = t })
+	b.ConnectFrame(func(t time.Time) { second = t })
+	paint := func() {
+		if !b.beginFrame() {
+			t.Fatal("有效帧被拒绝")
+		}
+		b.endFrame()
+	}
+	for i, tc := range []struct{ stamp, want time.Time }{
+		{now.Add(-4 * time.Millisecond), now.Add(-4 * time.Millisecond)},
+		{time.Time{}, now},
+		{now.Add(-time.Millisecond), now},
+		{now.Add(time.Hour), now},
+	} {
+		b.paintAt(tc.stamp, paint)
+		if first != tc.want || second != first || !b.paintTime.IsZero() {
+			t.Fatalf("采样 %d 错误: %v %v", i, first, second)
+		}
+	}
+	now = now.Add(time.Second)
+	paint()
+	if first != now {
+		t.Fatal("旧时间戳污染后续帧")
+	}
+}
