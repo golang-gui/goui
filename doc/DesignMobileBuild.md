@@ -320,10 +320,14 @@ golink v0.2.1 已公开发布，并通过全新模块缓存下载核验。SDK �
 ```text
 AndroidManifest.xml          # Go 编码的二进制 manifest
 resources.arsc / res/        # 名称、图标、必要系统主题资源
-classes.dex                 # GOUIActivity、SurfaceView 与排版辅助类
+classes.dex                 # GOUIActivity、SurfaceView、ClipboardProvider 与排版辅助类
 lib/arm64-v8a/libgoui.so
 META-INF/                   # 如签名方案需要
 ```
+
+Manifest 同时声明 `org.golanggui.platform.ClipboardProvider`，authority 使用
+`<应用 ID>.goui.clipboard`，设置 `exported=false` 和 `grantUriPermissions=true`。
+Provider 可由系统独立启动，按 URI 只读共享[剪贴板数据](Clipboard.md#android)。
 
 Manifest 及五种 density 图标资源表由 Go 编码，只支持框架明确生成的资源集合，
 不实现通用 Android 资源编译器。消费阶段不需要 aapt2 或 android.jar。图标复用
