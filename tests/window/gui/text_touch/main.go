@@ -7,7 +7,9 @@
 // 只读框不能剪切，密码框不能复制。多行快速滑动应滚动而不触发选词，
 // 长按选词后拖动手柄到边缘应自动滚动。复位按钮恢复文本，不恢复剪贴板。
 // 桌面鼠标仍走原有右键菜单。-auto 通过窗口分发模拟触摸，不修改剪贴板。
-// 移动端点“写入样例”再点“核对样例”，状态应显示 PASS，iOS 另检查含零字节的私有格式。
+// 移动端点“写入样例”再点“核对样例”，状态应显示 PASS，两端均检查含零字节的私有格式。
+// Android 可用不同应用 ID 安装两份。第一份写入后切到第二份核对，预期同样通过。
+// 可在核对前用 adb shell am kill <第一份包名> 回收后台进程，验证系统可重新启动 Provider。
 // 在任一文本框复制其他文字后核对，预期显示内容不符。复制与写入覆盖系统剪贴板。
 // iOS 16+ 使用系统编辑菜单，长按空框时需剪贴板中有文本才能看到粘贴命令。
 // 关闭桌面窗口或从系统任务列表移除应用退出。-auto 仅用于桌面，有超时并自行退出。
@@ -124,9 +126,7 @@ func clipboardRow(clip gui.Clipboard, reset *gui.Button, status *gui.Label) *gui
 		var data gui.ClipboardData
 		data.SetText(plain)
 		data.SetBytes(gui.ClipboardHTML, []byte(html))
-		if runtime.GOOS == "ios" {
-			data.SetBytes(private, binary)
-		}
+		data.SetBytes(private, binary)
 		if err := clip.SetData(data); err != nil {
 			status.SetText(err.Error())
 			return
@@ -148,14 +148,10 @@ func clipboardRow(clip gui.Clipboard, reset *gui.Button, status *gui.Label) *gui
 				status.SetText("文本不符")
 			case string(markup) != html:
 				status.SetText("HTML 不符")
-			case runtime.GOOS == "ios" && !bytes.Equal(raw, binary):
+			case !ok || !bytes.Equal(raw, binary):
 				status.SetText("私有数据不符")
-			case runtime.GOOS == "android" && ok:
-				status.SetText("意外的私有数据")
-			case ok:
-				status.SetText("PASS   Text + HTML + MIME")
 			default:
-				status.SetText("PASS   Text + HTML")
+				status.SetText("PASS   Text + HTML + MIME")
 			}
 		})
 	})
