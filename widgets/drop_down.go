@@ -60,13 +60,14 @@ type DropDown struct {
 	keys                         *gui.KeyEventController
 }
 
+func (*DropDown) ClipMode() gui.ClipMode { return gui.ClipSelf }
+
 // NewDropDown creates an enabled, focusable control with no selection, 6 DIP
 // padding on every edge and a 320 DIP maximum popup body height. Native resources
 // are lazy. The popup may grow beyond the control to fit initially measured rows;
 // scrolling does not scan unseen options or continuously widen the popup.
 func NewDropDown() *DropDown {
 	d := &DropDown{selected: -1, current: -1, bound: -1, padding: geometry.UniformInsets(6), popupMaxHeight: 320}
-	d.SetClipMode(gui.ClipSelf)
 	d.WidgetBase.SetFocusable(true)
 	d.SetLayoutManager(dropDownLayout{d})
 	d.placeholderLabel = gui.NewLabel("")

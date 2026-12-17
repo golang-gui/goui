@@ -21,13 +21,13 @@ type DrawingArea struct {
 	painting bool
 }
 
+func (*DrawingArea) ClipMode() ClipMode { return ClipSelf }
+
 // NewDrawingArea creates an area with the given draw function. A nil function
 // paints nothing, leaving previously drawn content underneath unchanged.
-// ClipSelf limits the callback to the area by default.
+// ClipSelf limits the callback to the area.
 func NewDrawingArea(draw DrawFunc) *DrawingArea {
-	a := &DrawingArea{draw: draw}
-	a.SetClipMode(ClipSelf)
-	return a
+	return &DrawingArea{draw: draw}
 }
 
 func (a *DrawingArea) DrawFunc() DrawFunc { return a.draw }

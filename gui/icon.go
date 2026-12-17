@@ -41,12 +41,13 @@ type Icon struct {
 	pixelSnap PixelSnapMode
 }
 
+func (*Icon) ClipMode() ClipMode { return ClipSelf }
+
 // NewIcon creates an icon with a preferred size of 16 DIP. A nil source has
 // zero natural size; a source supplying no image displays a placeholder.
 // Source data can be shared; native images are per Widget.
 func NewIcon(source IconSource) *Icon {
 	i := &Icon{source: source, size: 16}
-	i.SetClipMode(ClipSelf)
 	i.ConnectUnmount(i.clearImageCache)
 	return i
 }

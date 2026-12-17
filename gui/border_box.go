@@ -23,9 +23,10 @@ type BorderBox struct {
 	connection  signal.Handle
 }
 
+func (*BorderBox) ClipMode() ClipMode { return ClipChildren }
+
 func NewBorderBox() *BorderBox {
 	b := &BorderBox{resizable: true, resizeWidth: 6}
-	b.SetClipMode(ClipChildren)
 	b.ConnectMount(b.mountChrome)
 	b.ConnectUnmount(func() {
 		if b.connection != nil {

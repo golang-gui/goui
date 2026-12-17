@@ -37,7 +37,10 @@ var (
 type sample struct {
 	gui.WidgetBase
 	child *gui.DrawingArea
+	mode  gui.ClipMode
 }
+
+func (s *sample) ClipMode() gui.ClipMode { return s.mode }
 
 func (s *sample) Arrange(r geometry.Rectangle) {
 	s.WidgetBase.Arrange(r)
@@ -102,7 +105,8 @@ func main() {
 		{"Zero", gui.ClipNone, 0, [4]color.RGBA{white, white, white, white}},
 	}
 	show := func(i int) {
-		s.SetClipMode(cases[i].mode)
+		s.mode = cases[i].mode
+		must(win.RequestPaint())
 		s.SetMinSize(geometry.Size{Width: cases[i].width, Height: 48})
 	}
 	for i, tc := range cases {

@@ -67,7 +67,6 @@ func NewTableView() *TableView {
 	v.SetFocusable(true)
 	v.SetMainWeight(1)
 	v.headerViewport, v.headerRow = new(tableHeaderViewport), new(gui.WidgetBase)
-	v.headerViewport.SetClipMode(gui.ClipChildren)
 	v.headerViewport.SetLayoutManager(layout.NewFillLayout())
 	v.headerViewport.AddChild(v.headerViewport, v.headerRow)
 	v.headerRow.SetLayoutManager(&tableHeaderLayout{view: v})
@@ -885,9 +884,10 @@ type tableHeader struct {
 	handle *tableResizeHandle
 }
 
+func (*tableHeader) ClipMode() gui.ClipMode { return gui.ClipAll }
+
 func newTableHeader(v *TableView, c *TableColumn) *tableHeader {
 	h := &tableHeader{view: v, column: c, label: gui.NewLabel(c.title)}
-	h.SetClipMode(gui.ClipAll)
 	h.label.SetStyleName(v.styleName())
 	h.label.SetStylePart("header-text")
 	h.handle = newTableResizeHandle(h)
@@ -1401,6 +1401,8 @@ type tableHeaderViewport struct {
 	gui.WidgetBase
 }
 
+func (*tableHeaderViewport) ClipMode() gui.ClipMode { return gui.ClipChildren }
+
 func (v *TableView) arrangeHeaderRow(width, scrollX float32) {
 	v.headerRow.Arrange(geometry.Rect(-scrollX, 0, max(width, v.columnWidth), v.headerViewport.Rect().Height))
 }
@@ -1904,7 +1906,6 @@ func (r *tableRow) syncCells() {
 		}
 		if cell == nil {
 			cell = &tableCell{row: r, column: c, delegate: c.delegate}
-			cell.SetClipMode(gui.ClipChildren)
 			cell.SetLayoutManager(&tableCellLayout{cell: cell})
 			if cell.delegate != nil {
 				cell.content = cell.delegate.Setup()
@@ -1976,6 +1977,8 @@ type tableCell struct {
 	content  gui.Widget
 	bound    TableRow
 }
+
+func (*tableCell) ClipMode() gui.ClipMode { return gui.ClipChildren }
 
 func (c *tableCell) unbind() {
 	old := c.bound

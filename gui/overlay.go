@@ -125,8 +125,8 @@ func (o *Overlay) SetOverlayFill(child Widget, fill bool) {
 // during Arrange. available is the Overlay's allocated size; size is the
 // child's measured size. All values are in Overlay-local DIP. Position starts
 // at (0, 0); callbacks run in connection order and may override previous results.
-// Negative and out-of-bounds positions are allowed. Set ClipChildren to limit
-// painting to the overlay bounds. Non-finite coordinates become zero.
+// Negative and out-of-bounds positions are allowed. Ancestor clips still
+// apply. Non-finite coordinates become zero.
 //
 // AddOverlay must precede this call. Invalid targets and nil callbacks return
 // inert handles. Hiding a child preserves its queries; removing it does not.

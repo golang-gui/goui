@@ -31,7 +31,6 @@ func NewTreeExpander() *TreeExpander {
 	e.SetMinSize(geometry.Size{Height: treeRowMinHeight})
 	e.SetLayoutManager(&treeExpanderLayout{e: e})
 	e.button = &treeDisclosure{expander: e}
-	e.button.SetClipMode(gui.ClipSelf)
 	e.button.click = gui.NewClickEventController()
 	e.button.motion = gui.NewMotionEventController()
 	e.button.click.ConnectPressedChanged(func(v bool) { e.button.SetState(style.Pressed, v) })
@@ -134,6 +133,8 @@ type treeDisclosure struct {
 	click    *gui.ClickEventController
 	motion   *gui.MotionEventController
 }
+
+func (*treeDisclosure) ClipMode() gui.ClipMode { return gui.ClipSelf }
 
 func (b *treeDisclosure) Paint(p gui.Painter) {
 	e := b.expander

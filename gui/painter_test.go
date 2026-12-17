@@ -111,7 +111,7 @@ func TestPainterRestoresParentStateBeforePaintingChild(t *testing.T) {
 	child := newPainterTestWidget(func(p Painter) {
 		p.FillRect(geometry.Rect(0, 0, 30, 20), graphics.RGB(1, 2, 3))
 	})
-	child.SetClipMode(ClipSelf)
+	child.mode = ClipSelf
 	parent.Arrange(geometry.Rect(5, 5, 100, 80))
 	child.Arrange(geometry.Rect(20, 10, 30, 20))
 	parent.AddChild(child)
@@ -138,7 +138,7 @@ func TestPainterStructuralViewportClipDoesNotMoveWithContent(t *testing.T) {
 	content := newPainterTestWidget(func(p Painter) {
 		p.FillRect(geometry.Rect(0, 0, 100, 300), graphics.RGB(1, 2, 3))
 	})
-	viewport.SetClipMode(ClipChildren)
+	viewport.mode = ClipChildren
 	root.Arrange(bounds)
 	viewport.Arrange(geometry.Rect(20, 20, 100, 100))
 	content.Arrange(geometry.Rect(0, -50, 100, 300))
@@ -168,9 +168,9 @@ func TestPainterKeepsFractionalIntersectionsUntilBackend(t *testing.T) {
 		p.FillRect(geometry.Rect(0, 0, 20, 20), graphics.RGB(255, 0, 0))
 	})
 	outside := newPainterTestWidget(fillAt(2))
-	parent.SetClipMode(ClipChildren)
-	child.SetClipMode(ClipSelf)
-	outside.SetClipMode(ClipSelf)
+	parent.mode = ClipChildren
+	child.mode = ClipSelf
+	outside.mode = ClipSelf
 	parent.Arrange(geometry.Rect(10.25, 20.25, 10.5, 10.5))
 	child.Arrange(geometry.Rect(-.5, .5, 11.5, 11.5))
 	outside.Arrange(geometry.Rect(10.625, 0, .125, 1))
@@ -226,7 +226,7 @@ func TestPainterSaveRestoreRestoresClipAndTransform(t *testing.T) {
 		p.Restore()
 		p.FillRect(geometry.Rect(5, 0, 1, 1), graphics.RGB(1, 2, 3))
 	})
-	widget.SetClipMode(ClipSelf)
+	widget.mode = ClipSelf
 	widget.Arrange(geometry.Rect(10, 5, 80, 70))
 
 	paintWidget(widget, newPainter(backend, bounds))
@@ -350,8 +350,23 @@ func paintWidget(widget Widget, p *painter) {
 
 type painterTestWidget struct {
 	WidgetBase
+	mode   ClipMode
 	paint  func(Painter)
 	paints int
+}
+
+func (w *painterTestWidget) ClipMode() ClipMode { return w.mode }
+
+// 动态改变裁剪的控件需要通知宿主重画，原有后代可能已绘制在分配之外。
+func (w *painterTestWidget) changeClip(mode ClipMode) {
+	mode &= ClipAll
+	if mode == w.mode {
+		return
+	}
+	w.mode = mode
+	if root := w.Root(); root != nil {
+		_ = root.RequestPaint()
+	}
 }
 
 type painterTestContainer struct {
@@ -473,7 +488,7 @@ func TestPainterBoxShadowUsesLocalStateAndSuppressesEmptyClip(t *testing.T) {
 		p.SetClipRect(geometry.Rect(200, 200, 1, 1))
 		p.DrawBoxShadow(geometry.Rect(4, 5, 20, 10), geometry.UniformCornerRadius(3), shadow)
 	})
-	widget.SetClipMode(ClipSelf)
+	widget.mode = ClipSelf
 	widget.Arrange(geometry.Rect(10, 15, 80, 60))
 	paintWidget(widget, newPainter(backend, geometry.Rect(0, 0, 200, 200)))
 	if len(backend.shadows) != 1 {
@@ -603,10 +618,10 @@ func TestDrawableMatchesStructuralPaintWithoutContainerTypes(t *testing.T) {
 	content := &painterTestContainer{}
 	inside, partial, outside := newPainterTestWidget(nil), newPainterTestWidget(nil), newPainterTestWidget(nil)
 	escape := newPainterTestWidget(nil)
-	viewport.SetClipMode(ClipChildren)
-	outside.SetClipMode(ClipAll)
-	inside.SetClipMode(ClipSelf)
-	partial.SetClipMode(ClipSelf)
+	viewport.mode = ClipChildren
+	outside.mode = ClipAll
+	inside.mode = ClipSelf
+	partial.mode = ClipSelf
 	root.AddChild(viewport)
 	viewport.AddChild(content)
 	content.AddChild(inside)
@@ -669,7 +684,7 @@ func TestDrawableFiltersOnlyStableWidgetPaintRequests(t *testing.T) {
 	w := testWindowWithSurface(&window{surfaceBase: surfaceBase{rootBase: rootBase{app: app, width: 100, height: 80, painter: &recordingPainterBackend{}}}})
 	root := &painterTestContainer{}
 	child := newPainterTestWidget(nil)
-	child.SetClipMode(ClipSelf)
+	child.mode = ClipSelf
 	root.AddChild(child)
 	w.SetWidget(root)
 	t.Cleanup(func() { w.SetWidget(nil) })
@@ -746,7 +761,7 @@ func TestDrawableDoesNotRestrictRenderWidgetTarget(t *testing.T) {
 				p.SetTransform(geometry.Translate(1, 1))
 				p.FillRect(geometry.Rect(0, 0, 8, 6), value)
 			})
-			child.SetClipMode(ClipSelf)
+			child.mode = ClipSelf
 			root.AddChild(child)
 			w.SetWidget(root)
 			defer w.SetWidget(nil)
@@ -1206,7 +1221,6 @@ func TestListAllocationHistorySharesCoordinates(t *testing.T) {
 		delegate.offset = offset
 		list.LayoutVisible(geometry.Size{Width: 8192, Height: 20}, geometry.Point{})
 		row := list.items[0]
-		row.SetClipMode(ClipSelf)
 		if index == 0 {
 			first = row.Rect()
 			row.AddEventController(newRecordingController("row", PhaseTarget, new([]string), func(ctx EventContext) {
@@ -1247,7 +1261,9 @@ func TestListAllocationHistorySharesCoordinates(t *testing.T) {
 
 type painterAllocationDelegate struct{ offset float32 }
 
-func (*painterAllocationDelegate) Setup() Widget { return newPainterTestWidget(fillAt(0)) }
+func (*painterAllocationDelegate) Setup() Widget {
+	return &painterTestWidget{mode: ClipSelf, paint: fillAt(0)}
+}
 func (*painterAllocationDelegate) Bind(_ int, widget Widget) {
 	widget.SetMinSize(geometry.Size{Width: 8, Height: 6})
 }
@@ -1265,7 +1281,7 @@ func TestWidgetCoordinatesPreserveNestedCancellation(t *testing.T) {
 	}}})
 	root, middle := new(painterTestContainer), new(painterTestContainer)
 	child := newPainterTestWidget(fillAt(0))
-	child.SetClipMode(ClipSelf)
+	child.mode = ClipSelf
 	root.AddChild(middle)
 	middle.AddChild(child)
 	win.SetWidget(root)
@@ -1309,7 +1325,7 @@ func TestWidgetCoordinatesUseParentRect(t *testing.T) {
 	root := new(painterTestContainer)
 	parent := &painterRectWidget{allocation: geometry.Rect(5.25, 2, 20, 15)}
 	child := newPainterTestWidget(fillAt(0))
-	child.SetClipMode(ClipSelf)
+	child.mode = ClipSelf
 	root.AddChild(parent)
 	parent.WidgetBase.AddChild(parent, child)
 	win.SetWidget(root)
@@ -1376,8 +1392,7 @@ func TestScrolledAllocationClearsOnArrangeAndReparent(t *testing.T) {
 
 // 映射后和视口重叠的裁剪矩形，在逻辑空间仅接触边缘；后端不得收到绘制。
 func TestScrolledExplicitClipRejectsLogicallyEmptyIntersection(t *testing.T) {
-	root := new(testViewport)
-	root.SetClipMode(ClipChildren)
+	root := &painterTestWidget{mode: ClipChildren}
 	root.Arrange(geometry.Rect(0, 0, 10, 10))
 	item := newPainterTestWidget(func(p Painter) {
 		p.SetClipRect(geometry.Rect(10.625, 0, .25, 5))
@@ -1457,7 +1472,7 @@ func TestClipModePixels(t *testing.T) {
 		defer backend.Destroy()
 		red, blue := color.RGBA{R: 255, A: 255}, color.RGBA{B: 255, A: 255}
 		outer := newPainterTestWidget(nil)
-		outer.SetClipMode(ClipChildren)
+		outer.mode = ClipChildren
 		outer.Arrange(geometry.Rect(2, 0, 26, 10))
 		parent := newPainterTestWidget(func(p Painter) {
 			p.FillRect(geometry.Rect(-10, 0, 15, 10), graphics.ColorOf(red))
@@ -1484,7 +1499,7 @@ func TestClipModePixels(t *testing.T) {
 		}{
 			{ClipNone, red, blue}, {ClipSelf, clear, blue}, {ClipChildren, red, clear}, {ClipAll, clear, clear},
 		} {
-			parent.SetClipMode(tc.mode)
+			parent.mode = tc.mode
 			backend.Begin(float32(30*scale), float32(10*scale), float32(scale))
 			backend.Clear(Color{})
 			paintWidget(outer, newPainter(backend, geometry.Rect(0, 0, 30, 10)))
@@ -1510,7 +1525,7 @@ func TestClipModeEmptyAllocationSkipsSubtree(t *testing.T) {
 	// 即使子控件仍保留正尺寸，空分配的祖先也应阻止整个子树绘制。
 	child.Arrange(geometry.Rect(0, 0, 8, 8))
 	for _, mode := range []ClipMode{ClipNone, ClipSelf, ClipChildren, ClipAll} {
-		parent.SetClipMode(mode)
+		parent.mode = mode
 		for _, size := range []geometry.Size{{Height: 12}, {Width: 12}, {}, {Width: 12, Height: 12}} {
 			parent.Arrange(geometry.Rectangle{Size: size})
 			parent.paints, child.paints = 0, 0
@@ -1534,7 +1549,7 @@ func TestClipModeDrawableAndInvalidation(t *testing.T) {
 	root.Arrange(geometry.Rect(0, 0, 40, 40))
 	parent.Arrange(geometry.Rect(50, 0, 10, 10))
 	child.Arrange(geometry.Rect(-50, 0, 10, 10))
-	child.SetClipMode(ClipSelf)
+	child.mode = ClipSelf
 	w.drawFrame(root, style.Style{})
 	for _, tc := range []struct {
 		mode        ClipMode
@@ -1544,7 +1559,7 @@ func TestClipModeDrawableAndInvalidation(t *testing.T) {
 	} {
 		parent.paints, child.paints = 0, 0
 		w.layoutDirty, w.paintDirty = false, false
-		parent.SetClipMode(tc.mode | 0x80)
+		parent.changeClip(tc.mode | 0x80)
 		if parent.ClipMode() != tc.mode || !w.paintDirty || w.layoutDirty {
 			t.Fatalf("模式切换应仅重绘，模式 %v", tc.mode)
 		}
@@ -1553,7 +1568,7 @@ func TestClipModeDrawableAndInvalidation(t *testing.T) {
 			t.Fatalf("模式 %d：自身与后代查询 %v/%v，绘制次数 %d/%d", tc.mode, IsDrawable(parent), IsDrawable(child), parent.paints, child.paints)
 		}
 		w.paintDirty = false
-		parent.SetClipMode(tc.mode)
+		parent.changeClip(tc.mode)
 		if w.paintDirty {
 			t.Fatal("相同模式不应再次请求绘制")
 		}
@@ -1570,7 +1585,7 @@ func TestClipModeShadowOutsideAllocation(t *testing.T) {
 	}
 	defer backend.Destroy()
 	viewport := newPainterTestWidget(nil)
-	viewport.SetClipMode(ClipChildren)
+	viewport.mode = ClipChildren
 	viewport.Arrange(geometry.Rect(4, 0, 8, 10))
 	box := newPainterTestWidget(func(p Painter) {
 		p.DrawBoxShadow(geometry.Rect(0, 0, 10, 10), geometry.CornerRadius{}, graphics.BoxShadow{Color: graphics.RGB(255, 0, 0), Offset: geometry.Point{X: -14}})
@@ -1578,7 +1593,7 @@ func TestClipModeShadowOutsideAllocation(t *testing.T) {
 	box.Arrange(geometry.Rect(12, 0, 10, 10))
 	viewport.AddChild(box)
 	for _, mode := range []ClipMode{ClipNone, ClipSelf} {
-		box.SetClipMode(mode)
+		box.mode = mode
 		backend.Begin(32, 10, 1)
 		backend.Clear(Color{})
 		paintWidget(viewport, newPainter(backend, geometry.Rect(0, 0, 32, 10)))

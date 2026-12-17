@@ -964,6 +964,8 @@ type menuItemRow struct {
 	presenter           *PopoverMenu
 }
 
+func (*menuItemRow) ClipMode() ClipMode { return ClipAll }
+
 const (
 	menuContentMinWidth = 160
 	menuContentPadding  = 6
@@ -977,7 +979,6 @@ const (
 
 func newMenuItemRow(activate func(*MenuItem)) *menuItemRow {
 	r := &menuItemRow{activate: activate}
-	r.SetClipMode(ClipAll)
 	r.label = NewLabel("")
 	r.label.SetStyleName(styleNameMenuItemText)
 	r.WidgetBase.AddChild(r, r.label)
