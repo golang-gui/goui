@@ -26,7 +26,8 @@ import (
 
 // Window adapts UIKit's content window without exposing a native host protocol.
 type Window struct {
-	im *inputMethod
+	im                 *inputMethod
+	dispatchingKeyDown bool
 	*mobile.Window
 	editMenu         *editMenu
 	state            *nativeState
@@ -81,6 +82,7 @@ type nativeState struct {
 	allowed       bool
 	image         pendingImage
 	touches       mobile.Touches
+	keyboard      keyboard
 	inputRevision uint64
 	safeArea      geometry.Rectangle // Latest completed UIView observation, in UIKit points.
 	safeAreaKnown bool
@@ -113,6 +115,7 @@ func initWindow() (err error) {
 		return
 	}
 	contentControllerClass, err = ui.ImplementUIViewController("GoUIContent", ui.UIViewControllerOverride{
+		KeyPress: h.keyPress,
 		ViewDidLayoutSubviews: func(self ui.UIViewController) {
 			onSystemThread(func() {
 				objc.SendSuper[uintptr](self.ID, ui.UIViewControllerSel.ViewDidLayoutSubviews)
@@ -176,6 +179,7 @@ func (h *nativeState) enterBackground(scene ui.UIScene) {
 		return
 	}
 	h.foreground = false
+	h.keyboard = keyboard{}
 	h.cancelTouches()
 	if !h.ownsScene(scene) {
 		return
@@ -188,6 +192,7 @@ func (h *nativeState) enterBackground(scene ui.UIScene) {
 
 func (h *nativeState) focus(scene ui.UIScene, active bool) {
 	if h.ownsScene(scene) && !active {
+		h.keyboard = keyboard{}
 		h.cancelTouches()
 	}
 	if h.ownsScene(scene) && h.bound != nil {
@@ -342,6 +347,7 @@ func (h *nativeState) suspend() {
 
 func (h *nativeState) visibility() {
 	if !h.wanted.Load() || !h.foreground {
+		h.keyboard = keyboard{}
 		h.cancelTouches()
 	}
 	if h.view.ID != 0 {
@@ -353,6 +359,7 @@ func (h *nativeState) visibility() {
 }
 
 func (h *nativeState) disconnect() {
+	h.keyboard = keyboard{}
 	if h.bound != nil {
 		h.bound.closeEditMenu()
 		if h.bound != nil && h.bound.im != nil {

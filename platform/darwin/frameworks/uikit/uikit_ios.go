@@ -42,6 +42,7 @@ func InitUIKit() (err error) {
 	initUITouch()
 	initUIWindow()
 	initUIViewController()
+	initUIKey()
 	initUIScreen()
 	initUITraitCollection()
 	initUIColor()
@@ -389,6 +390,8 @@ type UIViewController struct{ UIResponder }
 // UIViewControllerOverride overrides native methods without automatically
 // invoking their superclass implementation. The subclass owns that decision.
 type UIViewControllerOverride struct {
+	// KeyPress returns true to consume the press. Release and cancellation end a press.
+	KeyPress              func(UIViewController, UIKey, bool) bool
 	ViewDidLayoutSubviews func(self UIViewController)
 }
 
@@ -403,6 +406,9 @@ func initUIViewController() {
 // receive borrowed objects and execute synchronously on the native caller.
 func ImplementUIViewController(className string, override UIViewControllerOverride) (class UIViewControllerClass, err error) {
 	methods := make([]objc.MethodDef, 0, 1)
+	if override.KeyPress != nil {
+		methods = append(methods, keyPressMethods(override.KeyPress)...)
+	}
 	if override.ViewDidLayoutSubviews != nil {
 		methods = append(methods, objc.MethodDef{
 			Cmd: UIViewControllerSel.ViewDidLayoutSubviews,
