@@ -58,7 +58,7 @@ func (d *graphicsDemo) view() ui.View {
 	borders := make([]ui.View, 0, len(borderExamples))
 	for _, example := range borderExamples {
 		borders = append(borders, ui.VBox(
-			newCornerSample(example.label()).ID(example.id).Style("demo-"+example.id),
+			cornerSample(example.label(), example.id),
 			ui.Label(example.label()).WrapMode(gui.WrapWordChar).MaxWidth(240),
 		).CrossAlign(layout.CrossCenter))
 	}
@@ -67,8 +67,8 @@ func (d *graphicsDemo) view() ui.View {
 		section(resource.CornerTitle(),
 			ui.Label(resource.CornerHint()).WrapMode(gui.WrapWordChar).Style(modern.MutedText),
 			ui.HWrap(
-				ui.VBox(newCornerSample(resource.CornerTitle()).ID("corner-first").Style("demo-corner-first"), ui.Label("24 / 4 / 24 / 4 DIP")).CrossAlign(layout.CrossCenter),
-				ui.VBox(newCornerSample(resource.CornerTitle()).ID("corner-second").Style("demo-corner-second"), ui.Label("4 / 24 / 4 / 24 DIP")).CrossAlign(layout.CrossCenter),
+				ui.VBox(cornerSample(resource.CornerTitle(), "corner-first"), ui.Label("24 / 4 / 24 / 4 DIP")).CrossAlign(layout.CrossCenter),
+				ui.VBox(cornerSample(resource.CornerTitle(), "corner-second"), ui.Label("4 / 24 / 4 / 24 DIP")).CrossAlign(layout.CrossCenter),
 			).Spacing(20).LineSpacing(16)),
 		section(resource.BorderTitle(),
 			ui.Label(resource.BorderHint()).WrapMode(gui.WrapWordChar).Style(modern.MutedText),
@@ -102,8 +102,8 @@ func (d *graphicsDemo) view() ui.View {
 	)
 }
 
-// Shadow space is owned by this sample, inside its normal rectangular clip.
-// Both shadow and body use the same resolved style and native Painter backend.
+// The parent reserves spacing. The sample itself reports the visual extent
+// of its shadow independently of the space allocated for the box.
 type cornerSampleWidget struct {
 	gui.WidgetBase
 	label string
@@ -113,19 +113,17 @@ func (w *cornerSampleWidget) Measure(c layout.Constraint) layout.Measurement {
 	if !w.Visible() {
 		return layout.Measurement{}
 	}
-	return layout.Measured(c.Clamp(geometry.Size{Width: 240, Height: 136}))
+	return layout.Measured(c.Clamp(geometry.Size{Width: 200, Height: 96}))
+}
+
+func (w *cornerSampleWidget) PaintBounds() geometry.Rectangle {
+	return gui.StyledBoxBounds(w.WidgetBase.PaintBounds(), gui.WidgetStyle(w, "widget", ""))
 }
 
 func (w *cornerSampleWidget) Paint(p gui.Painter) {
 	s := gui.WidgetStyle(w, "widget", "")
-	rect := geometry.Rectangle{Size: w.Rect().Size}.Inset(20)
-	if rect.Width <= 0 || rect.Height <= 0 {
-		return
-	}
-	radius, _ := s.CornerRadius()
-	if shadow, ok := s.Shadow(); ok && shadow.Color != nil {
-		p.DrawBoxShadow(rect, radius, graphics.BoxShadow{Color: graphics.ColorOf(shadow.Color), Offset: shadow.Offset, BlurRadius: shadow.BlurRadius, SpreadRadius: shadow.SpreadRadius})
-	}
+	rect := geometry.Rectangle{Size: w.Rect().Size}
+	gui.PaintStyledShadow(p, rect, s)
 	gui.PaintStyledBox(p, rect, s)
 }
 
@@ -141,10 +139,10 @@ type cornerSampleView struct {
 	label string
 }
 
-func newCornerSample(label string) *cornerSampleView {
+func cornerSample(label, id string) ui.View {
 	v := &cornerSampleView{label: label}
 	v.Self = v
-	return v
+	return ui.VBox(v.ID(id).Style("demo-" + id)).Padding(20)
 }
 func (*cornerSampleView) Mount(ui.BuildContext) gui.Widget { return new(cornerSampleWidget) }
 func (v *cornerSampleView) Update(_ ui.BuildContext, w gui.Widget) {

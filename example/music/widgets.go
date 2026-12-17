@@ -265,6 +265,12 @@ func newSeekWidget() *seekWidget {
 // seekInset keeps the enlarged knob inside the widget at either end.
 const seekInset = 8
 
+// Allow the thumb shadow at either endpoint, including its six-DIP blur
+// extent and one-DIP downward offset, even in a short allocation.
+func (w *seekWidget) PaintBounds() geometry.Rectangle {
+	return w.WidgetBase.PaintBounds().Inset(-14)
+}
+
 func (w *seekWidget) Paint(p gui.Painter) {
 	size := w.Rect().Size
 	if w.m == nil || size.Width <= 2*seekInset || size.Height <= 0 {
