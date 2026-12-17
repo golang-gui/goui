@@ -84,6 +84,24 @@ func CTFontCopyPostScriptName(font CTFontRef) string {
 	return CFStringToString(name)
 }
 
+func CTFontManagerCreateFontDescriptorsFromURL(url CFURLRef) CFArrayRef {
+	return fnCTFontManagerCreateFontDescriptorsFromURL(url)
+}
+
+func CTFontCopyDefaultCascadeListForLanguages(font CTFontRef, languages CFArrayRef) CFArrayRef {
+	return fnCTFontCopyDefaultCascadeListForLanguages(font, languages)
+}
+
+func CTFontCopyFontDescriptor(font CTFontRef) CTFontDescriptorRef {
+	return fnCTFontCopyFontDescriptor(font)
+}
+
+func CTFontDescriptorCreateCopyWithAttributes(desc CTFontDescriptorRef, attrs CFDictionaryRef) CTFontDescriptorRef {
+	return fnCTFontDescriptorCreateCopyWithAttributes(desc, attrs)
+}
+
+func CTFontCopyTraits(font CTFontRef) CFDictionaryRef { return fnCTFontCopyTraits(font) }
+
 // CTFontDescriptor
 
 type CTFontDescriptorRef = CFTypeRef
@@ -469,6 +487,7 @@ var (
 	KCTParagraphStyleAttributeName             CFStringRef
 	KCTUnderlineStyleAttributeName             CFStringRef
 	KCTStrikethroughStyleAttributeName         CFStringRef
+	KCTFontCascadeListAttribute                CFStringRef
 	KCTFontFamilyNameAttribute                 CFStringRef
 	KCTFontSizeAttribute                       CFStringRef
 	KCTFontTraitsAttribute                     CFStringRef
@@ -487,6 +506,7 @@ var constants = []utils.Constant{
 	utils.Const[CFStringRef]{Name: "kCTParagraphStyleAttributeName", PVar: &KCTParagraphStyleAttributeName},
 	utils.Const[CFStringRef]{Name: "kCTUnderlineStyleAttributeName", PVar: &KCTUnderlineStyleAttributeName},
 	utils.Const[CFStringRef]{Name: "kCTStrikethroughStyleAttributeName", PVar: &KCTStrikethroughStyleAttributeName},
+	utils.Const[CFStringRef]{Name: "kCTFontCascadeListAttribute", PVar: &KCTFontCascadeListAttribute},
 	utils.Const[CFStringRef]{Name: "kCTFontFamilyNameAttribute", PVar: &KCTFontFamilyNameAttribute},
 	utils.Const[CFStringRef]{Name: "kCTFontSizeAttribute", PVar: &KCTFontSizeAttribute},
 	utils.Const[CFStringRef]{Name: "kCTFontTraitsAttribute", PVar: &KCTFontTraitsAttribute},
@@ -498,6 +518,11 @@ var constants = []utils.Constant{
 
 var functions = []utils.Function{
 	{Name: "CTRunDelegateCreate", PFunc: &fnCTRunDelegateCreate},
+	{Name: "CTFontManagerCreateFontDescriptorsFromURL", PFunc: &fnCTFontManagerCreateFontDescriptorsFromURL},
+	{Name: "CTFontCopyDefaultCascadeListForLanguages", PFunc: &fnCTFontCopyDefaultCascadeListForLanguages},
+	{Name: "CTFontCopyFontDescriptor", PFunc: &fnCTFontCopyFontDescriptor},
+	{Name: "CTFontDescriptorCreateCopyWithAttributes", PFunc: &fnCTFontDescriptorCreateCopyWithAttributes},
+	{Name: "CTFontCopyTraits", PFunc: &fnCTFontCopyTraits},
 	{Name: "CTFontCreateWithName", PFunc: &fnCTFontCreateWithName},
 	{Name: "CTFontCreateWithFontDescriptor", PFunc: &fnCTFontCreateWithFontDescriptor},
 	{Name: "CTFontGetAscent", PFunc: &fnCTFontGetAscent},
@@ -553,17 +578,22 @@ var functions = []utils.Function{
 }
 
 var (
-	fnCTRunDelegateCreate            func(*CTRunDelegateCallbacks, unsafe.Pointer) CTRunDelegateRef
-	fnCTFontCreateWithName           func(name CFStringRef, size CGFloat, matrix *CGAffineTransform) CTFontRef
-	fnCTFontCreateWithFontDescriptor func(descriptor CTFontDescriptorRef, size CGFloat, matrix *CGAffineTransform) CTFontRef
-	fnCTFontGetAscent                func(font CTFontRef) CGFloat
-	fnCTFontGetDescent               func(font CTFontRef) CGFloat
-	fnCTFontGetLeading               func(font CTFontRef) CGFloat
-	fnCTFontGetUnderlinePosition     func(font CTFontRef) CGFloat
-	fnCTFontGetUnderlineThickness    func(font CTFontRef) CGFloat
-	fnCTFontGetSize                  func(font CTFontRef) CGFloat
-	fnCTFontCopyFamilyName           func(font CTFontRef) CFStringRef
-	fnCTFontCopyPostScriptName       func(font CTFontRef) CFStringRef
+	fnCTRunDelegateCreate                       func(*CTRunDelegateCallbacks, unsafe.Pointer) CTRunDelegateRef
+	fnCTFontManagerCreateFontDescriptorsFromURL func(url CFURLRef) CFArrayRef
+	fnCTFontCopyDefaultCascadeListForLanguages  func(CTFontRef, CFArrayRef) CFArrayRef
+	fnCTFontCopyFontDescriptor                  func(font CTFontRef) CTFontDescriptorRef
+	fnCTFontDescriptorCreateCopyWithAttributes  func(desc CTFontDescriptorRef, attrs CFDictionaryRef) CTFontDescriptorRef
+	fnCTFontCopyTraits                          func(font CTFontRef) CFDictionaryRef
+	fnCTFontCreateWithName                      func(name CFStringRef, size CGFloat, matrix *CGAffineTransform) CTFontRef
+	fnCTFontCreateWithFontDescriptor            func(descriptor CTFontDescriptorRef, size CGFloat, matrix *CGAffineTransform) CTFontRef
+	fnCTFontGetAscent                           func(font CTFontRef) CGFloat
+	fnCTFontGetDescent                          func(font CTFontRef) CGFloat
+	fnCTFontGetLeading                          func(font CTFontRef) CGFloat
+	fnCTFontGetUnderlinePosition                func(font CTFontRef) CGFloat
+	fnCTFontGetUnderlineThickness               func(font CTFontRef) CGFloat
+	fnCTFontGetSize                             func(font CTFontRef) CGFloat
+	fnCTFontCopyFamilyName                      func(font CTFontRef) CFStringRef
+	fnCTFontCopyPostScriptName                  func(font CTFontRef) CFStringRef
 
 	fnCTFontDescriptorCreateWithAttributes  func(attributes CFDictionaryRef) CTFontDescriptorRef
 	fnCTFontDescriptorCreateWithNameAndSize func(name CFStringRef, size CGFloat) CTFontDescriptorRef

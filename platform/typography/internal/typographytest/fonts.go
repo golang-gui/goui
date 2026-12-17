@@ -17,9 +17,7 @@ import (
 
 var fixtureDirectory string
 
-// Main retains registered files until every test/layout is finished. CoreText
-// registration is process-wide: a per-test TempDir can disappear while a later
-// test still resolves that registered PostScript name.
+// 共享字体夹具在最后一份原生布局和字体集合释放后统一删除。
 func Main(m *testing.M) int {
 	dir, err := os.MkdirTemp("", "goui-typography-fonts-")
 	if err != nil {
