@@ -131,7 +131,7 @@ type surfaceBase struct {
 	cursorPosition geometry.Point       // last client-local pointer position for chrome queries
 	cursorInside   bool
 	destroyed      bool
-	destroyPending bool        // resource cleanup waits for a reentered frame to finish
+	destroyPending bool        // resource cleanup waits for active frames and lifecycle callbacks
 	inputBlocked   bool        // private host input boundary during an owned native dialog
 	modalTarget    ModalTarget // the modal element intercepting this host's input; nil when none
 	popoversShown  uint64      // changes whenever an owned surface is shown
@@ -342,7 +342,7 @@ func (w *surfaceBase) SetWidget(widget Widget) {
 	if host := w.managed(); host != nil && host.chrome != nil {
 		host.chrome.invalidateGeometry()
 	}
-	w.replaceContent(w.owner(), &w.root, widget, func() bool { return !w.destroyed })
+	w.replaceContent(w.owner(), &w.root, widget)
 	if w.destroyed || w.contentEdit != nil {
 		return
 	}
@@ -373,7 +373,7 @@ func (w *surfaceBase) Destroy() {
 }
 
 func (w *surfaceBase) finishDestroy() {
-	if !w.destroyPending || w.framePainting || w.shared != nil && w.shared.transitioning {
+	if !w.destroyPending || w.lifecycleDepth != 0 || w.framePainting || w.shared != nil && w.shared.transitioning {
 		return
 	}
 	for p := range w.ownedPopovers {

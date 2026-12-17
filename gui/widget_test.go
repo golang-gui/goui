@@ -2071,3 +2071,100 @@ func TestWidgetMappingDetachOnAdd(t *testing.T) {
 		t.Fatal("映射回调未能移除新挂入的控件")
 	}
 }
+
+func TestWidgetLifecycleDestroyDuringUnmap(t *testing.T) {
+	for _, hide := range []bool{false, true} {
+		win := testWindowWithSurface(&window{})
+		win.observeVisibility(true)
+		root, child := newTestWidget(), newTestWidget()
+		root.AddChild(child)
+		win.SetWidget(root)
+		var calls []string
+		child.ConnectUnmap(func() {
+			calls = append(calls, "child exit")
+			win.Destroy()
+			if win.Widget() != root || child.Root() != win || child.Destroyed() {
+				t.Error("退出回调结束前已释放宿主或控件")
+			}
+		})
+		root.ConnectUnmap(func() { calls = append(calls, "root exit") })
+		child.ConnectUnmount(func() {
+			calls = append(calls, "child detach")
+			if child.Root() != win || child.Parent() != root {
+				t.Error("子控件卸载期间失去宿主")
+			}
+		})
+		root.ConnectUnmount(func() {
+			calls = append(calls, "root detach")
+			if root.Root() != win {
+				t.Error("根控件卸载期间失去宿主")
+			}
+		})
+		if hide {
+			root.SetVisible(false)
+		} else {
+			win.SetWidget(nil)
+		}
+		assertStrings(t, calls, []string{"child exit", "root exit", "child detach", "root detach"})
+		for _, w := range []*testWidget{root, child} {
+			if !w.Destroyed() || w.self != nil || IsMapped(w) || w.Root() != nil || w.Parent() != nil {
+				t.Fatal("窗口销毁后控件或映射残留")
+			}
+		}
+	}
+}
+
+func TestWidgetLifecycleDestroyDuringMount(t *testing.T) {
+	for _, atMap := range []bool{false, true} {
+		win := testWindowWithSurface(&window{})
+		win.observeVisibility(true)
+		root, child := newTestWidget(), newTestWidget()
+		root.AddChild(child)
+		kill := func() {
+			win.Destroy()
+			if root.Root() != win || root.Destroyed() {
+				t.Error("正在挂载时提前释放宿主")
+			}
+		}
+		if atMap {
+			root.ConnectMap(kill)
+		} else {
+			root.ConnectMount(kill)
+		}
+		child.ConnectMount(func() {
+			if !atMap {
+				t.Error("宿主销毁后继续挂载")
+			}
+		})
+		child.ConnectMap(func() { t.Error("宿主销毁后继续映射") })
+		root.ConnectMap(func() { t.Error("宿主销毁后仍通知映射") })
+		win.SetWidget(root)
+		if !child.Destroyed() || !root.Destroyed() || IsMapped(child) || IsMapped(root) {
+			t.Error("清理未完成")
+		}
+	}
+}
+
+func TestWidgetLifecycleDestroySelfDuringUnmount(t *testing.T) {
+	win := testWindowWithSurface(&window{})
+	defer win.Destroy()
+	win.observeVisibility(true)
+	parent, child := newTestWidget(), newTestWidget()
+	parent.AddChild(child)
+	win.SetWidget(parent)
+	parent.ConnectUnmap(func() { parent.destroy(parent) })
+	child.ConnectUnmount(func() {
+		if child.Root() != win || child.Parent() != parent {
+			t.Fatal("销毁打断子控件卸载")
+		}
+	})
+	parent.ConnectUnmount(func() {
+		if parent.Root() != win || !parent.Destroyed() {
+			t.Fatal("最终销毁必须先标记，再等待卸载回调退出")
+		}
+	})
+	win.SetWidget(nil)
+	if !child.Destroyed() || child.self != nil || child.Parent() != nil || parent.Root() != nil {
+		t.Fatal("销毁后仍有挂载关系")
+	}
+}

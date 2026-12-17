@@ -382,3 +382,21 @@ func TestSurfaceContentTransferOnMap(t *testing.T) {
 		t.Fatal("初次映射回调跨宿主移交失败")
 	}
 }
+
+func TestSurfaceContentTransferSourceClosing(t *testing.T) {
+	from, to := testWindowWithSurface(&window{}), testWindowWithSurface(&window{})
+	defer to.Destroy()
+	from.observeVisibility(true)
+	to.observeVisibility(true)
+	w := newTestWidget()
+	w.ConnectUnmap(from.Destroy)
+	w.ConnectMap(func() {
+		if w.Root() == from {
+			to.SetWidget(w)
+		}
+	})
+	from.SetWidget(w)
+	if !w.Destroyed() || w.Root() != nil || IsMapped(w) || to.Widget() != nil {
+		t.Fatal("源宿主在移交期间销毁，仍把内容转移到了目标宿主")
+	}
+}

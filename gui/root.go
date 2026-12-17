@@ -52,6 +52,7 @@ type paintRequester interface {
 // frame, input, drag-and-drop and the current native surface. Each host embeds
 // its own instance; native window and popover policy remains in those hosts.
 type rootBase struct {
+	lifecycleDepth int
 	contentEdit    *contentEdit
 	contextChanged signal.Signal0     // logical ancestry, enablement and modal context
 	overlays       []*popover         // visible roots sharing this actual drawing target
@@ -128,6 +129,49 @@ func (b *rootBase) Transparent() bool { return b.transparent }
 // FocusedWidget returns the widget holding keyboard focus, or nil.
 func (b *rootBase) FocusedWidget() Widget { return b.focusedWidget }
 
+// Keep the old host and its drawing resources available through synchronous
+// widget callbacks. Destruction still revokes new work immediately.
+type widgetLifecycle struct {
+	surface *surfaceBase
+	popup   *popover
+}
+
+func beginWidgetLifecycle(root Root) widgetLifecycle {
+	if p, ok := root.(*popover); ok {
+		p.lifecycleDepth++
+		return widgetLifecycle{popup: p}
+	}
+	w := surfaceCore(root)
+	if w != nil {
+		w.lifecycleDepth++
+	}
+	return widgetLifecycle{surface: w}
+}
+
+func (l widgetLifecycle) end() {
+	if p := l.popup; p != nil {
+		p.lifecycleDepth--
+		if p.lifecycleDepth == 0 {
+			p.finishRelease()
+		}
+	}
+	if w := l.surface; w != nil {
+		w.lifecycleDepth--
+		if w.lifecycleDepth == 0 {
+			w.finishDestroy()
+		}
+	}
+}
+
+func rootClosing(root Root) bool {
+	if p, ok := root.(*popover); ok {
+		owner := surfaceCore(p.owner)
+		return p.destroyed || p.releasePending || owner != nil && owner.destroyed
+	}
+	w := surfaceCore(root)
+	return w != nil && w.destroyed
+}
+
 // SetWidget may be called from the old content's Unmap or Unmount. Keep
 // the old binding intact until cleanup finishes, then honor the latest
 // request (including an explicit nil) before mounting anything else.
@@ -137,7 +181,7 @@ type contentEdit struct {
 	pending bool
 }
 
-func (b *rootBase) replaceContent(owner Root, slot *Widget, next Widget, live func() bool) {
+func (b *rootBase) replaceContent(owner Root, slot *Widget, next Widget) {
 	if edit := b.contentEdit; edit != nil {
 		edit.next, edit.pending = next, true
 		return
@@ -145,7 +189,7 @@ func (b *rootBase) replaceContent(owner Root, slot *Widget, next Widget, live fu
 	edit := &contentEdit{slot: slot, next: next, pending: true}
 	b.contentEdit = edit
 	defer func() { b.contentEdit = nil }()
-	for edit.pending && live() {
+	for edit.pending && !rootClosing(owner) {
 		widget := edit.next
 		edit.pending = false
 		if *slot == widget || widget != nil && widget.base().destroyed {
@@ -154,7 +198,7 @@ func (b *rootBase) replaceContent(owner Root, slot *Widget, next Widget, live fu
 		if old := *slot; old != nil && old.Root() == owner {
 			old.base().detachRoot(old)
 		}
-		if !live() {
+		if rootClosing(owner) {
 			return
 		}
 		*slot = nil
@@ -162,7 +206,7 @@ func (b *rootBase) replaceContent(owner Root, slot *Widget, next Widget, live fu
 			continue
 		}
 		// Releasing the source can itself change the destination.
-		if !releaseWidget(widget) || !live() || edit.pending {
+		if !releaseWidget(widget) || rootClosing(owner) || edit.pending {
 			continue
 		}
 		*slot = widget
@@ -178,15 +222,27 @@ func releaseWidget(widget Widget) bool {
 		return false
 	}
 	if root := b.parentRoot; root != nil {
-		if host, ok := root.(interface{ SetWidget(Widget) }); ok && root.Widget() == widget {
-			if owner, ok := root.(interface{ rootState() *rootBase }); ok && owner.rootState().contentEdit != nil {
-				// A transfer from the new content's own Map must complete
-				// synchronously. Its host is already processing SetWidget.
-				edit := owner.rootState().contentEdit
-				b.detachRoot(widget)
-				*edit.slot = nil
-			} else {
-				host.SetWidget(nil)
+		host, ok := root.(interface {
+			SetWidget(Widget)
+			rootState() *rootBase
+		})
+		if !ok || root.Widget() != widget || rootClosing(root) {
+			return false
+		}
+		if edit := host.rootState().contentEdit; edit != nil {
+			// A transfer from the new content's own Map must complete
+			// synchronously. Its host is already processing SetWidget.
+			b.detachRoot(widget)
+			// Destruction owns the outgoing tree until final cleanup,
+			// even if its back-link has already been severed.
+			if rootClosing(root) {
+				return false
+			}
+			*edit.slot = nil
+		} else {
+			host.SetWidget(nil)
+			if rootClosing(root) {
+				return false
 			}
 		}
 	} else if b.parentWidget != nil {

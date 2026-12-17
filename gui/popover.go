@@ -323,7 +323,7 @@ func (p *popover) SetModal(v bool) {
 }
 
 func (p *popover) SetWidget(widget Widget) {
-	if p.destroyed || p.contentEdit == nil && p.widget == widget || widget != nil && widget.base().destroyed {
+	if p.destroyed || p.contentEdit == nil && p.Widget() == widget || widget != nil && widget.base().destroyed {
 		return
 	}
 	owner := surfaceCore(p.owner)
@@ -342,9 +342,8 @@ func (p *popover) SetWidget(widget Widget) {
 	if p.destroyed || p.widget != previous || owner != nil && owner.destroyed {
 		return
 	}
-	live := func() bool { return !p.destroyed && (owner == nil || !owner.destroyed) }
-	p.replaceContent(p, &p.widget, widget, live)
-	if !live() || p.contentEdit != nil {
+	p.replaceContent(p, &p.widget, widget)
+	if rootClosing(p) || p.contentEdit != nil {
 		return
 	}
 	modalChanged(p)
@@ -877,7 +876,7 @@ func (p *popover) releasePresentation() {
 	if p.releasing {
 		return
 	}
-	if p.framePainting || p.paintDepth != 0 || p.mutationDepth != 0 {
+	if p.framePainting || p.paintDepth != 0 || p.mutationDepth != 0 || p.lifecycleDepth != 0 {
 		p.releasePending = true
 		p.suspendFrames()
 		return
@@ -959,7 +958,7 @@ func (p *popover) finishRelease() {
 			owner.finishDestroy()
 		}
 	}()
-	if p.releasePending && !p.framePainting && p.paintDepth == 0 && p.mutationDepth == 0 {
+	if p.releasePending && !p.framePainting && p.paintDepth == 0 && p.mutationDepth == 0 && p.lifecycleDepth == 0 {
 		p.releasePresentation()
 	}
 }
@@ -1563,5 +1562,5 @@ func (p *popover) watchAnchor() {
 }
 
 func (p *popover) transitioning() bool {
-	return p.showing || p.hiding || p.releasing || p.framePainting || p.paintDepth != 0 || p.mutationDepth != 0 || p.shared != nil && p.shared.transitioning
+	return p.showing || p.hiding || p.releasing || p.framePainting || p.paintDepth != 0 || p.mutationDepth != 0 || p.lifecycleDepth != 0 || p.shared != nil && p.shared.transitioning
 }
