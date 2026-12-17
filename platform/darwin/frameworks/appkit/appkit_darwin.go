@@ -1961,6 +1961,7 @@ func initNSWindowDelegate() {
 	NSWindowDelegateClassId.Class = objc.GetClass("NSWindowDelegate")
 	NSWindowDelegateSel.WindowShouldClose = objc.RegisterName("windowShouldClose:")
 	NSWindowDelegateSel.WindowWillClose = objc.RegisterName("windowWillClose:")
+	NSWindowDelegateSel.WindowDidMove = objc.RegisterName("windowDidMove:")
 	NSWindowDelegateSel.WindowDidResize = objc.RegisterName("windowDidResize:")
 	NSWindowDelegateSel.WindowDidBecomeKey = objc.RegisterName("windowDidBecomeKey:")
 	NSWindowDelegateSel.WindowDidResignKey = objc.RegisterName("windowDidResignKey:")
@@ -1983,6 +1984,7 @@ var (
 	NSWindowDelegateSel     struct {
 		WindowShouldClose              objc.SEL
 		WindowWillClose                objc.SEL
+		WindowDidMove                  objc.SEL
 		WindowDidResize                objc.SEL
 		WindowDidBecomeKey             objc.SEL
 		WindowDidResignKey             objc.SEL
@@ -2008,6 +2010,7 @@ type (
 		WindowDidChangeOcclusionState  func(self NSWindowDelegate, notification NSNotification)
 		WindowShouldClose              func(self NSWindowDelegate, sender NSWindow) bool
 		WindowWillClose                func(self NSWindowDelegate, notification NSNotification)
+		WindowDidMove                  func(self NSWindowDelegate, notification NSNotification)
 		WindowDidResize                func(self NSWindowDelegate, notification NSNotification)
 		WindowDidBecomeKey             func(self NSWindowDelegate, notification NSNotification)
 		WindowDidResignKey             func(self NSWindowDelegate, notification NSNotification)
@@ -2043,6 +2046,14 @@ func ImplementNSWindowDelegate(className string, override NSWindowDelegateOverri
 					return override.WindowShouldClose(Cast[NSWindowDelegate](self), Cast[NSWindow](arg))
 				}
 				return true
+			},
+		})
+	}
+	if override.WindowDidMove != nil {
+		methods = append(methods, objc.MethodDef{
+			Cmd: NSWindowDelegateSel.WindowDidMove,
+			Fn: func(self objc.ID, cmd objc.SEL, arg objc.ID) {
+				override.WindowDidMove(Cast[NSWindowDelegate](self), Cast[NSNotification](arg))
 			},
 		})
 	}

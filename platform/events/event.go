@@ -41,6 +41,7 @@ const (
 	NativeGesture
 	SafeArea
 	EditMenuAction
+	WindowMove
 )
 
 type EventHandler func(event Event)

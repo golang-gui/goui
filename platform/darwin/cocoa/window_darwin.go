@@ -50,6 +50,8 @@ type Window struct {
 	closing          bool // AppKit is already inside close; do not call it recursively
 	destroying       bool
 	menuHost         bool
+	clientOrigin     NSPoint
+	originKnown      bool
 
 	parent    common.Window
 	buttons   events.PointerButtons
@@ -160,6 +162,7 @@ func newWindow(size geometry.Size, onEvent events.EventHandler, options common.W
 		// content rect. Place ordinary windows while hidden; later SetPosition
 		// requests override this, and Show must preserve their current position.
 		win.window.Center()
+		win.observeClientOrigin()
 	})
 	return win, nil
 }
@@ -478,6 +481,7 @@ func initWindowClass() (err error) {
 		WindowDidChangeOcclusionState:  windowDidChangeManagement,
 		WindowShouldClose:              windowShouldClose,
 		WindowWillClose:                windowWillClose,
+		WindowDidMove:                  windowDidMove,
 		WindowDidResize:                windowDidResize,
 		WindowDidBecomeKey:             windowDidBecomeKey,
 		WindowDidResignKey:             windowDidResignKey,
@@ -622,6 +626,29 @@ func (w *Window) makeSizeEvent(view NSView) events.SizeEvent {
 	}
 }
 
+// AppKit's frame origin is bottom-left. Our positioning reference is
+// the top-left of the content, which can also move during a resize.
+func (w *Window) observeClientOrigin() {
+	if !w.menuHost || w.closed || !w.window.Valid() {
+		return
+	}
+	content := w.window.ContentRectForFrameRect(w.window.Frame())
+	origin := NSPoint{X: content.Origin.X, Y: content.Origin.Y + content.Size.Height}
+	moved := w.originKnown && w.clientOrigin != origin
+	w.clientOrigin, w.originKnown = origin, true
+	if moved {
+		w.emitEvent(events.WindowMoveEvent{})
+	}
+}
+
+func windowDidMove(self NSWindowDelegate, notification NSNotification) {
+	self.Retain()
+	defer self.Release()
+	if window := windowMap[Cast[NSWindow](notification.Object())]; window != nil {
+		window.observeClientOrigin()
+	}
+}
+
 func windowDidResize(self NSWindowDelegate, notification NSNotification) {
 	self.Retain()
 	defer self.Release()
@@ -633,6 +660,7 @@ func windowDidResize(self NSWindowDelegate, notification NSNotification) {
 			return
 		}
 		window.emitEvent(window.makeSizeEvent(window.view))
+		window.observeClientOrigin()
 	}
 }
 

@@ -46,6 +46,8 @@ type Window struct {
 	parent            common.Window
 	scaleOwner        common.Window // popups share the owner's DIP unit for geometry and input
 	onEvent           events.EventHandler
+	clientOrigin      winapi.POINT
+	originKnown       bool
 	trackingMouse     bool
 	trackingNonClient bool
 	lastPointerX      float32
@@ -189,6 +191,7 @@ func newWindow(size geometry.Size, onEvent events.EventHandler, options common.W
 	}
 	win.touchpad = touchpad
 	runtime.KeepAlive(win)
+	win.observeClientOrigin()
 	return win, nil
 }
 
@@ -476,6 +479,12 @@ func windowProc(hwnd winapi.HWND, message winapi.UINT, wParam winapi.WPARAM, lPa
 		delete(windowMap, hwnd)
 		window.hwnd = 0
 		return winapi.DefWindowProc(hwnd, message, wParam, lParam)
+
+	case winapi.WM_MOVE:
+		// DefWindowProc delivers WM_MOVE after WM_WINDOWPOSCHANGED.
+		// Query the full coordinates instead of the packed 16-bit pair.
+		window.observeClientOrigin()
+		return 0
 
 	case winapi.WM_WINDOWPOSCHANGED:
 		// DefWindowProc applies visibility/size consequences first. Query the
@@ -1575,6 +1584,21 @@ func (w *Window) RequestState(state common.WindowState) error {
 		winapi.ShowWindow(w.hwnd, command)
 	}
 	return nil
+}
+
+func (w *Window) observeClientOrigin() {
+	if w.noActivate || w.closed || w.hwnd == 0 || winapi.IsIconic(w.hwnd) != winapi.FALSE {
+		return
+	}
+	var origin winapi.POINT
+	if winapi.ClientToScreen(w.hwnd, &origin) == winapi.FALSE {
+		return
+	}
+	moved := w.originKnown && w.clientOrigin != origin
+	w.clientOrigin, w.originKnown = origin, true
+	if moved {
+		w.onEvent(events.WindowMoveEvent{})
+	}
 }
 
 func (w *Window) notifyState() {
