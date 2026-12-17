@@ -1137,17 +1137,18 @@ func (w *window) DispatchEvent(event events.Event) error
 
 控件生命周期描述的是 `Widget` 和窗口、控件树、外部资源之间的关系，不等同于 Go 对象被 GC 回收的时机。
 
-基础状态：
+Widget 构造后处于 Detached 状态，正常移除后可以重新挂载。挂载由
+`Root`（窗口、系统 Surface 或 Popover）建立，呈现状态可以在同一次挂载中反复切换。
 
 ```text
-Constructed -> Mounted -> Unmounted
+Detached  -- Mount -->  Mounted / Unmapped  -- Map -->  Mounted / Mapped
+Detached  <- Unmount -- Mounted / Unmapped  <- Unmap -- Mounted / Mapped
 ```
 
-- `Constructed`：控件对象已创建，但尚未进入任何窗口；
-- `Mounted`：控件已经进入某个 `Window` 的控件树；
-- `Unmounted`：控件从窗口控件树移除，但对象仍可复用；
+宿主最终销毁仍归它所有的控件时，`Destroyed()` 从开始最终清理起为真。清理完成后，
+控件没有 Parent、Root 或映射，不能再次挂载。普通卸载保留子树关系和可复用状态。
 
-公开生命周期先使用信号：
+控件通过以下信号观察生命周期。
 
 ```go
 type Widget interface {
@@ -1162,12 +1163,14 @@ type Widget interface {
 
 - `Window.SetWidget(widget)` 或 `container.AddChild(child)` 使控件进入已有窗口时，递归触发 mount 信号；
 - `Window.SetWidget(nil)`、替换 root 或 `container.RemoveChild(child)` 使控件离开窗口时，递归触发 unmount 信号；
-- mount 信号触发时，控件已经接入新 `Root`，`Root()` / `Window()` 返回新宿主，root widget 的 `Parent()` 为 `nil`，普通 child 的 `Parent()` 已经是新 parent；
-- unmount 信号触发时，控件尚未从旧 `Root` 断开，`Root()` / `Window()` 仍然返回旧宿主，`Parent()` 仍然返回当前 parent；信号结束后才清除 root 或 parent 关系；
+- mount 信号触发时，控件已经接入新 `Root`，`Root()` 返回新宿主，仅以 Window 为 Root 时 `Window()` 才返回该窗口。根控件的 `Parent()` 为 `nil`，普通子控件的 `Parent()` 已经是新父控件。
+- unmount 信号触发时，`Root()`、`Window()` 和 `Parent()` 保留旧关系，信号结束后才断开相应连接。
 - mount 顺序是 parent 先于 child，unmount 顺序是 child 先于 parent；
 - root widget 离开窗口时，unmount 信号期间 `Window()` 仍然有效，信号结束后 root widget 的 `Root()` / `Window()` 变为 `nil`，但子树内部 parent/children 关系保持不变；
 - 普通 child 被 `Container.RemoveChild` 移出时，unmount 信号期间 `Parent()` 和 `Window()` 仍然有效，信号结束后该 child 的 `Parent()`、`Root()` 和 `Window()` 变为 `nil`；
-- 同一个 `Root` 内 reparent 不触发 mount/unmount；跨 `Root` reparent 先按旧宿主触发 unmount，再接入新宿主并触发 mount；
+- 同一个 `Root` 内 reparent 不触发 mount/unmount。跨 `Root` 迁移先在旧宿主卸载，再接入新宿主。迁出根内容后，旧宿主不再持有或销毁它。
+- 替换内容期间，在同一宿主回调中重入 `SetWidget` 会登记最新请求，包括 `nil`。当前通知完成后处理该请求，最外层调用返回时替换完成。销毁优先于待处理的挂载。
+- 向正在卸载的树添加控件只建立结构关系，随下次挂载进入宿主。回调中已移交给其他宿主的节点不再由旧树遍历。
 - 这里的 `Window()` 有效表示回调中能取得旧窗口对象，并且框架尚未释放 painter、platform window 等窗口资源，适合断开信号、释放依赖窗口的资源或读取窗口上下文；如果 unmount 发生在 `Window.Destroy()` 流程中，窗口不会继续参与正常绘制，回调不应依赖新的重绘请求一定会执行；
 - 命令式 `Container.RemoveChild` 只表示 detach，不默认 destroy，避免误删仍要复用的控件；
 - `Destroy` 暂不作为公开 `Widget` 方法，窗口销毁和后续 View reconciler 使用 GUI 内部销毁流程清理控件树；
@@ -1178,7 +1181,8 @@ type Widget interface {
 
 - `Visible()` 只读自身设置。`gui.IsVisible(w)` 检查自身及祖先设置，未挂载也可能为真。
 - `gui.IsMapped(w)` 表示已挂载、宿主可见且整条祖先链允许在宿主内呈现。窗口显示或隐藏、Popover 打开或关闭、同一 Root 内移入隐藏容器都可能改变它。
-- Map 在自身 Mount 后触发，Unmap 在自身 Unmount 前触发。回调读取到新映射状态，连接时不补发。映射不保证布局完成或已绘制第一帧。
+- 正常挂载一棵子树时，先完成这棵树的 Mount，再按父先子的顺序发出 Map。退出时先按子先父的顺序发出 Unmap，再按子先父的顺序发出 Unmount。同级保持兄弟顺序。在隐藏宿主中挂载后直接卸载可以没有 Map 和 Unmap。
+- 映射变化先更新受影响的子树，再发送通知。回调读取到新状态。回调改变显隐或移动控件时，以新状态为准，停止派发已经失效的通知。连接时不补发，映射不保证布局完成或已绘制第一帧。
 - 遮挡、零尺寸和滚动裁剪不改变映射。需要判断当前分配和裁剪区域时使用 `gui.IsDrawable`。
 
 控制器生命周期：
@@ -1192,11 +1196,11 @@ type Widget interface {
 
 `Window` 对控件资源生命周期兜底。控件能明确释放的资源应尽早释放；无法确定释放时机的资源，可以连接窗口 `Destroy` 信号或控件 unmount 信号。后续如果 `Image`、`TextInput` 等控件证明需要区分 detach 和最终销毁，再考虑公开 destroy 信号。
 
-窗口销毁顺序：
+窗口销毁请求立即阻止新业务操作。若请求来自生命周期回调，旧宿主和绘制资源保留到当前生命周期操作退出，已完成的退出通知不重复派发。普通窗口销毁依次执行以下步骤。
 
 1. 标记窗口已销毁，并撤销原生命中测试回调；
 2. 触发 `Window.Destroy` 信号，重入 `Destroy` 不重复触发或中断当前通知；
-3. 递归触发控件树 unmount 信号；
+3. 完成剩余控件树的 Unmap 和 Unmount 通知；
 4. 清理 focus、hover path 和 controller 临时状态；
 5. 断开控件树和窗口关系；
 6. 释放输入法、光标和 painter 等窗口资源；
