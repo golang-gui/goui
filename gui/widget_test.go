@@ -1910,3 +1910,111 @@ func TestMapCallbackCanHideParent(t *testing.T) {
 		t.Fatal("回调隐藏父控件后仍处于映射状态")
 	}
 }
+
+func TestWidgetLifecycleTreeOrder(t *testing.T) {
+	win := testWindowWithSurface(&window{})
+	defer win.Destroy()
+	win.observeVisibility(true)
+	var calls []string
+	parent, child, sibling := newTestWidget(), newTestWidget(), newTestWidget()
+	parent.AddChild(child)
+	parent.AddChild(sibling)
+	parent.SetVisible(false)
+	parent.ConnectMount(func() { parent.SetVisible(true) })
+	for i, widget := range []*testWidget{parent, child, sibling} {
+		name := []string{"parent", "child", "sibling"}[i]
+		widget.ConnectMount(func() {
+			if IsMapped(widget) {
+				t.Error("挂载通知尚未完成就映射", name)
+			}
+			calls = append(calls, "mount "+name)
+		})
+		widget.ConnectMap(func() {
+			if !IsMapped(parent) || !IsMapped(child) || !IsMapped(sibling) {
+				t.Error("映射通知前未提交整棵子树")
+			}
+			calls = append(calls, "map "+name)
+		})
+		widget.ConnectUnmap(func() {
+			if IsMapped(parent) || IsMapped(child) || IsMapped(sibling) {
+				t.Error("退出通知前未撤销整棵子树的映射")
+			}
+			calls = append(calls, "unmap "+name)
+		})
+		widget.ConnectUnmount(func() { calls = append(calls, "unmount "+name) })
+	}
+	win.SetWidget(parent)
+	win.SetWidget(nil)
+	assertStrings(t, calls, []string{
+		"mount parent", "mount child", "mount sibling",
+		"map parent", "map child", "map sibling",
+		"unmap child", "unmap sibling", "unmap parent",
+		"unmount child", "unmount sibling", "unmount parent",
+	})
+}
+
+func TestWidgetMappingReentry(t *testing.T) {
+	win := testWindowWithSurface(&window{})
+	defer win.Destroy()
+	root, child, hidden := newTestWidget(), newTestWidget(), newTestWidget()
+	root.AddChild(child)
+	root.AddChild(hidden)
+	hidden.SetVisible(false)
+	win.SetWidget(root)
+	first := true
+	var calls []string
+	root.ConnectMap(func() {
+		if first {
+			first = false
+			root.SetVisible(false)
+			root.SetVisible(true)
+		}
+	})
+	root.ConnectMap(func() { calls = append(calls, "root") })
+	child.ConnectMap(func() {
+		calls = append(calls, "child")
+		hidden.AddChild(child)
+	})
+	child.ConnectUnmap(func() { calls = append(calls, "exit") })
+	win.observeVisibility(true)
+	assertStrings(t, calls, []string{"root", "child", "exit"})
+	if child.Parent() != hidden || IsMapped(child) || IsVisible(child) {
+		t.Fatal("回调移入隐藏区域后仍映射")
+	}
+}
+
+func TestWidgetMappingMoveOnInitialMount(t *testing.T) {
+	win := testWindowWithSurface(&window{})
+	defer win.Destroy()
+	win.observeVisibility(true)
+	root, child, hidden := newTestWidget(), newTestWidget(), newTestWidget()
+	root.AddChild(child)
+	root.AddChild(hidden)
+	hidden.SetVisible(false)
+	child.ConnectMap(func() { hidden.AddChild(child) })
+	win.SetWidget(root)
+	if child.Parent() != hidden || IsMapped(child) || IsVisible(child) {
+		t.Fatal("首次映射时移入隐藏父控件后仍映射")
+	}
+}
+
+func TestWidgetMappingUnmapReentry(t *testing.T) {
+	win := testWindowWithSurface(&window{})
+	defer win.Destroy()
+	win.observeVisibility(true)
+	root, child, sibling, extra := newTestWidget(), newTestWidget(), newTestWidget(), newTestWidget()
+	root.AddChild(child)
+	root.AddChild(sibling)
+	win.SetWidget(root)
+	var calls []string
+	root.ConnectUnmap(func() { calls = append(calls, "parent") })
+	sibling.ConnectUnmap(func() { calls = append(calls, "sibling") })
+	child.ConnectUnmap(func() {
+		sibling.AddChild(extra)
+		root.RemoveChild(sibling)
+	})
+	extra.ConnectMap(func() { t.Error("退出期间不应临时映射新控件") })
+	sibling.ConnectUnmount(func() { calls = append(calls, "unmount") })
+	root.SetVisible(false)
+	assertStrings(t, calls, []string{"sibling", "unmount", "parent"})
+}
