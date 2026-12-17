@@ -827,3 +827,43 @@ func TestSharedPopoverInputBelongsToOccurrence(t *testing.T) {
 		t.Fatal("隐藏后仍收到焦点信号")
 	}
 }
+
+func TestSharedPopoverDoesNotReclaimTransferredContent(t *testing.T) {
+	_, _, makePopup := transientFixture(t)
+	p := makePopup(nil)
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	p.Hide()
+	w := testWindowWithSurface(&window{})
+	defer w.Destroy()
+	content := p.Widget()
+	w.SetWidget(content)
+	if p.Widget() != nil || p.slot.popup.Widget() != nil {
+		t.Error("缓存仍持有移出的内容")
+	}
+	_ = p.Show()
+	if w.Widget() != content || content.Root() != w {
+		t.Error("重开浮层夺回了窗口内容")
+	}
+}
+
+func TestSharedPopoverExplicitContentTransfer(t *testing.T) {
+	_, _, makePopup := transientFixture(t)
+	p := makePopup(nil)
+	w := testWindowWithSurface(&window{})
+	defer w.Destroy()
+	content := newTestWidget()
+	content.SetMinSize(geometry.Size{Width: 100, Height: 50})
+	w.SetWidget(content)
+	p.SetWidget(content)
+	if p.Widget() != content || content.Root() != w {
+		t.Fatal("显式内容在首次显示之前丢失或提前迁移")
+	}
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	if w.Widget() != nil || content.Root() != p.slot.popup || !IsMapped(content) {
+		t.Fatal("显示时未移交显式指定的内容")
+	}
+}

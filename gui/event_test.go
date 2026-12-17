@@ -288,7 +288,7 @@ func TestEventDispatcherTabDecorationTree(t *testing.T) {
 	win := testWindowWithSurface(&window{})
 	decoration := newTestWidget()
 	decoration.SetFocusable(true)
-	adoptWidget(decoration, win)
+	decoration.attachRoot(win, decoration)
 	win.dispatcher.decoration = decoration
 	_ = win.DispatchEvent(shortcutPress(events.KeyTab, 0))
 	if win.FocusedWidget() != decoration || !decoration.Focused() {

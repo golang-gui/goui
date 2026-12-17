@@ -52,6 +52,7 @@ type paintRequester interface {
 // frame, input, drag-and-drop and the current native surface. Each host embeds
 // its own instance; native window and popover policy remains in those hosts.
 type rootBase struct {
+	contentEdit    *contentEdit
 	contextChanged signal.Signal0     // logical ancestry, enablement and modal context
 	overlays       []*popover         // visible roots sharing this actual drawing target
 	shared         *sharedPopoverSlot // one child presentation cache per actual host
@@ -127,21 +128,71 @@ func (b *rootBase) Transparent() bool { return b.transparent }
 // FocusedWidget returns the widget holding keyboard focus, or nil.
 func (b *rootBase) FocusedWidget() Widget { return b.focusedWidget }
 
-// adoptWidget migrates widget into newRoot: it emits the unmount notification
-// on the old root, clears the old root's focus if the widget subtree holds it,
-// detaches the widget from its previous parent chain and mounts it under
-// newRoot. window.SetWidget and popover.SetWidget share this migration
-// semantics.
-func adoptWidget(widget Widget, newRoot Root) {
-	oldRoot := widget.Root()
-	if oldRoot != nil {
-		widget.base().emitUnmountSubtree(widget)
-		if h, ok := oldRoot.(EventTarget); ok && focusWithin(h, widget.base()) {
-			clearSubtreeFocus(h, widget.base())
-		}
+// SetWidget may be called from the old content's Unmap or Unmount. Keep
+// the old binding intact until cleanup finishes, then honor the latest
+// request (including an explicit nil) before mounting anything else.
+type contentEdit struct {
+	slot    *Widget
+	next    Widget
+	pending bool
+}
+
+func (b *rootBase) replaceContent(owner Root, slot *Widget, next Widget, live func() bool) {
+	if edit := b.contentEdit; edit != nil {
+		edit.next, edit.pending = next, true
+		return
 	}
-	widget.base().detach(widget)
-	widget.base().attachRoot(newRoot, widget)
+	edit := &contentEdit{slot: slot, next: next, pending: true}
+	b.contentEdit = edit
+	defer func() { b.contentEdit = nil }()
+	for edit.pending && live() {
+		widget := edit.next
+		edit.pending = false
+		if *slot == widget || widget != nil && widget.base().destroyed {
+			continue
+		}
+		if old := *slot; old != nil && old.Root() == owner {
+			old.base().detachRoot(old)
+		}
+		if !live() {
+			return
+		}
+		*slot = nil
+		if edit.pending || widget == nil {
+			continue
+		}
+		// Releasing the source can itself change the destination.
+		if !releaseWidget(widget) || !live() || edit.pending {
+			continue
+		}
+		*slot = widget
+		widget.base().attachRoot(owner, widget)
+	}
+}
+
+// Release both ends of an existing content binding. Auxiliary trees (for
+// example window controls) never own the host's public content slot.
+func releaseWidget(widget Widget) bool {
+	b := widget.base()
+	if b.destroyed || b.unmounting || b.reparenting {
+		return false
+	}
+	if root := b.parentRoot; root != nil {
+		if host, ok := root.(interface{ SetWidget(Widget) }); ok && root.Widget() == widget {
+			if owner, ok := root.(interface{ rootState() *rootBase }); ok && owner.rootState().contentEdit != nil {
+				// A transfer from the new content's own Map must complete
+				// synchronously. Its host is already processing SetWidget.
+				edit := owner.rootState().contentEdit
+				b.detachRoot(widget)
+				*edit.slot = nil
+			} else {
+				host.SetWidget(nil)
+			}
+		}
+	} else if b.parentWidget != nil {
+		b.setParent(widget, nil)
+	}
+	return !b.destroyed && b.parentRoot == nil && b.parentWidget == nil
 }
 
 // requestLayout schedules a relayout of the next frame.

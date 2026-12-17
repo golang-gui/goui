@@ -302,3 +302,83 @@ func TestSurfacePopoverPresentationCreationOptions(t *testing.T) {
 	}
 	host.Destroy()
 }
+
+func TestSurfaceContentOwnershipTransfer(t *testing.T) {
+	for _, intoContainer := range []bool{false, true} {
+		from := testWindowWithSurface(&window{})
+		to := newSystemSurface(&application{})
+		to.claimed = true
+		from.observeVisibility(true)
+		to.observeVisibility(true)
+		child, parent := newTestWidget(), newTestWidget()
+		from.SetWidget(child)
+		if intoContainer {
+			to.SetWidget(parent)
+			parent.AddChild(child)
+		} else {
+			to.SetWidget(child)
+		}
+		if from.Widget() != nil || child.Root() != to || !IsMapped(child) {
+			t.Error("迁移后根内容归属错误", intoContainer)
+		}
+		from.Destroy()
+		if child.Destroyed() || child.Root() != to || !IsMapped(child) {
+			t.Error("原宿主销毁影响已迁出的控件", intoContainer)
+		}
+		to.Destroy()
+	}
+}
+
+func TestRootSetWidgetReentry(t *testing.T) {
+	for _, pop := range []bool{false, true} {
+		var host interface {
+			Root
+			SetWidget(Widget)
+			Destroy()
+		}
+		if pop {
+			host = &popover{visible: true}
+		} else {
+			win := testWindowWithSurface(&window{})
+			win.observeVisibility(true)
+			host = win
+		}
+		first, obsolete, last := newTestWidget(), newTestWidget(), newTestWidget()
+		host.SetWidget(first)
+		first.ConnectUnmap(func() { host.SetWidget(last) })
+		first.ConnectUnmount(func() {
+			if first.Root() != host {
+				t.Error("旧根控件过早断开")
+			}
+		})
+		obsolete.ConnectMount(func() { t.Error("过期请求不应挂载") })
+		host.SetWidget(obsolete)
+		if host.Widget() != last || last.Root() != host || !IsMapped(last) || obsolete.Root() != nil || first.Root() != nil {
+			t.Error("重入换根未保留最新内容", pop)
+		}
+		last.ConnectUnmount(func() { host.SetWidget(nil) })
+		host.SetWidget(obsolete)
+		if host.Widget() != nil || obsolete.Root() != nil || last.Root() != nil {
+			t.Error("重入清空未生效", pop)
+		}
+		host.Destroy()
+	}
+}
+
+func TestSurfaceContentTransferOnMap(t *testing.T) {
+	a, b := testWindowWithSurface(&window{}), testWindowWithSurface(&window{})
+	defer a.Destroy()
+	defer b.Destroy()
+	a.observeVisibility(true)
+	b.observeVisibility(true)
+	widget := newTestWidget()
+	widget.ConnectMap(func() {
+		if widget.Root() == a {
+			b.SetWidget(widget)
+		}
+	})
+	a.SetWidget(widget)
+	if a.Widget() != nil || b.Widget() != widget || widget.Root() != b || !IsMapped(widget) {
+		t.Fatal("初次映射回调跨宿主移交失败")
+	}
+}
