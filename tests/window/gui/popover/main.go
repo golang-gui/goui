@@ -3,6 +3,11 @@
 // 启动：go run ./tests/window/gui/popover；-auto 通过正常 DispatchEvent 验证后退出。
 // -host-presentation auto|native|overlay 设置宿主默认偏好；
 // -presentation auto|overlay|native 选择自动验证的面板偏好；-scale 1.25 验证关联缩放。
+// -move 仅用于桌面。选好 -presentation 后启动，点击 Keep open，再拖动系统标题栏。
+// 面板应一直贴着按钮下方，宿主移动计数增加；点击标题栏但不移动时，Windows/macOS
+// 原生装饰按下计数增加。X11 窗口管理器独占标题栏时无按下通知。分别打开顶层菜单、
+// 下拉框再拖动，它们应关闭，常驻面板保留。关闭窗口复位。-move -auto 通过真实
+// Window.SetPosition 移动本窗口，限时检查通知、菜单和下拉关闭；手动核对实际画面。
 // -bare 使用默认无装饰表面。面板控件之间的留白应露出底层，菜单与下拉仍有独立外观。
 // 初始：Auto/Overlay/Native 面板按钮、顶层菜单和 DropDown，面板内也有菜单、下拉和输入框。
 // 操作与预期：
@@ -66,7 +71,9 @@ type scenario struct {
 	status                                    *gui.Label
 	input                                     *gui.TextInput
 	count, background, frames, step           int
-	auto, bare                                bool
+	auto, bare, move                          bool
+	moveAnchor                                *gui.Button
+	moves, presses                            int
 	timer                                     *gui.Timer
 	deadline                                  time.Time
 	old                                       gui.PopoverTarget
@@ -77,6 +84,7 @@ type scenario struct {
 
 func main() {
 	auto := flag.Bool("auto", false, "自动派发普通输入并退出")
+	move := flag.Bool("move", false, "验证桌面窗口移动和原生标题栏按下")
 	bare := flag.Bool("bare", false, "使用无装饰的透明表面")
 	presentation := flag.String("presentation", "auto", "自动验证的面板偏好：auto、overlay 或 native")
 	hostPresentation := flag.String("host-presentation", "auto", "宿主默认偏好：auto、overlay 或 native")
@@ -88,7 +96,7 @@ func main() {
 	}
 	app, err := gui.NewApplication("org.golanggui.PopoverPresentations")
 	must(err)
-	s := &scenario{app: app, auto: *auto, bare: *bare, deadline: time.Now().Add(15 * time.Second), requested: mode, hostPresentation: hostMode, scale: float32(*scale)}
+	s := &scenario{app: app, auto: *auto, move: *move, bare: *bare, deadline: time.Now().Add(15 * time.Second), requested: mode, hostPresentation: hostMode, scale: float32(*scale)}
 	app.SetStyleSheet(modern.Sheet(modern.Options{}))
 	app.ConnectActivate(func() {
 		if s.host != nil {
@@ -100,6 +108,10 @@ func main() {
 			s.host, err = app.NewWindow(&gui.WindowOptions{Size: geometry.Size{Width: 760, Height: 650}, PopoverPresentation: hostMode})
 		}
 		must(err)
+		if s.move {
+			_, desktop := s.host.(gui.Window)
+			require(desktop, "-move 需要桌面窗口")
+		}
 		s.build()
 		s.host.ConnectAfterPaint(func(gui.Painter, geometry.Rectangle) { s.frames++ })
 		if w, ok := s.host.(gui.Window); ok {
@@ -108,7 +120,11 @@ func main() {
 		}
 		if s.auto {
 			s.timer = app.NewTimer()
-			s.timer.ConnectTimeout(s.tick)
+			if s.move {
+				s.verifyMoves(s.host.(gui.Window))
+			} else {
+				s.timer.ConnectTimeout(s.tick)
+			}
 			must(s.timer.Start(20 * time.Millisecond))
 		}
 	})
@@ -181,6 +197,10 @@ func (s *scenario) build() {
 	root.AddChild(button("Background action", func() { s.background++; s.update() }))
 	root.AddChild(gui.NewLabel("Outside presses dismiss the modal panel without clicking the background."))
 	root.AddChild(s.status)
+	if s.move {
+		s.moveAnchor = button("Keep open", s.openMovePanel)
+		root.AddChild(s.moveAnchor)
+	}
 	scroll := gui.NewScrollView()
 	rows := gui.NewLinearBox(layout.DirectionVertical)
 	rows.SetSpacing(8)
