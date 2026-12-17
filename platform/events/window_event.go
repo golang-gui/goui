@@ -6,6 +6,14 @@ import (
 	"github.com/golang-gui/goui/platform/common"
 )
 
+// WindowFramePressEvent observes a pointer down handled by the native frame.
+// Press uses client-local DIP and may lie outside the client bounds. There
+// is no corresponding client pointer stream; the system retains the gesture.
+type WindowFramePressEvent struct{ Press PointerEvent }
+
+func (WindowFramePressEvent) Type() EventType { return WindowFramePress }
+func (WindowFramePressEvent) isEvent()        {}
+
 // WindowMoveEvent reports a change of the desktop window's content origin
 // on screen. It does not imply a user gesture or a change of client size.
 type WindowMoveEvent struct{}

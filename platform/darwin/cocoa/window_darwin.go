@@ -457,6 +457,7 @@ func initWindowClass() (err error) {
 		return
 	}
 	windowClass, err = ImplementNSWindow("GouiWindow", NSWindowOverride{
+		SendEvent: windowSendEvent,
 		CanBecomeKeyWindow: func(self NSWindow) bool {
 			return true
 		},

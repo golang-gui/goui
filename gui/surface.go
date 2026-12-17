@@ -556,8 +556,22 @@ func (w *surfaceBase) DispatchEvent(event events.Event) error {
 	if w.destroyed {
 		return nil
 	}
-	if _, moved := event.(events.WindowMoveEvent); moved {
+	switch e := event.(type) {
+	case events.WindowMoveEvent:
 		w.ownerMoved()
+		return nil
+	case events.WindowFramePressEvent:
+		// The system owns the gesture. Notify the same outside-press
+		// listeners without starting a client pointer sequence.
+		w.tooltip.dismiss(true)
+		if w.destroyed {
+			return nil
+		}
+		if w.modalTarget != nil {
+			w.notifyModalPress(e.Press)
+		} else {
+			w.notifyPopovers(e.Press)
+		}
 		return nil
 	}
 	w.tooltip.dismissOnEvent(w.owner(), event)
