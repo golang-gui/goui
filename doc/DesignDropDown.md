@@ -86,7 +86,7 @@ Widget 接口，已有 Label 使用缓存；明确格式源码的提取规则见
 
 selected 为已提交值，current 为弹出期间浏览位置。打开时从 selected 或第一个
 可用项开始。点击、Enter / Space 确认，先关闭再发送 Selected；Esc、外部点击、
-失焦取消并保留 selected。关闭时 Up / Down 直接选邻项；打开时 Up / Down、
+失焦或宿主窗口移动时取消并保留 selected。关闭时 Up / Down 直接选邻项；打开时 Up / Down、
 Home / End 仅浏览，跳过禁用项、不循环，通过 ListView.Reveal 滚入。Enter / Space /
 Alt+Down 打开，重复打开键不反复切换。Tab / Shift+Tab 关闭后将该键重新交给
 Window.DispatchEvent 导航，不绕过正常路径。关闭时滚轮不改值，打开时正常滚动。

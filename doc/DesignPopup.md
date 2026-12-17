@@ -223,6 +223,7 @@ Popover 不抢原生焦点。Modal 控制 owner 输入独占，默认关闭。
 ```go
 ConnectOutsidePress(func(events.PointerEvent)) signal.Handle
 ConnectOwnerFocus(func(bool)) signal.Handle
+ConnectOwnerMove(func()) signal.Handle
 ConnectClosed(func()) signal.Handle
 ```
 
@@ -230,10 +231,21 @@ ConnectClosed(func()) signal.Handle
 | --- | --- |
 | OutsidePress | 显示期间，Owner 输入路由观察到表面外的 PointerDown。事件位置为 Owner 局部 DIP，涵盖鼠标、触摸和笔。Anchor 不自动豁免。 |
 | OwnerFocus | 显示期间，Owner 窗口获得或失去焦点，参数为新的焦点状态。编辑器等 Widget 间的焦点转移不触发此信号。 |
+| OwnerMove | 桌面宿主的客户区原点在屏幕上实际移动时，按当前显示实例通知。包括系统拖动和程序定位。 |
 | Closed | 一次显示实际结束后通知一次。重复隐藏已隐藏的表面不发出通知。 |
 
 OutsidePress 只覆盖 Owner 能观察的输入，不承诺跨窗口全局监听。已由其他浮动表面
 独立处理且未进入该 Owner 路由的按下不重复通知。表面内部的阴影和透明角由内容自行判断。
+
+Windows 非客户区和 macOS 内容视图上方可观察的原生标题栏按下也会通知 OutsidePress。
+位置按客户区原点换算，可为负值。系统继续处理原生手势，控件树不接收重复按下。
+自绘区域使用已有客户区输入路径。X11 窗口管理器独占标题栏时，应用可能只收到移动通知。
+
+宿主窗口移动与 FollowAnchor 独立。即使固定了锚点原点，仍然可见的 Native 弹层也会按
+宿主局部 DIP 重新提交屏幕位置。启用 AutoAdjust 时重新查询工作区，必要时更新布局。
+Overlay 随宿主表面移动。OwnerMove 从上层到下层通知，随后按父层到子层更新位置。
+回调关闭、销毁、切换共享客户端或重开时，失效的显示实例不再收到原通知。
+通用 Popover 默认保持显示。菜单、下拉框和提示在移动时关闭，菜单根负责关闭整个子菜单链。
 
 模态与非模态均可观察外部按下。模态阻断底层交互，即使回调同步关闭表面，该次按下
 及其后续序列也不能激活底层控件。非模态允许原交互正常继续，回调改变控件树后须检查

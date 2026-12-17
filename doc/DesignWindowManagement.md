@@ -324,6 +324,20 @@ introduced in this slice: placement is a command, not a persistent constraint.
 
 ### Observing position
 
+The desktop backend reports `events.WindowMoveEvent` when it observes a change
+in the screen position of the client area's top-left corner. The event carries
+no coordinates. Window managers may coalesce changes. An accepted positioning
+request alone does not generate this event. Win32 checks the client origin on
+WM_MOVE, AppKit compares the content top-left on movement and resize, and X11
+translates the client origin to the root window on configuration changes.
+
+`events.WindowFramePressEvent` reports observable presses handled by native
+window decorations. The enclosed pointer down uses client-local DIP and may
+fall outside the client bounds. The system owns the gesture. GOUI forwards
+the observation to eligible OutsidePress listeners without starting a Widget
+pointer sequence. A separate X11 window manager can handle titlebar input
+without delivering the press to the client.
+
 `Position(relativeTo)` is an immediate native observation of the client-area
 top-left, in the same reference/DIP convention as SetPosition. `nil` uses the
 target's current `WorkAreaAt(Point{})`; self-reference returns `(0, 0)`.
