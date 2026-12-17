@@ -76,8 +76,8 @@
 - MenuBarAuto 在 macOS 使用系统菜单时仍挂载，但不占窗口布局、不绘制；不要另外
   预留一个固定高度空行。原生窗口按钮由 HeaderBar／Chrome 协作，不靠普通按钮样式
   修改装饰色或猜测占位。MenuBarInWindow 表达业务菜单的呈现选择，不改变系统退出契约。
-- MenuButton 的菜单是非模态自动关闭面，键盘由持焦点的锚点转发；PopoverMenu 默认
-  模态，普通 Popover 的 Modal 与 AutoDismiss 独立。不能把所有菜单和浮窗视为同一种
+- 独立 MenuButton 和默认 PopoverMenu 使用模态输入。MenuButtonGroup 中的菜单为
+  非模态，键盘由持焦点的锚点转发。普通 Popover 的 Modal 与 FollowAnchor 独立。不能把所有菜单和浮窗视为同一种
   焦点策略，也不需要为每个控件自建原生弹层池。
 - 逻辑焦点／CommitText 不表示原生 Popup 支持完整 IME。需要可输入候选列表时先核对
   原生能力；可以将真实 TextInput 保留在主窗口，使用普通 Overlay 呈现非模态候选，

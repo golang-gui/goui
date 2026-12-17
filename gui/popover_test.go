@@ -3320,7 +3320,10 @@ func TestPopoverOverlayForwardsKeysOnlyFromFocusedModalAnchor(t *testing.T) {
 	menu.SetChild(NewLabel("menu"))
 	menu.SetMenu(NewSliceListModel([]*MenuItem{NewMenuItem("action", nil)}))
 	menu.SetFocusOnPointer(true)
-	parent.SetWidget(menu)
+	// 组内菜单保留非模态键盘转发，独立菜单自己取得模态输入。
+	group := NewMenuButtonGroup()
+	group.AddChild(menu)
+	parent.SetWidget(group)
 	parent.SetModal(true)
 
 	parent.ConnectOutsidePress(func(events.PointerEvent) { parent.Hide() })

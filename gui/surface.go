@@ -622,6 +622,9 @@ func (w *surfaceBase) DispatchEvent(event events.Event) error {
 	if w.modalTarget == modal && w.routeToModalTarget(event) || w.destroyed {
 		return nil
 	}
+	if wheel, ok := event.(events.WheelEvent); ok && w.notifySharedWheel(w.owner(), wheel) {
+		return nil
+	}
 	switch event := event.(type) {
 	case events.SafeAreaEvent:
 		w.requestLayout()

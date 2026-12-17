@@ -669,6 +669,75 @@ func menuButtonKey(t *testing.T, w *window, key events.Key) {
 		t.Fatal(err)
 	}
 }
+func TestMenuButtonOwnerInputByGroup(t *testing.T) {
+	w, root, buttons, _ := menuButtonGroupFixture(t)
+	button := buttons[0]
+	group := button.Group()
+	wheels, clicks := 0, 0
+	controller := NewWheelEventController()
+	controller.ConnectScroll(func(EventContext, WheelInfo) { wheels++ })
+	root.AddEventController(controller)
+	outside := NewButton()
+	outside.ConnectClicked(func() { clicks++ })
+	root.AddChild(outside)
+	outside.Arrange(geometry.Rect(350, 20, 100, 40))
+	wheel := events.WheelEvent{Position: geometry.Point{X: 400, Y: 40}, DeltaY: 1}
+	open := func() {
+		t.Helper()
+		menuButtonClick(t, w, 50)
+		if !button.Opened() {
+			t.Fatal("菜单未打开")
+		}
+	}
+	open()
+	inside := wheel
+	inside.Position = button.pm.popoverHost().bodyRect().Center()
+	if err := button.pm.popover.DispatchEvent(inside); err != nil || !button.Opened() || wheels != 0 {
+		t.Fatal("菜单内部滚轮误触发宿主", err)
+	}
+	if err := w.DispatchEvent(events.WheelEvent{Position: wheel.Position, Phase: events.ScrollEnd}); err != nil || !button.Opened() {
+		t.Fatal("无滚动位移的结束通知关闭了菜单", err)
+	}
+	wheels = 0
+	if err := w.DispatchEvent(wheel); err != nil || button.Opened() || wheels != 1 {
+		t.Fatal("组内菜单未关闭并将滚轮交给原目标", err, wheels)
+	}
+
+	// 复用同一个按钮和菜单，弹出时按当前分组选择策略。
+	root.AddChild(button)
+	button.Arrange(geometry.Rect(20, 20, 80, 40))
+	open()
+	if w.modalTarget != button.pm.popoverHost() || !button.pm.Modal() {
+		t.Fatal("独立菜单没有取得模态输入")
+	}
+	if err := w.DispatchEvent(wheel); err != nil || !button.Opened() || wheels != 1 {
+		t.Fatal("独立菜单滚轮穿透", err, wheels)
+	}
+	menuButtonClick(t, w, 400)
+	if button.Opened() || clicks != 0 || w.modalTarget != nil {
+		t.Fatal("外部点击未被独立菜单消费", clicks)
+	}
+	open()
+	menuButtonKey(t, w, events.KeyTab)
+	if button.Opened() || w.FocusedWidget() != button {
+		t.Fatal("独立菜单没有消费 Tab")
+	}
+	group.AddChild(button)
+	button.Arrange(geometry.Rect(20, 20, 80, 40))
+	open()
+	if button.pm.Modal() || w.modalTarget != nil {
+		t.Fatal("回到组内后仍持有模态输入")
+	}
+	button.ConnectClosed(func() {
+		if err := buttons[1].Open(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := w.DispatchEvent(wheel); err != nil || !buttons[1].Opened() || wheels != 1 {
+		t.Fatal("关闭回调打开新菜单后滚轮继续分发", err, wheels)
+	}
+}
+
 func TestMenuButtonGroupPointerKeyboardAndMixedButtons(t *testing.T) {
 	w, _, b, _ := menuButtonGroupFixture(t)
 	menuButtonPointer(t, w, events.PointerMove, 150)

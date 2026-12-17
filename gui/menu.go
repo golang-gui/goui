@@ -314,9 +314,11 @@ func (pm *PopoverMenu) ensurePopover() {
 		p.SetStyleName(styleNameMenu)
 		p.SetModal(pm.modal)
 		p.SetAutoAdjust(true)
-		p.(*sharedPopover).filterEvent = pm.filterEvent
+		client := p.(*sharedPopover)
+		client.filterEvent = pm.filterEvent
 		if pm.parent == nil {
-			p.(*sharedPopover).ownerPointer = pm.observeOwnerPointer
+			client.ownerPointer = pm.observeOwnerPointer
+			client.ownerWheel = pm.Hide
 
 			p.ConnectOutsidePress(func(e events.PointerEvent) {
 				// A modeless trigger handles its own toggle on release.

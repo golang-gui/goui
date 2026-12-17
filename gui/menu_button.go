@@ -22,11 +22,9 @@ type MenuButtonInfo struct {
 	Grouped bool `json:"grouped"`
 }
 
-// MenuButton opens a modeless, automatically dismissed menu. When its anchor
-// holds focus, it forwards menu keys through the popover's event path. Pointer
-// opening respects FocusOnPointer; opening without anchor focus remains usable
-// by pointer and does not redirect the owner's keyboard input.
-// The nearest MenuButtonGroup ancestor provides local menu switching.
+// MenuButton opens a modal menu unless it belongs to a MenuButtonGroup.
+// Grouped menus remain modeless for pointer switching and receive menu
+// keys from their focused anchor. Pointer opening respects FocusOnPointer.
 type MenuButton struct {
 	WidgetBase
 	content        Widget
@@ -183,7 +181,6 @@ func (b *MenuButton) showMenu(source menuOpenSource) error {
 	revision := b.revision
 	if b.pm == nil {
 		b.pm = NewPopoverMenu(b)
-		b.pm.SetModal(false)
 		b.pm.ConnectError(func(err error) { b.openError.Emit(err, b.revision) })
 		b.pm.ConnectClosed(func() {
 			b.revision++
@@ -194,6 +191,7 @@ func (b *MenuButton) showMenu(source menuOpenSource) error {
 			b.closed.Emit(b.revision)
 		})
 	}
+	b.pm.SetModal(b.Group() == nil)
 	b.pm.SetMenu(b.menu)
 	if host, ok := b.Root().(EventTarget); ok && focusEligible(b) && (source != menuOpenPointer || b.FocusOnPointer()) {
 		if !host.SetFocusedWidget(b) {
