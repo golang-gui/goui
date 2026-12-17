@@ -6,6 +6,13 @@ import (
 	"github.com/golang-gui/goui/platform/common"
 )
 
+// WindowMoveEvent reports a change of the desktop window's content origin
+// on screen. It does not imply a user gesture or a change of client size.
+type WindowMoveEvent struct{}
+
+func (WindowMoveEvent) Type() EventType { return WindowMove }
+func (WindowMoveEvent) isEvent()        {}
+
 // SafeAreaEvent reports that a WindowSafeArea observation may have changed.
 // Query the capability for the current result, including availability. Native
 // observations are updated before delivery; notifications may be coalesced.

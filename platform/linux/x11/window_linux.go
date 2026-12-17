@@ -52,6 +52,8 @@ type Window struct {
 	onEvent          events.EventHandler
 	width            int32
 	height           int32
+	clientOrigin     [2]int
+	originKnown      bool
 	geometrySerial   uint64 // popup geometry query supersedes older native configurations
 	title            string
 	gc               xlib.GC
@@ -606,6 +608,10 @@ func handleEvent(event xlib.Event) {
 					PixelHeight: float32(ev.Height),
 				})
 			}
+			window.observeClientOrigin()
+			if window.wid == 0 {
+				return
+			}
 			syncPaint := window.resizeSync.configured()
 			if sizeChanged || syncPaint {
 				// Full-frame painters must redraw every new drawable extent. This is
@@ -638,6 +644,7 @@ func handleEvent(event xlib.Event) {
 	case xlib.MapNotify:
 		if window := windowMap[event.MapEvent().Window]; window != nil {
 			window.notifyState()
+			window.observeClientOrigin()
 		}
 	case xlib.UnmapNotify:
 		if window := windowMap[event.UnmapEvent().Window]; window != nil {
@@ -1085,6 +1092,24 @@ func (w *Window) notifyState() {
 	if state != w.state {
 		w.state = state
 		w.emitEvent(events.StateEvent{State: state})
+	}
+}
+
+// A reparenting WM can report frame-relative or synthetic root-relative
+// ConfigureNotify positions. Compare the actual client origin in one space.
+func (w *Window) observeClientOrigin() {
+	if w.overrideRedirect || w.wid == 0 {
+		return
+	}
+	x, y, ok := platform.display.TranslateCoordinatesChecked(w.wid, platform.defScreen.Root, 0, 0)
+	if !ok {
+		return
+	}
+	origin := [2]int{x, y}
+	moved := w.originKnown && w.clientOrigin != origin
+	w.clientOrigin, w.originKnown = origin, true
+	if moved {
+		w.emitEvent(events.WindowMoveEvent{})
 	}
 }
 
