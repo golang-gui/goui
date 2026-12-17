@@ -601,6 +601,9 @@ func (p *popover) DispatchEvent(event events.Event) error {
 		p.dispatchDragData(p, e)
 		return nil
 	}
+	if wheel, ok := event.(events.WheelEvent); ok && p.notifySharedWheel(p, wheel) {
+		return nil
+	}
 	if p.filterEvent != nil && p.filterEvent(event) {
 		return nil
 	}

@@ -70,6 +70,7 @@ type sharedPopover struct {
 	tooltip           bool
 	filterEvent       func(events.Event) bool
 	ownerPointer      func(events.PointerEvent)
+	ownerWheel        func()
 	anchorArea        *geometry.Rectangle
 	destroyed         bool
 	slot              *sharedPopoverSlot
@@ -257,6 +258,27 @@ func newSharedPopoverSlot(owner *surfaceBase, anchor Widget) *sharedPopoverSlot 
 		}
 	})
 	return s
+}
+
+// notifySharedWheel runs after routing to the actual input root. Only a
+// modeless child may observe its host's wheel, never its own menu events.
+func (b *rootBase) notifySharedWheel(host Root, e events.WheelEvent) bool {
+	s := b.shared
+	if s == nil || s.current == nil || e.DeltaX == 0 && e.DeltaY == 0 {
+		return false
+	}
+	client := s.current
+	if client.ownerWheel == nil || client.modal || !client.Visible() {
+		return false
+	}
+	root := host.Widget()
+	picked := b.dispatcher.pick(root, e.Position)
+	owner := s.owner
+	shown, modal := owner.popoversShown, owner.modalTarget
+	client.ownerWheel()
+	// A close callback can replace the target or present another surface.
+	return owner.destroyed || b.frameDestroyed || b.frameSuspended || owner.popoversShown != shown ||
+		owner.modalTarget != modal || host.Widget() != root || b.dispatcher.pick(root, e.Position) != picked
 }
 
 func (p *sharedPopover) Show() error {
