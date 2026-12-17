@@ -3,30 +3,29 @@ package coretext
 import (
 	"errors"
 	"fmt"
-	"github.com/goexlib/cgo"
 	"image"
 	"image/color"
 	"math"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"unsafe"
 
+	"github.com/goexlib/cgo"
 	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/internal/diagnostic"
-	"github.com/golang-gui/goui/platform/typography"
-	"github.com/golang-gui/goui/platform/typography/internal/lifecycle"
-	"github.com/golang-gui/goui/platform/typography/utils"
-
 	"github.com/golang-gui/goui/platform/darwin/frameworks"
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/core_foundation"
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/core_graphics"
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/core_text"
+	"github.com/golang-gui/goui/platform/typography"
+	"github.com/golang-gui/goui/platform/typography/internal/lifecycle"
+	"github.com/golang-gui/goui/platform/typography/utils"
 )
 
 type Context struct {
-	fontFiles map[string]bool
+	fontFiles map[string]CFArrayRef
+	fonts     fontPreferences
 }
 
 func NewContext() (typography.Context, error) {
@@ -42,34 +41,11 @@ func (c *Context) Name() string {
 }
 
 func (c *Context) Destroy() {
-	// Registration is process-wide, not an owned CTFont reference. Do not
-	// unregister fonts still used by another Context or external CoreText code.
+	for _, descriptors := range c.fontFiles {
+		CFRelease(descriptors)
+	}
 	c.fontFiles = nil
-}
-
-func (c *Context) AddFont(fontFile string) error {
-	path, err := filepath.Abs(fontFile)
-	if err != nil {
-		return err
-	}
-	if c.fontFiles[path] {
-		return nil
-	}
-	fontURL := CFURLCreateWithFileSystemPath(path, KCFURLPOSIXPathStyle, false)
-	if fontURL == 0 {
-		return fmt.Errorf("failed to create URL for font file: %s", fontFile)
-	}
-	defer CFRelease(fontURL)
-
-	err = CTFontManagerRegisterFontsForURL(fontURL, KCTFontManagerScopeProcess)
-	if err != nil && err != KCTFontManagerErrorAlreadyRegistered {
-		return err
-	}
-	if c.fontFiles == nil {
-		c.fontFiles = make(map[string]bool)
-	}
-	c.fontFiles[path] = true
-	return nil
+	c.fonts = fontPreferences{}
 }
 
 func (c *Context) NewTextLayout(text string, format typography.TextFormat, width, height float32) (typography.TextLayout, error) {
@@ -85,6 +61,7 @@ func (c *Context) NewTextLayout(text string, format typography.TextFormat, width
 
 // TextLayout implements typography.TextLayout using Core Text.
 type TextLayout struct {
+	fonts    fontPreferences
 	text     string
 	format   typography.TextFormat
 	width    float32
@@ -166,13 +143,14 @@ func newTextLayout(c *Context, text string, format typography.TextFormat, width,
 	}
 	defer CFRelease(textStr)
 
-	ctFont := createCTFont(format.Font)
+	ctFont := c.fonts.create(format.Font)
 	if ctFont == 0 {
 		return nil, errors.New("create font failed")
 	}
 	defer CFRelease(ctFont)
 
 	t := &TextLayout{
+		fonts:    c.fonts,
 		text:     text,
 		format:   format,
 		width:    width,
@@ -285,7 +263,7 @@ func (t *TextLayout) SetTextFont(start, length int, font typography.FontInfo) {
 		panic(err)
 	}
 	u16Start, u16End := t.position.ToUtf16(start), t.position.ToUtf16(start+length)
-	ctFont := createCTFont(font)
+	ctFont := t.fonts.create(font)
 	if ctFont == 0 {
 		panic("coretext: create font failed")
 	}
@@ -733,14 +711,9 @@ func createCTFont(font typography.FontInfo) CTFontRef {
 	}
 	// CoreText weight is -1..1, not the OpenType 100..900 scale. Values at
 	// common weights match NSFontWeight/CTFont weight constants.
-	weights := [...]float64{-0.8, -0.6, -0.4, 0, 0.23, 0.3, 0.4, 0.56, 0.62}
-	index := int(font.Weight)/100 - 1
-	weight := weights[index]
-	if remainder := int(font.Weight) % 100; remainder != 0 {
-		weight += (weights[index+1] - weight) * float64(remainder) / 100
-	}
-	weightValue := CFNumberCreateFloat64(weight)
+	weightValue := CFNumberCreateFloat64(traitWeight(font.Weight))
 	widthValue := CFNumberCreateFloat64(float64(int(font.Width)-5) / 4)
+
 	defer CFRelease(weightValue)
 	defer CFRelease(widthValue)
 	traitKeys := []CFTypeRef{KCTFontWeightTrait, KCTFontWidthTrait}

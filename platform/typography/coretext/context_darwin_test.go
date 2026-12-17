@@ -53,7 +53,7 @@ func TestFontRegistration(t *testing.T) {
 	if err := ctx.AddFont(typographytest.InvalidFontFile(t)); err == nil {
 		t.Fatal("invalid font file accepted")
 	}
-	font := createCTFont(typography.FontInfo{Family: "Go", Size: 14})
+	font := ctx.(*Context).fonts.create(typography.FontInfo{Family: "Go", Size: 14})
 	defer CFRelease(font)
 	if family := CTFontCopyFamilyName(font); family != "Go" {
 		t.Fatalf("registered font matched %q instead of Go", family)
@@ -65,7 +65,7 @@ func TestFontRegistration(t *testing.T) {
 	if err := other.AddFont(path); err != nil {
 		t.Fatal(err)
 	}
-	other.Destroy() // cannot unregister the original context's process-wide font
+	other.Destroy() // 释放第二个 Context 不应影响第一个 Context。
 	layout, err := ctx.NewTextLayout("Go", typography.TextFormat{Font: typography.FontInfo{Family: "Go", Size: 14}}, 200, 80)
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +93,7 @@ func TestFontStyles(t *testing.T) {
 		{typography.FontInfo{Family: "Go", Size: 20, Weight: typography.FontWeightBold}, "Go-Bold"},
 		{typography.FontInfo{Family: "Go", Size: 20, Style: typography.FontStyleItalic}, "Go-Italic"},
 	} {
-		font := createCTFont(tc.font)
+		font := ctx.(*Context).fonts.create(tc.font)
 		name := CTFontCopyPostScriptName(font)
 		CFRelease(font)
 		if name != tc.name {
@@ -114,7 +114,11 @@ func TestStrikethroughMetrics(t *testing.T) {
 	// placement/grid fitting rather than the OS/2 metric verbatim. Use a bare
 	// single-font native frame (without GOUI TextLayout) as the reference.
 	typographytest.Strikethrough(t, ctx, 1, 0, func(size, scale float32) float64 {
-		font := CTFontCreateWithName("Go", float64(size), nil)
+		url := CFURLCreateWithFileSystemPath(typographytest.FontFile(t), KCFURLPOSIXPathStyle, false)
+		defer CFRelease(url)
+		descs := CTFontManagerCreateFontDescriptorsFromURL(url)
+		defer CFRelease(descs)
+		font := CTFontCreateWithFontDescriptor(CFArrayGetValueAtIndex(descs, 0), float64(size), nil)
 		defer CFRelease(font)
 		strike := CFNumberCreateInt32(1)
 		defer CFRelease(strike)

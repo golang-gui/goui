@@ -118,6 +118,12 @@ const (
 	KCFNumberCGFloatType  CFNumberType = 16
 )
 
+func CFNumberFloat64(number CFNumberRef) float64 {
+	var value float64
+	fnCFNumberGetValue(number, KCFNumberFloat64Type, unsafe.Pointer(&value))
+	return value
+}
+
 func CFNumberCreateFloat64(value float64) CFNumberRef {
 	return fnCFNumberCreate(0, KCFNumberFloat64Type, unsafe.Pointer(&value))
 }
@@ -345,6 +351,7 @@ var functions = []utils.Function{
 	{Name: "CFRunLoopTimerInvalidate", PFunc: &fnCFRunLoopTimerInvalidate},
 	{Name: "CFRunLoopAddTimer", PFunc: &fnCFRunLoopAddTimer},
 
+	{Name: "CFNumberGetValue", PFunc: &fnCFNumberGetValue},
 	{Name: "CFNumberCreate", PFunc: &fnCFNumberCreate},
 
 	{Name: "CFDictionaryCreate", PFunc: &fnCFDictionaryCreate},
@@ -388,7 +395,8 @@ var (
 	fnCFRunLoopTimerInvalidate        func(timer CFRunLoopTimerRef)
 	fnCFRunLoopAddTimer               func(runLoop CFRunLoopRef, timer CFRunLoopTimerRef, mode CFRunLoopMode)
 
-	fnCFNumberCreate func(allocator CFAllocatorRef, theType CFNumberType, valuePtr unsafe.Pointer) CFNumberRef
+	fnCFNumberGetValue func(CFNumberRef, CFNumberType, unsafe.Pointer) bool
+	fnCFNumberCreate   func(allocator CFAllocatorRef, theType CFNumberType, valuePtr unsafe.Pointer) CFNumberRef
 
 	fnCFDictionaryCreate func(allocator CFAllocatorRef, keys unsafe.Pointer, values unsafe.Pointer, numValues CFIndex, keyCallBacks uintptr, valueCallBacks uintptr) CFDictionaryRef
 
