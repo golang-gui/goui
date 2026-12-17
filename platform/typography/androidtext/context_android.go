@@ -17,8 +17,9 @@ import (
 )
 
 type Context struct {
-	fonts *fontCollection
-	files map[string]bool
+	fonts  *fontCollection
+	files  map[string]bool
+	global string
 }
 
 // NewContext creates a thread-affine Android typography context. The current
@@ -65,7 +66,18 @@ func (c *Context) AddFont(path string) error {
 	}
 	e := frame()
 	defer e.PopLocalFrame(0)
-	if err = c.fonts.add(e, path, faces); err != nil {
+	if c.fonts.owners > 1 {
+		next, err := c.fonts.clone(e)
+		if err != nil {
+			return err
+		}
+		if err = next.add(e, path, faces); err != nil {
+			next.release(e)
+			return err
+		}
+		c.fonts.release(e)
+		c.fonts = next
+	} else if err = c.fonts.add(e, path, faces); err != nil {
 		return err
 	}
 	c.files[path] = true
@@ -141,7 +153,7 @@ func (c *Context) NewTextLayout(text string, format typography.TextFormat, width
 	if err = e.Exception(); err != nil {
 		return nil, err
 	}
-	face, err := c.fonts.resolve(e, font)
+	face, err := c.fonts.resolve(e, font, c.global)
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +183,7 @@ func (c *Context) NewTextLayout(text string, format typography.TextFormat, width
 		return nil, err
 	}
 	c.fonts.owners++
-	t := &TextLayout{native: layoutPeer(global), fonts: c.fonts, text: text, format: format, width: width, height: height, positions: utils.CalcStringPosition(text)}
+	t := &TextLayout{native: layoutPeer(global), fonts: c.fonts, global: c.global, text: text, format: format, width: width, height: height, positions: utils.CalcStringPosition(text)}
 	diagnostic.Record(diagnostic.LayoutCreate, 1)
 	return t, nil
 }

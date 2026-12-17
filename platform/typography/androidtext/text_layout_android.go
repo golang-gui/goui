@@ -16,6 +16,7 @@ import (
 type TextLayout struct {
 	native                        layoutPeer
 	fonts                         *fontCollection
+	global                        string
 	raster                        textRaster
 	text                          string
 	format                        typography.TextFormat
@@ -136,7 +137,7 @@ func (t *TextLayout) SetTextFont(start, length int, font typography.FontInfo) {
 	}
 	e := frame()
 	defer e.PopLocalFrame(0)
-	face, err := t.fonts.resolve(e, font)
+	face, err := t.fonts.resolve(e, font, t.global)
 	if err != nil {
 		panic(err)
 	}

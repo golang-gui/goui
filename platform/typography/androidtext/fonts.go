@@ -3,70 +3,134 @@ package androidtext
 import (
 	"encoding/binary"
 	"fmt"
+	"io"
 	"os"
-
-	"golang.org/x/image/font/sfnt"
+	"unicode/utf16"
 )
 
+// Font.Builder owns outline validation. Reading just the directory, names
+// and width also supports native CFF faces that Go cannot rasterize.
 type fontFace struct {
-	family       string
-	index, width int32
+	family, legacy string
+	index, width   int32
 }
 
 func fontFaces(path string) ([]fontFace, error) {
-	data, err := os.ReadFile(path)
+	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	collection, err := sfnt.ParseCollection(data)
-	if err != nil {
+	defer file.Close()
+	var header [12]byte
+	if _, err = file.ReadAt(header[:], 0); err != nil {
 		return nil, err
 	}
-	if collection.NumFonts() > 4096 {
-		return nil, fmt.Errorf("androidtext: font collection exceeds 4096 faces")
-	}
-	var buffer sfnt.Buffer
-	result := make([]fontFace, 0, collection.NumFonts())
-	for i := 0; i < collection.NumFonts(); i++ {
-		font, err := collection.Font(i)
-		if err != nil {
+	offsets := []uint32{0}
+	if string(header[:4]) == "ttcf" {
+		count := binary.BigEndian.Uint32(header[8:])
+		if count == 0 || count > 4096 {
+			return nil, fmt.Errorf("androidtext: invalid font collection size %d", count)
+		}
+		offsets = make([]uint32, count)
+		if err := binary.Read(io.NewSectionReader(file, 12, int64(count)*4), binary.BigEndian, offsets); err != nil {
 			return nil, err
 		}
-		family, err := font.Name(&buffer, sfnt.NameIDTypographicFamily)
-		if err != nil || family == "" {
-			family, err = font.Name(&buffer, sfnt.NameIDFamily)
-		}
-		if err != nil || family == "" {
-			return nil, fmt.Errorf("androidtext: font face %d has no family", i)
-		}
-		base := uint64(0)
-		if string(data[:4]) == "ttcf" {
-			base = uint64(binary.BigEndian.Uint32(data[12+i*4 : 16+i*4]))
-		}
-		if base+12 > uint64(len(data)) {
-			return nil, fmt.Errorf("androidtext: invalid font directory")
-		}
-		count := int(binary.BigEndian.Uint16(data[base+4 : base+6]))
-		width := int32(5)
-		for table := 0; table < count; table++ {
-			at := base + 12 + uint64(table)*16
-			if at+16 > uint64(len(data)) {
-				return nil, fmt.Errorf("androidtext: invalid font table")
-			}
-			if string(data[at:at+4]) != "OS/2" {
-				continue
-			}
-			offset := uint64(binary.BigEndian.Uint32(data[at+8 : at+12]))
-			length := uint64(binary.BigEndian.Uint32(data[at+12 : at+16]))
-			if length < 8 || offset+length > uint64(len(data)) {
-				return nil, fmt.Errorf("androidtext: invalid OS/2 table")
-			}
-			value := int32(binary.BigEndian.Uint16(data[offset+6 : offset+8]))
-			if value >= 1 && value <= 9 {
-				width = value
-			}
-		}
-		result = append(result, fontFace{family, int32(i), width})
 	}
-	return result, nil
+	faces := make([]fontFace, len(offsets))
+	for i, offset := range offsets {
+		face, err := readFace(file, int64(offset))
+		if err != nil {
+			return nil, fmt.Errorf("androidtext: face %d: %w", i, err)
+		}
+		face.index = int32(i)
+		faces[i] = face
+	}
+	return faces, nil
+}
+
+func readFace(file io.ReaderAt, offset int64) (fontFace, error) {
+	face := fontFace{width: 5}
+	var header [12]byte
+	if _, err := file.ReadAt(header[:], offset); err != nil {
+		return face, err
+	}
+	switch string(header[:4]) {
+	case "\x00\x01\x00\x00", "OTTO", "true":
+	default:
+		return face, fmt.Errorf("invalid font directory")
+	}
+	count := int(binary.BigEndian.Uint16(header[4:]))
+	tables := make([]byte, count*16)
+	if _, err := file.ReadAt(tables, offset+12); err != nil {
+		return face, err
+	}
+	for len(tables) > 0 {
+		entry := tables[:16]
+		tables = tables[16:]
+		start := int64(binary.BigEndian.Uint32(entry[8:]))
+		size := int64(binary.BigEndian.Uint32(entry[12:]))
+		table := io.NewSectionReader(file, start, size)
+		switch string(entry[:4]) {
+		case "OS/2":
+			var field [2]byte
+			if _, err := table.ReadAt(field[:], 6); err != nil {
+				return face, err
+			}
+			if width := int32(binary.BigEndian.Uint16(field[:])); width >= 1 && width <= 9 {
+				face.width = width
+			}
+		case "name":
+			// Both the storage offset and each string offset/length are uint16.
+			buf, err := io.ReadAll(io.LimitReader(table, 3<<16))
+			if err != nil {
+				return face, err
+			}
+			face.family, face.legacy = familyNames(buf)
+		}
+	}
+	if face.family == "" {
+		return face, fmt.Errorf("missing font family")
+	}
+	return face, nil
+}
+
+// Prefer the typographic family (name ID 16), then the legacy family (1).
+// Unicode and Windows records store UTF-16BE strings.
+func familyNames(table []byte) (string, string) {
+	if len(table) < 6 {
+		return "", ""
+	}
+	u16 := binary.BigEndian.Uint16
+	start, count := int(u16(table[4:])), int(u16(table[2:]))
+	if start < 6+12*count || start > len(table) {
+		return "", ""
+	}
+	var names [2]string
+	for i := range count {
+		rec := table[6+12*i:]
+		platform, id := u16(rec), u16(rec[6:])
+		if platform != 0 && platform != 3 || id != 1 && id != 16 {
+			continue
+		}
+		slot := 0
+		if id == 1 {
+			slot = 1
+		}
+		if names[slot] != "" && u16(rec[4:]) != 0x409 {
+			continue
+		}
+		n, pos := int(u16(rec[8:])), start+int(u16(rec[10:]))
+		if n == 0 || n%2 != 0 || pos+n > len(table) {
+			continue
+		}
+		units := make([]uint16, n/2)
+		for j := range units {
+			units[j] = u16(table[pos+2*j:])
+		}
+		names[slot] = string(utf16.Decode(units))
+	}
+	if names[0] == "" {
+		names[0] = names[1]
+	}
+	return names[0], names[1]
 }

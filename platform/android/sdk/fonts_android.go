@@ -101,15 +101,18 @@ func initFontFamilyBuilder(env jni.Env) (jni.Object, error) {
 type TypefaceCustomFallbackBuilder jni.Object
 
 var typefaceCustomFallbackBuilderClass jni.Object
-var typefaceCustomFallbackBuilderMethods struct{ constructor, setSystemFallback, setStyle, build jni.Method }
+var typefaceCustomFallbackBuilderMethods struct{ constructor, setSystemFallback, setStyle, build, addCustomFallback, maxCount jni.Method }
 
 func initTypefaceCustomFallbackBuilder(env jni.Env) (jni.Object, error) {
 	var err error
 	typefaceCustomFallbackBuilderClass, err = bindClass(env, "android/graphics/Typeface$CustomFallbackBuilder", []methodBinding{
 		{"<init>", "(Landroid/graphics/fonts/FontFamily;)V", &typefaceCustomFallbackBuilderMethods.constructor},
+		{"addCustomFallback", "(Landroid/graphics/fonts/FontFamily;)Landroid/graphics/Typeface$CustomFallbackBuilder;", &typefaceCustomFallbackBuilderMethods.addCustomFallback},
 		{"setSystemFallback", "(Ljava/lang/String;)Landroid/graphics/Typeface$CustomFallbackBuilder;", &typefaceCustomFallbackBuilderMethods.setSystemFallback},
 		{"setStyle", "(Landroid/graphics/fonts/FontStyle;)Landroid/graphics/Typeface$CustomFallbackBuilder;", &typefaceCustomFallbackBuilderMethods.setStyle},
 		{"build", "()Landroid/graphics/Typeface;", &typefaceCustomFallbackBuilderMethods.build},
+	}, []methodBinding{
+		{"getMaxCustomFallbackCount", "()I", &typefaceCustomFallbackBuilderMethods.maxCount},
 	})
 	return typefaceCustomFallbackBuilderClass, err
 }
@@ -193,4 +196,13 @@ func (b TypefaceCustomFallbackBuilder) SetSystemFallback(env jni.Env, family str
 	defer env.DeleteLocalRef(text)
 	v := env.CallObjectMethodA(jni.Object(b), typefaceCustomFallbackBuilderMethods.setSystemFallback, jni.Ref(text))
 	return TypefaceCustomFallbackBuilder(v), env.Exception()
+}
+
+func (b TypefaceCustomFallbackBuilder) AddCustomFallback(env jni.Env, family FontFamily) (TypefaceCustomFallbackBuilder, error) {
+	result := env.CallObjectMethodA(jni.Object(b), typefaceCustomFallbackBuilderMethods.addCustomFallback, jni.Ref(jni.Object(family)))
+	return TypefaceCustomFallbackBuilder(result), env.Exception()
+}
+func MaxCustomFallbackCount(env jni.Env) (int, error) {
+	result := env.CallStaticIntMethodA(typefaceCustomFallbackBuilderClass, typefaceCustomFallbackBuilderMethods.maxCount)
+	return int(result), env.Exception()
 }
