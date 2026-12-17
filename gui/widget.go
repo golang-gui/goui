@@ -1136,6 +1136,9 @@ func (w *WidgetBase) setParentInLayout(child, parent Widget, layoutOwner *Widget
 	if parent != nil && parent.base().destroyed {
 		return
 	}
+	if w.parentRoot != nil && !releaseWidget(child) {
+		return
+	}
 	w.reparenting = true
 	defer func() { w.reparenting = false }()
 

@@ -56,6 +56,7 @@ func NewSharedPopover(anchor Widget) SharedPopover { return &sharedPopover{ancho
 type sharedPopover struct {
 	anchor            Widget
 	widget            Widget
+	presentedContent  bool // an explicit assignment may still be waiting for its first Show
 	styleName         string
 	placement         PopoverPlacement
 	offset            geometry.Point
@@ -71,8 +72,15 @@ type sharedPopover struct {
 	popoverInputSignals
 }
 
-func (p *sharedPopover) Anchor() Widget              { return p.anchor }
-func (p *sharedPopover) Widget() Widget              { return liveRoot(p.widget) }
+func (p *sharedPopover) Anchor() Widget { return p.anchor }
+func (p *sharedPopover) Widget() Widget {
+	w := liveRoot(p.widget)
+	if p.presentedContent && w != nil && (w.Parent() != nil || w.Root() != nil && (p.slot == nil || w.Root() != p.slot.popup)) {
+		p.widget = nil
+		return nil
+	}
+	return w
+}
 func (p *sharedPopover) StyleName() string           { return p.styleName }
 func (p *sharedPopover) Placement() PopoverPlacement { return p.placement }
 func (p *sharedPopover) Offset() geometry.Point      { return p.offset }
@@ -96,16 +104,20 @@ func (p *sharedPopover) SetAnchor(anchor Widget) {
 	}
 }
 func (p *sharedPopover) SetWidget(w Widget) {
-	if p.destroyed || p.widget == w || w != nil && w.base().destroyed {
+	if p.destroyed || p.Widget() == w || w != nil && w.base().destroyed {
 		return
 	}
 	p.widget = w
+	p.presentedContent = false
 	if s := p.slot; s != nil {
 		if p.Visible() {
 			previous := s.transitioning
 			s.transitioning = true
 			defer func() { s.transitioning = previous; s.owner.finishDestroy() }()
 			s.popup.SetWidget(w)
+			if p.widget == w {
+				p.presentedContent = true
+			}
 		} else {
 			s.evict(p)
 		}
@@ -323,7 +335,11 @@ func (p *sharedPopover) Show() error {
 	popup.SetPlacement(p.placement)
 	popup.SetModal(p.modal)
 	popup.SetAutoAdjust(p.autoAdjust)
-	popup.SetWidget(p.Widget())
+	content := p.Widget()
+	popup.SetWidget(content)
+	if p.widget == content {
+		p.presentedContent = true
+	}
 	if !current() {
 		return ErrPopoverSuperseded
 	}

@@ -333,7 +333,7 @@ func (w *surfaceBase) Widget() Widget {
 }
 
 func (w *surfaceBase) SetWidget(widget Widget) {
-	if w.destroyed || w.root == widget {
+	if w.destroyed || w.contentEdit == nil && w.root == widget {
 		return
 	}
 	if widget != nil && widget.base().destroyed {
@@ -342,18 +342,9 @@ func (w *surfaceBase) SetWidget(widget Widget) {
 	if host := w.managed(); host != nil && host.chrome != nil {
 		host.chrome.invalidateGeometry()
 	}
-	if w.root != nil {
-		w.root.base().detachRoot(w.root)
-	}
-	if w.destroyed {
+	w.replaceContent(w.owner(), &w.root, widget, func() bool { return !w.destroyed })
+	if w.destroyed || w.contentEdit != nil {
 		return
-	}
-	w.root = widget
-	if widget != nil {
-		adoptWidget(widget, w.owner())
-		if w.destroyed || w.root != widget {
-			return
-		}
 	}
 	modalChanged(w.owner())
 	ensureModal(w.owner())

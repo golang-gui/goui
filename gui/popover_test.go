@@ -388,6 +388,13 @@ func TestPopoverSetWidgetMigratesFromWindow(t *testing.T) {
 	if !unmounted {
 		t.Fatal("migration to popover should emit unmount on the old root")
 	}
+	if win.Widget() != nil {
+		t.Error("原窗口仍持有内容")
+	}
+	win.Destroy()
+	if content.Destroyed() {
+		t.Fatal("原窗口销毁了浮层的内容")
+	}
 	if content.Root() != p {
 		t.Fatalf("content should be mounted under the popover, got %v", content.Root())
 	}

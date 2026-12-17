@@ -253,6 +253,11 @@ type popover struct {
 
 func (p *popover) Widget() Widget {
 	p.widget = liveRoot(p.widget)
+	// A released presentation may retain detached content for reuse. Once
+	// another tree takes it, a later Show must not reclaim that tree.
+	if w := p.widget; w != nil && (w.Parent() != nil || w.Root() != nil && w.Root() != p) {
+		p.widget = nil
+	}
 	return p.widget
 }
 
@@ -318,7 +323,7 @@ func (p *popover) SetModal(v bool) {
 }
 
 func (p *popover) SetWidget(widget Widget) {
-	if p.destroyed || p.widget == widget || widget != nil && widget.base().destroyed {
+	if p.destroyed || p.contentEdit == nil && p.widget == widget || widget != nil && widget.base().destroyed {
 		return
 	}
 	owner := surfaceCore(p.owner)
@@ -337,17 +342,9 @@ func (p *popover) SetWidget(widget Widget) {
 	if p.destroyed || p.widget != previous || owner != nil && owner.destroyed {
 		return
 	}
-	p.widget = widget
-	if previous != nil {
-		previous.base().detachRoot(previous)
-	}
-	if p.destroyed || p.widget != widget || owner != nil && owner.destroyed {
-		return
-	}
-	if widget != nil {
-		adoptWidget(widget, p)
-	}
-	if p.destroyed || p.widget != widget || owner != nil && owner.destroyed {
+	live := func() bool { return !p.destroyed && (owner == nil || !owner.destroyed) }
+	p.replaceContent(p, &p.widget, widget, live)
+	if !live() || p.contentEdit != nil {
 		return
 	}
 	modalChanged(p)
@@ -841,7 +838,7 @@ func (p *popover) createPresentation(win Surface) error {
 		owner.ownPopover(p)
 	}
 	if widget := p.Widget(); widget != nil && widget.Root() != p {
-		adoptWidget(widget, p)
+		widget.base().attachRoot(p, widget)
 	}
 	// No style connection exists while native resources are absent. Content
 	// may have been measured before the application changed its sheet.
