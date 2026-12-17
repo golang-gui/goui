@@ -18,6 +18,7 @@ var (
 	pangoGlyphStringFree               = libpango.NewSymbol("pango_glyph_string_free")
 	pangoShapeWithFlags                = libpango.NewSymbol("pango_shape_with_flags")
 	pangoContextGetRoundGlyphPositions = libpango.NewSymbol("pango_context_get_round_glyph_positions")
+	pangoContextLoadFont               = libpango.NewSymbol("pango_context_load_font")
 
 	// PangoLayout
 	pangoLayoutGetSerial          = libpango.NewSymbol("pango_layout_get_serial")
@@ -857,3 +858,9 @@ func (l Layout) GetSerial() uint32 {
 func (fd FontDescription) GetSizeIsAbsolute() bool {
 	return cgo.CallRet[int32](pangoFontDescriptionGetSizeIsAbsolute.Addr(), fd) != 0
 }
+
+// LoadFont returns an owned reference to the best matching font.
+func (c Context) LoadFont(desc FontDescription) Font {
+	return cgo.CallRet[Font](pangoContextLoadFont.Addr(), c.GObject, desc)
+}
+func (f Font) Unref() { glib.Object{GObject: uintptr(f)}.Unref() }
