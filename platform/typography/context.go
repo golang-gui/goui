@@ -23,9 +23,16 @@ type Context interface {
 
 	// AddFont makes the file's font families available to layouts created afterward.
 	// Duplicate registration is idempotent. Failed registration leaves existing
-	// fonts available. Scope is platform-defined; existing layouts need not rematch.
+	// fonts available. Registration is private to this Context.
+	// Existing layouts retain their original font collection and preferences.
 	// The caller keeps the file accessible while its fonts are in use.
 	AddFont(fontFile string) error
+
+	// SetFontFallback replaces the ordered fallback families for future layouts.
+	// Local preferences take precedence. Unavailable families are skipped.
+	// Native system fallback remains available.
+	// Pass no names to clear the list. Invalid names leave the list unchanged.
+	SetFontFallback(families ...string) error
 
 	// NewTextLayout creates a layout for text using format and maximum layout
 	// constraints width and height. The constraints are in logical units. The

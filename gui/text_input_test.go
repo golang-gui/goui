@@ -1646,6 +1646,8 @@ func (c *testTypography) Name() string {
 
 func (c *testTypography) Destroy() {}
 
+func (c *testTypography) SetFontFallback(...string) error { return nil }
+
 func (c *testTypography) AddFont(fontFile string) error {
 	return nil
 }
