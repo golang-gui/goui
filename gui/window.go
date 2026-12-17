@@ -382,6 +382,8 @@ func (w *window) paint() {
 	var controls Widget
 	if laidOut {
 		w.refreshDragMotion(w)
+	}
+	if len(w.popovers) > 0 {
 		refreshAnchoredPopovers(w)
 	}
 	if w.destroyed {

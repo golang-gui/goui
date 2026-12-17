@@ -33,6 +33,11 @@ type SharedPopover interface {
 	SetModal(bool)
 	AutoAdjust() bool
 	SetAutoAdjust(bool)
+	// FollowAnchor tracks the anchor's origin in owner DIP by default.
+	// Disabling it freezes that origin until re-enabled or shown again.
+	// Anchor lifetime, zoom and work area constraints remain effective.
+	FollowAnchor() bool
+	SetFollowAnchor(bool)
 	Visible() bool
 	FocusedWidget() Widget
 	SetFocusedWidget(Widget) bool
@@ -61,6 +66,7 @@ type sharedPopover struct {
 	placement         PopoverPlacement
 	offset            geometry.Point
 	modal, autoAdjust bool
+	fixedAnchor       bool
 	tooltip           bool
 	filterEvent       func(events.Event) bool
 	ownerPointer      func(events.PointerEvent)
@@ -85,6 +91,7 @@ func (p *sharedPopover) StyleName() string           { return p.styleName }
 func (p *sharedPopover) Placement() PopoverPlacement { return p.placement }
 func (p *sharedPopover) Offset() geometry.Point      { return p.offset }
 func (p *sharedPopover) Modal() bool                 { return p.modal }
+func (p *sharedPopover) FollowAnchor() bool          { return !p.fixedAnchor }
 func (p *sharedPopover) AutoAdjust() bool            { return p.autoAdjust }
 func (p *sharedPopover) Visible() bool {
 	return !p.destroyed && p.slot != nil && !p.slot.owner.destroyed && p.slot.current == p && p.slot.popup.Visible()
@@ -160,6 +167,15 @@ func (p *sharedPopover) SetModal(v bool) {
 	p.modal = v
 	if p.Visible() {
 		p.slot.popup.SetModal(v)
+	}
+}
+func (p *sharedPopover) SetFollowAnchor(v bool) {
+	if p.destroyed {
+		return
+	}
+	p.fixedAnchor = !v
+	if p.Visible() {
+		p.slot.popup.SetFollowAnchor(v)
 	}
 }
 func (p *sharedPopover) SetAutoAdjust(v bool) {
@@ -335,6 +351,7 @@ func (p *sharedPopover) Show() error {
 	popup.SetPlacement(p.placement)
 	popup.SetModal(p.modal)
 	popup.SetAutoAdjust(p.autoAdjust)
+	popup.SetFollowAnchor(p.FollowAnchor())
 	content := p.Widget()
 	popup.SetWidget(content)
 	if p.widget == content {

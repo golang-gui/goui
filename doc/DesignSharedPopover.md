@@ -34,7 +34,7 @@ Popup、Painter 和当前内容，重新测量、分配和定位。详见
 
 SetAnchor 设置不同锚点时先更新请求配置，再结束旧显示，不自动重新显示。Closed 回调
 可以显式 Show，此时使用新配置；旧清理不得覆盖回调产生的新显示。相同锚点不操作。
-不重置 Offset、Placement、AutoAdjust、样式和内容。解除旧锚点的卸载连接。
+不重置 Offset、Placement、AutoAdjust、FollowAnchor、样式和内容。FollowAnchor 默认开启，切换共享客户端时按新客户端设置重新应用。解除旧锚点的卸载连接。
 
 ## Popover 的资源归属
 
