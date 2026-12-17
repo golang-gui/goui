@@ -26,8 +26,9 @@ func IsDrawable(widget Widget) bool
 - 内置宿主尚未准备过有效屏幕绘制区域时返回 false。
 - 自身或任意祖先分配的宽或高非正时返回 false。
 - 从根裁剪开始，沿父链累加 DIP 原点，只与启用了 ClipChildren 的祖先内容边界和
-  自身启用 ClipSelf 时的分配矩形求交。有效裁剪为空时返回 false。未限制自身时，
-  即使非空分配完全在屏幕外，控件仍可能绘制到可见区域。
+  自身启用 ClipSelf 时的分配矩形求交。有效裁剪为空时返回 false。未限制自身且
+  分配完全离屏时，按目标控件的 PaintBounds 保守判断能否影响屏幕像素。
+  查询不读取祖先的 PaintBounds，也不触发 StyleChanged。
 - true 表示可能绘制，不推断兄弟覆盖、窗口遮挡、透明度或最终 ClearPath 擦除。
 - 不刷新布局、不构造 Snapshot、不查询原生系统，不分配临时集合。计算为 O(父链深度)。
 - 内置 Root 缓存宿主提供的屏幕根裁剪；Popover 的安全内边距仍由 Popover 决定。
@@ -35,14 +36,14 @@ func IsDrawable(widget Widget) bool
 
 宿主绘制和查询共用矩形相交规则。ScrollView 的内容负偏移及内部 viewport Widget
 已经表达滚动和裁剪，查询不读取 ScrollX／ScrollY，不判断容器具体类型。
-查询只报告当前分配，不预测尚未执行的布局。
+查询使用当前分配和声明的绘制范围，不预测尚未执行的布局。
 
 ## 绘制遍历
 
 [ClipMode](DesignWidgetPainter.md#4-自动遍历) 分别控制自身与后代。IsDrawable 只报告
 自身 Paint 的可绘制性。即使返回 false，只要后代裁剪仍非空，遍历就会继续。
 Paint 的临时 SetClipRect／Transform 不向子树传播。Snapshot.Visible 仍表示可见状态。
-DrawingArea 和 ProgressBar 的构造默认值为 ClipSelf，因而仍可按分配剔除。
+DrawingArea 和 ProgressBar 声明 ClipSelf，因而仍可按分配剔除。
 
 Paint 不保证每根帧执行；业务状态、计时及最终释放不能依赖 Paint。缓存和失效标记
 保留到实际绘制，DrawingArea.DrawFunc 在重新可见后按既有规则执行。
@@ -53,7 +54,9 @@ WidgetBase.RequestPaint 先记录既有 Widget 请求意图，再决定是否转
 
 1. 内置 Root 已暂停或销毁时不转发。
 2. 布局或状态样式待处理、根裁剪尚未知时保守转发，不能用旧几何丢弃可能影响布局的更新。
-3. 几何稳定且确定不可绘制时不转发；其余沿用 Root.RequestPaint。
+3. 上一次屏幕绘制调用过该控件的 Paint 时，即使本次 PaintBounds 收缩到视口外，
+   仍转发请求以清除旧像素。宿主按屏幕遍历序号判断，离屏绘制不参与，卸载清除记录。
+4. 其余情况下，只有确定当前不可绘制时才过滤请求。
 
 改变 ClipMode 时直接请求宿主重绘，以清除原有溢出像素或显示新放开的后代。
 不增加逐 Widget 待绘制队列。数据／资源失效标记仍由控件持有；滚动或重新显示引起

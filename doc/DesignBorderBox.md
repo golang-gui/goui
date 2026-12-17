@@ -35,7 +35,7 @@ Resizable 关闭不会收回留白，避免状态切换导致内容跳动。
 无圆角不附加抗锯齿余量。此矩形落在圆角曲线内部，无需新圆角 clip。
 Measure 将 inset 从父/自身约束中扣除，保留无界哨兵，添加外框尺寸并调整 baseline。
 Arrange 填充内矩形，通过既有测量路径尊重约束；小尺寸内区域收缩到零。
-默认启用 ClipChildren，GUI 内核将后代限制在边框内的已分配内容区。子控件自身的
+声明 ClipChildren，GUI 内核将后代限制在边框内的已分配内容区。子控件自身的
 Transform/SetClipRect 不能扩大结构裁剪范围。不同背景时会看到预留边缘，这是设计行为。
 
 透明圆角需要 `WindowOptions.Transparent=true` **以及透明的 Window 背景样式**。

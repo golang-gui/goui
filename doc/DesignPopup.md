@@ -11,7 +11,7 @@
 
 Popover 与 SharedPopover 的空样式名表示无装饰。内容决定自然尺寸，使用完整表面。
 即使主题定义了 `popover` 规则，也不会自动填充背景、画边框或阴影、预留圆角安全区。
-内容树内部遵守 [ClipMode](DesignWidgetPainter.md#4-自动遍历)。允许外扩的子项也不能
+内容树内部遵守 [PaintBounds 和 ClipMode](DesignWidgetPainter.md#bounded-widget-paint)。允许外扩的子项也不能
 画出浮层表面。Overlay 未绘制的区域保留 Owner；Native 的透明目标清空为透明黑。
 视觉透明不会扩大输入穿透范围。
 

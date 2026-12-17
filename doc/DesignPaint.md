@@ -44,9 +44,8 @@ viewport Widget 下，并通过 content 的负布局位置表达滚动。GUI 自
 content 的结构 clip 与 viewport 边界相交；内容原点随滚动变化，viewport
 本身的 clip 不跟随内容移动。
 
-Painter 的 clip 是绘制约束，不是 Widget 可见范围查询接口。若将来需要
-跳过视口外子项，应由 ScrollView 或滚动布局根据 viewport、scroll offset
-和子项布局矩形判断，而不是从 Painter 反查可见范围。
+GUI 遍历根据 Widget 的分配、PaintBounds 和 ClipMode 判断自身是否可绘制。
+滚动布局负责可见项的实现与回收，绘制剔除不反查 Painter 或滚动偏移。
 
 ## 3. 当前决策
 
@@ -114,7 +113,7 @@ Label 的 cachedLayout 由 Measure／Paint 复用，SetText／换行／对齐及
 ### 3.3 gui.Painter 与 Widget 子树遍历
 
 `platform/graphics.Painter` 面向 Surface 处理帧和绘制命令。GUI 的树遍历读取
-Widget 分配、可见性及子节点，确定局部原点和祖先裁剪，并调用每个控件的
+Widget 分配、可见性及子节点，确定局部原点和祖先裁剪，并按绘制范围调用可能可见控件的
 `Paint`。一帧可复用一个 `gui.painter`，它的输入只有绘制目标、倍率和回调几何。
 
 `gui.Painter` 使用 `Save/Restore` 隔离回调内的裁剪和变换。
@@ -273,7 +272,7 @@ linear gradient brush；Software Painter 使用扫描器颜色函数作为确定
 `graphics.Painter.DrawBoxShadow(rect, radius, shadow)` 绘制。模型只包含 Color、
 Offset、BlurRadius 和 SpreadRadius；归一顺序、CSS 高斯映射、圆角卷积、
 单边组合配方和三后端实现见 `doc/DesignShadow.md`。`gui.Painter.DrawBoxShadow` 转发同一效果值，坐标、半径、偏移均为控件局部 DIP，
-沿用普通 transform 和结构裁剪。阴影需要在控件分配范围内预留空间，不获得越界绘制权限。
+沿用普通 transform 和结构裁剪。允许外扩的控件通过 PaintBounds 声明阴影范围，严格裁剪的控件预留内部空间。
 
 ### 9.3 验证
 

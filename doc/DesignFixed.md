@@ -51,7 +51,7 @@ NaN／正负无穷分量归零；规范化后同值不重复请求布局。
 - 默认透明，无隐式 padding、间距、背景、边框或最小高度；背景和边框可通过
   组合已有装饰控件实现。父级限制 Fixed 自身大小，子项保持自由尺寸。
 
-越界不扩大容器、不移动原点。NewFixed 默认启用 ClipChildren，子项绘制限于容器内。
+越界不扩大容器、不移动原点。Fixed 声明 ClipChildren，子项绘制限于容器内。
 命中仍受祖先分配矩形约束；负坐标不会产生可以向左／向上滚动的隐式内容区域。
 
 ScrollView 只使用 Fixed 自身的测量尺寸确定内容范围。需要滚动一个固定画面时，
@@ -95,7 +95,7 @@ UpdateChildren 复用当前子项后，通过 SetChildPosition 应用坐标。�
   的源码将子项变换范围计入测量。GOUI 保留父容器保存位置的思路，尺寸按本文独立。
 - [Avalonia 11.3.0 Canvas](https://github.com/AvaloniaUI/Avalonia/blob/11.3.0/src/Avalonia.Controls/Canvas.cs#L131)
   无界测量子项，按 DesiredSize 分配，自身返回零期望尺寸。采用这一尺寸分离方向，
-  复用 Widget 的 ClipMode 和普通 Go setter，不引入附加属性或 ZIndex。
+  通过 ClipMode 声明裁剪，位置使用普通 Go setter，不引入附加属性或 ZIndex。
 
 包内回归覆盖容器独立测量、子项自然尺寸、动态变化、位置归一化、移除／重挂载、
 绘制顺序及裁剪、正常窗口输入、焦点、语义边界、ScrollView 范围和声明式协调。
