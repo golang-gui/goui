@@ -494,3 +494,30 @@ func TestDialogVisibilityDuringDismissal(t *testing.T) {
 		t.Fatal("恢复可见性后内容未映射")
 	}
 }
+
+func TestDialogMappingReentryDuringEntrance(t *testing.T) {
+	host := newProgressTestHost()
+	d := NewDialog()
+	child := splitTestChild(48, 24)
+	d.SetChild(child)
+	maps, unmaps := 0, 0
+	child.ConnectMap(func() {
+		maps++
+		if maps == 1 {
+			d.SetVisible(false)
+		}
+	})
+	child.ConnectUnmap(func() { unmaps++ })
+	host.AddChild(host, d)
+	if d.transition.Running() || gui.IsMapped(d) || maps != 1 || unmaps != 1 {
+		t.Fatal("入场期间隐藏后未完成退出")
+	}
+	d.SetVisible(true)
+	if !d.transition.Running() || !gui.IsMapped(child) || maps != 2 || unmaps != 1 {
+		t.Fatal("重新显示后映射或动画未恢复")
+	}
+	host.RemoveChild(d)
+	if d.transition.Running() || gui.IsMapped(d) || maps != 2 || unmaps != 2 {
+		t.Fatal("卸载后动画或映射残留")
+	}
+}

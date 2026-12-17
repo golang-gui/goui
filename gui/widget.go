@@ -213,7 +213,8 @@ type WidgetBase struct {
 	mainWeight          float32 // main-axis extra-space share in a linear parent; 0 = hug
 	cursor              Cursor
 	mapped              bool
-	mapping             *signal.Signal1[bool]
+	mounting            bool
+	mapping             *mappingSignals
 	mount               signal.Signal0
 	unmount             signal.Signal0
 	focusedSignal       signal.Signal1[bool]
@@ -903,13 +904,21 @@ func (w *WidgetBase) ConnectMap(fn func()) signal.Handle { return w.connectMappi
 // ConnectUnmap observes departure from presentation, before Unmount if detached.
 func (w *WidgetBase) ConnectUnmap(fn func()) signal.Handle { return w.connectMapping(false, fn) }
 
+// Allocate the delivery state only for widgets with mapping listeners.
+// A nested transition can restore the same bool while invalidating an emission.
+type mappingSignals struct {
+	changed  signal.Signal1[uint64]
+	revision uint64
+	notified bool
+}
+
 func (w *WidgetBase) connectMapping(mapped bool, fn func()) signal.Handle {
 	if w.mapping == nil {
-		w.mapping = new(signal.Signal1[bool])
+		w.mapping = &mappingSignals{notified: w.mapped}
 	}
-	return w.mapping.Connect(func(state bool) {
-		// Earlier listeners may have reversed this transition.
-		if state == mapped && w.mapped == state {
+	m := w.mapping
+	return m.changed.Connect(func(revision uint64) {
+		if revision == m.revision && w.mapped == mapped {
 			fn()
 		}
 	})
@@ -922,11 +931,18 @@ func syncRootMapping(widget Widget) {
 }
 
 func (w *WidgetBase) canMap() bool {
-	if w.self == nil || w.destroyed || w.unmounting || !windowVisible(w.self) {
+	if w.self == nil || w.mounting || w.destroyed || w.unmounting || !windowVisible(w.self) {
 		return false
 	}
-	if parent := w.parentWidget; parent != nil && parent.base().self != nil {
-		return IsMapped(parent)
+	if parent := w.parentWidget; parent != nil {
+		// An unattached adapter can provide its own Root. An ordinary parent
+		// awaiting Mount must never be bypassed to reach a visible host.
+		if base := parent.base(); base.self != nil || base.parentWidget != nil || base.parentRoot != nil {
+			return base.mapped
+		}
+		if !windowVisible(parent) {
+			return false
+		}
 	}
 	root := w.root()
 	if host, ok := root.(interface{ Visible() bool }); ok {
@@ -935,23 +951,49 @@ func (w *WidgetBase) canMap() bool {
 	return root != nil
 }
 
+type mappingChange struct {
+	base     *WidgetBase
+	revision uint64
+}
+
 func (w *WidgetBase) syncMapping() {
-	mapped := w.canMap()
-	if mapped == w.mapped {
-		return
-	}
-	w.mapped = mapped
-	if w.mapping != nil {
-		w.mapping.Emit(mapped)
-	}
-	// A listener may detach, destroy or reverse the transition.
-	if w.mapped != mapped || w.self == nil {
-		return
-	}
-	for _, child := range slices.Clone(w.children) {
-		if child.Parent() == w.self {
-			child.base().syncMapping()
+	// Commit the whole affected subtree before calling out. Entry is preorder,
+	// exit is postorder, both preserving sibling order.
+	var changes []mappingChange
+	var commit func(*WidgetBase)
+	commit = func(b *WidgetBase) {
+		mapped := b.canMap()
+		if mapped == b.mapped {
+			return
 		}
+		b.mapped = mapped
+		if m := b.mapping; m != nil {
+			m.revision++
+			if mapped {
+				changes = append(changes, mappingChange{b, m.revision})
+			}
+		}
+		for _, child := range b.children {
+			commit(child.base())
+		}
+		if !mapped && b.mapping != nil {
+			changes = append(changes, mappingChange{b, b.mapping.revision})
+		}
+	}
+	commit(w)
+	for _, change := range changes {
+		if change.base.mapping.revision == change.revision {
+			change.base.notifyMapping()
+		}
+	}
+}
+
+// An Unmount nested inside a sibling's Unmap must deliver its own pending
+// exit before releasing the old Root. The outer batch then skips it.
+func (w *WidgetBase) notifyMapping() {
+	if m := w.mapping; m != nil && m.notified != w.mapped {
+		m.notified = w.mapped
+		m.changed.Emit(m.revision)
 	}
 }
 
@@ -1267,6 +1309,7 @@ func (w *WidgetBase) emitMountSubtree(widget Widget) {
 	if widget == nil || widget.base() != w || w.destroyed || w.self != nil {
 		return
 	}
+	w.mounting = true
 	w.self = widget
 	if w.modal != nil {
 		w.modal.mount()
@@ -1277,15 +1320,15 @@ func (w *WidgetBase) emitMountSubtree(widget Widget) {
 		}
 	}
 	w.mount.Emit()
-	w.syncMapping()
-	if w.destroyed || w.self != widget || widget.Root() == nil {
-		return
-	}
-	for _, child := range slices.Clone(w.children) {
-		if child.Parent() == widget {
-			child.base().emitMountSubtree(child)
+	if !w.destroyed && w.self == widget && widget.Root() != nil {
+		for _, child := range slices.Clone(w.children) {
+			if child.Parent() == widget {
+				child.base().emitMountSubtree(child)
+			}
 		}
 	}
+	w.mounting = false
+	w.syncMapping()
 }
 
 func (w *WidgetBase) emitUnmountSubtree(widget Widget) {
@@ -1308,6 +1351,7 @@ func (w *WidgetBase) emitUnmountSubtree(widget Widget) {
 	for _, child := range slices.Clone(w.children) {
 		child.base().emitUnmountSubtree(child)
 	}
+	w.notifyMapping()
 	w.unmount.Emit()
 	for _, controller := range w.controllers {
 		if owned, ok := controller.(interface{ setWidget(Widget) }); ok {
