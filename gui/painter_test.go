@@ -350,9 +350,18 @@ func paintWidget(widget Widget, p *painter) {
 
 type painterTestWidget struct {
 	WidgetBase
-	mode   ClipMode
-	paint  func(Painter)
-	paints int
+	mode     ClipMode
+	overflow geometry.Insets
+	queries  int
+	paint    func(Painter)
+	paints   int
+}
+
+func (w *painterTestWidget) PaintBounds() geometry.Rectangle {
+	w.queries++
+	r := w.WidgetBase.PaintBounds()
+	d := w.overflow
+	return r.Insets(-d.Left, -d.Top, -d.Right, -d.Bottom)
 }
 
 func (w *painterTestWidget) ClipMode() ClipMode { return w.mode }
@@ -1329,6 +1338,9 @@ func TestWidgetCoordinatesUseParentRect(t *testing.T) {
 	root.AddChild(parent)
 	parent.WidgetBase.AddChild(parent, child)
 	win.SetWidget(root)
+	if got := parent.PaintBounds(); got != (geometry.Rectangle{Size: parent.Rect().Size}) {
+		t.Fatalf("默认绘制范围未采用实际控件分配：%v", got)
+	}
 	t.Cleanup(func() { win.SetWidget(nil) })
 	root.Arrange(geometry.Rect(0, 0, 40, 20))
 	parent.Arrange(geometry.Rect(0, 0, 20, 15))
@@ -1478,6 +1490,7 @@ func TestClipModePixels(t *testing.T) {
 			p.FillRect(geometry.Rect(-10, 0, 15, 10), graphics.ColorOf(red))
 			p.SetClipRect(geometry.Rect(0, 0, 1, 1))
 		})
+		parent.overflow.Left = 10
 		if parent.ClipMode() != ClipNone {
 			t.Fatal("默认不应限制自身或后代")
 		}
@@ -1490,6 +1503,7 @@ func TestClipModePixels(t *testing.T) {
 			p.SetClipRect(geometry.Rect(-50, -50, 100, 100))
 			p.FillRect(geometry.Rect(5, 0, 15, 10), graphics.ColorOf(blue))
 		})
+		grandchild.overflow.Right = 19
 		grandchild.Arrange(geometry.Rect(0, 0, 1, 1))
 		mid.AddChild(grandchild)
 		clear := color.RGBA{}
@@ -1548,6 +1562,7 @@ func TestClipModeDrawableAndInvalidation(t *testing.T) {
 	t.Cleanup(func() { w.SetWidget(nil) })
 	root.Arrange(geometry.Rect(0, 0, 40, 40))
 	parent.Arrange(geometry.Rect(50, 0, 10, 10))
+	parent.overflow.Left = 20 // 自身离屏时仍有声明的绘制范围进入窗口。
 	child.Arrange(geometry.Rect(-50, 0, 10, 10))
 	child.mode = ClipSelf
 	w.drawFrame(root, style.Style{})
@@ -1590,6 +1605,7 @@ func TestClipModeShadowOutsideAllocation(t *testing.T) {
 	box := newPainterTestWidget(func(p Painter) {
 		p.DrawBoxShadow(geometry.Rect(0, 0, 10, 10), geometry.CornerRadius{}, graphics.BoxShadow{Color: graphics.RGB(255, 0, 0), Offset: geometry.Point{X: -14}})
 	})
+	box.overflow.Left = 14
 	box.Arrange(geometry.Rect(12, 0, 10, 10))
 	viewport.AddChild(box)
 	for _, mode := range []ClipMode{ClipNone, ClipSelf} {
@@ -1608,5 +1624,160 @@ func TestClipModeShadowOutsideAllocation(t *testing.T) {
 		if _, _, _, a := out.image.At(2, 5).RGBA(); a != 0 {
 			t.Fatal("阴影突破祖先裁剪")
 		}
+	}
+}
+
+// 逐层越过普通容器，只有声明的外扩进入视口。改变外扩后必须清掉旧画面。
+func TestPaintBoundsOverflowAndInvalidation(t *testing.T) {
+	out := new(transparentFrame)
+	backend, err := software.NewPainter(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Destroy()
+	w := testWindowWithSurface(&window{surfaceBase: surfaceBase{rootBase: rootBase{width: 64, height: 24, painter: backend, transparent: true}}})
+	viewport := &painterTestWidget{mode: ClipChildren}
+	parent := newPainterTestWidget(nil)
+	middle := newPainterTestWidget(nil)
+	child := newPainterTestWidget(func(p Painter) {
+		p.FillRect(geometry.Rect(-32, 0, 40, 8), graphics.RGB(255, 0, 0))
+	})
+	viewport.AddChild(parent)
+	parent.AddChild(middle)
+	middle.AddChild(child)
+	w.SetWidget(viewport)
+	t.Cleanup(func() { w.SetWidget(nil) })
+	viewport.Arrange(geometry.Rect(8, 0, 24, 20))
+	parent.Arrange(geometry.Rect(40, 0, 10, 10))
+	middle.Arrange(geometry.Rect(2, 0, 8, 8))
+	child.Arrange(geometry.Rect(0, 0, 8, 8))
+	child.overflow.Left = 32
+	w.drawFrame(viewport, style.Style{})
+	if parent.paints != 0 || middle.paints != 0 || child.paints != 1 || !IsDrawable(child) || IsDrawable(parent) {
+		t.Fatalf("祖先不得按自身范围裁掉后代：%d/%d/%d", parent.paints, middle.paints, child.paints)
+	}
+	// 预乘 sRGB RGBA8，x=24 在红色实心内部，x=36 超出视口，避开 AA 边界，精确比较。
+	pixel := func(x int) color.RGBA { return color.RGBAModel.Convert(out.image.At(x, 4)).(color.RGBA) }
+	if pixel(24) != (color.RGBA{R: 255, A: 255}) || pixel(36) != (color.RGBA{}) {
+		t.Fatalf("视口内外像素 %v %v", pixel(24), pixel(36))
+	}
+	if Pick(viewport, geometry.Point{X: 16, Y: 4}) == child || child.Snapshot().Bounds != geometry.Rect(50, 0, 8, 8) {
+		t.Fatal("外扩改变了命中或语义范围")
+	}
+	child.overflow = geometry.Insets{}
+	child.paint = nil
+	w.layoutDirty, w.paintDirty = false, false
+	if IsDrawable(child) {
+		t.Fatal("外扩已移除仍可绘制")
+	}
+	child.RequestPaint()
+	if !w.paintDirty {
+		t.Fatal("范围收缩漏掉清除旧像素所需的重绘")
+	}
+	w.drawFrame(viewport, style.Style{})
+	if pixel(24) != (color.RGBA{}) || child.paints != 1 {
+		t.Fatal("未清除旧像素或重复绘制离屏控件")
+	}
+	w.paintDirty = false
+	if _, err := RenderWidget(child, 1.25); err != nil {
+		t.Fatal(err)
+	}
+	child.RequestPaint()
+	if w.paintDirty || child.paints != 2 {
+		t.Fatal("离屏渲染污染了屏幕绘制记录")
+	}
+	child.overflow.Left = 32
+	child.RequestPaint()
+	if !w.paintDirty {
+		t.Fatal("范围扩展后未请求绘制")
+	}
+	middle.mode = ClipChildren
+	w.drawFrame(viewport, style.Style{})
+	if IsDrawable(child) || child.paints != 2 {
+		t.Fatal("外扩突破了完全离屏的裁剪祖先")
+	}
+}
+
+func TestPaintBoundsCullsWithoutChangingClip(t *testing.T) {
+	backend := new(recordingPainterBackend)
+	viewport := &painterTestWidget{mode: ClipChildren}
+	viewport.Arrange(geometry.Rect(10.25, 5, 40, 30))
+	inside, partial, outside := newPainterTestWidget(fillAt(0)), newPainterTestWidget(fillAt(0)), newPainterTestWidget(fillAt(0))
+	clipped := &painterTestWidget{mode: ClipSelf, overflow: geometry.UniformInsets(200)}
+	for _, c := range []*painterTestWidget{inside, partial, outside, clipped} {
+		viewport.AddChild(c)
+	}
+	inside.Arrange(geometry.Rect(5, 5, 10, 10))
+	partial.Arrange(geometry.Rect(-5, 5, 10, 10))
+	outside.Arrange(geometry.Rect(60, 5, 10, 10))
+	clipped.Arrange(outside.Rect())
+	paintWidget(viewport, newPainter(backend, geometry.Rect(0, 0, 120, 60)))
+	if len(backend.fills) != 2 || outside.paints != 0 || clipped.paints != 0 || inside.queries != 0 || partial.queries != 0 || clipped.queries != 0 || outside.queries != 1 {
+		t.Fatalf("绘制次数 %d，范围查询 %d/%d/%d/%d", len(backend.fills), inside.queries, partial.queries, outside.queries, clipped.queries)
+	}
+	for _, f := range backend.fills {
+		if f.clip != viewport.Rect() {
+			t.Fatalf("剔除改变了实际裁剪：%v", f.clip)
+		}
+	}
+}
+
+func TestPaintBoundsZoomAndOverlay(t *testing.T) {
+	viewport := &painterTestWidget{mode: ClipChildren}
+	viewport.Arrange(geometry.Rect(0, 0, 40, 30))
+	zoom := NewZoom()
+	zoom.SetScale(2)
+	child := newPainterTestWidget(fillAt(0))
+	zoom.SetChild(child)
+	viewport.AddChild(zoom)
+	zoom.Arrange(geometry.Rect(10, 0, 80, 30))
+	child.Arrange(geometry.Rect(20, 0, 5, 5))
+	child.overflow.Left = 7
+	backend := new(recordingPainterBackend)
+	p := newPainter(backend, geometry.Rect(0, 0, 100, 50))
+	p.deviceScale = 1.25
+	// 子项原点为 50，外扩后的左边界为 36，进入 [0,40)。
+	paintWidget(viewport, p)
+	if child.paints != 1 || backend.fills[0].clip != viewport.Rect() {
+		t.Fatalf("缩放后错误剔除或裁剪：%v", backend.fills)
+	}
+	p.targetOrigin = geometry.Point{X: 70}
+	p.targetClip = p.bounds
+	// 浮层向右移 70，外扩后仍然在实际输出范围以外。
+	paintWidget(viewport, p)
+	if child.paints != 1 {
+		t.Fatal("没有考虑 Overlay 的目标偏移与裁剪")
+	}
+	child.overflow.Left = 12
+	paintWidget(viewport, p)
+	if child.paints != 2 || backend.fills[1].clip != geometry.Rect(70, 0, 30, 30) {
+		t.Fatalf("外扩进入实际目标后绘制错误：%v", backend.fills)
+	}
+}
+
+func TestPaintBoundsFractionalClip(t *testing.T) {
+	// 裁剪右缘为 10.25，物理包络到 11。非对齐图形从 10.375 开始，
+	// 预乘 sRGB RGBA8 中第 10 列仍应有红色覆盖。只验证覆盖与预乘关系。
+	out := new(transparentFrame)
+	backend, err := software.NewPainter(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Destroy()
+	parent := &painterTestWidget{mode: ClipChildren}
+	parent.Arrange(geometry.Rect(0, 0, 10.25, 8))
+	child := newPainterTestWidget(func(p Painter) {
+		p.SetPixelSnap(PixelSnapNone)
+		p.FillRect(geometry.Rect(0, 0, 5, 8), graphics.RGB(255, 0, 0))
+	})
+	child.Arrange(geometry.Rect(10.375, 0, 5, 8))
+	parent.AddChild(child)
+	backend.Begin(20, 10, 1)
+	backend.Clear(Color{})
+	paintWidget(parent, newPainter(backend, geometry.Rect(0, 0, 20, 10)))
+	backend.End()
+	r, g, b, a := out.image.At(10, 3).RGBA()
+	if a == 0 || r != a || g != 0 || b != 0 {
+		t.Fatalf("漏掉共享边界像素：%v", out.image.At(10, 3))
 	}
 }

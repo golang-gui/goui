@@ -173,7 +173,7 @@ func (s *touchTextSelection) place(slot **textSelectionHandle, r geometry.Rectan
 		return
 	}
 	state := root.rootState()
-	origin, clip, _ := allocatedWidgetClips(t.owner, geometry.Rect(0, 0, state.width, state.height))
+	origin, clip, _ := allocatedWidgetClips(t.owner, geometry.Rect(0, 0, state.width, state.height), nil)
 	if !visible || emptyRect(origin.rect(r).Intersect(clip)) || emptyRect(s.origin.rect(r).Intersect(s.available)) {
 		if h := *slot; h != nil && h != s.drag && h.popup.Visible() {
 			h.popup.Hide()

@@ -5,11 +5,13 @@ import (
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/internal/diagnostic"
+	"github.com/golang-gui/goui/platform/graphics/utils"
 )
 
 type paintTree struct {
-	p         *painter
-	offscreen bool
+	p           *painter
+	offscreen   bool
+	screenPaint uint64
 }
 
 func (t paintTree) draw(widget Widget, clip geometry.Rectangle) {
@@ -34,8 +36,11 @@ func (t paintTree) paint(widget Widget, origin widgetOrigin, clip geometry.Recta
 	}
 	rect := widget.Rect()
 	origin = origin.child(rect.Pos)
-	selfClip, childClip := paintClips(widget, origin, rect.Size, clip)
+	selfClip, childClip := paintClips(widget, origin, rect.Size, clip, &t.p.paintTarget)
 	if !emptyRect(selfClip) {
+		if t.screenPaint != 0 {
+			widget.base().lastScreenPaint = t.screenPaint
+		}
 		t.paintSelf(widget, origin, selfClip)
 	}
 	if emptyRect(childClip) {
@@ -48,26 +53,61 @@ func (t paintTree) paint(widget Widget, origin widgetOrigin, clip geometry.Recta
 	}
 }
 
-// paintClips uses the same window-space intersections for traversal and IsDrawable.
-func paintClips(widget Widget, origin widgetOrigin, size geometry.Size, clip geometry.Rectangle) (geometry.Rectangle, geometry.Rectangle) {
+// paintClips computes structural clips. Only test a widget's own paint
+// eligibility when target is supplied. Ancestor queries only need the clip
+// inherited by children, regardless of whether the parent itself paints.
+func paintClips(widget Widget, origin widgetOrigin, size geometry.Size, clip geometry.Rectangle, target *paintTarget) (geometry.Rectangle, geometry.Rectangle) {
 	if size.Width <= 0 || size.Height <= 0 {
 		return geometry.Rectangle{}, geometry.Rectangle{}
 	}
-	selfClip, childClip := clip, clip
-	if mode := widget.ClipMode(); mode != ClipNone {
-		bounded := intersectScaledRect(clip, origin.point(), origin.factor(), geometry.Rectangle{Size: size})
+	self, children := clip, clip
+	mode := widget.ClipMode() & ClipAll
+	var allocated geometry.Rectangle
+	if mode != ClipNone {
+		allocated = intersectScaledRect(clip, origin.point(), origin.factor(), geometry.Rectangle{Size: size})
 		if mode&ClipSelf != 0 {
-			selfClip = bounded
+			self = allocated
 		}
 		if mode&ClipChildren != 0 {
-			childClip = bounded
-			// Inset containers protect their reserved area as well as the outer edge.
+			children = allocated
 			if v, ok := widget.(interface{ childClipRect() geometry.Rectangle }); ok {
-				childClip = intersectScaledRect(childClip, origin.point(), origin.factor(), v.childClipRect())
+				children = intersectScaledRect(children, origin.point(), origin.factor(), v.childClipRect())
 			}
 		}
 	}
-	return selfClip, childClip
+	if target == nil || emptyRect(self) {
+		return self, children
+	}
+	// An overlay can extend beyond the actual owner surface.
+	visible := target.surfaceClip(self)
+	if emptyRect(visible) {
+		return geometry.Rectangle{}, children
+	}
+	if mode&ClipSelf == 0 {
+		// PaintBounds always includes the allocation. Query it only when
+		// the allocation itself misses the target. Keep the inherited clip.
+		pos := origin.point().Add(target.targetOrigin)
+		if !overlapsAllocation(pos, origin.factor(), size, visible) &&
+			!mayPaintOverflow(widget.PaintBounds(), size, pos, origin.factor(), visible, target.deviceScale) {
+			self = geometry.Rectangle{}
+		}
+	}
+	return self, children
+}
+
+func overlapsAllocation(pos geometry.Point, scale float64, size geometry.Size, clip geometry.Rectangle) bool {
+	x, y := float64(pos.X), float64(pos.Y)
+	return x < float64(clip.X)+float64(clip.Width) && y < float64(clip.Y)+float64(clip.Height) &&
+		x+float64(size.Width)*scale > float64(clip.X) && y+float64(size.Height)*scale > float64(clip.Y)
+}
+
+func mayPaintOverflow(bounds geometry.Rectangle, size geometry.Size, pos geometry.Point, scale float64, clip geometry.Rectangle, deviceScale float32) bool {
+	// An invalid declaration cannot prove that the widget is invisible.
+	if !(bounds.X <= 0 && bounds.Y <= 0 && bounds.X+bounds.Width >= size.Width && bounds.Y+bounds.Height >= size.Height) {
+		return true
+	}
+	projected := bounds.Scale(float32(scale)).Translate(pos)
+	return utils.MayAffectClip(projected, clip, deviceScale)
 }
 
 func (t paintTree) paintSelf(widget Widget, origin widgetOrigin, clip geometry.Rectangle) {

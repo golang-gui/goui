@@ -94,16 +94,23 @@ type Painter interface {
 	DrawBoxShadow(rect geometry.Rectangle, radius geometry.CornerRadius, shadow graphics.BoxShadow)
 }
 
+// paintTarget maps a logical root to the surface that actually receives
+// its pixels. Overlays share their owner's device grid.
+type paintTarget struct {
+	targetOrigin geometry.Point
+	targetClip   geometry.Rectangle
+	deviceScale  float32
+}
+
 // painter maps local drawing commands onto a surface. The caller supplies
 // origins and clip limits for each callback.
 type painter struct {
-	targetOrigin geometry.Point     // logical Root origin in the actual target
-	targetClip   geometry.Rectangle // optional actual-target clip
-	base         graphics.Painter
-	bounds       geometry.Rectangle
-	state        painterState
-	saves        []painterState
-	callback     paintCallback
+	paintTarget
+	base     graphics.Painter
+	bounds   geometry.Rectangle
+	state    painterState
+	saves    []painterState
+	callback paintCallback
 
 	appliedSnap  PixelSnapMode
 	snapApplied  bool
@@ -353,32 +360,22 @@ func (p *painter) DrawImage(rect geometry.Rectangle, img graphics.Image) {
 	}
 }
 
+func (t paintTarget) surfaceClip(clip geometry.Rectangle) geometry.Rectangle {
+	if t.targetClip != (geometry.Rectangle{}) {
+		return clip.Translate(t.targetOrigin).Intersect(t.targetClip)
+	}
+	return clip
+}
+
 func (p *painter) canDraw() bool {
-	if emptyRect(p.state.clip) {
-		return false
-	}
-	if p.targetClip != (geometry.Rectangle{}) {
-		clip := p.state.clip
-		clip.X += p.targetOrigin.X
-		clip.Y += p.targetOrigin.Y
-		return !emptyRect(clip.Intersect(p.targetClip))
-	}
-	return true
+	return !emptyRect(p.surfaceClip(p.state.clip))
 }
 
 func (p *painter) applyClip() {
-	clip := p.state.clip
-	// graphics.Painter uses the zero rectangle to disable native clipping. A
-	// full-target GUI clip has the same native representation. An empty GUI
-	// clip is also represented this way at the backend, but canDraw suppresses
-	// every draw until a non-empty state is restored.
-	if !p.canDraw() {
-		clip = geometry.Rectangle{}
-	} else if p.targetClip != (geometry.Rectangle{}) {
-		clip.X += p.targetOrigin.X
-		clip.Y += p.targetOrigin.Y
-		clip = clip.Intersect(p.targetClip)
-	} else if clip == p.bounds {
+	clip := p.surfaceClip(p.state.clip)
+	// The backend uses zero to disable clipping. canDraw suppresses draws
+	// on an empty GUI clip until the logical state becomes non-empty.
+	if emptyRect(clip) || (p.targetClip == (geometry.Rectangle{}) && clip == p.bounds) {
 		clip = geometry.Rectangle{}
 	}
 

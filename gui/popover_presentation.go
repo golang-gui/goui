@@ -258,6 +258,7 @@ func (p *popover) drawOverlay(owner *painter) {
 	bounds := geometry.Rect(0, 0, p.width, p.height)
 	local := newPainter(p.painter, bounds)
 	local.targetOrigin, local.targetClip = p.requestedPosition, owner.bounds
+	local.deviceScale = owner.deviceScale
 	local.applyState()
 	defer func() {
 		owner.clipApplied, owner.xformApplied, owner.snapApplied = false, false, false
