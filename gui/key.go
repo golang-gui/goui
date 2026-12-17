@@ -14,13 +14,13 @@ type KeyModifiers uint16
 
 const (
 	ModShift    KeyModifiers = 1 << iota
-	ModControl               // Control on every supported desktop platform.
-	ModAlt                   // Alt on Windows/Linux; Option on macOS.
-	ModPrimary               // Control on Windows/Linux; Command on macOS.
+	ModControl               // Control on every supported platform.
+	ModAlt                   // Alt, or Option on Apple platforms.
+	ModPrimary               // Control, or Command on Apple platforms.
 	ModWin                   // Windows only.
-	ModSuper                 // Linux only.
-	ModCommand               // macOS only.
-	ModOption                // macOS only.
+	ModSuper                 // Linux Super or Android Meta.
+	ModCommand               // macOS and iOS.
+	ModOption                // macOS and iOS.
 	ModAltGraph              // Linux/X11 Level3 only.
 )
 
@@ -28,8 +28,8 @@ const (
 // Unsupported platform-specific modifiers or unknown bits return (0, false);
 // callers must not match an unsuccessful resolution as an unmodified key.
 // Equivalent modifiers merge: for example Primary|Control is Control on
-// Windows/Linux but Command|Control on macOS. Zero resolves successfully on
-// supported platforms. This only translates modifiers; it does not register
+// Windows, Linux and Android but Command|Control on macOS and iOS.
+// Zero resolves successfully on supported platforms. This does not register
 // a shortcut or guarantee delivery of system-reserved key combinations.
 func (m KeyModifiers) Resolve() (events.Modifiers, bool) {
 	return m.resolve(runtime.GOOS)
@@ -44,7 +44,9 @@ func (m KeyModifiers) resolve(goos string) (events.Modifiers, bool) {
 		supported, alt, primary = common|ModWin, events.ModifierAlt, events.ModifierControl
 	case "linux":
 		supported, alt, primary = common|ModSuper|ModAltGraph, events.ModifierAlt, events.ModifierControl
-	case "darwin":
+	case "android":
+		supported, alt, primary = common|ModSuper, events.ModifierAlt, events.ModifierControl
+	case "darwin", "ios":
 		supported, alt, primary = common|ModCommand|ModOption, events.ModifierOption, events.ModifierCommand
 	default:
 		return 0, false
@@ -199,24 +201,24 @@ const (
 	KeyPrimary        Key = KeyMenu + 1
 )
 
-// Resolve translates a key declaration for the current desktop platform.
+// Resolve translates a key declaration for the current platform.
 // Unknown keys and platform-specific keys on other platforms return false.
 func (k Key) Resolve() (events.Key, bool) { return k.resolve(runtime.GOOS) }
 
 func (k Key) resolve(goos string) (events.Key, bool) {
-	if goos != "windows" && goos != "linux" && goos != "darwin" {
+	if goos != "windows" && goos != "linux" && goos != "android" && goos != "darwin" && goos != "ios" {
 		return events.KeyUnknown, false
 	}
 	switch k {
 	case KeyUnknown:
 		return events.KeyUnknown, false
 	case KeyPrimary:
-		if goos == "darwin" {
+		if goos == "darwin" || goos == "ios" {
 			return events.KeyCommand, true
 		}
 		return events.KeyControl, true
 	case KeyAlt:
-		if goos == "darwin" {
+		if goos == "darwin" || goos == "ios" {
 			return events.KeyOption, true
 		}
 		return events.KeyAlt, true
@@ -224,12 +226,16 @@ func (k Key) resolve(goos string) (events.Key, bool) {
 		if goos != "windows" {
 			return events.KeyUnknown, false
 		}
-	case KeySuper, KeyAltGraph:
+	case KeySuper:
+		if goos != "linux" && goos != "android" {
+			return events.KeyUnknown, false
+		}
+	case KeyAltGraph:
 		if goos != "linux" {
 			return events.KeyUnknown, false
 		}
 	case KeyCommand, KeyOption:
-		if goos != "darwin" {
+		if goos != "darwin" && goos != "ios" {
 			return events.KeyUnknown, false
 		}
 	default:
@@ -285,7 +291,7 @@ func (g KeyGesture) displayText(goos string) string {
 		{events.ModifierSuper, "Super", events.KeySuper}, {events.ModifierAltGraph, "AltGr", events.KeyAltGraph},
 	}
 	separator := "+"
-	if goos == "darwin" {
+	if goos == "darwin" || goos == "ios" {
 		separator = ""
 		entries = []struct {
 			bit  events.Modifiers
