@@ -997,3 +997,45 @@ func TestStyledOpaqueDifferentColorsStayOpaque(t *testing.T) {
 		}
 	}
 }
+
+func TestStyledBoxBoundsAndShadow(t *testing.T) {
+	rect := geometry.Rect(2, 3, 40, 20)
+	shadow := style.Shadow{Color: color.NRGBA{R: 255, A: 128}, Offset: geometry.Point{X: -2, Y: 4}, SpreadRadius: 1, BlurRadius: 6}
+	radius := geometry.CornerRadius{TopLeft: 6, BottomRight: 8}
+	sheet := style.Sheet(
+		style.Name("card").Part("body").CornerRadius(radius).Shadow(shadow),
+		style.Name("card").Part("body").State(style.Pressed).Shadow(style.Shadow{}),
+	)
+	s := sheet.Resolve(style.Sel{Name: "card", Part: "body"})
+	off := sheet.Resolve(style.Sel{Name: "card", Part: "body", State: style.Pressed})
+	// 模糊半径 6 对应 9 DIP 的 3σ 覆盖，加 1 DIP 扩张和偏移 (-2,4)。
+	if got := StyledBoxBounds(rect, s); got != geometry.Rect(-10, -3, 60, 40) {
+		t.Fatal("阴影范围", got)
+	}
+	if got := StyledBoxBounds(rect, off); got != rect {
+		t.Fatal("禁用后范围仍外扩", got)
+	}
+	backend := new(recordingPainterBackend)
+	p := newPainter(backend, geometry.Rect(0, 0, 100, 80))
+	PaintStyledShadow(p, rect, off)
+	PaintStyledShadow(p, rect, s)
+	PaintStyledBox(p, rect, s)
+	if len(backend.shadows) != 1 {
+		t.Fatal("阴影缺失或重复绘制", backend.shadows)
+	}
+	got := backend.shadows[0]
+	if got.rect != rect || got.radius != radius || got.shadow.Color != graphics.ColorOf(shadow.Color) ||
+		got.shadow.Bounds(rect, radius) != geometry.Rect(-10, -3, 60, 40) {
+		t.Fatal("绘制与声明的参数不一致", got)
+	}
+	shadow.Offset = geometry.Point{X: 50}
+	shadow.BlurRadius = 0
+	shadow.SpreadRadius = -2
+	if got := StyledBoxBounds(rect, style.Default().Shadow(shadow).Style); got != geometry.Rect(2, 3, 88, 20) {
+		t.Fatal("分离的阴影应保留主体", got)
+	}
+	shadow.SpreadRadius = -20
+	if got := StyledBoxBounds(rect, style.Default().Shadow(shadow).Style); got != rect {
+		t.Fatal("收缩为空仍扩大范围", got)
+	}
+}

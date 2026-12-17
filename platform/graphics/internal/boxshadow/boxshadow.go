@@ -1,6 +1,5 @@
 // Package boxshadow contains the backend-independent geometry and opacity
-// semantics for graphics.BoxShadow. It is internal so implementation details
-// such as influence bounds do not become public API.
+// semantics for graphics.BoxShadow and its drawing backends.
 package boxshadow
 
 import (
