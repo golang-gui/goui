@@ -1181,3 +1181,21 @@ func TestViewAppearance(t *testing.T) {
 		t.Fatalf("呈现通知 %v，期望 %v", events, want)
 	}
 }
+
+func TestViewAppearanceReleaseFromCallback(t *testing.T) {
+	host := &appearanceHost{host: &testWindow{shows: 1}}
+	r := newRoot()
+	var calls []string
+	var w gui.Widget
+	w = r.update(Modify(Button("x")).OnAppear(func() {
+		calls = append(calls, "appear")
+		host.RemoveChild(w)
+	}).OnDisappear(func() {
+		calls = append(calls, "disappear")
+		r.update(nil)
+	}))
+	host.AddChild(host, w)
+	if gui.IsMapped(w) || w.Root() != nil || !slices.Equal(calls, []string{"appear", "disappear"}) {
+		t.Fatalf("出现回调移除自身后声明释放重复或映射残留 %v", calls)
+	}
+}

@@ -2018,3 +2018,56 @@ func TestWidgetMappingUnmapReentry(t *testing.T) {
 	root.SetVisible(false)
 	assertStrings(t, calls, []string{"sibling", "unmount", "parent"})
 }
+
+func TestWidgetLifecycleAddDuringUnmount(t *testing.T) {
+	win := testWindowWithSurface(&window{})
+	defer win.Destroy()
+	win.observeVisibility(true)
+	parent, child, added := newTestWidget(), newTestWidget(), newTestWidget()
+	parent.ConnectMount(func() { parent.AddChild(child) })
+	var calls []string
+	child.ConnectMount(func() { calls = append(calls, "child") })
+	added.ConnectMount(func() { calls = append(calls, "added") })
+	added.ConnectMap(func() { calls = append(calls, "mapped") })
+	win.SetWidget(parent)
+	parent.ConnectUnmount(func() { child.AddChild(added) })
+	win.SetWidget(nil)
+	assertStrings(t, calls, []string{"child"})
+	if added.Root() != nil || added.Parent() != child || added.self != nil || IsMapped(added) {
+		t.Fatal("卸载期间新增的子控件不应进入旧宿主")
+	}
+	win.SetWidget(parent)
+	assertStrings(t, calls, []string{"child", "child", "added", "mapped"})
+}
+
+func TestWidgetLifecycleMoveSiblingDuringUnmount(t *testing.T) {
+	a, b := testWindowWithSurface(&window{}), testWindowWithSurface(&window{})
+	defer a.Destroy()
+	defer b.Destroy()
+	a.observeVisibility(true)
+	b.observeVisibility(true)
+	parent, child, sibling := newTestWidget(), newTestWidget(), newTestWidget()
+	parent.AddChild(child)
+	parent.AddChild(sibling)
+	a.SetWidget(parent)
+	unmounts := 0
+	sibling.ConnectUnmount(func() { unmounts++ })
+	child.ConnectUnmount(func() { b.SetWidget(sibling) })
+	a.SetWidget(nil)
+	if sibling.Root() != b || !IsMapped(sibling) || unmounts != 1 {
+		t.Fatal("旧树卸载了已经迁移的兄弟控件")
+	}
+}
+
+func TestWidgetMappingDetachOnAdd(t *testing.T) {
+	win := testWindowWithSurface(&window{})
+	defer win.Destroy()
+	win.observeVisibility(true)
+	parent, child := newTestWidget(), newTestWidget()
+	win.SetWidget(parent)
+	child.ConnectMap(func() { parent.RemoveChild(child) })
+	parent.AddChild(child)
+	if child.Root() != nil || child.Parent() != nil || IsMapped(child) {
+		t.Fatal("映射回调未能移除新挂入的控件")
+	}
+}
