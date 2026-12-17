@@ -410,9 +410,6 @@ func (s *Slider) Paint(p gui.Painter) {
 	}
 	radius := min(sliderThumbRadius, min(length, cross)/2)
 	appearance := gui.ResolveWidgetStyle(s, name, "thumb", state)
-	if bg, ok := appearance.BackgroundColor(); ok && bg != nil {
-		p.FillEllipse(center, radius, radius, graphics.ColorOf(bg))
-	}
 	outline := appearance
 	if s.FocusVisible() {
 		focus := gui.ResolveWidgetStyle(s, name, "focus", state|style.FocusVisible)
@@ -421,12 +418,29 @@ func (s *Slider) Paint(p gui.Painter) {
 			outline = focus
 		}
 	}
-	// Focus replaces the ordinary outline inside the same outer circle.
-	// Drawing one outline also avoids compositing two antialiased strokes.
+	var face, edge graphics.Color
+	if bg, ok := appearance.BackgroundColor(); ok && bg != nil {
+		face = graphics.ColorOf(bg)
+	}
+	if c, ok := outline.BorderColor(); ok && c != nil {
+		edge = graphics.ColorOf(c)
+	}
 	width, _ := outline.BorderWidth()
 	width = min(max(0, width), radius)
-	if edge, ok := outline.BorderColor(); ok && edge != nil && width > 0 {
-		p.DrawEllipse(center, radius-width/2, radius-width/2, width, graphics.ColorOf(edge))
+	// Cover the antialiased outer edge only once. Translucent styles
+	// need the original fill under the stroke and no border under the center.
+	if width > 0 && face.A == 1 && edge.A == 1 {
+		p.FillEllipse(center, radius, radius, edge)
+		if inner := radius - width; inner > 0 {
+			p.FillEllipse(center, inner, inner, face)
+		}
+		return
+	}
+	if face.A > 0 {
+		p.FillEllipse(center, radius, radius, face)
+	}
+	if width > 0 && edge.A > 0 {
+		p.DrawEllipse(center, radius-width/2, radius-width/2, width, edge)
 	}
 }
 
