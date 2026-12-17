@@ -93,6 +93,8 @@ type rootBase struct {
 
 	screenClip      geometry.Rectangle // host-provided structural clip, never an offscreen target
 	screenClipValid bool
+	screenTarget    paintTarget
+	screenPaint     uint64             // Per screen traversal, independent of the surface lifetime.
 	safeArea        geometry.Rectangle // Placement observation for the last layout, in this Root's DIP.
 	safeAreaValid   bool
 }
@@ -349,8 +351,16 @@ func (b *rootBase) drawSurfaceFrame(content Widget, background, border style.Sty
 		return
 	}
 	overlays := b.prepareOverlays()
+	drawn := false
 	defer func() {
+		// An interrupted traversal cannot prove that old pixels were erased.
+		if !drawn {
+			b.screenClipValid = false
+		}
 		for _, p := range overlays {
+			if !drawn {
+				p.screenClipValid = false
+			}
 			p.finishOverlayFrame()
 		}
 	}()
@@ -380,7 +390,7 @@ func (b *rootBase) drawSurfaceFrame(content Widget, background, border style.Sty
 
 	bounds := geometry.Rect(0, 0, size.Width, size.Height)
 	guiPainter := newPainter(b.painter, bounds)
-	drawn := false
+	guiPainter.deviceScale = scale
 	b.traceFramePhase("goui.begin")
 	if f := b.frameCapture; f != nil {
 		backend := b.painter // Preserve the receiver across user callbacks, like defer End below.
@@ -443,8 +453,10 @@ func (b *rootBase) drawRootContents(guiPainter *painter, content Widget, backgro
 		}
 	}
 	b.screenClip, b.screenClipValid = safe.Intersect(bounds), true
+	b.screenTarget = guiPainter.paintTarget
+	b.screenPaint++
 	if !emptyRect(safe) {
-		tree := paintTree{p: guiPainter}
+		tree := paintTree{p: guiPainter, screenPaint: b.screenPaint}
 		tree.draw(content, safe)
 		for _, decoration := range decorations {
 			tree.draw(decoration, safe)
@@ -518,6 +530,7 @@ func (b *rootBase) renderWidgetImage(widget Widget, scale float32) (image.Image,
 	}
 	return b.painter.RenderImage(int(w), int(h), scale, func() {
 		p := newPainter(b.painter, geometry.Rect(0, 0, rect.Width, rect.Height))
+		p.deviceScale = scale
 		tree := paintTree{p: p, offscreen: true}
 		tree.draw(widget, p.bounds)
 	})

@@ -85,6 +85,15 @@ type Widget interface {
 
 	Rect() geometry.Rectangle
 
+	// PaintBounds returns a conservative bound for this widget's own Paint
+	// in local DIP, including the allocation at (0,0), transformed content,
+	// strokes and shadows. Exclude children, ancestor transforms and clips.
+	// This is a culling hint: it never installs a clip or affects layout,
+	// picking or semantics. Drawing outside it may disappear when culled.
+	// The query must be cheap and side-effect free, even before StyleChanged.
+	// Return a safe upper bound if the current geometry is not yet known.
+	PaintBounds() geometry.Rectangle
+
 	// ClipMode declares which callbacks the allocation clips. Implementations
 	// should normally return a constant. A change can affect the entire
 	// subtree, so dynamic implementations must request a Root repaint.
@@ -134,8 +143,10 @@ type Widget interface {
 
 	// Paint draws this Widget itself in local coordinates. The GUI traversal
 	// paints children after Paint returns and skips fully clipped subtrees.
-	// Calls are demand-driven; business state and final cleanup must not depend
-	// on Paint running for every host frame.
+	// Calls are demand-driven and may repeat for different targets. Use
+	// the same visual state as PaintBounds. Paint may update drawing caches
+	// but must not advance animation or business state, mutate the tree or
+	// layout, invoke nested painting, or retain the Painter.
 	Paint(p Painter)
 	RequestLayout()
 	// RequestPaint invalidates visual content. A fully clipped Paint callback
@@ -203,6 +214,7 @@ type WidgetBase struct {
 	pointerFocusBlocked bool
 	state               style.State
 	rect                geometry.Rectangle
+	lastScreenPaint     uint64 // Root paint revision, zero while detached or never painted.
 	parentWidget        Widget
 	parentRoot          Root
 	children            []Widget
@@ -230,6 +242,15 @@ type WidgetBase struct {
 	destroyed           bool
 	reparenting         bool
 	unmounting          bool
+}
+
+// PaintBounds covers the local allocation. A widget keeping its own Rect
+// outside WidgetBase should also override PaintBounds for detached queries.
+func (w *WidgetBase) PaintBounds() geometry.Rectangle {
+	if w.self != nil {
+		return geometry.Rectangle{Size: w.self.Rect().Size}
+	}
+	return geometry.Rectangle{Size: w.rect.Size}
 }
 
 // ClipMode inherits the host and ancestor clips.
@@ -768,7 +789,10 @@ func (w *WidgetBase) RequestPaint() {
 			}
 			// Old allocations cannot establish invisibility while geometry or
 			// state-dependent measurements may still change.
-			if host.screenClipValid && !host.layoutDirty && len(host.stateStyles) == 0 && !IsDrawable(w.self) {
+			// A shrinking bound may leave pixels from the previous screen
+			// paint even when the new content is completely outside the clip.
+			painted := w.lastScreenPaint != 0 && w.lastScreenPaint == host.screenPaint
+			if !painted && host.screenClipValid && !host.layoutDirty && len(host.stateStyles) == 0 && !IsDrawable(w.self) {
 				return
 			}
 		}
@@ -778,9 +802,9 @@ func (w *WidgetBase) RequestPaint() {
 
 // IsDrawable reports whether widget has a potentially drawable screen area in
 // its own Paint callback. An empty allocation on the widget or any ancestor
-// excludes it. Otherwise, only ClipSelf and ancestors with ClipChildren
-// narrow the host's prepared screen clip. An offscreen allocation may still
-// paint into the clip. The query never flushes layout or queries native
+// excludes it. Unless clipped to its allocation, a widget can still paint
+// if its PaintBounds reach the inherited clip. Ancestors' PaintBounds do
+// not constrain children. The query never flushes layout or queries native
 // occlusion. Pending allocations may differ from this observation.
 //
 // Detached, hidden, destroyed and fully clipped widgets return false. Built-in
@@ -798,12 +822,14 @@ func IsDrawable(widget Widget) bool {
 		return false
 	}
 	var clip geometry.Rectangle
+	var target paintTarget
 	if owner, ok := root.(interface{ rootState() *rootBase }); ok {
 		state := owner.rootState()
 		if state.frameDestroyed || state.frameSuspended || !state.screenClipValid {
 			return false
 		}
 		clip = state.screenClip
+		target = state.screenTarget
 	} else {
 		if host, ok := root.(interface{ Visible() bool }); ok && !host.Visible() {
 			return false
@@ -814,18 +840,18 @@ func IsDrawable(widget Widget) bool {
 		}
 		clip = content.Rect()
 	}
-	_, clip, _ = allocatedWidgetClips(widget, clip)
+	_, clip, _ = allocatedWidgetClips(widget, clip, &target)
 	return !emptyRect(clip)
 }
 
-func allocatedWidgetClips(widget Widget, clip geometry.Rectangle) (widgetOrigin, geometry.Rectangle, geometry.Rectangle) {
+func allocatedWidgetClips(widget Widget, clip geometry.Rectangle, target *paintTarget) (widgetOrigin, geometry.Rectangle, geometry.Rectangle) {
 	base := widget.base()
 	if base.destroyed || base.unmounting || !windowVisible(widget) {
 		return widgetOrigin{}, geometry.Rectangle{}, geometry.Rectangle{}
 	}
 	var origin widgetOrigin
 	if parent := base.parentWidget; parent != nil {
-		origin, _, clip = allocatedWidgetClips(parent, clip)
+		origin, _, clip = allocatedWidgetClips(parent, clip, nil)
 		origin = origin.forChildren(parent)
 	} else {
 		origin = rootWidgetOrigin(base.parentRoot)
@@ -835,7 +861,7 @@ func allocatedWidgetClips(widget Widget, clip geometry.Rectangle) (widgetOrigin,
 	}
 	rect := widget.Rect()
 	origin = origin.child(rect.Pos)
-	selfClip, childClip := paintClips(widget, origin, rect.Size, clip)
+	selfClip, childClip := paintClips(widget, origin, rect.Size, clip, target)
 	return origin, selfClip, childClip
 }
 
@@ -1401,6 +1427,7 @@ func (w *WidgetBase) unmountTree(widget Widget) {
 		}
 	}
 	w.self = nil
+	w.lastScreenPaint = 0
 	if w.destroyed && !alreadyDestroying {
 		w.finishWidgetDestroy(widget)
 	}

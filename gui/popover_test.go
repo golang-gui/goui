@@ -2858,6 +2858,7 @@ func TestBarePopoverPreservesSurfaceAndWidgetClips(t *testing.T) {
 		draw.FillRect(geometry.Rect(-40, -40, 120, 120), graphics.RGB(0, 255, 0))
 	})
 	root.AddChild(root, child)
+	child.overflow = geometry.Insets{Left: 40, Top: 40, Right: 70, Bottom: 70}
 	child.Arrange(geometry.Rect(10, 10, 10, 10))
 	p.SetWidget(root)
 	if err := p.Show(); err != nil {

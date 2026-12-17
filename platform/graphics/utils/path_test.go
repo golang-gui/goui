@@ -137,3 +137,25 @@ func TestQuadBezierTo(t *testing.T) {
 		}
 	}
 }
+
+func TestMayAffectClip(t *testing.T) {
+	// 右边缘为 10.25 DIP。按设备包络保留相邻一像素，避免 AA 或最近网格位移造成漏绘。
+	clip := geometry.Rect(0, 0, 10.25, 10)
+	for _, tc := range []struct {
+		scale, x float32
+		want     bool
+	}{
+		{1, 10.375, true}, {1, 11.25, true}, {1, 12, false},
+		{1.25, 11, true}, {1.25, 11.5, false},
+		{3.5, 10.5, true}, {3.5, 11, false},
+		{1, float32(math.Inf(1)), true},
+	} {
+		bounds := geometry.Rect(tc.x, 2, 3, 4)
+		if got := MayAffectClip(bounds, clip, tc.scale); got != tc.want {
+			t.Errorf("倍率 %g，左边缘 %g，得到 %v，期望 %v", tc.scale, tc.x, got, tc.want)
+		}
+	}
+	if MayAffectClip(clip, geometry.Rectangle{}, 1) {
+		t.Fatal("空裁剪不能产生可见绘制")
+	}
+}

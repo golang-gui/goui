@@ -42,6 +42,10 @@ type sample struct {
 
 func (s *sample) ClipMode() gui.ClipMode { return s.mode }
 
+func (s *sample) PaintBounds() geometry.Rectangle {
+	return s.WidgetBase.PaintBounds().Insets(-80, 0, 0, 0)
+}
+
 func (s *sample) Arrange(r geometry.Rectangle) {
 	s.WidgetBase.Arrange(r)
 	// 即使父控件宽度为零，仍给子控件分配正尺寸。
