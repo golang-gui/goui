@@ -26,14 +26,17 @@ import (
 )
 
 type Context struct {
-	dwFactory      *dwrite.Factory
-	d2dFactory     *d2d1.Factory
-	imgFactory     *wic.ImagingFactory
-	ownsCOM        bool // true if we called com.Initialize (not skipped)
-	fontFactory    *dwrite.Factory3
-	fontSet        *dwrite.FontSet
-	fontCollection *dwrite.FontCollection1
-	fontFiles      map[string]bool
+	dwFactory       *dwrite.Factory
+	d2dFactory      *d2d1.Factory
+	imgFactory      *wic.ImagingFactory
+	ownsCOM         bool // true if we called com.Initialize (not skipped)
+	fontFactory     *dwrite.Factory3
+	fontSet         *dwrite.FontSet
+	fontCollection  *dwrite.FontCollection1
+	fontFiles       map[string]bool
+	global          string
+	system          *dwrite.FontCollection
+	defaultFallback *dwrite.FontFallback
 }
 
 func NewContext() (_ typography.Context, err error) {
@@ -58,6 +61,11 @@ func NewContext() (_ typography.Context, err error) {
 
 func (c *Context) Destroy() {
 	c.destroyDraw()
+	c.releaseFallback()
+	if c.system != nil {
+		c.system.Release()
+		c.system = nil
+	}
 	if c.fontCollection != nil {
 		c.fontCollection.Release()
 		c.fontCollection = nil
@@ -91,11 +99,8 @@ func (c *Context) AddFont(fontFile string) error {
 	if c.fontFiles[path] {
 		return nil
 	}
-	if c.fontFactory == nil {
-		c.fontFactory, err = dwrite.CreateFactory[dwrite.Factory3](dwrite.DWRITE_FACTORY_TYPE_SHARED, dwrite.IID_IDWriteFactory3)
-		if err != nil {
-			return fmt.Errorf("create font factory: %w", err)
-		}
+	if err := c.prepareFonts(); err != nil {
+		return err
 	}
 	file, hr := c.fontFactory.CreateFontFileReference(path)
 	if hr.Failed() {
@@ -126,16 +131,11 @@ func (c *Context) AddFont(fontFile string) error {
 			return fmt.Errorf("add font face: %w", hr)
 		}
 	}
-	previous := c.fontSet
-	if previous == nil {
-		previous, hr = c.fontFactory.GetSystemFontSet()
-		if hr.Failed() {
-			return fmt.Errorf("get system fonts: %w", hr)
+	// Keep private families separate so an installed face cannot shadow them.
+	if c.fontSet != nil {
+		if hr = builder.AddFontSet(c.fontSet); hr.Failed() {
+			return fmt.Errorf("add existing fonts: %w", hr)
 		}
-		defer previous.Release()
-	}
-	if hr = builder.AddFontSet(previous); hr.Failed() {
-		return fmt.Errorf("add existing fonts: %w", hr)
 	}
 	set, hr := builder.CreateFontSet()
 	if hr.Failed() {
@@ -153,6 +153,7 @@ func (c *Context) AddFont(fontFile string) error {
 	if c.fontSet != nil {
 		c.fontSet.Release()
 	}
+	c.releaseFallback()
 	c.fontSet, c.fontCollection = set, collection
 	if c.fontFiles == nil {
 		c.fontFiles = make(map[string]bool)
@@ -172,7 +173,17 @@ func (c *Context) NewTextLayout(text string, format typography.TextFormat, width
 	if err := utils.ValidateTabWidth(format.TabWidth); err != nil {
 		return nil, err
 	}
-	textFormat, err := c.createTextFormat(format)
+	fonts := layoutFonts{private: c.fonts(), global: c.global}
+	font, err := utils.ResolveFont(format.Font)
+	if err != nil {
+		return nil, err
+	}
+	face, err := fonts.resolve(c, font)
+	if err != nil {
+		return nil, err
+	}
+	defer fonts.releaseAliases()
+	textFormat, err := c.createTextFormat(format, font, face)
 	if err != nil {
 		return nil, fmt.Errorf("create dwrite text format err: %v", err)
 	}
@@ -183,20 +194,24 @@ func (c *Context) NewTextLayout(text string, format typography.TextFormat, width
 		return nil, fmt.Errorf("create dwrite text layout err: %v", hr)
 	}
 
+	if fonts.global != "" || len(fonts.aliases) > 0 {
+		if err := fonts.apply(c, textLayout); err != nil {
+			textLayout.Release()
+			return nil, err
+		}
+	}
 	result := newTextLayout(c, textLayout, text, format, width, height)
+	if fonts.private != nil {
+		fonts.private.AddRef()
+	}
+	result.fonts = fonts
+	fonts.aliases = nil
 	diagnostic.Record(diagnostic.LayoutCreate, 1)
 	return result, nil
 }
 
-func (c *Context) createTextFormat(format typography.TextFormat) (textFormat *dwrite.TextFormat, err error) {
-	font, err := utils.ResolveFont(format.Font)
-	if err != nil {
-		return nil, err
-	}
-	if font.Family == "" {
-		font.Family = "Segoe UI"
-	}
-	textFormat, hr := c.dwFactory.CreateTextFormat(font.Family, c.fonts(), dwrite.FontWeight(font.Weight), nativeFontStyle(font.Style), dwrite.FontStretch(font.Width), ptToDip(font.Size), "")
+func (c *Context) createTextFormat(format typography.TextFormat, font typography.FontInfo, face fontChoice) (textFormat *dwrite.TextFormat, err error) {
+	textFormat, hr := c.dwFactory.CreateTextFormat(face.family, face.collection, dwrite.FontWeight(font.Weight), nativeFontStyle(font.Style), dwrite.FontStretch(font.Width), ptToDip(font.Size), "")
 	if hr.Failed() {
 		return nil, hr
 	}
@@ -252,6 +267,7 @@ func (c *Context) destroyDraw() {
 }
 
 type TextLayout struct {
+	fonts               layoutFonts
 	ctx                 *Context
 	layout              *dwrite.TextLayout
 	text                string
@@ -314,6 +330,11 @@ func (t *TextLayout) Destroy() {
 	if t.layout != nil {
 		t.layout.Release()
 		t.layout = nil
+	}
+	t.fonts.releaseAliases()
+	if t.fonts.private != nil {
+		t.fonts.private.Release()
+		t.fonts.private = nil
 	}
 }
 
@@ -392,12 +413,26 @@ func (t *TextLayout) SetTextFont(start, length int, font typography.FontInfo) {
 	if err != nil {
 		panic(err)
 	}
-	if font.Family == "" {
-		font.Family = "Segoe UI"
+	before := len(t.fonts.aliases)
+	face, err := t.fonts.resolve(t.ctx, font)
+	if err != nil {
+		panic(err)
+	}
+	if len(t.fonts.aliases) != before {
+		if err := t.fonts.apply(t.ctx, t.layout); err != nil {
+			t.fonts.aliases[before].collection.Release()
+			t.fonts.aliases = t.fonts.aliases[:before]
+			panic(err)
+		}
 	}
 	startPos, endPos := t.position.ToUtf16(start), t.position.ToUtf16(start+length)
 	textRange := dwrite.TextRange{StartPosition: uint32(startPos), Length: uint32(endPos - startPos)}
-	t.layout.SetFontFamilyName(font.Family, textRange)
+	if hr := t.layout.SetFontCollection(face.collection, textRange); hr.Failed() {
+		panic(hr)
+	}
+	if hr := t.layout.SetFontFamilyName(face.family, textRange); hr.Failed() {
+		panic(hr)
+	}
 	t.layout.SetFontSize(ptToDip(font.Size), textRange)
 	t.layout.SetFontWeight(dwrite.FontWeight(font.Weight), textRange)
 	t.layout.SetFontStretch(dwrite.FontStretch(font.Width), textRange)
