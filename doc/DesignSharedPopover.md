@@ -57,7 +57,7 @@ SetAnchor 设置不同锚点时先更新请求配置，再结束旧显示，不�
 
 共享槽记录缓存 Popover、当前客户端、保留内容的客户端、请求代次和过渡状态。首次
 SharedPopover.Show 才创建。每次显示都完整设置当前内容、锚点和全部配置，含默认值。
-OutsidePress 和 OwnerFocus 只交给对应显示实例的客户端。监听器切换客户端或重开后，
+OutsidePress、OwnerFocus 和 OwnerMove 只交给对应显示实例的客户端。监听器切换客户端或重开后，
 剩余监听器不会向新的显示实例转发旧事件。具体语义见 [输入与焦点](DesignPopup.md#输入与焦点)。
 
 B 替换 A：校验目标和模态准入 → Hide A → 完成关闭通知 → 检查代次 → 卸载旧内容 →
