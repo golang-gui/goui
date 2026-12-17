@@ -2867,7 +2867,7 @@ func TestBarePopoverPreservesSurfaceAndWidgetClips(t *testing.T) {
 	// 绿为子项绘制，红为透出的 Owner；两者均不透明，精确比较。
 	red, green := color.RGBA{R: 255, A: 255}, color.RGBA{G: 255, A: 255}
 	for _, mode := range []ClipMode{ClipNone, ClipSelf} {
-		child.SetClipMode(mode)
+		child.mode = mode
 		w.paint()
 		margin := green
 		if mode == ClipSelf {

@@ -160,7 +160,11 @@ func TestTabBarScrollButtonsFollowOverflow(t *testing.T) {
 	check := func(width float32, visible bool) {
 		t.Helper()
 		bar.Arrange(geometry.Rect(0, 0, width, 40))
-		for _, button := range []*gui.Button{bar.previous, bar.next} {
+		for _, button := range []*tabArrowSlot{bar.previous, bar.next} {
+			if button.ClipMode() != gui.ClipChildren || button.button.Parent() != button ||
+				button.button.Rect().Size != button.Rect().Size {
+				t.Fatalf("箭头按钮与裁剪区域不一致：%v / %v", button.button.Rect(), button.Rect())
+			}
 			if button.Visible() != visible || (button.Rect().Width > 0) != visible {
 				t.Fatalf("栏宽 %g，按钮可见性 %v，分配 %v", width, button.Visible(), button.Rect())
 			}

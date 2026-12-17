@@ -311,9 +311,10 @@ type splitPane struct {
 	child gui.Widget
 }
 
+func (*splitPane) ClipMode() gui.ClipMode { return gui.ClipChildren }
+
 func newSplitPane() *splitPane {
 	p := new(splitPane)
-	p.SetClipMode(gui.ClipChildren)
 	p.SetLayoutManager(new(splitPaneLayout))
 	return p
 }

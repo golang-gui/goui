@@ -85,8 +85,10 @@ type Widget interface {
 
 	Rect() geometry.Rectangle
 
+	// ClipMode declares which callbacks the allocation clips. Implementations
+	// should normally return a constant. A change can affect the entire
+	// subtree, so dynamic implementations must request a Root repaint.
 	ClipMode() ClipMode
-	SetClipMode(ClipMode)
 
 	EventControllers() []EventController
 	AddEventController(EventController)
@@ -201,7 +203,6 @@ type WidgetBase struct {
 	pointerFocusBlocked bool
 	state               style.State
 	rect                geometry.Rectangle
-	clipMode            ClipMode
 	parentWidget        Widget
 	parentRoot          Root
 	children            []Widget
@@ -231,21 +232,8 @@ type WidgetBase struct {
 	unmounting          bool
 }
 
-// ClipMode returns the allocation clip flags. The zero value is ClipNone.
-func (w *WidgetBase) ClipMode() ClipMode { return w.clipMode }
-
-// SetClipMode changes paint clipping without changing layout. Unknown bits are ignored.
-func (w *WidgetBase) SetClipMode(mode ClipMode) {
-	mode &= ClipAll
-	if w.destroyed || w.clipMode == mode {
-		return
-	}
-	w.clipMode = mode
-	// The old overflow or a descendant may be visible even if self is now clipped.
-	if root := w.root(); root != nil {
-		_ = root.RequestPaint()
-	}
-}
+// ClipMode inherits the host and ancestor clips.
+func (*WidgetBase) ClipMode() ClipMode { return ClipNone }
 
 func (w *WidgetBase) base() *WidgetBase {
 	return w

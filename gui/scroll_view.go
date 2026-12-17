@@ -133,6 +133,8 @@ type scrollViewport struct {
 	WidgetBase
 }
 
+func (*scrollViewport) ClipMode() ClipMode { return ClipChildren }
+
 // ScrollGeometry describes the last completed allocation in ScrollView-local
 // DIP. Hidden bars and an absent junction have empty rectangles. Extra spacing
 // is outside the bar rectangles and Corner. Measure does not change this value.
@@ -187,7 +189,6 @@ func NewScrollView() *ScrollView {
 	sv.SetMainWeight(1)
 
 	sv.viewport = new(scrollViewport)
-	sv.viewport.SetClipMode(ClipChildren)
 	sv.vbar = NewScrollBar(layout.DirectionVertical)
 	sv.hbar = NewScrollBar(layout.DirectionHorizontal)
 	sv.vbar.ConnectChange(func(v float32) { sv.SetScrollY(v) })

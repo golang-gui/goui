@@ -328,12 +328,13 @@ func TestOverlayRejectsInvalidChildren(t *testing.T) {
 
 func TestOverlayTreeOrderPaintingClippingAndSnapshot(t *testing.T) {
 	o := NewOverlay()
-	o.SetClipMode(ClipChildren)
+	outer := &painterTestWidget{mode: ClipChildren}
+	outer.AddChild(o)
 	first := newPainterTestWidget(fillAt(1))
 	second := newPainterTestWidget(fillAt(2))
 	main := newPainterTestWidget(fillAt(3))
-	for _, child := range []Widget{first, second} {
-		child.SetClipMode(ClipSelf)
+	for _, child := range []*painterTestWidget{first, second} {
+		child.mode = ClipSelf
 		child.SetMinSize(geometry.Size{Width: 30, Height: 20})
 		o.AddOverlay(child)
 	}
@@ -343,9 +344,10 @@ func TestOverlayTreeOrderPaintingClippingAndSnapshot(t *testing.T) {
 	o.SetChild(main) // Main must be below children added earlier.
 	o.ConnectOverlayPosition(first, func(_, _ geometry.Size, p *geometry.Point) { p.X = -10 })
 	o.ConnectOverlayPosition(second, func(_, _ geometry.Size, p *geometry.Point) { p.X, p.Y = 90, 70 })
-	o.Arrange(geometry.Rect(10, 20, 100, 80))
+	outer.Arrange(geometry.Rect(10, 20, 100, 80))
+	o.Arrange(geometry.Rect(0, 0, 100, 80))
 	backend := new(recordingPainterBackend)
-	paintWidget(o, newPainter(backend, geometry.Rect(0, 0, 200, 200)))
+	paintWidget(outer, newPainter(backend, geometry.Rect(0, 0, 200, 200)))
 	if len(backend.fills) != 3 {
 		t.Fatalf("unexpected paint count: %d", len(backend.fills))
 	}

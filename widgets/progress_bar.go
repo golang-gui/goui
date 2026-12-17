@@ -47,11 +47,12 @@ type ProgressBar struct {
 	elapsed       time.Duration
 }
 
+func (*ProgressBar) ClipMode() gui.ClipMode { return gui.ClipSelf }
+
 // NewProgressBar creates a determinate linear indicator at zero, 4 DIP thick.
 // Natural sizes are 160 x Thickness DIP (linear) and 24 x 24 DIP (circular).
 func NewProgressBar() *ProgressBar {
 	p := &ProgressBar{thickness: 4}
-	p.SetClipMode(gui.ClipSelf)
 	p.SetLayoutManager(progressLayout{bar: p})
 	p.ConnectMount(func() { p.mounted = true; p.syncAnimation() })
 	p.ConnectUnmount(func() {

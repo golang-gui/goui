@@ -23,10 +23,10 @@ type Fixed struct {
 	positions map[Widget]geometry.Point
 }
 
+func (*Fixed) ClipMode() ClipMode { return ClipChildren }
+
 func NewFixed() *Fixed {
-	f := new(Fixed)
-	f.SetClipMode(ClipChildren)
-	return f
+	return new(Fixed)
 }
 
 // AddChild appends a child at (0, 0). Adding an existing direct child preserves

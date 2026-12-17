@@ -77,6 +77,8 @@ type Label struct {
 	measureNext  uint8
 }
 
+func (*Label) ClipMode() ClipMode { return ClipSelf }
+
 type labelMeasurement struct {
 	size  geometry.Size
 	value layout.Measurement
@@ -85,7 +87,6 @@ type labelMeasurement struct {
 
 func NewLabel(text string) *Label {
 	label := &Label{}
-	label.SetClipMode(ClipSelf)
 	label.SetText(text)
 	label.ConnectUnmount(func() {
 		label.releaseLayout()

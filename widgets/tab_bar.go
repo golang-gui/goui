@@ -24,7 +24,7 @@ type TabBar struct {
 	connections                         signal.Handles
 	items                               map[*TabPage]*tabItem
 	viewport                            *tabViewport
-	previous, next                      *gui.Button
+	previous, next                      *tabArrowSlot
 	touchPan                            *tabTouchPan
 	reorderable                         bool
 	minTabWidth, maxTabWidth            float32
@@ -60,7 +60,6 @@ type TabBar struct {
 func NewTabBar() *TabBar {
 	b := &TabBar{items: make(map[*TabPage]*tabItem), minTabWidth: defaultMinTabWidth, maxTabWidth: defaultMaxTabWidth}
 	b.viewport = &tabViewport{bar: b}
-	b.viewport.SetClipMode(gui.ClipAll)
 	b.viewport.SetLayoutManager(&tabStripLayout{bar: b})
 	b.previous = tabArrow(-1, b)
 	b.next = tabArrow(1, b)
@@ -111,10 +110,17 @@ func (b *TabBar) addWheel(widget gui.Widget) {
 	widget.AddEventController(wheel)
 }
 
-func tabArrow(direction int, bar *TabBar) *gui.Button {
+// Each arrow has its own viewport when the strip is narrower than two
+// buttons. The actual Button keeps its input, focus and semantics.
+type tabArrowSlot struct {
+	gui.WidgetBase
+	button *gui.Button
+}
+
+func (*tabArrowSlot) ClipMode() gui.ClipMode { return gui.ClipChildren }
+
+func tabArrow(direction int, bar *TabBar) *tabArrowSlot {
 	button := gui.NewButton()
-	button.SetVisible(false)
-	button.SetClipMode(gui.ClipAll)
 	button.SetPadding(geometry.Insets{})
 	button.SetMinSize(geometry.Size{Width: tabButtonWidth, Height: tabButtonWidth})
 	button.SetMaxSize(geometry.Size{Width: tabButtonWidth})
@@ -125,7 +131,11 @@ func tabArrow(direction int, bar *TabBar) *gui.Button {
 	button.SetChild(glyph)
 	button.ConnectClicked(func() { bar.scrollByTab(direction) })
 	bar.addWheel(button)
-	return button
+	slot := &tabArrowSlot{button: button}
+	slot.SetLayoutManager(layout.NewFillLayout())
+	slot.SetVisible(false)
+	slot.AddChild(slot, button)
+	return slot
 }
 
 func (b *TabBar) View() *TabView { return b.view }
@@ -285,7 +295,7 @@ func (b *TabBar) Snapshot() gui.WidgetInfo {
 	info.Role = RoleTabBar
 	info.Children = nil
 	if b.overflow {
-		info.Children = append(info.Children, b.previous.Snapshot())
+		info.Children = append(info.Children, b.previous.button.Snapshot())
 	}
 	// Preserve the snapshot's back-to-front contract while a tab is raised.
 	// Canonical page order remains available from TabView's page subtree.
@@ -293,7 +303,7 @@ func (b *TabBar) Snapshot() gui.WidgetInfo {
 		info.Children = append(info.Children, item.Snapshot())
 	}
 	if b.overflow {
-		info.Children = append(info.Children, b.next.Snapshot())
+		info.Children = append(info.Children, b.next.button.Snapshot())
 	}
 	return info
 }
@@ -382,6 +392,8 @@ type tabViewport struct {
 	gui.WidgetBase
 	bar *TabBar
 }
+
+func (*tabViewport) ClipMode() gui.ClipMode { return gui.ClipAll }
 
 func (v *tabViewport) Paint(p gui.Painter) {
 	b := v.bar
