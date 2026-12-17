@@ -272,9 +272,8 @@ func (b *rootBase) paintFrame(content Widget, background style.Style) {
 		return
 	}
 	defer b.endFrame()
-	laidOut := b.layoutDirty
 	b.layoutFrame(content)
-	if laidOut && content != nil && content.Root() != nil {
+	if content != nil && content.Root() != nil {
 		refreshAnchoredPopovers(content.Root())
 	}
 	b.drawFrame(content, background)

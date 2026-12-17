@@ -67,6 +67,11 @@ type Popover interface {
 	// area. It defaults to false and never changes the requested placement.
 	AutoAdjust() bool
 	SetAutoAdjust(bool)
+	// FollowAnchor tracks the anchor's origin in owner DIP by default.
+	// Disabling it freezes that origin until re-enabled or shown again.
+	// Anchor lifetime, zoom and work area constraints remain effective.
+	FollowAnchor() bool
+	SetFollowAnchor(bool)
 
 	// Modal reports whether this popover is modal relative to its owner window:
 	// the window forwards keyboard input here and blocks owner pointer input.
@@ -229,6 +234,9 @@ type popover struct {
 	placementSnapshot         popoverPlacementSnapshot
 	placementSnapshotValid    bool
 	anchorGeometry            popoverAnchorGeometry
+	fixedAnchor               bool
+	bodySize                  geometry.Size
+	shadowInsets              popoverInsets
 	workAreaUnsupportedLogged bool
 	lifecycle                 uint64 // invalidates in-flight native/measurement callbacks
 	releasing                 bool
@@ -293,6 +301,7 @@ func (p *popover) Anchor() Widget              { return p.anchor }
 func (p *popover) Offset() geometry.Point      { return p.offset }
 func (p *popover) Placement() PopoverPlacement { return p.placement }
 func (p *popover) Modal() bool                 { return p.modal }
+func (p *popover) FollowAnchor() bool          { return !p.fixedAnchor }
 func (p *popover) AutoAdjust() bool            { return p.autoAdjust }
 func (p *popover) StyleName() string           { return p.styleName }
 
@@ -373,6 +382,16 @@ func (p *popover) SetOffset(pos geometry.Point) {
 	}
 	p.offset = pos
 	p.invalidatePlacement()
+}
+
+func (p *popover) SetFollowAnchor(v bool) {
+	if p.destroyed || p.FollowAnchor() == v {
+		return
+	}
+	p.fixedAnchor = !v
+	if v && p.visible {
+		p.invalidatePlacement()
+	}
 }
 
 func (p *popover) SetAutoAdjust(v bool) {
@@ -979,7 +998,7 @@ func (p *popover) measureAndSize() {
 func (p *popover) updateNaturalSize() error {
 	epoch, widget := p.lifecycle, p.Widget()
 	placement, offset, adjust := p.placement, p.offset, p.autoAdjust
-	anchor := currentPopoverAnchorGeometry(p.anchor)
+	anchor := p.currentAnchorGeometry()
 	scale := anchor.scale
 	if !(scale > 0) || !finitePopup(scale) {
 		return fmt.Errorf("popover: invalid anchor zoom scale")
@@ -1007,9 +1026,9 @@ func (p *popover) updateNaturalSize() error {
 	shadow, _ := s.Shadow()
 	shadow = scaledPopoverShadow(shadow, scale)
 	radius, _ := s.CornerRadius()
-	insets := popoverInsets{}
+	shadowInsets := popoverInsets{}
 	if p.transparent {
-		insets = popoverShadowInsets(size, radius.Max()*scale, shadow)
+		shadowInsets = popoverShadowInsets(size, radius.Max()*scale, shadow)
 	}
 	if snapshot.constrained {
 		limit, err := snapshot.bodyLimit()
@@ -1027,10 +1046,7 @@ func (p *popover) updateNaturalSize() error {
 			size = c.Clamp(geometry.Size{Width: max(1, size.Width), Height: max(1, size.Height)})
 		}
 	}
-	if !p.modal && (placement == PopoverPlacementTop || placement == PopoverPlacementBottom) {
-		insets = snapshot.trimAnchorShadow(size, insets)
-	}
-	insets = snapshot.trimWorkAreaShadow(size, insets)
+	insets := snapshot.resolveInsets(size, shadowInsets, p.modal)
 	// Keep conservative natural shadow allocation during shrinking: negative
 	// spread may erase the smaller mask, but must not cause a sizing oscillation.
 	width, height := size.Width+insets.left+insets.right, size.Height+insets.top+insets.bottom
@@ -1043,7 +1059,7 @@ func (p *popover) updateNaturalSize() error {
 	if p.placement != placement || p.offset != offset || p.autoAdjust != adjust {
 		return fmt.Errorf("popover: placement changed during layout")
 	}
-	if currentPopoverAnchorGeometry(p.anchor) != anchor {
+	if p.currentAnchorGeometry() != anchor {
 		return fmt.Errorf("popover: anchor geometry changed during layout")
 	}
 	if p.owner != nil {
@@ -1052,6 +1068,7 @@ func (p *popover) updateNaturalSize() error {
 		}
 	}
 	p.placementSnapshot, p.placementSnapshotValid, p.insets = snapshot, true, insets
+	p.bodySize, p.shadowInsets = size, shadowInsets
 	p.anchorGeometry, committed = anchor, true
 	desired := geometry.Size{Width: width, Height: height}
 	changed := p.requestedSize != desired
@@ -1087,20 +1104,16 @@ func (p *popover) updateNaturalSize() error {
 }
 
 func (p *popover) queryPlacement() (popoverPlacementSnapshot, error) {
-	origin := absOrigin(p.anchor)
-	scale := float32(1)
-	if p.anchor != nil {
-		scale = float32(widgetCoordinates(p.anchor).factor())
-		if parent, ok := p.anchor.Root().(*popover); ok {
-			origin.X += parent.requestedPosition.X
-			origin.Y += parent.requestedPosition.Y
-		}
-	}
+	return p.placementFor(p.currentAnchorGeometry())
+}
+
+func (p *popover) placementFor(anchor popoverAnchorGeometry) (popoverPlacementSnapshot, error) {
+	origin, scale := anchor.origin, anchor.factor
 	offset := geometry.Point{X: p.offset.X * scale, Y: p.offset.Y * scale}
 	snapshot := popoverPlacementSnapshot{anchor: geometry.Rect(origin.X+offset.X, origin.Y+offset.Y, 0, 0), placement: p.placement}
 	point := snapshot.anchor.Pos
 	if snapshot.placement != PopoverPlacementManual && p.anchor != nil {
-		snapshot.anchor = geometry.Rectangle{Pos: origin, Size: p.anchor.base().windowRect().Size}
+		snapshot.anchor = geometry.Rectangle{Pos: origin, Size: anchor.size}
 		if p.anchorArea != nil {
 			snapshot.anchor = scaleRectangle(*p.anchorArea, scale)
 			snapshot.anchor.X += origin.X
@@ -1208,6 +1221,8 @@ func (p *popover) prepareContent() bool {
 	}
 	if laidOut {
 		p.refreshDragMotion(p)
+	}
+	if p.presentationMode == PopoverPresentationNative {
 		refreshAnchoredPopovers(p)
 	}
 	if p.destroyed {
@@ -1267,39 +1282,80 @@ func (p *popover) requestPaint() error {
 }
 
 // Popover dependencies follow anchor Roots, not the ownership of native
-// resources. Refresh after each host's completed layout, parent before child.
+// resources. Scrolling can change origins even in a paint-only frame.
 func refreshAnchoredPopovers(host Root) {
-	widget := host.Widget()
-	if widget == nil {
-		return
+	owner := surfaceCore(host)
+	if parent, ok := host.(*popover); ok {
+		if !parent.Visible() {
+			return
+		}
+		owner = surfaceCore(parent.owner)
 	}
-	surface, ok := anchorSurface(widget)
-	if !ok {
-		return
-	}
-	owner := surfaceCore(surface)
 	if owner == nil || owner.destroyed {
 		return
 	}
 	for _, popup := range slices.Clone(owner.popovers) {
-		if popup.Visible() && popup.anchor != nil && popup.anchor.Root() == host &&
-			popup.anchorGeometry != currentPopoverAnchorGeometry(popup.anchor) {
+		// Overlays refresh in drawing order, just before preparing their content.
+		if !popup.Visible() || popup.presentationMode != PopoverPresentationNative ||
+			popup.anchor == nil || popup.anchor.Root() != host || popup.layoutDirty {
+			continue
+		}
+		if !popup.refreshAnchor() {
 			popup.RequestLayout()
 		}
 	}
 }
 
-type popoverAnchorGeometry struct {
-	origin widgetOrigin
-	size   geometry.Size
-	scale  float32
+// refreshAnchor reuses the last measured body for position-only changes.
+// A changed constraint or shadow allocation requires a normal layout.
+func (p *popover) refreshAnchor() bool {
+	anchor := p.currentAnchorGeometry()
+	// An overlay's safe area can change without moving its anchor.
+	checkArea := p.autoAdjust && p.presentationMode == PopoverPresentationOverlay
+	if anchor == p.anchorGeometry && !checkArea {
+		return true
+	}
+	if anchor.scale != p.anchorGeometry.scale || anchor.factor != p.anchorGeometry.factor || anchor.size != p.anchorGeometry.size {
+		return false
+	}
+	target := p.target
+	snapshot, err := p.placementFor(anchor)
+	if p.target != target {
+		return true
+	}
+	if err != nil || snapshot.workArea.Size != p.placementSnapshot.workArea.Size ||
+		snapshot.resolveInsets(p.bodySize, p.shadowInsets, p.modal) != p.insets {
+		return false
+	}
+	p.anchorGeometry, p.placementSnapshot = anchor, snapshot
+	old := p.requestedPosition
+	p.reposition()
+	if p.target == target && p.Visible() && p.presentationMode == PopoverPresentationNative && old != p.requestedPosition {
+		// Moving a native parent does not necessarily produce a paint event.
+		refreshAnchoredPopovers(p)
+	}
+	return true
 }
 
-func currentPopoverAnchorGeometry(anchor Widget) popoverAnchorGeometry {
-	if anchor == nil {
-		return popoverAnchorGeometry{scale: 1}
+type popoverAnchorGeometry struct {
+	origin        geometry.Point
+	size          geometry.Size
+	factor, scale float32
+}
+
+func (p *popover) currentAnchorGeometry() popoverAnchorGeometry {
+	if p.anchor == nil {
+		return popoverAnchorGeometry{factor: 1, scale: 1}
 	}
-	return popoverAnchorGeometry{widgetCoordinates(anchor), anchor.Rect().Size, anchorPopoverScale(anchor)}
+	coords := widgetCoordinates(p.anchor)
+	origin := coords.point()
+	if p.fixedAnchor && p.visible {
+		origin = p.anchorGeometry.origin
+	} else if parent, ok := p.anchor.Root().(*popover); ok {
+		origin = parent.toOwner(origin)
+	}
+	factor := float32(coords.factor())
+	return popoverAnchorGeometry{origin, scaleSize(p.anchor.Rect().Size, factor), factor, anchorPopoverScale(p.anchor)}
 }
 
 // anchorSurface resolves the presentation host, following visible Popover owners.
@@ -1324,7 +1380,7 @@ func anchorSurface(anchor Widget) (Surface, bool) {
 }
 
 // absOrigin maps a widget's origin into its Root, including subtree scale.
-// queryPlacement separately converts popup-local anchors to their owner window.
+// currentAnchorGeometry also accounts for the parent popover's owner position.
 func absOrigin(w Widget) geometry.Point {
 	if w == nil {
 		return geometry.Point{}
@@ -1389,6 +1445,13 @@ func (s popoverPlacementSnapshot) bodyLimit() (geometry.Size, error) {
 		return geometry.Size{}, fmt.Errorf("popover: work area leaves no usable body")
 	}
 	return size, nil
+}
+
+func (s *popoverPlacementSnapshot) resolveInsets(body geometry.Size, insets popoverInsets, modal bool) popoverInsets {
+	if !modal && (s.placement == PopoverPlacementTop || s.placement == PopoverPlacementBottom) {
+		insets = s.trimAnchorShadow(body, insets)
+	}
+	return s.trimWorkAreaShadow(body, insets)
 }
 
 // Keep modeless decoration out of the actual anchor, even when Offset

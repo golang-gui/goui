@@ -1833,6 +1833,9 @@ func TestMenuPlacementFallbackAndModeSwitch(t *testing.T) {
 				t.Fatal(err)
 			}
 			settlePlacement(t, menu)
+			if menu.FollowAnchor() {
+				t.Fatal("ShowAt 应固定右键菜单的打开位置")
+			}
 			if menu.Placement() != PopoverPlacementManual || menu.requestedPosition != (geometry.Point{X: 85, Y: 86}) || len(plat.created) != 1 {
 				t.Fatal("ShowAt retained rectangle placement or recreated surface", menu.requestedPosition)
 			}
@@ -3051,16 +3054,27 @@ func TestSharedPopoverInheritsOverlayAndKeepsClientIsolation(t *testing.T) {
 	a, b := NewSharedPopover(anchor), NewSharedPopover(anchor)
 	a.SetWidget(NewLabel("first"))
 	b.SetWidget(NewLabel("second"))
+	a.SetFollowAnchor(false)
 	if err := a.Show(); err != nil {
 		t.Fatal(err)
 	}
 	root := a.Widget().Root()
+	if a.FollowAnchor() || root.(Popover).FollowAnchor() {
+		t.Fatal("共享客户端未传递固定位置设置")
+	}
 	old := w.Popovers()[1]
 	if err := b.Show(); err != nil {
 		t.Fatal(err)
 	}
 	if a.Visible() || old.Visible() || b.Widget().Root() != root || !parent.Visible() || plat.requests != 0 {
 		t.Fatal("共享 Overlay 丢失 Root/归属隔离")
+	}
+	if !b.FollowAnchor() || !root.(Popover).FollowAnchor() {
+		t.Fatal("共享弹窗沿用了上个客户端的固定位置设置")
+	}
+	b.SetFollowAnchor(false)
+	if root.(Popover).FollowAnchor() {
+		t.Fatal("显示期间更新跟随设置未生效")
 	}
 	w.paint()
 	parent.Hide()
@@ -3117,6 +3131,100 @@ type overlaySafeWindow struct {
 }
 
 func (w *overlaySafeWindow) SafeArea() (geometry.Rectangle, error) { return w.area, w.err }
+
+func TestPopoverFollowsScrollWithoutRootLayout(t *testing.T) {
+	for _, mode := range []PopoverPresentation{PopoverPresentationNative, PopoverPresentationOverlay} {
+		t.Run(fmt.Sprint(mode), func(t *testing.T) {
+			w, p, _, plat := overlayFixture(t, 1)
+			p.requestedPresentation = mode
+			anchor := p.Anchor()
+			content := &overlayPaintWidget{size: geometry.Size{Width: 150, Height: 500}}
+			content.WidgetBase.AddChild(content, anchor)
+			anchor.Arrange(geometry.Rect(20, 60, 20, 10))
+			scroll := NewScrollView()
+			scroll.SetChild(content)
+			w.SetWidget(scroll)
+			w.paint()
+			arranges := 0
+			p.SetWidget(&presentationWidget{size: geometry.Size{Width: 30, Height: 20}, onArrange: func() { arranges++ }})
+			show := func() {
+				t.Helper()
+				if err := p.Show(); err != nil {
+					t.Fatal(err)
+				}
+				w.paint()
+				if mode == PopoverPresentationNative {
+					settlePlacement(t, p)
+				}
+			}
+			check := func(y float32) {
+				t.Helper()
+				want := geometry.Point{X: 20, Y: y}
+				if !p.Visible() || p.requestedPosition != want {
+					t.Fatalf("锚点跟随错误，位置 %v，预期 %v", p.requestedPosition, want)
+				}
+				if mode == PopoverPresentationNative {
+					positions := plat.natives[0].positions
+					if positions[len(positions)-1] != want {
+						t.Fatal("原生窗口未同步定位", positions)
+					}
+				}
+			}
+			if !p.FollowAnchor() {
+				t.Fatal("默认未跟随锚点")
+			}
+			show()
+			check(70)
+			child := NewPopover(p.Widget(), nil).(*popover)
+			child.SetWidget(&overlayPaintWidget{size: geometry.Size{Width: 12, Height: 8}})
+			child.SetOffset(geometry.Point{X: 1, Y: 3})
+			if err := child.Show(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(child.Destroy)
+			w.paint()
+			before := arranges
+			scroll.SetScrollY(12.5)
+			if w.layoutDirty {
+				t.Fatal("纯滚动不应请求窗口布局")
+			}
+			w.paint()
+			check(57.5)
+			if child.requestedPosition != (geometry.Point{X: 21, Y: 60.5}) {
+				t.Fatal("子弹层未跟随父弹层的纯位移", child.requestedPosition)
+			}
+			child.Hide()
+			p.SetFollowAnchor(false)
+			scroll.SetScrollY(30)
+			w.paint()
+			check(57.5)
+			if arranges != before || p.layoutDirty {
+				t.Fatal("仅移动触发了内容布局", arranges, before)
+			}
+			p.RequestLayout()
+			w.paint()
+			if mode == PopoverPresentationNative {
+				settlePlacement(t, p)
+			}
+			check(57.5)
+			p.Hide()
+			show()
+			check(40)
+			scroll.SetScrollY(35)
+			p.SetFollowAnchor(true)
+			w.paint()
+			if mode == PopoverPresentationNative {
+				settlePlacement(t, p)
+			}
+			check(35)
+			p.SetFollowAnchor(false)
+			scroll.SetChild(nil)
+			if p.Visible() {
+				t.Fatal("固定位置的弹窗在锚点卸载后仍然可见")
+			}
+		})
+	}
+}
 
 func TestPopoverOverlaySafeAreaResizeAndUnavailableOwner(t *testing.T) {
 	w, p, _, _ := overlayFixture(t, 1)

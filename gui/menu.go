@@ -258,6 +258,8 @@ func (pm *PopoverMenu) Visible() bool {
 	return pm.popover != nil && pm.popover.Visible()
 }
 
+// ShowAt opens a context menu at an anchor-local point. The menu retains
+// the opening origin in owner coordinates when the anchor scrolls.
 func (pm *PopoverMenu) ShowAt(pos geometry.Point) error {
 	return pm.show(PopoverPlacementManual, pos)
 }
@@ -278,6 +280,7 @@ func (pm *PopoverMenu) show(placement PopoverPlacement, pos geometry.Point) erro
 	pm.content.connectModel()
 	pm.popover.SetOffset(pos)
 	pm.popover.SetPlacement(placement)
+	pm.popover.SetFollowAnchor(placement != PopoverPlacementManual)
 	pm.epoch++
 	content, popup, epoch := pm.content, pm.popover, pm.epoch
 	content.observeCommands(true)

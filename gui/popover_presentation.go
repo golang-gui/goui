@@ -229,9 +229,10 @@ func (b *rootBase) prepareOverlays() []*popover {
 			p.finishOverlayFrame()
 			continue
 		}
-		// The anchor may have moved in its owner's just-completed layout.
-		p.layoutDirty = true
-		if !p.prepareContent() {
+		if !p.layoutDirty && !p.refreshAnchor() {
+			p.layoutDirty = true
+		}
+		if !p.Visible() || !p.prepareContent() {
 			if p.visible && !p.destroyed {
 				p.Hide()
 			}

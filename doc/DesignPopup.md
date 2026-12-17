@@ -129,6 +129,8 @@ Offset() geometry.Point
 SetOffset(geometry.Point)
 AutoAdjust() bool
 SetAutoAdjust(bool)
+FollowAnchor() bool
+SetFollowAnchor(bool)
 ```
 
 | Placement | 零偏移时的首选位置 |
@@ -139,9 +141,17 @@ SetAutoAdjust(bool)
 | Left | Anchor 左侧，上边缘对齐 |
 | Right | Anchor 右侧，上边缘对齐 |
 
-Offset 默认为零，X 向右、Y 向下。翻转只改变首选方向，偏移仍按原坐标轴应用。Anchor 移动时跟随定位。重新测量、切换方向和
+Offset 默认为零，X 向右、Y 向下。翻转只改变首选方向，偏移仍按原坐标轴应用。重新测量、切换方向和
 避让均从当前配置重新计算，不把实际位置、原生取整结果或受限尺寸回写为下一次的首选值。
-SharedPopover 每次切换客户端时完整应用三项属性，包括零值。
+SharedPopover 每次切换客户端时完整应用各项属性，包括默认值。
+
+FollowAnchor 默认开启，与 Modal、AutoAdjust 独立。Native 和 Overlay 都在宿主绘制帧
+检查锚点位置，包括滚动只改变内容位置、没有触发宿主布局的帧。仅位置变化时复用已测量的
+主体尺寸；约束、倍率或阴影占位改变时重新布局。嵌套弹层的位置包含父弹层在宿主内的位移。
+
+关闭跟随时，弹层保留本次 Show 使用的宿主局部 DIP 锚点原点；显示期间关闭则保留最近一次
+定位的原点。尺寸、缩放、偏移、避让和锚点卸载关闭规则仍有效。重新开启跟随时按当前锚点
+定位；隐藏后再次 Show 总是读取新原点。PopoverMenu.ShowAt 将右键菜单固定在打开位置。
 
 - AutoAdjust 默认关闭。按指定方向和偏移定位，不查询工作区进行退避，也不主动依据
   SafeArea 缩小内容。Overlay 仍受宿主绘制边界限制，Native 仍受原生表面限制。
