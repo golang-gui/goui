@@ -30,12 +30,12 @@ github.com/golang-gui/golink v0.2.1 h1:U5NiLYxb1ZkzpgTBvkdu+Fdd9871E596r+I7kXYiQ
 github.com/golang-gui/golink v0.2.1/go.mod h1:YH6ZD6tulMcaNVO6/E/xSFn74WrTt0cJ+HXII8us9uE=
 github.com/golang-gui/nanovgo v0.0.16 h1:G/UJtKdxWBfX/ujK7xv78KjuK1HOp5o/3a8Wa5/mHlE=
 github.com/golang-gui/nanovgo v0.0.16/go.mod h1:a4771IpfgcWEFQfKXuA7sQ2GvsYPDxpohrU8lzeymUo=
-github.com/golang-gui/oksvg v0.1.0 h1:ox8xVGvW2VvczIL3WaN+hUHt/RN3uuwicIQfdH6SCSU=
-github.com/golang-gui/oksvg v0.1.0/go.mod h1:96DI1Fx9zNwaonAHXuzkok9uNM2Ark75WkMaClPU/kk=
+github.com/golang-gui/oksvg v0.1.1 h1:9/L7UWeMjX7ujUhclcIGKwaPZ+RdSqZIFkc1QVR4o30=
+github.com/golang-gui/oksvg v0.1.1/go.mod h1:fT4vEjXTCuSg55yQjnVqrpeIRhX5Hb1uCIS5LgDKmEc=
 github.com/golang-gui/rasterx v0.1.0 h1:DuZ9K72Z0DwmZ5URKN7BtJrGf3Zfb6dOVYlkRgsBMZU=
 github.com/golang-gui/rasterx v0.1.0/go.mod h1:0DNY14Qos9w2TA+xkhh4zb9bo1CTqDYtjkXflhpyLS4=
-github.com/golang-gui/scanFT v0.1.0 h1:z+v1wk9LTk2az8/kswxkeDlvXvkWFHzVOHBt7103zYs=
-github.com/golang-gui/scanFT v0.1.0/go.mod h1:W6qtBqYU226lHgshUCeQ2b99lJEGZE3f3PQYy3FJEZM=
+github.com/golang-gui/scanFT v0.1.1 h1:+wB0odha9bMdli6nXaeUvjFQNM8ImSxfkD1IIIU3f3g=
+github.com/golang-gui/scanFT v0.1.1/go.mod h1:W6qtBqYU226lHgshUCeQ2b99lJEGZE3f3PQYy3FJEZM=
 github.com/jackmordaunt/icns/v3 v3.0.1 h1:xxot6aNuGrU+lNgxz5I5H0qSeCjNKp8uTXB1j8D4S3o=
 github.com/jackmordaunt/icns/v3 v3.0.1/go.mod h1:5sHL59nqTd2ynTnowxB/MDQFhKNqkK8X687uKNygaSQ=
 github.com/jessevdk/go-flags v1.4.0/go.mod h1:4FA24M0QyGHXBuZZK/XkWh8h0e1EYbRYJSGM75WSRxI=

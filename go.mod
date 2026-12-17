@@ -16,9 +16,9 @@ require (
 	github.com/goexlib/mathx v0.0.1
 	github.com/golang-gui/golink v0.2.1
 	github.com/golang-gui/nanovgo v0.0.16
-	github.com/golang-gui/oksvg v0.1.0
+	github.com/golang-gui/oksvg v0.1.1
 	github.com/golang-gui/rasterx v0.1.0
-	github.com/golang-gui/scanFT v0.1.0
+	github.com/golang-gui/scanFT v0.1.1
 	github.com/jackmordaunt/icns/v3 v3.0.1
 	github.com/josephspurrier/goversioninfo v1.7.0
 	github.com/pelletier/go-toml/v2 v2.4.3
