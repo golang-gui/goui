@@ -182,9 +182,20 @@ func (a NSArray) ObjectAtIndex(index uintptr) objc.ID {
 
 type NSSet struct{ NSObject }
 
-var NSSetSel struct{ AllObjects objc.SEL }
+type NSSetClass struct{ NSObjectClass }
 
-func initNSSet() { NSSetSel.AllObjects = objc.RegisterName("allObjects") }
+var NSSetClassId NSSetClass
+var NSSetSel struct{ AllObjects, SetWithObject objc.SEL }
+
+func initNSSet() {
+	NSSetClassId.Class = objc.GetClass("NSSet")
+	NSSetSel.AllObjects = objc.RegisterName("allObjects")
+	NSSetSel.SetWithObject = objc.RegisterName("setWithObject:")
+}
+
+func (c NSSetClass) SetWithObject(object ID) NSSet {
+	return Cast[NSSet](c.Send(NSSetSel.SetWithObject, object))
+}
 
 // AllObjects returns an autoreleased array, borrowed for the current pool.
 func (s NSSet) AllObjects() NSArray { return Cast[NSArray](s.Send(NSSetSel.AllObjects)) }

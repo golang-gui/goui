@@ -56,7 +56,9 @@ func (im *inputMethod) SetClient(client *common.InputMethodClient) {
 		im.requested = false
 	}
 	im.detach()
-	if im.requested && im.input.Client == client {
+	// Keyboard navigation can bind an editor without a touch. UIKit needs
+	// a text responder before the next hardware keystroke arrives.
+	if client != nil && im.input.Client == client && im.window != nil && (im.requested || im.window.dispatchingKeyDown) {
 		_ = im.Show()
 	}
 }

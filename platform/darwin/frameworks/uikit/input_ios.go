@@ -287,3 +287,66 @@ func (v UIView) NotifyInput(text, selection bool) {
 		d.Send(objc.RegisterName("textDidChange:"), v.ID)
 	}
 }
+
+type UIKey struct{ NSObject }
+type UIKeyModifierFlags uintptr
+
+const (
+	UIKeyModifierShift     UIKeyModifierFlags = 1 << 17
+	UIKeyModifierControl   UIKeyModifierFlags = 1 << 18
+	UIKeyModifierAlternate UIKeyModifierFlags = 1 << 19
+	UIKeyModifierCommand   UIKeyModifierFlags = 1 << 20
+)
+
+var UIKeySel struct {
+	Key, KeyCode, ModifierFlags, Characters, CharactersIgnoringModifiers objc.SEL
+	PressesBegan, PressesEnded, PressesCancelled                         objc.SEL
+}
+
+func initUIKey() {
+	s := &UIKeySel
+	s.Key = objc.RegisterName("key")
+	s.KeyCode = objc.RegisterName("keyCode")
+	s.ModifierFlags = objc.RegisterName("modifierFlags")
+	s.Characters = objc.RegisterName("characters")
+	s.CharactersIgnoringModifiers = objc.RegisterName("charactersIgnoringModifiers")
+	s.PressesBegan = objc.RegisterName("pressesBegan:withEvent:")
+	s.PressesEnded = objc.RegisterName("pressesEnded:withEvent:")
+	s.PressesCancelled = objc.RegisterName("pressesCancelled:withEvent:")
+}
+
+func (k UIKey) KeyCode() uintptr { return objc.Send[uintptr](k.ID, UIKeySel.KeyCode) }
+func (k UIKey) ModifierFlags() UIKeyModifierFlags {
+	return objc.Send[UIKeyModifierFlags](k.ID, UIKeySel.ModifierFlags)
+}
+func (k UIKey) Characters() string { return StringFromObject(k.Send(UIKeySel.Characters)) }
+func (k UIKey) CharactersIgnoringModifiers() string {
+	return StringFromObject(k.Send(UIKeySel.CharactersIgnoringModifiers))
+}
+
+// Forward only unhandled presses. UIKit can deliver keyboard and other
+// presses together. Continuous analog changes retain the superclass behavior.
+func keyPressMethods(handle func(UIViewController, UIKey, bool) bool) []objc.MethodDef {
+	var methods []objc.MethodDef
+	for _, sel := range []objc.SEL{UIKeySel.PressesBegan, UIKeySel.PressesEnded, UIKeySel.PressesCancelled} {
+		methods = append(methods, objc.MethodDef{Cmd: sel, Fn: func(self ID, cmd SEL, presses, event ID) {
+			controller := Cast[UIViewController](self)
+			controller.Retain()
+			defer controller.Release()
+			all := Cast[NSSet](presses).AllObjects()
+			for i := uintptr(0); i < all.Count(); i++ {
+				press := all.ObjectAtIndex(i)
+				key := Cast[UIKey](press.Send(UIKeySel.Key))
+				if key.Valid() && handle(controller, key, cmd == UIKeySel.PressesBegan) {
+					continue
+				}
+				pending := presses
+				if all.Count() > 1 {
+					pending = NSSetClassId.SetWithObject(press).ID
+				}
+				objc.SendSuper[uintptr](self, cmd, pending, event)
+			}
+		}})
+	}
+	return methods
+}

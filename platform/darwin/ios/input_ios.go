@@ -1,12 +1,15 @@
 package ios
 
 import (
+	"unicode/utf8"
+
 	"github.com/ebitengine/purego/objc"
 	"github.com/golang-gui/goui/platform/common"
 	cg "github.com/golang-gui/goui/platform/darwin/frameworks/core_graphics"
 	. "github.com/golang-gui/goui/platform/darwin/frameworks/foundation"
 	ui "github.com/golang-gui/goui/platform/darwin/frameworks/uikit"
 	"github.com/golang-gui/goui/platform/events"
+	"github.com/golang-gui/goui/platform/internal/mobile"
 )
 
 var _ common.WindowEditMenu = (*Window)(nil)
@@ -166,4 +169,111 @@ func (w *Window) finishEditMenu(m *editMenu, command common.EditCommand) {
 	if !w.Destroyed() && w.state.bound == w {
 		w.Source().EditMenu(events.EditMenuEvent{ID: m.request.ID, Command: command})
 	}
+}
+
+// UIKeyboardHIDUsage identifies special keys and sides. Character keys are
+// translated from UIKey strings instead of assuming a US keyboard.
+var specialKeys = map[uintptr]events.Key{
+	0x28: events.KeyEnter, 0x29: events.KeyEscape, 0x2a: events.KeyBackspace, 0x2b: events.KeyTab, 0x2c: events.KeySpace,
+	0x39: events.KeyCapsLock, 0x46: events.KeyPrintScreen, 0x47: events.KeyScrollLock, 0x48: events.KeyPause,
+	0x49: events.KeyInsert, 0x4a: events.KeyHome, 0x4b: events.KeyPageUp, 0x4c: events.KeyDelete, 0x4d: events.KeyEnd, 0x4e: events.KeyPageDown,
+	0x4f: events.KeyArrowRight, 0x50: events.KeyArrowLeft, 0x51: events.KeyArrowDown, 0x52: events.KeyArrowUp,
+	0x53: events.KeyNumLock, 0x54: events.KeyNumpadDivide, 0x55: events.KeyNumpadMultiply, 0x56: events.KeyNumpadSubtract,
+	0x57: events.KeyNumpadAdd, 0x58: events.KeyNumpadEnter, 0x62: events.KeyNumpad0, 0x63: events.KeyNumpadDecimal,
+	0xe0: events.KeyControl, 0xe1: events.KeyShift, 0xe2: events.KeyOption, 0xe3: events.KeyCommand,
+	0xe4: events.KeyControl, 0xe5: events.KeyShift, 0xe6: events.KeyOption, 0xe7: events.KeyCommand,
+}
+
+func iosKey(code uintptr, base, modified string, mods events.Modifiers) (events.Key, events.KeyLocation) {
+	location := events.KeyLocationStandard
+	switch {
+	case code >= 0xe0 && code <= 0xe3:
+		location = events.KeyLocationLeft
+	case code >= 0xe4 && code <= 0xe7:
+		location = events.KeyLocationRight
+	case code >= 0x59 && code <= 0x61:
+		return events.KeyNumpad1 + events.Key(code-0x59), events.KeyLocationNumpad
+	case code >= 0x54 && code <= 0x63:
+		location = events.KeyLocationNumpad
+	case code >= 0x3a && code <= 0x45:
+		return events.KeyF1 + events.Key(code-0x3a), location
+	case code >= 0x68 && code <= 0x73:
+		return events.KeyF13 + events.Key(code-0x68), location
+	}
+	if key := specialKeys[code]; key != events.KeyUnknown {
+		return key, location
+	}
+	var fallback events.Key
+	if mods&^events.ModifierShift == events.ModifierCommand {
+		if len(modified) == 1 {
+			key := mobile.CharacterKey(rune(modified[0]), events.KeyUnknown)
+			if key >= events.KeyA && key <= events.KeyZ {
+				return key, location
+			}
+		}
+		if code >= 4 && code <= 29 {
+			fallback = events.KeyA + events.Key(code-4)
+		}
+	}
+	r, n := utf8.DecodeRuneInString(base)
+	if n == 0 || n != len(base) {
+		return events.KeyUnknown, location
+	}
+	return mobile.CharacterKey(r, fallback), location
+}
+
+type keyboard struct{ pressed map[uintptr]events.Key }
+
+func (k *keyboard) event(code uintptr, base, modified string, mods events.Modifiers, down bool) events.KeyEvent {
+	key, location := iosKey(code, base, modified, mods)
+	saved, held := k.pressed[code]
+	if held {
+		key = saved
+	}
+	kind := events.KeyUp
+	if down {
+		kind = events.KeyDown
+		if k.pressed == nil {
+			k.pressed = make(map[uintptr]events.Key)
+		}
+		k.pressed[code] = key
+	} else {
+		delete(k.pressed, code)
+	}
+	return events.KeyEvent{EventType: kind, Key: key, Location: location, Modifiers: mods, Repeat: down && held}
+}
+
+// UIKit owns text insertion, including composition. Only route hardware
+// presses that reach the content controller through the responder chain.
+func (h *nativeState) keyPress(controller ui.UIViewController, key ui.UIKey, down bool) (handled bool) {
+	onSystemThread(func() {
+		w := h.bound
+		if h.controller.ID != controller.ID || w == nil || w.Destroyed() || !h.foreground || !h.wanted.Load() || !h.window.IsKeyWindow() {
+			return
+		}
+		flags := key.ModifierFlags()
+		var mods events.Modifiers
+		if flags&ui.UIKeyModifierShift != 0 {
+			mods |= events.ModifierShift
+		}
+		if flags&ui.UIKeyModifierControl != 0 {
+			mods |= events.ModifierControl
+		}
+		if flags&ui.UIKeyModifierAlternate != 0 {
+			mods |= events.ModifierOption
+		}
+		if flags&ui.UIKeyModifierCommand != 0 {
+			mods |= events.ModifierCommand
+		}
+		e := h.keyboard.event(key.KeyCode(), key.CharactersIgnoringModifiers(), key.Characters(), mods, down)
+		e.Handled = &handled
+		previous := w.dispatchingKeyDown
+		w.dispatchingKeyDown = down
+		defer func() { w.dispatchingKeyDown = previous }()
+		w.Source().Key(e)
+		if h.bound != w || w.Destroyed() || h.controller.ID != controller.ID || !h.foreground {
+			handled = true
+		}
+	})
+	return
 }
