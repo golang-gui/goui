@@ -312,7 +312,7 @@ func (w *WidgetBase) Visible() bool {
 }
 
 func (w *WidgetBase) SetVisible(visible bool) {
-	if w.Visible() == visible {
+	if w.destroyed || w.Visible() == visible {
 		return
 	}
 	w.hidden = !visible
@@ -873,7 +873,11 @@ func focusWithin(host EventTarget, base *WidgetBase) bool {
 }
 
 func (w *WidgetBase) ConnectMount(fn func()) signal.Handle {
-	return w.mount.Connect(fn)
+	return w.mount.Connect(func() {
+		if w.mounting && w.self != nil && !w.destroyed && !rootClosing(w.root()) {
+			fn()
+		}
+	})
 }
 
 func (w *WidgetBase) ConnectUnmount(fn func()) signal.Handle {
@@ -918,7 +922,7 @@ func (w *WidgetBase) connectMapping(mapped bool, fn func()) signal.Handle {
 	}
 	m := w.mapping
 	return m.changed.Connect(func(revision uint64) {
-		if revision == m.revision && w.mapped == mapped {
+		if revision == m.revision && w.mapped == mapped && (!mapped || !rootClosing(w.root())) {
 			fn()
 		}
 	})
@@ -981,8 +985,13 @@ func (w *WidgetBase) syncMapping() {
 		}
 	}
 	commit(w)
+	if len(changes) == 0 {
+		return
+	}
+	root := w.root()
+	defer beginWidgetLifecycle(root).end()
 	for _, change := range changes {
-		if change.base.mapping.revision == change.revision {
+		if change.base.mapping.revision == change.revision && (!change.base.mapped || !rootClosing(root)) {
 			change.base.notifyMapping()
 		}
 	}
@@ -1154,12 +1163,12 @@ func (w *WidgetBase) setParentInLayout(child, parent Widget, layoutOwner *Widget
 	}
 	// Lifecycle/focus callbacks may destroy either endpoint. Destruction wins;
 	// never attach a dead subtree or revive a parent destroyed by Unmount.
-	if w.destroyed {
+	if w.destroyed || rootClosing(oldRoot) {
 		return
 	}
 	w.detachInLayout(child, layoutOwner)
 
-	if parent != nil && !parent.base().destroyed {
+	if parent != nil && !parent.base().destroyed && !rootClosing(newRoot) {
 		w.attachChild(parent, child, layoutOwner)
 	}
 	w.updateEnabled()
@@ -1299,7 +1308,14 @@ func (w *WidgetBase) destroy(widget Widget) {
 	// Publish final destruction before callbacks so recursive destruction and
 	// reattachment from Unmount cannot resurrect this object.
 	w.destroyed = true
+	if w.unmounting {
+		// The active traversal owns the old links until Unmount returns.
+		return
+	}
+	w.finishWidgetDestroy(widget)
+}
 
+func (w *WidgetBase) finishWidgetDestroy(widget Widget) {
 	oldRoot := widget.Root()
 	if oldRoot != nil {
 		w.emitUnmountSubtree(widget)
@@ -1325,6 +1341,12 @@ func (w *WidgetBase) destroy(widget Widget) {
 }
 
 func (w *WidgetBase) emitMountSubtree(widget Widget) {
+	root := w.root()
+	defer beginWidgetLifecycle(root).end()
+	w.mountTree(widget, root)
+}
+
+func (w *WidgetBase) mountTree(widget Widget, root Root) {
 	if widget == nil || widget.base() != w || w.destroyed || w.self != nil {
 		return
 	}
@@ -1339,21 +1361,32 @@ func (w *WidgetBase) emitMountSubtree(widget Widget) {
 		}
 	}
 	w.mount.Emit()
-	if !w.destroyed && w.self == widget && widget.Root() != nil {
+	if !w.destroyed && w.self == widget && widget.Root() == root {
 		for _, child := range slices.Clone(w.children) {
+			if rootClosing(root) || w.self != widget || w.destroyed {
+				break
+			}
 			if child.Parent() == widget {
-				child.base().emitMountSubtree(child)
+				child.base().mountTree(child, root)
 			}
 		}
 	}
 	w.mounting = false
-	w.syncMapping()
+	if !rootClosing(root) {
+		w.syncMapping()
+	}
 }
 
 func (w *WidgetBase) emitUnmountSubtree(widget Widget) {
+	defer beginWidgetLifecycle(w.root()).end()
+	w.unmountTree(widget)
+}
+
+func (w *WidgetBase) unmountTree(widget Widget) {
 	if widget == nil || widget.base() != w || w.self == nil || w.unmounting {
 		return
 	}
+	alreadyDestroying := w.destroyed
 	w.unmounting = true
 	w.syncMapping()
 	modalChanged(w.root())
@@ -1369,7 +1402,7 @@ func (w *WidgetBase) emitUnmountSubtree(widget Widget) {
 	cancelGestureSubtree(w.root(), widget)
 	for _, child := range slices.Clone(w.children) {
 		if child.Parent() == widget {
-			child.base().emitUnmountSubtree(child)
+			child.base().unmountTree(child)
 		}
 	}
 	w.notifyMapping()
@@ -1380,6 +1413,9 @@ func (w *WidgetBase) emitUnmountSubtree(widget Widget) {
 		}
 	}
 	w.self = nil
+	if w.destroyed && !alreadyDestroying {
+		w.finishWidgetDestroy(widget)
+	}
 }
 
 func (w *WidgetBase) isDescendant(widget, ancestor Widget) bool {

@@ -381,7 +381,7 @@ func TestPopoverSetWidgetMigratesFromWindow(t *testing.T) {
 	content.ConnectUnmount(func() { unmounted = true })
 
 	// Migrating the widget from the window into the popover must emit the
-	// unmount notification (adoptWidget semantics) and re-mount under the
+	// unmount notification and re-mount under the
 	// popover.
 	p := &popover{}
 	p.SetWidget(content)
@@ -3897,5 +3897,40 @@ func TestOverlayArmsOwnerBeforePainting(t *testing.T) {
 	w.paint()
 	if !checked || shared.IsZero() || shared != w.lastFrame {
 		t.Fatal("浮层没有使用宿主帧时钟")
+	}
+}
+
+func TestPopoverUnmapDefersOwnerDestruction(t *testing.T) {
+	p, w, plat, _, _ := ordinaryReuseFixture(t)
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	content := p.Widget()
+	content.ConnectUnmap(func() {
+		w.Destroy()
+		if p.painter == nil || plat.natives[0].destroyed || content.Root() != p {
+			t.Fatal("退出回调仍在使用的资源已释放")
+		}
+	})
+	content.SetVisible(false)
+	if !plat.natives[0].destroyed || content.Root() != nil || w.platformWindow != nil {
+		t.Fatal("退出回调结束后未完成宿主销毁")
+	}
+}
+
+func TestPopoverReopenDuringUnmap(t *testing.T) {
+	p, _, _, _, _ := ordinaryReuseFixture(t)
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	reopen := p.Widget().ConnectUnmap(func() {
+		if err := p.Show(); err != nil {
+			t.Error(err)
+		}
+	})
+	p.Hide()
+	reopen.Disconnect()
+	if !p.Visible() || !IsMapped(p.Widget()) {
+		t.Fatal("退出回调重开的浮层被旧操作隐藏")
 	}
 }
