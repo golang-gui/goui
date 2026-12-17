@@ -464,6 +464,7 @@ func (d *DropDown) open(focusAnchor bool) error {
 		d.popup.SetModal(true)
 		d.popup.SetAutoAdjust(true)
 		d.popup.ConnectOutsidePress(func(events.PointerEvent) { d.Close() })
+		d.popup.ConnectOwnerMove(d.Close)
 		d.popup.ConnectOwnerFocus(func(focused bool) {
 			if !focused {
 				d.Close()
