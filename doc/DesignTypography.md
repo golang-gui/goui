@@ -80,6 +80,7 @@ Rasterize 接受显式像素区域；Painter 仅光栅化可见区域，避免�
 type Context interface {
     Name() string
     AddFont(fontFile string) error
+    SetFontFallback(families ...string) error
     NewTextLayout(text string, format TextFormat, width, height float32) (TextLayout, error)
     Destroy()
 }
@@ -158,11 +159,12 @@ pt 到 DIP 的转换，CoreText 使用其 point 字号。不能把桌面缩放�
 
 ```go
 type FontInfo struct {
-    Family string
-    Size   float32
-    Weight FontWeight
-    Width  FontWidth
-    Style  FontStyle
+    Family   string
+    Fallback string
+    Size     float32
+    Weight   FontWeight
+    Width    FontWidth
+    Style    FontStyle
 }
 
 type FontWeight uint16
@@ -173,6 +175,7 @@ type FontStyle uint8
 | 字段 | 有效值 | 零值 |
 | --- | --- | --- |
 | Family | 平台字体族名称 | 平台默认字体 |
+| Fallback | 单一字体族名或 FontFallbacks 返回值 | 无局部回退 |
 | Size | 有限正数，单位 pt | 12 pt |
 | Weight | FontWeight，100～900，允许中间值 | Regular（400） |
 | Width | FontWidth，1～9 | Normal（5） |
@@ -186,25 +189,59 @@ FontInfo 是匹配请求。缺少所请求 face 时允许原生最接近匹配�
 公共权重 700。不在 Painter 或 GUI 中通过加粗描边、倾斜矩阵模拟字体样式；这也不表示
 禁止原生引擎自身的字体匹配策略。
 
-### 4.2 AddFont
+### 4.2 字体集合与布局快照
 
-`AddFont(fontFile string) error` 成功表示文件中的字体族可供后续布局匹配，而非仅仅
-某个原生注册调用成功。已有布局无需重新匹配；重复注册幂等，失败不破坏既有可用字体。
-调用方必须在字体使用期间保留文件，不承诺将全部字体数据复制进内存。
+`Context.AddFont(path)` 只在当前 Context 内增加文件中的字体族，包含 TTC 中的各个
+face。同名私有字体族优先于系统族。文件加载顺序不定义回退顺序。重复注册同一路径
+幂等，调用方在字体使用期间须保持文件可读且内容不变。注册失败保留原集合。
 
-当前注册范围与实现：
+`NewTextLayout` 捕获当前私有字体集合和 Context 回退列表。之后的 AddFont 和
+SetFontFallback 只影响新建布局。旧布局即使 SetSize、SetTextFont 或重新栅格化也沿用
+原快照。Context 不追踪布局或自动触发控件重排，应用宜在首次排版前配置字体。
+系统字体的安装、更新和原生缓存仍由平台管理。按原有规则先销毁布局，再销毁 Context。
 
-- **Pango**：Context 创建独立 Fontconfig 配置，关联自己的 PangoFontMap；添加文件后
-  通知字体映射配置变化。PangoFc 入口由 libpangoft2 加载，不修改全局应用字体配置。
-- **DirectWrite**：Factory3 分析文件中的全部 face，组合应用字体与已有应用／系统
-  font set，完整创建新 collection 后发布。失败保留旧集合；已有原生布局保留旧集合
-  所需引用。不使用 GDI 注册代替 DirectWrite 集合，不安装系统字体。
-- **CoreText**：使用进程级注册，接受已注册结果；Context 不注销其他布局、Context
-  或外部代码仍可能使用的共享注册。不能把进程注册理解为 Context 独占资源。
+### 4.3 有序字体回退
 
-DirectWrite 的 font set／collection 机制见
-[Custom Font Sets](https://learn.microsoft.com/en-us/windows/win32/directwrite/custom-font-sets-win10)。
-GOUI 当前选择 Windows 10 的 Factory3 路径，不为注册方便引入 Factory5 或内存字体加载器。
+```go
+if err := ctx.SetFontFallback("MiSans", "Noto Sans Symbols"); err != nil {
+    return err
+}
+font := typography.FontInfo{
+    Family: "Inter",
+    Fallback: typography.FontFallbacks("Noto Sans SC", "MiSans"),
+    Size: 14,
+}
+```
+
+先请求主字体（空值为平台默认主字体），随后依次考虑局部列表、Context 列表、系统回退。
+示例顺序为 Inter、Noto Sans SC、MiSans、Noto Sans Symbols、系统。合并时忽略重复名称
+的后续出现，跳过不可用的候选。原生排版引擎仍负责复杂文字、组合序列、变体选择符、
+Emoji 和缺字处理。候选顺序表示字体偏好，不拆分字素或逐码点自行绘制。
+
+`FontInfo.Fallback` 可以直接赋单个族名。多个族名用 `FontFallbacks(...string)` 生成，
+内部以 NUL 分隔，保持 FontInfo 可按值比较。单项须为非空、无 NUL 的 UTF-8 字符串。
+不解析 CSS、引号或逗号。非法单项使辅助函数 panic。直接传入非法请求时，
+NewTextLayout 返回错误，SetTextFont 在修改前 panic。SetTextFont 完整替换范围内的
+字体请求，包括局部列表，不继承基础格式或上一次设置。空列表保留 Context 和系统回退。
+
+`SetFontFallback` 接收独立族名，整体替换，传零个参数可清除。非法配置返回错误，
+不改变当前状态。局部回退与全局回退都不递归展开。私有字体注册不禁用系统回退。
+
+### 4.4 后端映射
+
+- Pango 使用独立的 Fontconfig 配置与 FontMap。字体变更后发布新映射。通用主字体
+  先解析成具体族，再用原生 FontDescription 表达列表，范围使用同一构造过程。私有字体
+  通过 Fontconfig 扫描规则增加内部别名。Pango 无法直接表达含逗号的系统族名，此类
+  系统候选跳过，含逗号的私有族名仍可通过别名匹配。
+- DirectWrite 通过 [FontSet](https://learn.microsoft.com/en-us/windows/win32/directwrite/custom-font-sets-win10)
+  和 [AddMapping](https://learn.microsoft.com/en-us/windows/win32/api/dwrite_2/nf-dwrite_2-idwritefontfallbackbuilder-addmapping)
+  表达回退。对局部列表使用真实字面的私有族别名，以便同一布局中的相同主字体使用
+  不同列表。仅虚构不存在的族名会改变空行度量。别名不进入公共格式。
+- CoreText 从文件 URL 获取私有描述符，创建字体时使用
+  [Cascade List](https://developer.apple.com/documentation/coretext/kctfontcascadelistattribute)，
+  不向进程注册字体。
+- Android 将候选族组成原生 Typeface，保留系统兜底与 StaticLayout 范围排版。
+  限制见 [Android Typography](DesignAndroidTypography.md)。
 
 ## 5. 范围格式
 

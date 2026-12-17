@@ -37,6 +37,20 @@ Layout.draw，再经 AndroidBitmap_lockPixels 逐行复制到 buf 并解锁。�
 RGBA，原生 ARGB 非预乘颜色只在边界转换。scale 不改变排版；负原点及透明
 空白遵守既有契约。每份布局保有自己的可变绘制资源。
 
+## 字体回退
+
+布局保留创建时的字体集合和 Context 列表。基础字体与范围字体按相同规则解析，
+Typeface 缓存区分主字体、有效候选顺序、字重、宽度与样式。未配置回退的系统请求
+沿用平台原生 Typeface。显式配置时，将主字体与可用候选按顺序交给
+[CustomFallbackBuilder](https://developer.android.com/reference/android/graphics/Typeface.CustomFallbackBuilder)，
+最后保留系统回退。自定义字体族数量受 getMaxCustomFallbackCount 限制，包含首族。
+超出原生容量时明确失败，不截断列表。显式列表中的通用族通过 API 29 起提供的
+[AFontMatcher](https://developer.android.com/ndk/reference/group/font) 解析拉丁基准字面，
+具名族通过 ASystemFontIterator 和字体 name 表查找。只读取字体匹配元数据，由平台
+字体构造器验证轮廓。设备专有别名若不对应可枚举的字体族，可能无法作为显式候选。
+系统字体名称、OEM 别名、语言和 Emoji 字形
+覆盖由设备决定。不能用 Typeface.create 的非空返回值证明指定名称可用。
+
 ## 必须单独验收的映射
 
 - StaticLayout、TabStopSpan 和 ReplacementSpan 含整数 API。验证统一内部
