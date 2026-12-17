@@ -6,7 +6,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/golang-gui/goui/core/geometry"
-	native "github.com/golang-gui/goui/platform/android/libs/android"
 	"github.com/golang-gui/goui/platform/android/libs/jni"
 	"github.com/golang-gui/goui/platform/common"
 	"github.com/golang-gui/goui/platform/events"
@@ -25,9 +24,7 @@ const (
 
 // Non-text operations received from the Java input connection.
 const (
-	inputKeyDown int32 = 100 + iota
-	inputKeyUp
-	inputDelete
+	inputDelete int32 = 102 + iota
 	inputDeletePoints
 	inputMenu
 )
@@ -189,8 +186,6 @@ func (h *nativeApplication) imEdit(env jni.Env, _ jni.Object, token, id int64, o
 		}
 		var ok bool
 		switch op {
-		case inputKeyDown, inputKeyUp:
-			ok = im.key(op == inputKeyDown, a, b)
 		case inputMenu:
 			cmd := common.EditCommand(a)
 			switch cmd {
@@ -215,41 +210,4 @@ func (h *nativeApplication) imEdit(env jni.Env, _ jni.Object, token, id int64, o
 		}
 	})
 	return
-}
-
-// android.view.KeyEvent key codes. Text comes from getUnicodeChar or the IME.
-var androidKeys = map[int32]events.Key{
-	19: events.KeyArrowUp, 20: events.KeyArrowDown, 21: events.KeyArrowLeft, 22: events.KeyArrowRight,
-	61: events.KeyTab, 62: events.KeySpace, 66: events.KeyEnter, 67: events.KeyBackspace,
-	112: events.KeyDelete, 122: events.KeyHome, 123: events.KeyEnd, 160: events.KeyNumpadEnter,
-}
-
-func (im *inputMethod) key(down bool, code, meta int32) bool {
-	key := androidKeys[code]
-	if code >= 29 && code <= 54 {
-		key = events.KeyA + events.Key(code-29)
-	}
-	if key == events.KeyUnknown {
-		return false
-	}
-	var mods events.Modifiers
-	if meta&native.MetaShiftOn != 0 {
-		mods |= events.ModifierShift
-	}
-	if meta&native.MetaAltOn != 0 {
-		mods |= events.ModifierAlt
-	}
-	if meta&native.MetaCtrlOn != 0 {
-		mods |= events.ModifierControl
-	}
-	if meta&native.MetaMetaOn != 0 {
-		mods |= events.ModifierSuper
-	}
-	kind := events.KeyUp
-	if down {
-		kind = events.KeyDown
-	}
-	handled := false
-	im.window.Source().Key(events.KeyEvent{EventType: kind, Key: key, Modifiers: mods, Handled: &handled})
-	return handled || key == events.KeyEnter || key == events.KeyNumpadEnter || key == events.KeyBackspace || key == events.KeyDelete
 }

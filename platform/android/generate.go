@@ -16,6 +16,7 @@ import android.graphics.PixelFormat;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.InputDevice;
+import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.inputmethod.*;
 import android.text.InputType;
@@ -37,6 +38,7 @@ public final class GOUIActivity extends Activity {
 
     private long token;
     private native long nativeCreate(SurfaceView view, int sdk, int density);
+    private static native boolean nativeKey(long token, int device, int code, int meta, int base, int repeat, boolean down);
     private static native int[] nativeIMState(long token,long id);
     private static native String nativeIMText(long token,long id,int start,int end);
     private static native boolean nativeIMEdit(long token,long id,int op,int a,int b,String text);
@@ -54,7 +56,6 @@ public final class GOUIActivity extends Activity {
         GOUIView content = new GOUIView(this);
         token = nativeCreate(content, Build.VERSION.SDK_INT, getResources().getDisplayMetrics().densityDpi);
         setContentView(content);
-        content.requestFocus();
     }
 
     @Override protected void onStart() {
@@ -93,7 +94,7 @@ public final class GOUIActivity extends Activity {
         }
 
         private static final int COMMIT = 0, PREEDIT = 1, REPLACE = 2, SELECT = 3, MARK = 4, FINISH = 5, SUBMIT = 7,
-                                 KEY_DOWN = 100, KEY_UP = 101, DELETE = 102, DELETE_POINTS = 103, MENU = 104;
+                                 DELETE = 102, DELETE_POINTS = 103, MENU = 104;
         private long binding;
         // Android can discard a newly created connection and keep using an earlier one.
         // It may also omit closeConnection, so the view must not keep connections alive.
@@ -105,6 +106,7 @@ public final class GOUIActivity extends Activity {
         private boolean input(long id, int action, int x, int y, int width, int height) {
             switch (action) {
                 case 0:
+                    accent = 0;
                     binding = id;
                     connections.clear();
                     cursor.set(x, y, x + width, y + height);
@@ -164,21 +166,75 @@ public final class GOUIActivity extends Activity {
             return result;
         }
 
-        @Override
-        public boolean onKeyDown(int code, KeyEvent event) {
-            if (binding == 0) return super.onKeyDown(code, event);
-            long target = binding;
-            if (nativeIMEdit(token, target, KEY_DOWN, code, event.getMetaState(), null) || binding != target)
-                return true;
-            int c = event.getUnicodeChar();
-            if (c >= 32 && Character.isValidCodePoint(c) && !event.isCtrlPressed() && !event.isMetaPressed())
-                return nativeIMEdit(token, binding, COMMIT, 0, 0, new String(Character.toChars(c)));
-            return super.onKeyDown(code, event);
+        private int accent, accentDevice;
+
+        @Override public void onWindowFocusChanged(boolean focused) {
+            super.onWindowFocusChanged(focused);
+            if (!focused) {
+                accent = 0;
+            } else if (getRootView().findFocus() == null) {
+                // In touch mode initial layout can clear a pre-attach focus
+                // request. The first Tab must reach GOUI, not focus the View.
+                requestFocus();
+            }
         }
-        @Override
-        public boolean onKeyUp(int code, KeyEvent event) {
-            return (binding != 0 && nativeIMEdit(token, binding, KEY_UP, code, event.getMetaState(), null))
-                    || super.onKeyUp(code, event);
+
+        private boolean sendKey(KeyEvent event, boolean down) {
+            return token != 0 && nativeKey(token, event.getDeviceId(), event.getKeyCode(),
+                    event.getMetaState(), event.getUnicodeChar(0), event.getRepeatCount(), down);
+        }
+
+        // The system IME has first refusal. Only translate text left over
+        // after window shortcuts and the focused widget have run.
+        @Override public boolean onKeyDown(int code, KeyEvent event) {
+            long target = binding;
+            if (accentDevice != event.getDeviceId()) accent = 0;
+            if (accent != 0 && (code == KeyEvent.KEYCODE_DEL || code == KeyEvent.KEYCODE_ESCAPE)) {
+                accent = 0;
+                return true;
+            }
+            if (sendKey(event, true) || binding != target) {
+                accent = 0;
+                return true;
+            }
+            if (target == 0 || token == 0 || event.isMetaPressed() ||
+                    (event.isCtrlPressed() && !event.isAltPressed()))
+                return super.onKeyDown(code, event);
+
+            int c = event.getUnicodeChar();
+            boolean dead = (c & KeyCharacterMap.COMBINING_ACCENT) != 0;
+            if (dead) {
+                int next = c & KeyCharacterMap.COMBINING_ACCENT_MASK;
+                accentDevice = event.getDeviceId();
+                if (accent == 0) {
+                    accent = next;
+                    return true;
+                }
+                int combined = KeyCharacterMap.getDeadChar(accent, next);
+                int previous = accent;
+                accent = combined == 0 ? next : 0;
+                c = combined == 0 ? previous : combined;
+            }
+            if (!Character.isValidCodePoint(c) || Character.isISOControl(c))
+                return super.onKeyDown(code, event);
+            String text;
+            if (accent != 0 && !dead) {
+                int combined = KeyCharacterMap.getDeadChar(accent, c);
+                text = combined == 0 ? new String(Character.toChars(accent)) + new String(Character.toChars(c))
+                                     : new String(Character.toChars(combined));
+                accent = 0;
+            } else {
+                text = new String(Character.toChars(c));
+            }
+            boolean accepted = nativeIMEdit(token, target, COMMIT, 0, 0, text);
+            // Hardware commits bypass Connection.edit. Refresh the active
+            // IME after the editor has applied filters and moved its caret.
+            if (token != 0 && binding == target) push(false);
+            return accepted;
+        }
+
+        @Override public boolean onKeyUp(int code, KeyEvent event) {
+            return sendKey(event, false) || super.onKeyUp(code, event);
         }
 
         // Selection and cursor updates target the view. Extracted text requests

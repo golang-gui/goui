@@ -33,6 +33,7 @@ type nativeApplication struct {
 
 // activityState owns global references until replacement or destruction.
 type activityState struct {
+	keyboard                      keyboard
 	input                         jni.Method
 	token                         int64
 	object                        sdk.Activity
@@ -195,6 +196,7 @@ func (h *nativeApplication) registerCallbacks(env jni.Env, activity sdk.Activity
 	bind("nativeSurface", "(JLandroid/view/Surface;)V", h.onSurface)
 	bind("nativeRedraw", "(J)V", h.onRedraw)
 	bind("nativeTouch", "(JLandroid/view/MotionEvent;J)Z", h.onTouch)
+	bind("nativeKey", "(JIIIIIZ)Z", h.onKey)
 	bind("nativeIMState", "(JJ)[I", h.imState)
 	bind("nativeIMText", "(JJII)Ljava/lang/String;", h.imText)
 	bind("nativeIMEdit", "(JJIIILjava/lang/String;)Z", h.imEdit)
@@ -216,6 +218,7 @@ func (h *nativeApplication) onStarted(_ jni.Env, _ jni.Object, token int64, star
 				h.applyVisibility()
 				return
 			}
+			a.keyboard = keyboard{}
 			h.cancelTouches()
 			if h.activity == a && h.bound != nil {
 				h.bound.Source().Visible(false)
@@ -229,6 +232,7 @@ func (h *nativeApplication) onFocus(_ jni.Env, _ jni.Object, token int64, focuse
 		if a := h.activityFor(token); a != nil {
 			a.focused = focused != 0
 			if !a.focused {
+				a.keyboard = keyboard{}
 				h.cancelTouches()
 			}
 			if h.activity == a && h.bound != nil {
