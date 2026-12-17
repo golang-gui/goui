@@ -1843,6 +1843,42 @@ func TestMenuPlacementFallbackAndModeSwitch(t *testing.T) {
 	}
 }
 
+func TestPopoverOwnerMoveRepositionsNativeTreeWithoutPaint(t *testing.T) {
+	p, native, plat, app := placementFixture(t, geometry.Rect(0, 0, 200, 200))
+	p.SetFollowAnchor(false)
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	child := NewPopover(p.Widget(), nil)
+	t.Cleanup(child.Destroy)
+	child.SetOffset(geometry.Point{X: 4, Y: 6})
+	if err := child.Show(); err != nil {
+		t.Fatal(err)
+	}
+	parentWin, childWin := plat.natives[0], plat.natives[1]
+	for _, win := range plat.natives {
+		win.positions, win.sizes = nil, nil
+	}
+	move := func(parent, nested geometry.Point) {
+		t.Helper()
+		if err := app.windows[0].DispatchEvent(events.WindowMoveEvent{}); err != nil {
+			t.Fatal(err)
+		}
+		for win, want := range map[*placementNative]geometry.Point{parentWin: parent, childWin: nested} {
+			if len(win.positions) != 1 || win.positions[0] != want || len(win.sizes) != 0 {
+				t.Fatalf("窗口移动应立即重交一次位置 %v，实际位置 %v，尺寸请求 %v", want, win.positions, win.sizes)
+			}
+			win.positions = nil
+		}
+	}
+	// 初始工作区足够大，局部位置不变也要重新提交。随后工作区右边界移至 100。
+	move(geometry.Point{X: 80, Y: 80}, geometry.Point{X: 84, Y: 86})
+	native.area.X = -100
+	move(geometry.Point{X: 70, Y: 80}, geometry.Point{X: 74, Y: 86})
+	native.area.X = 0
+	move(geometry.Point{X: 80, Y: 80}, geometry.Point{X: 84, Y: 86})
+}
+
 func TestPopoverPlacementRefreshAndRounding(t *testing.T) {
 	p, w, plat, _ := placementFixture(t, geometry.Rect(0, 0, 100, 100))
 	p.SetOffset(geometry.Point{X: 5, Y: 5})

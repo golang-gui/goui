@@ -556,6 +556,10 @@ func (w *surfaceBase) DispatchEvent(event events.Event) error {
 	if w.destroyed {
 		return nil
 	}
+	if _, moved := event.(events.WindowMoveEvent); moved {
+		w.ownerMoved()
+		return nil
+	}
 	w.tooltip.dismissOnEvent(w.owner(), event)
 	if w.destroyed {
 		return nil
@@ -799,6 +803,38 @@ func (w *surfaceBase) observePopoverPointer(event events.PointerEvent) bool {
 		}
 	}
 	return false
+}
+
+// ownerMoved takes one snapshot for both dismissal and positioning. Callbacks
+// may replace even a cached host with a new occurrence of the same popover.
+func (w *surfaceBase) ownerMoved() {
+	targets := make([]*popoverTarget, 0, len(w.popovers))
+	for _, p := range w.popovers {
+		if p.target != nil {
+			targets = append(targets, p.target)
+		}
+	}
+	w.tooltip.dismiss(true)
+	// Re-submit parent before child. A desktop move can leave the entire
+	// widget tree unchanged and may never cause a paint notification.
+	for _, target := range targets {
+		if w.destroyed {
+			return
+		}
+		p := target.host
+		if !target.Visible() || p.presentationMode != PopoverPresentationNative {
+			continue
+		}
+		p.positionValid = false
+		if !p.refreshAnchor() && target.Visible() {
+			// Keep tracking during the native move loop even when the new
+			// work area requires measuring and allocating the body again.
+			p.reposition()
+			if target.Visible() {
+				p.RequestLayout()
+			}
+		}
+	}
 }
 
 // Capture occurrences before callbacks can reopen a surface or borrow its host.
