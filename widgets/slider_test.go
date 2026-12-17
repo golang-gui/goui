@@ -484,6 +484,12 @@ func TestSliderFocusFitsEndpoints(t *testing.T) {
 						p.End()
 					}
 					draw()
+					// 1x 水平中点在 (84,36)。像素 (81,27) 跨过半径 9 的外缘，
+					// 完全位于半径 8 的内圆之外；透明底上只能留下预乘红色。
+					checkEdge := scale == 1 && !vertical && value == .5
+					if c := out.pixels.RGBAAt(81, 27); checkEdge && (c.A == 0 || c.A == 255 || c.R != c.A || c.G != 0 || c.B != 0) {
+						t.Fatal("手柄外缘重复合成了底色", c)
+					}
 					normal := append([]byte(nil), out.pixels.Pix...)
 					if err := host.DispatchEvent(events.KeyEvent{EventType: events.KeyDown, Key: events.KeyTab}); err != nil {
 						t.Fatal(err)
@@ -492,6 +498,9 @@ func TestSliderFocusFitsEndpoints(t *testing.T) {
 						t.Fatal("Tab 未建立键盘焦点")
 					}
 					draw()
+					if c := out.pixels.RGBAAt(81, 27); checkEdge && (c.A == 0 || c.A == 255 || c.G != c.A || c.R != 0 || c.B != 0) {
+						t.Fatal("焦点外缘重复合成了底色", c)
+					}
 					// 固定输入对应的独立几何预期：128 DIP 主轴，两端 14 DIP，半径 9 DIP。
 					center := geometry.Point{X: 14 + 100*value, Y: 16}
 					if vertical {
