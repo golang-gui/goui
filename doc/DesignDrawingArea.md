@@ -1,7 +1,7 @@
 # DrawingArea 自定义绘图区域
 
 DrawingArea 是 gui 的普通叶子 Widget：每次实际 Paint 将当前控件的 Painter 和
-局部 DIP 尺寸传给绘图函数。不持有软件绘制目标、整区域位图、图片上传重试或
+局部 DIP 尺寸传给绘图函数。控件声明 ClipSelf，回调不能超出分配。不持有软件绘制目标、整区域位图、图片上传重试或
 缓存失效状态。ui 只协调最新回调，不扩展 Root、BuildContext 或绘制体系。
 
 ## 接口与更新

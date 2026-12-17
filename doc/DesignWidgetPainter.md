@@ -1,8 +1,8 @@
 # Widget Painter 设计
 
-> 状态：已实现（2026-09）。本文是 `gui.Painter`、Widget 自绘和 GUI
-> 子树遍历的权威说明。Surface 帧与平台图元见 `platform/graphics.Painter`；
-> Transform 的矩阵约定见 `DesignTransform.md`。
+> 本文说明 `gui.Painter`、Widget 自绘和 GUI 子树遍历。
+> [绘制范围与裁剪](#bounded-widget-paint) 由控件实现者声明。
+> Surface 帧与平台图元见 `platform/graphics.Painter`，矩阵约定见 [Transform](DesignTransform.md)。
 
 ## 1. 定位
 
@@ -19,31 +19,51 @@ pen/brush 状态；Brush 和 stroke width 仍显式随绘制调用传入。
 
 <a id="immediate-rendering-direction"></a>
 
-### 即时绘制与后续优化（2026-11-25）
+### 即时 Painter 与内部场景图
 
 当前继续采用传统即时绘制：Widget 在同步 Paint 中通过 gui.Painter 提供本次绘制
 指令，GUI 管理遍历和作用域，platform 绘制实现负责设备坐标、栅格化和呈现。
 这里的“即时”描述绘制接口，不改变 Widget 树和声明式 UI 的既有职责，也不要求
 后端每次图元调用都立即提交 GPU；后端仍可在现有帧内组织和批量执行命令。
 
-当前优先满足应用开发需要，完善控件、绘制正确性和实际使用中的性能问题。
-场景图、跨帧保留渲染节点及独立合成体系不属于当前目标，不作为功能交付的前置。
-后续允许根据真实应用需求和测量结果调整，不预先建立另一套渲染树或公共接口。
+长期保留 `Widget.Paint(p)` 的调用方式。近期由 Painter 在当前帧执行绘制，
+以后可以在相同回调内记录不可变的绘制节点，由渲染器执行。两条路径共享绘制顺序、
+局部 DIP、状态隔离和结构裁剪。Widget 树继续负责布局、事件、焦点和语义。
+应用无需构建或管理渲染节点。当前继续即时执行，记录与复用只在实际需求和测量支持时评估。
+
+`RequestPaint` 表达绘制内容失效。控件在影响外观的数据变化时请求重绘，
+不能依赖每次呈现都会调用 Paint 来推进动画、变更业务状态或释放资源。
+Paint 仍在 GUI 线程同步完成，Painter 只在回调作用域内有效。
 
 像素网格换算与对齐算法继续由底层统一实现。样式 helper 处理普通背景和边框的
 共同几何；需要保持共同外框的复合图形可使用现有 SnapRect 查询，再计算内部几何。
 这不改变布局、命中和语义边界，也不将后端覆盖率、抗锯齿或坐标转换错误交给
 控件补偿。连续动画和任意曲线继续遵守各图元的小数坐标契约。
 
-后续渲染优化保留以下评估方向，尚未确定实现或排期：
+记录时保留原始几何和 PixelSnap 策略，在已知最终变换和设备缩放时由 graphics
+统一对齐。可评估 `DrawBorder` 这类语义化图元，保留外框、四角、边、宽度和颜色。
+背景与边框需要共享外框或覆盖关系时，记录须保留这种组合关系。graphics 接收绘制
+参数，样式选择和状态解析留在 GUI。这里的图元名称仅作示例。
 
-- 将共同外框、圆角、边框及图形组合关系保留到统一的渲染位置，在已知最终变换、
-  缩放和裁剪后执行适当的对齐，减少控件分别处理像素网格的需要。
-- 按需求评估绘制指令记录、节点或子树复用、合批及缓存，明确所有权、失效和释放。
-  即时 Painter 接口可以与内部命令记录共存，不预设需要重设计 Widget 或 ui 层。
-- 场景图描述、矢量渲染和系统合成分别评估。合成已栅格化内容不能修复其中已有的
-  模糊边缘；记录独立图元也不会自动恢复共同几何。性能和质量收益须通过相同环境、
-  后端和内容规模的对照确认，不能仅因采用场景图就宣称改善。
+显式 `SnapRect` 和 `PixelScale` 必须在回调中立即返回结果。若滚动改变了查询点
+相对设备像素网格的位置，已用 `SnapRect` 构造的路径可能需要重录。若 Zoom 或设备倍率改变了
+`PixelScale`，依赖该值的位图也可能需要重建。记录型 Painter 应追踪查询依赖，
+复用前验证其结果，无法证明仍然有效时重新执行相应回调。自动对齐的图元保留 DIP，
+避免在录制和回放时各取整一次。
+
+若后续评估场景图，按以下顺序验证，每一步都与相同后端、缩放和内容规模的即时执行路径对照。
+
+1. 单线程记录与回放。验证复合边框、裁剪、透明合成、`ClearPath`、文字和离屏输出等价。
+2. 验证节点范围与跨帧复用。区分内容失效与位置变化，检查离屏期间的更新、滚动后
+   重现、旧节点释放和分配成本。复核[旧版回放缓存的失效与生命周期问题](DesignPaint.md#2-历史决策与修正)。
+3. 单独评估渲染线程。渲染侧只读取已冻结的绘制数据，不能访问活的 Widget 或可变
+   TextLayout。须先解决图片和字形资源的线程亲和、在途帧引用、设备重建与销毁顺序，
+   再比较帧延迟、GUI 线程占用和峰值内存。
+
+[GTK 4.18.6 的节点复用](https://github.com/GNOME/gtk/blob/4.18.6/gtk/gtkwidget.c#L12019-L12064)
+和 [GTK 的不可变对象约定](https://docs.gtk.org/gtk4/section-threading.html#immutable-objects-and-builders)
+可用于评估记录和复用。[Qt Quick 6.8.2 的线程化渲染循环](https://github.com/qt/qtdeclarative/blob/v6.8.2/src/quick/scenegraph/qsgthreadedrenderloop.cpp#L522-L609)
+展示了线程间的同步成本。引入场景图本身不保证并行渲染或性能改善。
 
 参考边界：[GTK4 绘制模型](https://docs.gtk.org/gtk4/drawing-model.html)区分节点构建、
 缓存与渲染；[GTK 4.18.6 边框处理](https://github.com/GNOME/gtk/blob/4.18.6/gsk/gpu/gskgpunodeprocessor.c#L1898)
@@ -301,56 +321,89 @@ func (p *Panel) Paint(painter gui.Painter) {
 
 ## 4. 自动遍历
 
-### 分配边界与 ClipMode
+<a id="bounded-widget-paint"></a>
 
-控件分配的宽或高非正时，绘制遍历跳过整个子树，所有 ClipMode 均遵守这条规则。
-对于非空分配，普通布局容器允许外描边、焦点环和阴影延伸至分配之外，
-视觉溢出不扩大命中区域、语义边界或滚动范围。绘制目标和祖先已建立的裁剪始终有效。
-独立窗口或浮层需要自行容纳装饰，允许溢出不会扩大原生表面。
+### 绘制范围与裁剪
 
-`Widget.ClipMode()` 和 `Widget.SetClipMode(mode)` 控制分配矩形对绘制的限制。
-两个标志可按位组合，未知位忽略。修改只请求重绘，不触发布局。
+| Widget 方法 | 坐标与职责 |
+| --- | --- |
+| `Rect() geometry.Rectangle` | 父级局部 DIP 中的布局分配，用于定位、命中与语义 |
+| `PaintBounds() geometry.Rectangle` | 自身局部 DIP 中的保守绘制范围，只用于剔除自身 Paint |
+| `ClipMode() ClipMode` | 声明是否按分配矩形实际裁剪自身或后代 |
+| `Paint(p Painter)` | 按当前布局、状态与内容绘制自身，子项由 GUI 自动遍历 |
 
-| 模式 | 自身 Paint | 所有后代 |
+分配宽或高非正、控件隐藏或继承裁剪为空时，整棵子树跳过。其余情况分别判断
+自身和后代。控件自行解释 StyleName、Part、State 与视觉顺序。遍历器沿用样式
+生命周期，但不解析控件的样式或代画阴影。
+
+### PaintBounds 与 Paint 的一致性
+
+`WidgetBase.PaintBounds` 默认返回以 (0, 0) 为原点、大小与分配相同的矩形。
+非空控件的声明须为有限矩形，至少覆盖这一局部矩形，以及自身 Paint 产生的所有
+逻辑影响，包括外描边、阴影、焦点环、擦除和控件内变换后的图形。允许高估，
+低估会导致内容在滚动边界提前消失。声明排除后代、父级平移、祖先 Zoom、设备缩放
+和实际裁剪。框架负责设备覆盖余量。不得将绘制范围反馈到布局、滚动范围、命中或语义。
+
+例如宽 80、高 32 的控件，若左右各外扩 8、上方 4、下方 12 DIP，可声明
+`(-8, -4, 96, 48)`。该值不随父级滚动而改变。
+
+```go
+func (w *Card) PaintBounds() geometry.Rectangle {
+    return w.WidgetBase.PaintBounds().Insets(-8, -4, -8, -12)
+}
+```
+
+查询必须廉价、无副作用，可调用多次或完全不调用。`IsDrawable` 和重绘请求过滤
+可能在样式更新之前查询。范围不确定时可返回覆盖所有状态的稳定上限。不能依赖
+查询准备 Paint 所需的资源，不能触发布局、刷新样式通知、创建位图或请求重绘。
+覆写 Rect 而自行保存分配的控件，在未挂载时也要支持查询的，应同时覆写 PaintBounds。
+
+Paint 可以为不同目标重复执行，允许更新绘制资源缓存。使用已经采样的视觉状态，
+不要在回调中推进动画、修改业务状态、控件树或布局、递归绘制或保存 Painter。
+影响范围或内容的状态变化应在回调之外请求重绘。动态几何可声明完整动画周期的保守范围。
+
+### ClipMode 声明与迁移
+
+移除 `SetClipMode`。控件实现者覆写 `ClipMode()`，通常返回常量。需要对某个实例
+增加限制时，可将它放在声明 `ClipChildren` 的容器中。动态改变裁剪模式的控件应向
+Root 请求重绘，即使自身不可见，以清理原先绘制到外部的后代。未知位忽略。
+
+| 模式 | 自身 Paint 的实际裁剪 | 后代实际裁剪 |
 | --- | --- | --- |
-| ClipNone（WidgetBase 零值） | 继承 | 继承 |
+| ClipNone（默认） | 继承 | 继承 |
 | ClipSelf | 限于自身分配 | 继承 |
 | ClipChildren | 继承 | 限于本层分配 |
 | ClipAll（ClipSelf &#124; ClipChildren） | 限于自身分配 | 限于本层分配 |
 
-“继承”指保留进入节点时的有效裁剪。旧版依赖每层分配矩形限制的自定义控件，
-可在需要同时约束自身和后代的位置设置 ClipAll。仅需要限制滚动内容时，在视口设置
-ClipChildren。若同一 Paint 中只有部分内容需要限制，用 Save、IntersectClipRect 和
-Restore 围住对应操作，例如编辑器的滚动文字、选区和光标。
+```go
+func (*Viewport) ClipMode() gui.ClipMode { return gui.ClipChildren }
+```
 
-- Label、Image、Icon、DrawingArea、DropDown 和 ProgressBar 构造时启用 ClipSelf，
-  保持原有可见区域和离屏回调行为。
-- BorderBox 与 ContentBox 默认启用 ClipChildren，并进一步将后代限制在已分配的
-  内容区，保护边框留白和安全区。分栏、表头及标签栏的内部视口也显式限制后代。
-- Fixed 默认启用 ClipChildren，限制自由定位的子项。Overlay 默认允许外扩。
-- ClipMode 由 gui 控件实现者根据自身绘制契约设置。ui 层不提供通用裁剪修饰器。
-
-[Qt Quick Item.clip](https://doc.qt.io/qt-6/qml-qtquick-item.html#clip-prop) 同时限制自身和后代；
-[GTK 4.18.6](https://github.com/GNOME/gtk/blob/4.18.6/gtk/gtkwidget.c#L11992-L12006)
-先绘制 CSS 背景与边框，再裁剪内容。GOUI 的同一个 Paint 可以混合装饰和内容，
-因此按回调和子树分别表达边界，遍历器无需识别阴影或其他绘制原语。
+Label、Image、Icon、DrawingArea、DropDown 和 ProgressBar 声明 ClipSelf。
+Fixed 和滚动视口声明 ClipChildren。BorderBox 与 ContentBox 进一步将后代限制在
+已分配的内容区，保护边框和安全区。局部内容仍可在 Paint 内用
+`Save → IntersectClipRect → Restore` 收窄范围。该状态及用户变换不传给后代。
 
 ### 遍历与剔除
 
-GUI 保留 Widget 树，按需同步执行 Paint。框架根据视口及明确的裁剪边界剔除，
-后端处理图元的像素裁剪。后端跳过像素无法消除 Paint 调用与几何准备的 CPU 成本。
-大量重复内容应优先采用虚拟化，明确不会越界的行可以使用 ClipAll。
+1. 检查传入裁剪、可见性和样式，复核生命周期，读取分配，累积局部原点与倍率。
+2. 根据 ClipMode 分别计算自身与后代的结构裁剪。ClipSelf 下仅用分配矩形。
+3. 允许外扩且分配已离开目标时，再查询 PaintBounds。将其映射到目标表面 DIP，
+   在 graphics 端按最终设备像素包络判断，保留一物理像素的对齐与抗锯齿余量。
+   不确定时保留绘制。该判断不改变实际裁剪，也不会将 PaintBounds 设为硬裁剪。
+4. 自身可能可见时调用 Paint，恢复回调状态。只要后代裁剪非空，继续按树顺序遍历。
 
-```text
-进入节点，检查继承裁剪、可见性和样式
-计算局部原点，分别求出自身和后代的有效裁剪
-自身裁剪非空时调用 Paint，随后恢复入口绘图状态
-后代裁剪非空时按树顺序遍历子节点
-```
+例如多个 ClipNone 容器已移出视口，卡片声明的外阴影仍伸入视口时，框架跳过这些
+容器的 Paint，但调用卡片的 Paint。若祖先设置了 ClipChildren 且后代裁剪为空，
+整棵后代子树都跳过。虚拟列表只考虑已挂载的行，PaintBounds 不改变回收策略。
+`RenderWidget` 以目标节点左上角为原点，在独立目标内执行同一规则，输出尺寸仍按
+分配计算。见[可绘制性与离屏目标](DesignDrawable.md)及[样式阴影](DesignShadow.md#gui-facade)。
 
-父级 Paint 的显式裁剪和局部变换仅属于本次回调。绘制期间应保持树结构稳定。
-自身 Paint 被剔除时，后代仍可能绘制。独立渲染时，RenderWidget 以目标节点左上角为
-原点，按同一规则在离屏目标内遍历。[可绘制性与离屏目标](DesignDrawable.md)
+参考 [Flutter 3.32.0 RenderBox.paintBounds](https://github.com/flutter/flutter/blob/3.32.0/packages/flutter/lib/src/rendering/box.dart#L3098-L3111)
+的局部坐标约定和 [Qt 6.8.2 子树遍历](https://github.com/qt/qtbase/blob/v6.8.2/src/widgets/graphicsview/qgraphicsscene.cpp#L4678-L4724)
+对自身与后代的独立判断。GOUI 要求范围至少包含分配，便于可见控件跳过查询。
+[GTK 4.18.6 overflow](https://github.com/GNOME/gtk/blob/4.18.6/gtk/gtkwidget.c#L10768-L10782)
+同样将裁剪策略交由控件实现者选择。
 
 ### 布局后绘制准备（2026-11-09）
 

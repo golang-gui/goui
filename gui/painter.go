@@ -90,7 +90,7 @@ type Painter interface {
 	// depend on animation state.
 	DrawImage(rect geometry.Rectangle, img graphics.Image)
 	// DrawBoxShadow draws in local DIP under the ordinary structural clip.
-	// Reserve room inside the widget bounds for the shadow.
+	// Include external shadows in the widget's PaintBounds.
 	DrawBoxShadow(rect geometry.Rectangle, radius geometry.CornerRadius, shadow graphics.BoxShadow)
 }
 

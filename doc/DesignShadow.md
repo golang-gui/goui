@@ -9,7 +9,7 @@ Software 后端保持一致的几何、Transform、clip 与 HiDPI 语义。阴�
 样式层现已增加独立的 `style.Shadow` 值，不依赖 platform；GUI 宿主消费和占位
 计算已由 PopoverMenu 消费，见 [菜单外观](DesignPopoverMenuAppearance.md)。
 
-本切片不支持 Path、内阴影、边缘掩码、公开 Bounds API、通用自定义 shader
+本切片不支持 Path、内阴影、边缘掩码、通用自定义 shader
 或通用效果系统。不同方向、颜色或模糊参数通过多次绘制和正常 alpha 合成实现。
 
 ## 公共 API
@@ -21,6 +21,8 @@ type BoxShadow struct {
     BlurRadius   float32
     SpreadRadius float32
 }
+
+func (s BoxShadow) Bounds(rect Rectangle, radius geometry.CornerRadius) Rectangle
 
 type Painter interface {
     DrawBoxShadow(rect Rectangle, radius geometry.CornerRadius, shadow BoxShadow)
@@ -116,10 +118,29 @@ Windows 增加 WARP Direct2D 清晰／柔化／降级颜色测试及 OpenGL FBO 
 
 ## GUI facade
 
-`gui.Painter.DrawBoxShadow` forwards `graphics.BoxShadow` without converting local
-DIP to physical pixels. The existing widget transform and structural clip apply;
-empty clips suppress the call. Widgets reserve shadow room in their allocation.
-The facade does not change backend algorithms or resource ownership.
+`graphics.BoxShadow.Bounds` 返回局部 DIP 中阴影自身的范围，沿用后端归一化规则。
+透明、无效或收缩为空的阴影返回空矩形。它不自动合并源矩形，也不执行像素取整。
+
+控件选择样式和叠放顺序。`gui.StyledBoxBounds` 返回主体与阴影的并集，
+`gui.PaintStyledShadow` 使用与 `gui.PaintStyledBox` 一致的对齐外框。
+背景和边框不会自动绘制阴影。两次查询应使用一致的样式、状态和几何。
+
+```go
+func (w *Card) PaintBounds() geometry.Rectangle {
+    return gui.StyledBoxBounds(w.WidgetBase.PaintBounds(), w.style())
+}
+
+func (w *Card) Paint(p gui.Painter) {
+    rect := geometry.Rectangle{Size: w.Rect().Size}
+    s := w.style()
+    gui.PaintStyledShadow(p, rect, s)
+    gui.PaintStyledBox(p, rect, s)
+}
+```
+
+`DrawBoxShadow` 仍遵守当前 Transform 和结构裁剪。启用 ClipSelf 时应在控件内
+留出空间。允许外扩的控件可通过 [PaintBounds](DesignWidgetPainter.md#bounded-widget-paint)
+声明影响范围。宿主继续为 Popover 表面预留空间。
 
 ## 四角扩展与迁移（2026-11-04）
 
