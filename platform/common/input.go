@@ -9,13 +9,13 @@ const (
 	ModifierShift Modifiers = 1 << iota
 	ModifierControl
 	ModifierAlt
-	// ModifierSuper is Linux Super.
+	// ModifierSuper is Linux Super or Android Meta.
 	ModifierSuper
-	// ModifierCommand is macOS Command, distinct from Win and Super.
+	// ModifierCommand is macOS or iOS Command, distinct from Win and Super.
 	ModifierCommand
 	// ModifierWin is the Windows logo key, distinct from Super and Command.
 	ModifierWin
-	// ModifierOption is macOS Option, distinct from Windows/Linux Alt.
+	// ModifierOption is macOS or iOS Option, distinct from Alt.
 	ModifierOption
 	// ModifierAltGraph is X11's Level3 modifier, not a synthesized Ctrl+Alt.
 	ModifierAltGraph
@@ -141,7 +141,7 @@ const (
 	KeyCommand
 	// KeyWin is the Windows logo key. Location identifies its left/right side.
 	KeyWin
-	// KeyOption is macOS Option, distinct from Alt.
+	// KeyOption is macOS or iOS Option, distinct from Alt.
 	KeyOption
 	// KeyAltGraph is X11 ISO_Level3_Shift; its physical side is unspecified.
 	KeyAltGraph

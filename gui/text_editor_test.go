@@ -121,12 +121,19 @@ func TestTextEditorDisabledResetStopsAfterIMEReentry(t *testing.T) {
 	}
 }
 
+func textCommandModifier() events.Modifiers {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "ios" {
+		return events.ModifierCommand
+	}
+	return events.ModifierControl
+}
+
 func TestTextEditorCommandModifierIsNotSuper(t *testing.T) {
 	for _, modifier := range []events.Modifiers{events.ModifierControl, events.ModifierCommand, events.ModifierSuper, events.ModifierWin, events.ModifierOption, textCommandModifier() | events.ModifierOption, textCommandModifier() | events.ModifierAlt} {
 		editor, win, _ := newEditorFixture(t, "abc")
 		editorKey(t, win, events.KeyA, modifier)
 		want := TextSelection{}
-		if runtime.GOOS == "darwin" && modifier == events.ModifierCommand || runtime.GOOS != "darwin" && modifier == events.ModifierControl {
+		if modifier == textCommandModifier() {
 			want = TextSelection{Anchor: 0, Caret: 3}
 		}
 		if editor.Selection() != want {

@@ -153,7 +153,7 @@ func TestShortcutCommandTextDefault(t *testing.T) {
 					if err := win.DispatchEvent(key); err != nil {
 						t.Fatal(err)
 					}
-					bindingMatches := bound && (runtime.GOOS != "darwin" || tc.mods == events.ModifierControl)
+					bindingMatches := bound && (runtime.GOOS != "darwin" && runtime.GOOS != "ios" || tc.mods == events.ModifierControl)
 					wantHandled := runtime.GOOS == "linux" || bindingMatches
 					if !handled {
 						win.onInputMethod(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: tc.text})
@@ -359,25 +359,27 @@ func (m *shortcutModal) RequestDismiss()                  {}
 // --- 跨平台按键与修饰键解析 ---
 
 func TestKeyResolve(t *testing.T) {
-	for _, os := range []string{"windows", "linux", "darwin"} {
+	for _, os := range []string{"windows", "linux", "darwin", "android", "ios"} {
 		for key := KeyEscape; key <= KeyPrimary; key++ {
 			want, valid := events.Key(key), true
 			switch key {
 			case KeyPrimary:
 				want = events.KeyControl
-				if os == "darwin" {
+				if os == "darwin" || os == "ios" {
 					want = events.KeyCommand
 				}
 			case KeyAlt:
-				if os == "darwin" {
+				if os == "darwin" || os == "ios" {
 					want = events.KeyOption
 				}
 			case KeyWin:
 				valid = os == "windows"
-			case KeySuper, KeyAltGraph:
+			case KeySuper:
+				valid = os == "linux" || os == "android"
+			case KeyAltGraph:
 				valid = os == "linux"
 			case KeyOption, KeyCommand:
-				valid = os == "darwin"
+				valid = os == "darwin" || os == "ios"
 			}
 			if !valid {
 				want = events.KeyUnknown
@@ -412,6 +414,8 @@ func TestKeyModifiersResolve(t *testing.T) {
 	}{
 		{"windows", [9]events.Modifiers{events.ModifierShift, events.ModifierControl, events.ModifierAlt, events.ModifierControl, events.ModifierWin, 0, 0, 0, 0}},
 		{"linux", [9]events.Modifiers{events.ModifierShift, events.ModifierControl, events.ModifierAlt, events.ModifierControl, 0, events.ModifierSuper, 0, 0, events.ModifierAltGraph}},
+		{"android", [9]events.Modifiers{events.ModifierShift, events.ModifierControl, events.ModifierAlt, events.ModifierControl, 0, events.ModifierSuper, 0, 0, 0}},
+		{"ios", [9]events.Modifiers{events.ModifierShift, events.ModifierControl, events.ModifierOption, events.ModifierCommand, 0, 0, events.ModifierCommand, events.ModifierOption, 0}},
 		{"darwin", [9]events.Modifiers{events.ModifierShift, events.ModifierControl, events.ModifierOption, events.ModifierCommand, 0, 0, events.ModifierCommand, events.ModifierOption, 0}},
 	} {
 		t.Run(platform.name, func(t *testing.T) {
@@ -448,6 +452,24 @@ func TestKeyModifiersResolve(t *testing.T) {
 	for _, mask := range []KeyModifiers{0, ModPrimary, ModShift} {
 		if got, ok := mask.resolve("unsupported"); got != 0 || ok {
 			t.Fatalf("unsupported platform accepted: (%#x, %v)", got, ok)
+		}
+	}
+}
+
+func TestMobileTextCommands(t *testing.T) {
+	for _, tc := range []struct {
+		os      string
+		primary events.Modifiers
+		name    string
+	}{{"android", events.ModifierControl, "Ctrl+C"}, {"ios", events.ModifierCommand, "⌘C"}} {
+		gesture := KeyGesture{Key: KeyC, Modifiers: ModPrimary}
+		if got := gesture.displayText(tc.os); got != tc.name {
+			t.Errorf("%s 快捷键显示 %q，期望 %q", tc.os, got, tc.name)
+		}
+		for _, shift := range []events.Modifiers{0, events.ModifierShift} {
+			if textCommandFor(tc.os, shift) || textCommandFor("unsupported", shift) || !textCommandFor(tc.os, tc.primary|shift) || textCommandFor(tc.os, tc.primary|events.ModifierAlt) {
+				t.Errorf("%s 修饰键 %#x 错误触发或遗漏编辑命令", tc.os, shift)
+			}
 		}
 	}
 }

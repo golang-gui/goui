@@ -2717,7 +2717,12 @@ func textInputKey(event events.KeyEvent) bool {
 }
 
 func textCommand(modifiers events.Modifiers) bool {
-	return modifiers&^events.ModifierShift == textCommandModifier()
+	return textCommandFor(runtime.GOOS, modifiers)
+}
+
+func textCommandFor(goos string, modifiers events.Modifiers) bool {
+	primary, ok := ModPrimary.resolve(goos)
+	return ok && modifiers&^events.ModifierShift == primary
 }
 
 func abs32(x float32) float32 {
@@ -2999,11 +3004,6 @@ func (t *textEditor) lineEdge(end, document bool) textedit.Position {
 	return pos
 }
 
-func textCommandModifier() events.Modifiers {
-	modifier, _ := ModPrimary.Resolve()
-	return modifier
-}
-
 func (t *textEditor) editingKey(event events.KeyEvent) bool {
 	if t.preedit != nil && cancelsTextPreedit(event) {
 		model, epoch := t.model, t.mountEpoch
@@ -3018,9 +3018,8 @@ func (t *textEditor) editingKey(event events.KeyEvent) bool {
 	shift := event.Modifiers&events.ModifierShift != 0
 	command := textCommand(event.Modifiers)
 	word := event.Modifiers&events.ModifierControl != 0
-	if runtime.GOOS == "darwin" {
-		modifier, _ := ModAlt.Resolve()
-		word = event.Modifiers&modifier != 0
+	if runtime.GOOS == "darwin" || runtime.GOOS == "ios" {
+		word = event.Modifiers&events.ModifierOption != 0
 	}
 	if command {
 		switch event.Key {
