@@ -25,10 +25,10 @@ events.KeyXXX／ModifierXXX 常量显式转发 common 值；事件、菜单和�
 | --- | --- |
 | Control | 始终为 Ctrl/Control |
 | Shift | Shift |
-| Alt | Windows/Linux Alt |
-| Option | 独立的 macOS Option，不作为 Alt 的枚举别名 |
-| Command | 独立的 macOS Command，不等于 Control 或 Super |
-| Super | Linux Super |
+| Alt | Windows、Linux 和 Android 的 Alt |
+| Option | macOS 和 iOS 的 Option，不作为 Alt 的枚举别名 |
+| Command | macOS 和 iOS 的 Command，不等于 Control 或 Super |
+| Super | Linux Super 或 Android Meta |
 | Win | 独立的 Windows 徽标键，不等于 Super 或 Command |
 | AltGraph | X11 ISO_Level3_Shift，不把 Windows Ctrl+Alt 合成该键 |
 
@@ -55,29 +55,53 @@ Qt 将 Windows 徽标键映射为 Meta（[Qt 6 文档](https://doc.qt.io/qt-6/qt
 ## GUI 修饰键转换
 
 `gui.KeyModifiers` 是独立类型，不是 events.Modifiers 的 alias。
-`ModShift`、`ModControl` 始终对应 Shift、Control；`ModAlt` 在 Windows/Linux
-对应 Alt、macOS 对应 Option；`ModPrimary` 在 Windows/Linux 对应 Control、
-macOS 对应 Command。`ModWin` 仅适用于 Windows，`ModSuper` 仅适用于 Linux，
-`ModCommand`、`ModOption` 仅适用于 macOS，不做替换；`ModAltGraph` 仅适用于 Linux/X11。
+各平台都支持 `ModShift` 和 `ModControl`。其余修饰键按窗口所属平台解析。
+
+| 平台 | ModPrimary | ModAlt | 可额外声明 |
+| --- | --- | --- | --- |
+| Windows | Control | Alt | ModWin |
+| Linux/X11 | Control | Alt | ModSuper、ModAltGraph |
+| Android | Control | Alt | ModSuper（Meta） |
+| macOS、iOS | Command | Option | ModCommand、ModOption |
 
 `KeyModifiers.Resolve() (events.Modifiers, bool)` 将声明转换为当前平台的实际掩码，
 不修改原始事件，也不在原始事件中添加 Primary。未知位、不适用的平台专属位、
 未知平台统一返回 `(0, false)`；调用方必须先检查 bool，不能降级为无修饰键匹配。
-支持平台上的零值返回 `(0, true)`。组合按位合并，Windows/Linux 的
-`ModPrimary|ModControl` 为 Control，macOS 则为 Command|Control；
-macOS 的 `ModAlt|ModOption` 为 Option。
+支持平台上的零值返回 `(0, true)`。组合按位合并，Windows、Linux 和 Android 的
+`ModPrimary|ModControl` 为 Control，macOS 和 iOS 上为 Command|Control。
+两个 Apple 平台的 `ModAlt|ModOption` 为 Option。
 
-文本编辑器的主命令修饰键与 macOS Alt 语义复用此转换。按词导航在 Windows/Linux
-使用 Control、macOS 使用 Option 的行为策略仍属于编辑器，不由转换器改变。
+文本编辑器仅在主命令修饰键解析成功时匹配编辑命令。按词导航在 Windows、Linux
+和 Android 上使用 Control，在 macOS 和 iOS 上使用 Option。
 转换层不改变既有编辑器匹配优先级；快捷键控制器在下面单独规定。
 
-包内测试在同一主机验证三平台全部 512 种声明组合、未知位和未知平台，
+包内测试在同一主机验证五个平台全部 512 种声明组合、未知位和未知平台，
 并验证当前平台的公开 Resolve 入口；这些测试不需要桌面。
 
 本切片验证：Linux amd64 全仓 `go test ./...`、GUI 修饰键转换与编辑命令的
 定向 race 测试、`git diff --check` 通过；Windows amd64/macOS arm64 的 GUI
 测试目标交叉编译通过。未执行 Windows/macOS 原生运行或桌面操作验收。
 全仓既有图片测试仍有 PNG 输出副作用，交叉编译产物放在仓库外临时目录。
+
+## 移动端外接键盘
+
+按键交给窗口现有的 KeyEvent 分发链，未绑定编辑器时也能导航和触发窗口快捷键。
+文字服务提交和按键分开处理。仅用 GUI 逻辑键匹配命令，不从快捷键推导要插入的字符。
+
+- Android 对系统交给 View 的 [KeyEvent](https://developer.android.com/reference/android/view/KeyEvent)
+  使用无修饰的布局字符。Ctrl 或 Ctrl+Shift 组合遇到无法映射的非 ASCII 字母时，
+  可借用 KEYCODE_A 至 KEYCODE_Z。原生重复计数决定 Repeat，按设备和键码跟踪按下记录。
+  未消费的文字通过原生字符映射和 [KeyCharacterMap.getDeadChar](https://developer.android.com/reference/android/view/KeyCharacterMap)
+  组合后交给仍然绑定的编辑器。窗口失焦或绑定更换会清除待组合的重音。
+- iOS 在内容控制器接收 [UIPress](https://developer.apple.com/documentation/uikit/handling-key-presses-made-on-a-physical-keyboard)。
+  Command 或 Command+Shift 优先采用 [UIKey.characters](https://developer.apple.com/documentation/uikit/uikey/characters)
+  中的单个 ASCII 字母，再查询 charactersIgnoringModifiers。基础字符为非 ASCII 字母时，
+  只为上述组合借用标准字母 HID 键位。重复收到同一键的按下记为 Repeat，释放或取消
+  结束该次按键。未消费的按键继续沿 UIKit 响应者链传递，文字插入由 UIKit 负责。
+- 按下时的逻辑键保持到释放，修饰位取自每次事件。普通非拉丁输入、Ctrl+Alt、Option、
+  死键和缺少字符映射的键不做字母位置回退。未识别的字符可报告 KeyUnknown。
+  系统保留或已由输入法消费的组合不保证交付。移动端不枚举其他已配置的键盘布局，
+  不模拟系统按键重复，也不把右 Alt 固定视为 AltGraph。
 
 ## 后续输入能力
 
@@ -118,7 +142,7 @@ KeyDown/KeyUp，未来单独接入返回/导航能力，不伪造键盘事件；
   保持一致，修饰位反映各次事件的实际状态；失焦时清除当前窗口的按下记录。
 - 此规则不扩展到任意 Unicode 快捷键、全部标点组合或物理按键 API。KeyCode 仍保留。
 - `gui.Key` 是独立类型，通过 `Resolve() (events.Key, bool)` 转换。普通键直接对应；
-  KeyAlt 在 macOS 对应 Option，KeyPrimary 对应 Command（其余桌面对应 Control），
+  KeyAlt 在 macOS 和 iOS 对应 Option，KeyPrimary 对应 Command（其余平台对应 Control），
   Win/Super/Command/Option/AltGraph 仅在对应平台匹配。Unknown、未知枚举和不支持的平台返回 false。
 
 ## GUI 快捷键机制

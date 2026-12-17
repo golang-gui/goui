@@ -16,6 +16,10 @@
 // Android 启用系统安全键盘时，冷启动后先点第四框末尾，用软键盘输入两个测试字符再退格。
 // 遮蔽字符应增加两个再减少一个。收起再唤起键盘、切到第二框再切回后重复，第二框内容
 // 应保持不变。只用测试字符，勿输入真实密码。
+// 移动端外接键盘时，冷启动后先按 Ctrl+S（iOS 为 Command+S），标题计数应增加一次。
+// 按 Tab 切换焦点，在第二框输入 acxvzy，应原样显示。主修饰键+A 后按退格应清空。
+// 切换俄语等非拉丁布局，普通按键应输入当前布局文字。用主修饰键与 S 对应键时，
+// 若系统将组合交给应用，计数应再增加一次，不应插入字符。长按不应连续触发。
 // 本例只验收输入，键盘可能遮挡底部内容，先收起键盘再使用底部按钮。
 // 移动端点“写入样例”再点“核对样例”，状态应显示 PASS，两端均检查含零字节的私有格式。
 // Android 可用不同应用 ID 安装两份。第一份写入后切到第二份核对，预期同样通过。
@@ -100,6 +104,14 @@ func main() {
 		reset.SetMinSize(geometry.Size{Height: 44})
 		reset.ConnectClicked(func() { host.SetFocusedWidget(nil); restore(input, empty, read, secret, view, status) })
 		if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+			gesture := gui.KeyGesture{Key: gui.KeyS, Modifiers: gui.ModPrimary}
+			shortcut := gui.NewShortcut(gesture)
+			count := 0
+			shortcut.ConnectActivate(func() {
+				count++
+				title.SetText(fmt.Sprintf("%s × %d", gesture.DisplayText(), count))
+			})
+			host.Shortcuts().AddShortcut(shortcut)
 			box.AddChild(clipboardRow(app.Clipboard(), reset, status))
 		} else {
 			box.AddChild(reset)

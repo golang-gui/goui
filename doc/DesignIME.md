@@ -93,7 +93,11 @@ im.SetClient(&platform.InputMethodClient{Apply: apply})
 实际可见性。当前桌面后端对主动显示和隐藏返回 `ErrUnsupported`。
 输入面板几何、遮挡、窗口调整和滚动避让独立于本契约。
 
-原生按键继续走窗口事件分发，文字服务通过绑定的 Client 编辑。Android 输入连接的
+外接键盘的按键通过窗口分发，窗口快捷键和 Tab 导航无需编辑器绑定。iOS 在按键
+引起编辑器绑定时激活原生文本响应者。Android 的输入连接转交按键时仍须验证连接有效。
+布局与快捷键转换见[移动端外接键盘](DesignShortcuts.md#移动端外接键盘)。
+
+文字服务通过绑定的 Client 编辑。Android 输入连接的
 标准菜单动作使用 ID 为零的 `EditMenuEvent`，由当前编辑器处理。已有原生编辑菜单
 继续使用非零会话 ID。普通自定义控件可以继续通过 `NewIMContext` 的 Commit、Preedit
 信号接收文字。完整的周边文本和选区适配由内置编辑器提供。
