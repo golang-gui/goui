@@ -1098,14 +1098,28 @@ func (w *WidgetBase) setParent(child, parent Widget) {
 	w.setParentInLayout(child, parent, nil)
 }
 
+// During Unmount the old Root remains available for cleanup. New children
+// can join the detached tree, but must not acquire that Root's resources.
+func childMountRoot(parent Widget) Root {
+	if parent == nil {
+		return nil
+	}
+	for p := parent; p != nil; p = p.base().parentWidget {
+		if b := p.base(); b.unmounting || b.destroyed {
+			return nil
+		}
+	}
+	return parent.Root()
+}
+
 // layoutOwner accounts for its own content extent after realizing children.
 // Only this operation's automatic structural notification is localized; user
 // callbacks still call ordinary setters and RequestLayout.
 func (w *WidgetBase) setParentInLayout(child, parent Widget, layoutOwner *WidgetBase) {
-	if child == nil || child.base() != w || w.reparenting {
+	if child == nil || child.base() != w || w.reparenting || w.unmounting {
 		return
 	}
-	if child == nil || child == parent {
+	if child == parent {
 		return
 	}
 	if parent != nil && parent.base().isDescendant(parent, child) {
@@ -1126,11 +1140,8 @@ func (w *WidgetBase) setParentInLayout(child, parent Widget, layoutOwner *Widget
 	defer func() { w.reparenting = false }()
 
 	oldRoot := child.Root()
-	var newRoot Root
-	if parent != nil {
-		newRoot = parent.Root()
-	}
-	rootChanged := oldRoot != newRoot
+	newRoot := childMountRoot(parent)
+	rootChanged := oldRoot != newRoot || w.self == nil
 
 	if rootChanged && oldRoot != nil {
 		w.emitUnmountSubtree(child)
@@ -1149,6 +1160,9 @@ func (w *WidgetBase) setParentInLayout(child, parent Widget, layoutOwner *Widget
 		w.attachChild(parent, child, layoutOwner)
 	}
 	w.updateEnabled()
+	// The structural change is complete. A Mount or Map handler may now
+	// remove this child or move it again.
+	w.reparenting = false
 	if !rootChanged && oldRoot != nil {
 		w.syncMapping()
 		if h, ok := oldRoot.(EventTarget); ok && focusWithin(h, child.base()) {
@@ -1158,7 +1172,7 @@ func (w *WidgetBase) setParentInLayout(child, parent Widget, layoutOwner *Widget
 			}
 		}
 	}
-	if rootChanged && newRoot != nil && child.Root() == newRoot {
+	if rootChanged && newRoot != nil && child.Parent() == parent && childMountRoot(parent) == newRoot {
 		w.emitMountSubtree(child)
 	}
 	modalChanged(oldRoot)
@@ -1296,7 +1310,9 @@ func (w *WidgetBase) destroy(widget Widget) {
 	}
 
 	for _, child := range slices.Clone(w.children) {
-		child.base().destroy(child)
+		if child.Parent() == widget {
+			child.base().destroy(child)
+		}
 	}
 
 	w.children = nil
@@ -1349,7 +1365,9 @@ func (w *WidgetBase) emitUnmountSubtree(widget Widget) {
 	cancelTooltipSubtree(w.root(), widget)
 	cancelGestureSubtree(w.root(), widget)
 	for _, child := range slices.Clone(w.children) {
-		child.base().emitUnmountSubtree(child)
+		if child.Parent() == widget {
+			child.base().emitUnmountSubtree(child)
+		}
 	}
 	w.notifyMapping()
 	w.unmount.Emit()
