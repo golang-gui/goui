@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/golang-gui/goui/platform/typography"
+	"github.com/golang-gui/goui/platform/typography/internal/fontlist"
 )
 
 // ValidateTabWidth keeps two Pango-unit stops representable in int32.
@@ -19,6 +20,9 @@ func ValidateTabWidth(width float32) error {
 // ResolveFont validates a request and resolves its platform-independent defaults.
 // Family is resolved at the native backend boundary, not here.
 func ResolveFont(font typography.FontInfo) (typography.FontInfo, error) {
+	if err := fontlist.Validate(font.Family, font.Fallback); err != nil {
+		return font, err
+	}
 	if font.Size == 0 {
 		font.Size = 12
 	}

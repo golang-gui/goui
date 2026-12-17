@@ -1,6 +1,10 @@
 package typography
 
-import "image/color"
+import (
+	"image/color"
+
+	"github.com/golang-gui/goui/platform/typography/internal/fontlist"
+)
 
 // Context owns the platform facilities used to create and rasterize text
 // layouts. It is thread-affine and is not safe for concurrent use.
@@ -50,11 +54,25 @@ type TextFormat struct {
 	TabWidth float32
 }
 
+// FontFallbacks encodes a list of font family names for FontInfo.Fallback.
+// A single name is returned unchanged. An empty list returns the empty string.
+// Empty names, invalid UTF-8 and embedded NULs panic.
+func FontFallbacks(families ...string) string {
+	value, err := fontlist.Encode(families)
+	if err != nil {
+		panic(err)
+	}
+	return value
+}
+
 // FontInfo describes a requested font face. Font matching is performed by the
 // platform typography backend, so the selected face may be a fallback.
 type FontInfo struct {
 	// Family is the font-family name; empty requests the platform default.
 	Family string
+	// Fallback is one family or the result of FontFallbacks. An empty value
+	// uses only the Context and system fallbacks after the primary family.
+	Fallback string
 	// Size is the font size in typographic points (1/72 inch). Zero requests 12 pt;
 	// otherwise it must be finite and positive.
 	Size float32
