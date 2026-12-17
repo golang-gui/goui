@@ -1315,7 +1315,7 @@ func (p *popover) refreshAnchor() bool {
 	anchor := p.currentAnchorGeometry()
 	// An overlay's safe area can change without moving its anchor.
 	checkArea := p.autoAdjust && p.presentationMode == PopoverPresentationOverlay
-	if anchor == p.anchorGeometry && !checkArea {
+	if p.positionValid && anchor == p.anchorGeometry && !checkArea {
 		return true
 	}
 	if anchor.scale != p.anchorGeometry.scale || anchor.factor != p.anchorGeometry.factor || anchor.size != p.anchorGeometry.size {
@@ -1331,9 +1331,9 @@ func (p *popover) refreshAnchor() bool {
 		return false
 	}
 	p.anchorGeometry, p.placementSnapshot = anchor, snapshot
-	old := p.requestedPosition
+	old, wasValid := p.requestedPosition, p.positionValid
 	p.reposition()
-	if p.target == target && p.Visible() && p.presentationMode == PopoverPresentationNative && old != p.requestedPosition {
+	if wasValid && p.target == target && p.Visible() && p.presentationMode == PopoverPresentationNative && old != p.requestedPosition {
 		// Moving a native parent does not necessarily produce a paint event.
 		refreshAnchoredPopovers(p)
 	}
