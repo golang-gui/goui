@@ -98,6 +98,48 @@ func PaintWidgetStyle(p Painter, widget Widget, defaultName string) {
 	PaintStyledBox(p, geometry.Rectangle{Size: widget.Rect().Size}, WidgetStyle(widget, defaultName, style.PartDefault))
 }
 
+func styledShadow(s style.Style) (graphics.BoxShadow, geometry.CornerRadius) {
+	shadow, ok := s.Shadow()
+	if !ok || shadow.Color == nil {
+		return graphics.BoxShadow{}, geometry.CornerRadius{}
+	}
+	radius, _ := s.CornerRadius()
+	return graphics.BoxShadow{
+		Color:        graphics.ColorOf(shadow.Color),
+		Offset:       shadow.Offset,
+		BlurRadius:   shadow.BlurRadius,
+		SpreadRadius: shadow.SpreadRadius,
+	}, radius
+}
+
+// StyledBoxBounds returns the local DIP bounds of rect and its styled shadow.
+// Use the same rect and resolved style for PaintStyledShadow and PaintStyledBox.
+func StyledBoxBounds(rect geometry.Rectangle, s style.Style) geometry.Rectangle {
+	shadow, radius := styledShadow(s)
+	bounds := shadow.Bounds(rect, radius)
+	if emptyRect(bounds) {
+		return rect
+	}
+	x, y := min(rect.X, bounds.X), min(rect.Y, bounds.Y)
+	right := max(rect.X+rect.Width, bounds.X+bounds.Width)
+	bottom := max(rect.Y+rect.Height, bounds.Y+bounds.Height)
+	return geometry.Rect(x, y, right-x, bottom-y)
+}
+
+// PaintStyledShadow draws only the shadow of the styled box, using the same
+// aligned outer frame as PaintStyledBox. Call it before painting the box.
+func PaintStyledShadow(p Painter, rect geometry.Rectangle, s style.Style) {
+	shadow, radius := styledShadow(s)
+	if shadow.Color.A <= 0 || emptyRect(rect) {
+		return
+	}
+	// Snapping must not resurrect a collapsed contour far outside the box.
+	if shadow.SpreadRadius < 0 && emptyRect(shadow.Bounds(rect, radius)) {
+		return
+	}
+	p.DrawBoxShadow(p.SnapRect(rect), radius, shadow)
+}
+
 // PaintStyledBackground paints the specified style's background, including its
 // radius. Missing or transparent colors and empty rectangles emit no commands.
 // Its outer frame follows Painter.SnapRect. A rounded background does not clip children.
