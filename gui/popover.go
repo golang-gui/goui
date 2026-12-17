@@ -102,6 +102,9 @@ type Popover interface {
 	ConnectOutsidePress(func(events.PointerEvent)) signal.Handle
 	// ConnectOwnerFocus observes native owner focus changes while visible.
 	ConnectOwnerFocus(func(bool)) signal.Handle
+	// ConnectOwnerMove observes actual moves of the owner's content origin
+	// on screen while visible, including moves requested by the application.
+	ConnectOwnerMove(func()) signal.Handle
 	// ConnectClosed reports the end of each occurrence exactly once.
 	ConnectClosed(func()) signal.Handle
 }
@@ -414,6 +417,7 @@ func (p *popover) invalidatePlacement() {
 type popoverInputSignals struct {
 	outsidePress signal.Signal2[*popoverTarget, events.PointerEvent]
 	ownerFocus   signal.Signal2[*popoverTarget, bool]
+	ownerMove    signal.Signal1[*popoverTarget]
 }
 
 func (s *popoverInputSignals) ConnectOutsidePress(fn func(events.PointerEvent)) signal.Handle {
@@ -428,6 +432,14 @@ func (s *popoverInputSignals) ConnectOwnerFocus(fn func(bool)) signal.Handle {
 	return s.ownerFocus.Connect(func(t *popoverTarget, focused bool) {
 		if t.Visible() {
 			fn(focused)
+		}
+	})
+}
+
+func (s *popoverInputSignals) ConnectOwnerMove(fn func()) signal.Handle {
+	return s.ownerMove.Connect(func(t *popoverTarget) {
+		if t.Visible() {
+			fn()
 		}
 	})
 }

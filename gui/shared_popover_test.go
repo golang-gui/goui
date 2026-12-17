@@ -779,6 +779,34 @@ func TestSharedPopoverUndecoratedClientNeedsAlpha(t *testing.T) {
 	}
 }
 
+func TestSharedPopoverOwnerMoveReentry(t *testing.T) {
+	w, _, makePopup := transientFixture(t)
+	first, next := makePopup(nil), makePopup(nil)
+	moves := 0
+	first.ConnectOwnerMove(func() {
+		if err := next.Show(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	first.ConnectOwnerMove(func() { t.Fatal("旧客户端在关闭后收到移动通知") })
+	next.ConnectOwnerMove(func() { moves++ })
+	if err := first.Show(); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []int{0, 1} {
+		if err := w.DispatchEvent(events.WindowMoveEvent{}); err != nil {
+			t.Fatal(err)
+		}
+		if !next.Visible() || moves != want {
+			t.Fatal("共享客户端跨显示代次接收了移动通知", moves, want)
+		}
+	}
+	next.Hide()
+	if err := w.DispatchEvent(events.WindowMoveEvent{}); err != nil || moves != 1 {
+		t.Fatal("已隐藏的客户端仍收到移动通知", err, moves)
+	}
+}
+
 func TestSharedPopoverInputBelongsToOccurrence(t *testing.T) {
 	w, _, makePopup := transientFixture(t)
 	first, next := makePopup(nil), makePopup(nil)
