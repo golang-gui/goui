@@ -333,6 +333,7 @@ func (pm *PopoverMenu) ensurePopover() {
 				}
 				pm.Hide()
 			})
+			p.ConnectOwnerMove(pm.Hide)
 			p.ConnectOwnerFocus(func(focused bool) {
 				if !focused {
 					pm.Hide()

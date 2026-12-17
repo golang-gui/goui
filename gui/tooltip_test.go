@@ -289,6 +289,27 @@ func TestTooltipDisabledAncestorAndClickPropagation(t *testing.T) {
 	}
 }
 
+func TestTooltipOwnerMove(t *testing.T) {
+	for _, shown := range []bool{false, true} {
+		w, _, _, _, q, _ := tooltipFixture(t)
+		tooltipMove(t, w, 40, 40)
+		if shown {
+			tooltipAdvance(t, q, tooltipDelay)
+			if len(w.Popovers()) != 1 {
+				t.Fatal("提示未显示")
+			}
+		}
+		if err := w.DispatchEvent(events.WindowMoveEvent{}); err != nil {
+			t.Fatal(err)
+		}
+		tooltipAdvance(t, q, tooltipDelay)
+		if len(w.Popovers()) != 0 || w.tooltip.target != nil {
+			t.Fatal("宿主移动没有清理待显示或已显示的提示")
+		}
+		w.Destroy()
+	}
+}
+
 func TestTooltipEscapeFocusAndWindowLifetime(t *testing.T) {
 	w, _, a, b, q, _ := tooltipFixture(t)
 	a.SetFocusable(true)

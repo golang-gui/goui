@@ -669,6 +669,36 @@ func menuButtonKey(t *testing.T, w *window, key events.Key) {
 		t.Fatal(err)
 	}
 }
+func TestMenuOwnerMoveDismissesWholeChain(t *testing.T) {
+	w, root, buttons, _ := menuButtonGroupFixture(t)
+	button := buttons[0]
+	branch := NewMenuItem("Branch", nil)
+	branch.SetSubmenu(NewSliceListModel([]*MenuItem{NewMenuItem("Leaf", nil)}))
+	button.SetMenu(NewSliceListModel([]*MenuItem{branch}))
+	closed := 0
+	button.ConnectClosed(func() { closed++ })
+	for i := 0; i < 2; i++ {
+		if i == 1 {
+			root.AddChild(button)
+			button.Arrange(geometry.Rect(20, 20, 80, 40))
+		}
+		if err := button.Open(); err != nil {
+			t.Fatal(err)
+		}
+		menuButtonKey(t, w, events.KeyArrowDown)
+		menuButtonKey(t, w, events.KeyArrowRight)
+		if len(w.Popovers()) != 2 {
+			t.Fatal("未打开级联菜单")
+		}
+		if err := w.DispatchEvent(events.WindowMoveEvent{}); err != nil {
+			t.Fatal(err)
+		}
+		if button.Opened() || len(w.Popovers()) != 0 || w.modalTarget != nil || closed != i+1 {
+			t.Fatal("移动宿主未完整关闭菜单或重复发出关闭信号", i, closed)
+		}
+	}
+}
+
 func TestMenuButtonOwnerInputByGroup(t *testing.T) {
 	w, root, buttons, _ := menuButtonGroupFixture(t)
 	button := buttons[0]
