@@ -1290,10 +1290,10 @@ func (w *Window) handleCaptionPointer(message winapi.UINT, wParam winapi.WPARAM,
 		native := w.defaultHitTest(lParam)
 		custom = !captionButtonHit(native) && native != winapi.HTSYSMENU
 	}
-	if !custom {
+	if !custom && message == winapi.WM_NCMOUSEMOVE {
 		// Crossing from a custom button to another non-client role does not
 		// produce WM_NCMOUSELEAVE: the pointer is still inside non-client space.
-		if message == winapi.WM_NCMOUSEMOVE && w.trackingNonClient {
+		if w.trackingNonClient {
 			w.cancelMouseLeave(true)
 			w.handlePointerLeave()
 		}
@@ -1346,6 +1346,17 @@ func (w *Window) handleCaptionPointer(message winapi.UINT, wParam winapi.WPARAM,
 			return false
 		}
 	default:
+		return false
+	}
+	if !custom {
+		// User32 owns this press. Do not capture the pointer or dispatch
+		// another press to widgets beneath the native frame.
+		if typ == events.PointerDown && !w.noActivate {
+			w.onEvent(events.WindowFramePressEvent{Press: events.PointerEvent{
+				Timestamp: w.inputClock.Timestamp(uint32(winapi.GetMessageTime())),
+				EventType: typ, Position: position, Button: button, Buttons: buttons | flag, Modifiers: modifiers,
+			}})
+		}
 		return false
 	}
 	if typ == events.PointerDown {

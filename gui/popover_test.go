@@ -1843,6 +1843,38 @@ func TestMenuPlacementFallbackAndModeSwitch(t *testing.T) {
 	}
 }
 
+func TestPopoverNativeFramePressIsOutsideOnly(t *testing.T) {
+	for _, modal := range []bool{false, true} {
+		w, p, _, _ := overlayFixture(t, 1)
+		p.SetModal(modal)
+		if err := p.Show(); err != nil {
+			t.Fatal(err)
+		}
+		w.paint()
+		// 集成标题栏的系统命中可以落在客户区内，不能启动下层按钮的点击序列。
+		anchor := p.Anchor().(*Button)
+		pressed := &popoverPressController{}
+		anchor.AddEventController(pressed)
+		down := events.PointerEvent{EventType: events.PointerDown, Position: anchor.Snapshot().Bounds.Center(),
+			Button: events.PointerButtonLeft, Buttons: events.PointerButtonLeftDown}
+		calls := 0
+		p.ConnectOutsidePress(func(got events.PointerEvent) {
+			if got != down {
+				t.Fatal("原生装饰区域按下的坐标或按键发生变化", got)
+			}
+			calls++
+			p.Hide()
+		})
+		p.ConnectOwnerMove(func() { t.Fatal("按下标题栏没有发生移动") })
+		if err := w.DispatchEvent(events.WindowFramePressEvent{Press: down}); err != nil {
+			t.Fatal(err)
+		}
+		if calls != 1 || p.Visible() || pressed.pressed || w.modalTarget != nil {
+			t.Fatal("原生标题栏按下没有独立关闭弹层", modal, calls, pressed.pressed)
+		}
+	}
+}
+
 func TestPopoverOwnerMoveKeepsOverlayAndAllowsDestruction(t *testing.T) {
 	w, p, _, _ := overlayFixture(t, 1)
 	p.SetModal(true)

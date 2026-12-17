@@ -42,6 +42,7 @@ const (
 	SafeArea
 	EditMenuAction
 	WindowMove
+	WindowFramePress
 )
 
 type EventHandler func(event Event)

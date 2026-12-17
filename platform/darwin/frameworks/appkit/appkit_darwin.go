@@ -829,6 +829,8 @@ func (e NSEvent) IsDirectionInvertedFromDevice() bool {
 const (
 	NSEventTypeLeftMouseDown      NSEventType = 1
 	NSEventTypeLeftMouseUp        NSEventType = 2
+	NSEventTypeRightMouseDown     NSEventType = 3
+	NSEventTypeOtherMouseDown     NSEventType = 25
 	NSEventTypeLeftMouseDragged   NSEventType = 6
 	NSEventTypeKeyDown            NSEventType = 10
 	NSEventTypeKeyUp              NSEventType = 11
@@ -1625,6 +1627,7 @@ func initNSWindow() {
 	NSWindowSel.RemoveChildWindow = objc.RegisterName("removeChildWindow:")
 	NSWindowSel.PerformClose = objc.RegisterName("performClose:")
 	NSWindowSel.Close = objc.RegisterName("close")
+	NSWindowSel.SendEvent = objc.RegisterName("sendEvent:")
 	NSWindowSel.CanBecomeKeyWindow = objc.RegisterName("canBecomeKeyWindow")
 	NSWindowSel.CanBecomeMainWindow = objc.RegisterName("canBecomeMainWindow")
 	NSWindowSel.Frame = objc.RegisterName("frame")
@@ -1685,6 +1688,7 @@ var (
 		RemoveChildWindow                 objc.SEL
 		PerformClose                      objc.SEL
 		Close                             objc.SEL
+		SendEvent                         objc.SEL
 		CanBecomeKeyWindow                objc.SEL
 		CanBecomeMainWindow               objc.SEL
 		Frame                             objc.SEL
@@ -1717,6 +1721,7 @@ type (
 	NSWindow         struct{ NSObject }
 	NSWindowClass    struct{ NSObjectClass }
 	NSWindowOverride struct {
+		SendEvent           func(self NSWindow, event NSEvent)
 		CanBecomeKeyWindow  func(self NSWindow) bool
 		CanBecomeMainWindow func(self NSWindow) bool
 	}
@@ -1724,6 +1729,14 @@ type (
 
 func ImplementNSWindow(className string, override NSWindowOverride) (class NSWindowClass, err error) {
 	methods := make([]objc.MethodDef, 0, 2)
+	if override.SendEvent != nil {
+		methods = append(methods, objc.MethodDef{
+			Cmd: NSWindowSel.SendEvent,
+			Fn: func(self objc.ID, cmd objc.SEL, event objc.ID) {
+				override.SendEvent(Cast[NSWindow](self), Cast[NSEvent](event))
+			},
+		})
+	}
 	if override.CanBecomeKeyWindow != nil {
 		methods = append(methods, objc.MethodDef{
 			Cmd: NSWindowSel.CanBecomeKeyWindow,

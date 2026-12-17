@@ -3,6 +3,8 @@ package cocoa
 import (
 	"time"
 
+	"github.com/ebitengine/purego/objc"
+
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/platform/darwin/frameworks/iokit"
 	"github.com/golang-gui/goui/platform/events"
@@ -75,6 +77,38 @@ func rightMouseDragged(self NSView, event NSEvent) {
 
 func otherMouseDragged(self NSView, event NSEvent) {
 	mouseMoved(self, event)
+}
+
+// Native titlebar presses can enter AppKit's drag loop without reaching
+// the content view. Observe only events outside that view; full-size content
+// continues to use the ordinary view input and chrome hit testing.
+func windowSendEvent(self NSWindow, event NSEvent) {
+	var button events.PointerButton
+	switch event.Type() {
+	case NSEventTypeLeftMouseDown:
+		button = events.PointerButtonLeft
+	case NSEventTypeRightMouseDown:
+		button = events.PointerButtonRight
+	case NSEventTypeOtherMouseDown:
+		button = pointerButton(event.ButtonNumber())
+	}
+	if w := windowMap[self]; w != nil && button != events.PointerButtonNone && !w.closed {
+		if pos := positionInView(w.view, event); pos.Y < 0 {
+			self.Retain()
+			defer self.Release()
+			event.Retain()
+			defer event.Release()
+			w.emitEvent(events.WindowFramePressEvent{Press: events.PointerEvent{
+				Timestamp: time.Duration(float64(event.Timestamp()) * float64(time.Second)),
+				EventType: events.PointerDown, Position: pos, Button: button,
+				Buttons: w.buttons | pointerButtonFlag(button), Modifiers: modifiersFromFlags(event.ModifierFlags()),
+			}})
+			if w.closed || !w.window.Valid() {
+				return
+			}
+		}
+	}
+	objc.SendSuper[uintptr](self.ID, NSWindowSel.SendEvent, event.ID)
 }
 
 func mouseDown(self NSView, event NSEvent) {
