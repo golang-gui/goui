@@ -1100,3 +1100,96 @@ type FontAxisValue struct {
 	AxisTag FontAxisTag
 	Value   float32
 }
+
+func (this *Factory) GetSystemFontCollection() (collection *FontCollection, hr com.HRESULT) {
+	hr = cgo.CallRet[com.HRESULT](this.class().GetSystemFontCollection, this, &collection, int32(0))
+	return
+}
+
+func (this *Factory3) GetSystemFontFallback() (fb *FontFallback, hr com.HRESULT) {
+	hr = cgo.CallRet[com.HRESULT](this.class().GetSystemFontFallback, this, &fb)
+	return
+}
+func (this *Factory3) CreateFontFallbackBuilder() (builder *FontFallbackBuilder, hr com.HRESULT) {
+	hr = cgo.CallRet[com.HRESULT](this.class().CreateFontFallbackBuilder, this, &builder)
+	return
+}
+
+type FontProperty struct {
+	ID     uint32
+	Value  *uint16
+	Locale *uint16
+}
+
+const (
+	FontPropertyFamilyName            = 1
+	FontPropertyTypographicFamilyName = 2
+	FontPropertyWin32FamilyName       = 5
+	FontPropertyWeight                = 10
+	FontPropertyStretch               = 11
+	FontPropertyStyle                 = 12
+)
+
+func (this *FontSetBuilder) AddFontFaceReferenceWithProperties(ref *FontFaceReference, props []FontProperty) com.HRESULT {
+	hr := cgo.CallRet[com.HRESULT](this.class().AddFontFaceReference_, this, ref, cgo.CSlice(props), uint32(len(props)))
+	runtime.KeepAlive(props)
+	return hr
+}
+
+func (this *FontFamily) GetFontCount() uint32 {
+	return cgo.CallRet[uint32](this.class().GetFontCount, this)
+}
+func (this *FontFamily) GetFont(index uint32) (font *Font, hr com.HRESULT) {
+	hr = cgo.CallRet[com.HRESULT](this.class().GetFont, this, index, &font)
+	return
+}
+func (this *Font) GetWeight() FontWeight {
+	return cgo.CallRet[FontWeight]((*FontClass)(this.Class).GetWeight, this)
+}
+func (this *Font) GetStretch() FontStretch {
+	return cgo.CallRet[FontStretch]((*FontClass)(this.Class).GetStretch, this)
+}
+func (this *Font) GetStyle() FontStyle {
+	return cgo.CallRet[FontStyle]((*FontClass)(this.Class).GetStyle, this)
+}
+
+var IID_IDWriteFontFamily1 = com.DefineGuid(0xda20d8ef, 0x812a, 0x4c43, 0x98, 0x02, 0x62, 0xec, 0x4a, 0xbd, 0x7a, 0xdf)
+
+type FontFamily1Class struct {
+	FontFamilyClass
+	GetFontLocality, GetFont1, GetFontFaceReference cgo.Symbol
+}
+type FontFamily1 struct{ FontFamily }
+
+func (this *FontFamily) AsFontFamily1() (*FontFamily1, com.HRESULT) {
+	var obj *com.Unknown
+	hr := this.QueryInterface(IID_IDWriteFontFamily1, &obj)
+	return (*FontFamily1)(cgo.Pointer(obj)), hr
+}
+func (this *FontFamily1) GetFontFaceReference(index uint32) (ref *FontFaceReference, hr com.HRESULT) {
+	hr = cgo.CallRet[com.HRESULT]((*FontFamily1Class)(this.Class).GetFontFaceReference, this, index, &ref)
+	return
+}
+
+var IID_IDWriteTextLayout2 = com.DefineGuid(0x1093c18f, 0x8d5e, 0x43f0, 0xb0, 0x64, 0x09, 0x17, 0x31, 0x1b, 0x52, 0x5e)
+
+type TextLayout1Class struct {
+	TextLayoutClass
+	SetPairKerning, GetPairKerning, SetCharacterSpacing, GetCharacterSpacing cgo.Symbol
+}
+type TextLayout2Class struct {
+	TextLayout1Class
+	GetMetrics1, SetVerticalGlyphOrientation, GetVerticalGlyphOrientation              cgo.Symbol
+	SetLastLineWrapping, GetLastLineWrapping, SetOpticalAlignment, GetOpticalAlignment cgo.Symbol
+	SetFontFallback, GetFontFallback                                                   cgo.Symbol
+}
+type TextLayout2 struct{ TextLayout }
+
+func (this *TextLayout) AsTextLayout2() (*TextLayout2, com.HRESULT) {
+	var obj *com.Unknown
+	hr := this.QueryInterface(IID_IDWriteTextLayout2, &obj)
+	return (*TextLayout2)(cgo.Pointer(obj)), hr
+}
+func (this *TextLayout2) SetFontFallback(fallback *FontFallback) com.HRESULT {
+	return cgo.CallRet[com.HRESULT]((*TextLayout2Class)(this.Class).SetFontFallback, this, fallback)
+}

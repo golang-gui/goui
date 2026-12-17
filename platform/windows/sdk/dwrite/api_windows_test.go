@@ -122,6 +122,10 @@ func BenchmarkHitPosition(b *testing.B) {
 // Windows x64 SDK 的 vtable 顺序及原生 FLOAT/BOOL 结构体布局。
 func TestTypographyABI(t *testing.T) {
 	for name, tc := range map[string][2]uintptr{
+		"TextLayout2.SetFontFallback":              {unsafe.Offsetof(TextLayout2Class{}.SetFontFallback), 78 * 8},
+		"FontFamily1.GetFontFaceReference":         {unsafe.Offsetof(FontFamily1Class{}.GetFontFaceReference), 11 * 8},
+		"FontProperty.size":                        {unsafe.Sizeof(FontProperty{}), 24},
+		"FontProperty.Value":                       {unsafe.Offsetof(FontProperty{}.Value), 8},
 		"Factory3.CreateFontFaceReference":         {unsafe.Offsetof(Factory3Class{}.CreateFontFaceReference_), 33 * 8},
 		"Factory3.GetSystemFontSet":                {unsafe.Offsetof(Factory3Class{}.GetSystemFontSet), 35 * 8},
 		"Factory3.CreateFontCollectionFromFontSet": {unsafe.Offsetof(Factory3Class{}.CreateFontCollectionFromFontSet), 37 * 8},
