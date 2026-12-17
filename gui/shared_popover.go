@@ -51,6 +51,8 @@ type SharedPopover interface {
 	Destroy()
 	ConnectOutsidePress(func(events.PointerEvent)) signal.Handle
 	ConnectOwnerFocus(func(bool)) signal.Handle
+	// ConnectOwnerMove has the same visible-occurrence contract as Popover.
+	ConnectOwnerMove(func()) signal.Handle
 	ConnectClosed(func()) signal.Handle
 }
 
@@ -250,6 +252,11 @@ func newSharedPopoverSlot(owner *surfaceBase, anchor Widget) *sharedPopoverSlot 
 	s.popup.ConnectOutsidePress(func(e events.PointerEvent) {
 		if p := s.current; p != nil && p.Visible() {
 			p.outsidePress.Emit(s.popup.target, e)
+		}
+	})
+	s.popup.ConnectOwnerMove(func() {
+		if p := s.current; p != nil && p.Visible() {
+			p.ownerMove.Emit(s.popup.target)
 		}
 	})
 	s.popup.ConnectOwnerFocus(func(focused bool) {

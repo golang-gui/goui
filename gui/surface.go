@@ -815,6 +815,11 @@ func (w *surfaceBase) ownerMoved() {
 		}
 	}
 	w.tooltip.dismiss(true)
+	for i := len(targets) - 1; i >= 0 && !w.destroyed; i-- {
+		if target := targets[i]; target.Visible() {
+			target.host.ownerMove.Emit(target)
+		}
+	}
 	// Re-submit parent before child. A desktop move can leave the entire
 	// widget tree unchanged and may never cause a paint notification.
 	for _, target := range targets {

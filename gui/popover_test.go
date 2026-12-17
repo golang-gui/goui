@@ -1843,6 +1843,26 @@ func TestMenuPlacementFallbackAndModeSwitch(t *testing.T) {
 	}
 }
 
+func TestPopoverOwnerMoveKeepsOverlayAndAllowsDestruction(t *testing.T) {
+	w, p, _, _ := overlayFixture(t, 1)
+	p.SetModal(true)
+	if err := p.Show(); err != nil {
+		t.Fatal(err)
+	}
+	w.paint()
+	before, moves := p.requestedPosition, 0
+	p.ConnectOwnerMove(func() { moves++ })
+	if err := w.DispatchEvent(events.WindowMoveEvent{}); err != nil || !p.Visible() ||
+		moves != 1 || p.requestedPosition != before || w.modalTarget != p {
+		t.Fatal("移动不应关闭或偏移通用模态浮层", err, moves, p.requestedPosition)
+	}
+	p.ConnectOwnerMove(w.Destroy)
+	p.ConnectOwnerMove(func() { t.Fatal("销毁宿主后仍继续通知") })
+	if err := w.DispatchEvent(events.WindowMoveEvent{}); err != nil || !w.destroyed || p.Visible() {
+		t.Fatal("移动回调未能安全销毁宿主", err)
+	}
+}
+
 func TestPopoverOwnerMoveRepositionsNativeTreeWithoutPaint(t *testing.T) {
 	p, native, plat, app := placementFixture(t, geometry.Rect(0, 0, 200, 200))
 	p.SetFollowAnchor(false)
