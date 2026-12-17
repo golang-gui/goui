@@ -3,48 +3,61 @@ package pango
 import (
 	"errors"
 	"fmt"
+	"html"
 	"image"
 	"image/color"
 	"math"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
+	"github.com/goexlib/cgo"
 	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/internal/diagnostic"
-	"github.com/golang-gui/goui/platform/typography"
-	"github.com/golang-gui/goui/platform/typography/internal/lifecycle"
-	"github.com/golang-gui/goui/platform/typography/utils"
-
 	"github.com/golang-gui/goui/platform/linux/libs/cairo"
 	"github.com/golang-gui/goui/platform/linux/libs/fontconfig"
 	"github.com/golang-gui/goui/platform/linux/libs/pango"
 	"github.com/golang-gui/goui/platform/linux/libs/pango_cairo"
-
-	"github.com/goexlib/cgo"
+	"github.com/golang-gui/goui/platform/typography"
+	"github.com/golang-gui/goui/platform/typography/internal/fontlist"
+	"github.com/golang-gui/goui/platform/typography/internal/lifecycle"
+	"github.com/golang-gui/goui/platform/typography/utils"
 )
 
 type Context struct {
-	fontMap   pango.FontMap
-	fontFiles map[string]bool
+	fontMap     pango.FontMap
+	fontFiles   []string
+	preferences fontPreferences
 }
 
 func NewContext() (_ typography.Context, err error) {
-	c := new(Context)
-	c.fontMap = pango_cairo.FontMapNew()
-	if c.fontMap.IsNull() {
-		return nil, errors.New("create pango cairo font map failed")
+	m, err := newFontMap(nil, nil)
+	if err != nil {
+		return nil, err
 	}
+	return &Context{fontMap: m}, nil
+}
+
+func newFontMap(files []string, aliases map[string]string) (pango.FontMap, error) {
+
 	config := fontconfig.InitLoadConfigAndFonts()
 	if config == 0 {
-		c.fontMap.Unref()
-		return nil, errors.New("create fontconfig configuration failed")
+		return pango.FontMap{}, errors.New("create fontconfig configuration failed")
 	}
-	c.fontMap.SetConfig(config) // the font map retains its independent configuration
-	config.Destroy()
-
-	return c, nil
+	defer config.Destroy()
+	for _, file := range files {
+		if err := registerFile(config, file, aliases); err != nil {
+			return pango.FontMap{}, err
+		}
+	}
+	m := pango_cairo.FontMapNew()
+	if m.IsNull() {
+		return m, errors.New("create pango cairo font map failed")
+	}
+	m.SetConfig(config)
+	return m, nil
 }
 
 func (c *Context) Name() string {
@@ -63,39 +76,124 @@ func (c *Context) AddFont(fontFile string) error {
 	if err != nil {
 		return err
 	}
-	if c.fontFiles[path] {
+	if slices.Contains(c.fontFiles, path) {
 		return nil
 	}
-	config := c.fontMap.GetConfig()
-	ok := config.AppFontAddFile(path)
-	if !ok {
-		return errors.New("add font file failed")
+	// Layout contexts retain their map. Never invalidate their font matches.
+	files := append(slices.Clone(c.fontFiles), path)
+	aliases := make(map[string]string)
+	fresh, err := newFontMap(files, aliases)
+	if err != nil {
+		return err
 	}
-	c.fontMap.ConfigChanged()
-	if c.fontFiles == nil {
-		c.fontFiles = make(map[string]bool)
-	}
-	c.fontFiles[path] = true
+	c.fontMap.Unref()
+	c.fontMap = fresh
+	c.fontFiles = files
+	c.preferences.aliases = aliases
 	return nil
+}
+
+// Add a strong, private name at scan time. A same-named system family must
+// not supply a different face, even if it provides a closer weight.
+func registerFile(config fontconfig.Config, path string, aliases map[string]string) error {
+	var rules strings.Builder
+	rules.WriteString("<fontconfig>")
+	for i := 0; ; i++ {
+		pattern := fontconfig.FreeTypeQuery(path, i)
+		if pattern == 0 {
+			break
+		}
+		name, _ := pattern.GetString(fontconfig.Family, 0)
+		pattern.Destroy()
+		if name == "" {
+			return fmt.Errorf("font has no family: %s", path)
+		}
+		key := strings.ToLower(name)
+		if aliases[key] != "" {
+			continue
+		}
+		alias := fmt.Sprintf("GOUI-private-%d", len(aliases))
+		aliases[key] = alias
+		fmt.Fprintf(&rules, `<match target="scan"><test name="family"><string>%s</string></test><edit name="family" mode="append_last" binding="strong"><string>%s</string></edit></match>`, html.EscapeString(name), alias)
+	}
+	rules.WriteString("</fontconfig>")
+	if !config.ParseAndLoadFromMemory(rules.String()) || !config.AppFontAddFile(path) {
+		return fmt.Errorf("cannot load font %s", path)
+	}
+	return nil
+}
+
+type fontPreferences struct {
+	aliases map[string]string
+	global  string
+}
+
+func (c *Context) SetFontFallback(names ...string) error {
+	list, err := fontlist.Encode(names)
+	if err == nil {
+		c.preferences.global = list
+	}
+	return err
+}
+
+func (p fontPreferences) description(ctx pango.Context, request typography.FontInfo) (pango.FontDescription, error) {
+	desc, err := createFontDescription(request)
+	if err != nil {
+		return 0, err
+	}
+	primary := desc.GetFamily()
+	candidates := fontlist.Merge(primary, request.Fallback, p.global)
+	if len(candidates) == 0 && len(p.aliases) == 0 && !strings.Contains(primary, ",") {
+		return desc, nil
+	}
+	names := append([]string{primary}, candidates...)
+	for i, name := range names {
+		key := strings.ToLower(name)
+		if alias := p.aliases[key]; alias != "" {
+			names[i] = alias
+			continue
+		}
+		if strings.Contains(name, ",") {
+			// Pango splits at every comma. Never reinterpret one name as two.
+			names[i] = ""
+			continue
+		}
+		switch key {
+		case "sans", "sans-serif", "serif", "monospace", "system-ui":
+			if len(candidates) == 0 {
+				continue
+			}
+			desc.SetFamily(name)
+			if f := ctx.LoadFont(desc); f != 0 {
+				actual := f.Describe()
+				names[i] = actual.GetFamily()
+				actual.Free()
+				f.Unref()
+			}
+		}
+	}
+	names = slices.DeleteFunc(names, func(name string) bool { return name == "" })
+	if len(names) == 0 {
+		names = []string{"sans"}
+	}
+	desc.SetFamily(strings.Join(names, ","))
+	return desc, nil
 }
 
 func (c *Context) NewTextLayout(text string, format typography.TextFormat, width, height float32) (typography.TextLayout, error) {
 	if err := utils.ValidateTabWidth(format.TabWidth); err != nil {
 		return nil, err
 	}
-	desc, err := createFontDescription(format.Font)
-	if err != nil {
-		return nil, err
-	}
-	if desc == 0 {
-		return nil, errors.New("create pango font description failed")
-	}
-	defer desc.Free()
-
 	layoutContext := c.fontMap.CreateContext()
 	if layoutContext.IsNull() {
 		return nil, errors.New("create pango context from font map failed")
 	}
+	desc, err := c.preferences.description(layoutContext, format.Font)
+	if err != nil {
+		layoutContext.Unref()
+		return nil, err
+	}
+	defer desc.Free()
 	// Fix raster options on this layout's own shaping context. Pango installs
 	// its font options when drawing, so setting only the destination Cairo
 	// context would not guarantee grayscale alpha on transparent bitmaps.
@@ -115,11 +213,13 @@ func (c *Context) NewTextLayout(text string, format typography.TextFormat, width
 	layout.SetFontDescription(desc)
 
 	result := newTextLayout(layoutContext, layout, text, format, width, height)
+	result.preferences = c.preferences
 	diagnostic.Record(diagnostic.LayoutCreate, 1)
 	return result, nil
 }
 
 type TextLayout struct {
+	preferences      fontPreferences
 	context          pango.Context
 	layout           pango.Layout
 	text             string
@@ -316,7 +416,7 @@ func (t *TextLayout) SetTabWidth(width float32) {
 
 func (t *TextLayout) SetTextFont(start, length int, font typography.FontInfo) {
 	utils.CheckTextRange(t.text, start, length)
-	desc, err := createFontDescription(font)
+	desc, err := t.preferences.description(t.context, font)
 	if err != nil {
 		panic(err)
 	}

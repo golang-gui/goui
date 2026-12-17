@@ -10,15 +10,16 @@ import (
 var (
 	libfontconfig = cgo.NewLazyLibrary("libfontconfig.so.1")
 
-	fcConfigCreate           = libfontconfig.NewSymbol("FcConfigCreate")
-	fcInitLoadConfigAndFonts = libfontconfig.NewSymbol("FcInitLoadConfigAndFonts")
-	fcConfigDestroy          = libfontconfig.NewSymbol("FcConfigDestroy")
-	fcConfigParseAndLoad     = libfontconfig.NewSymbol("FcConfigParseAndLoad")
-	fcConfigAppFontAddFile   = libfontconfig.NewSymbol("FcConfigAppFontAddFile")
-	fcPatternDestroy         = libfontconfig.NewSymbol("FcPatternDestroy")
-	fcPatternGetString       = libfontconfig.NewSymbol("FcPatternGetString")
-	fcFreeTypeQuery          = libfontconfig.NewSymbol("FcFreeTypeQuery")
-	fcFreeTypeQueryAll       = libfontconfig.NewSymbol("FcFreeTypeQueryAll")
+	fcConfigCreate                 = libfontconfig.NewSymbol("FcConfigCreate")
+	fcInitLoadConfigAndFonts       = libfontconfig.NewSymbol("FcInitLoadConfigAndFonts")
+	fcConfigDestroy                = libfontconfig.NewSymbol("FcConfigDestroy")
+	fcConfigParseAndLoad           = libfontconfig.NewSymbol("FcConfigParseAndLoad")
+	fcConfigParseAndLoadFromMemory = libfontconfig.NewSymbol("FcConfigParseAndLoadFromMemory")
+	fcConfigAppFontAddFile         = libfontconfig.NewSymbol("FcConfigAppFontAddFile")
+	fcPatternDestroy               = libfontconfig.NewSymbol("FcPatternDestroy")
+	fcPatternGetString             = libfontconfig.NewSymbol("FcPatternGetString")
+	fcFreeTypeQuery                = libfontconfig.NewSymbol("FcFreeTypeQuery")
+	fcFreeTypeQueryAll             = libfontconfig.NewSymbol("FcFreeTypeQueryAll")
 )
 
 // InitLoadConfigAndFonts returns an owned configuration with system fonts loaded.
@@ -108,4 +109,9 @@ func FreeTypeQueryAll(file string) int {
 	fcFreeTypeQueryAll.CallRaw(uintptr(cFile), uintptr(0xFFFFFFFF), 0, uintptr(unsafe.Pointer(&count)), 0)
 	runtime.KeepAlive(cFile)
 	return int(count)
+}
+
+// ParseAndLoadFromMemory adds Fontconfig rules to this configuration.
+func (c Config) ParseAndLoadFromMemory(xml string) bool {
+	return cgo.CallRet[int32](fcConfigParseAndLoadFromMemory.Addr(), c, cgo.CStringTemp(xml), int32(1)) != 0
 }
