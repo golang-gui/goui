@@ -4,15 +4,18 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/golang-gui/goui/platform/android/libs/android"
 	"github.com/golang-gui/goui/platform/android/libs/jni"
 	"github.com/golang-gui/goui/platform/android/sdk"
 	"github.com/golang-gui/goui/platform/typography"
+	"github.com/golang-gui/goui/platform/typography/internal/fontlist"
 )
 
 // fontCollection owns global references shared by its Context and live layouts.
 // All access is thread-affine. Releasing Context does not invalidate its layouts.
 type fontCollection struct {
 	owners   int
+	system   map[string][]systemFace
 	families map[string][]registeredFace
 	cache    map[fontKey]sdk.Typeface
 }
@@ -21,7 +24,7 @@ type registeredFace struct {
 	width, weight, slant int32
 }
 type fontKey struct {
-	family               string
+	family, fallback     string
 	weight, width, style int32
 }
 
@@ -119,42 +122,203 @@ func (f *fontCollection) add(e jni.Env, path string, metadata []fontFace) (err e
 	}
 	return nil
 }
-func (f *fontCollection) resolve(e jni.Env, font typography.FontInfo) (sdk.Typeface, error) {
-	key := fontKey{strings.ToLower(font.Family), int32(font.Weight), int32(font.Width), int32(font.Style)}
+func abs(v int32) int32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+func (c *Context) SetFontFallback(names ...string) error {
+	list, err := fontlist.Encode(names)
+	if err != nil {
+		return err
+	}
+	c.global = list
+	return nil
+}
+
+func (f *fontCollection) clone(e jni.Env) (*fontCollection, error) {
+	n := newFontCollection()
+	n.system = f.system
+	for family, faces := range f.families {
+		for _, face := range faces {
+			ref, err := retain(e, jni.Object(face.font))
+			if err != nil {
+				n.release(e)
+				return nil, err
+			}
+			face.font = sdk.Font(ref)
+			n.families[family] = append(n.families[family], face)
+		}
+	}
+	return n, nil
+}
+
+type systemFace struct {
+	path         string
+	index, width int32
+}
+
+// The public system font iterator enumerates faces, not family names. Read
+// name tables lazily and avoid loading CJK font data into Go memory.
+func systemFamilies() (map[string][]systemFace, error) {
+	it := android.OpenSystemFontIterator()
+	if it == 0 {
+		return nil, fmt.Errorf("androidtext: cannot enumerate system fonts")
+	}
+	defer it.Close()
+	result := make(map[string][]systemFace)
+	files := make(map[string][]fontFace)
+	for native := it.Next(); native != 0; native = it.Next() {
+		path, index := native.FilePath(), native.CollectionIndex()
+		native.Close()
+		faces, ok := files[path]
+		if !ok {
+			faces, _ = fontFaces(path)
+			files[path] = faces
+		}
+		if index < 0 || index >= len(faces) {
+			continue
+		}
+		face := faces[index]
+		item := systemFace{path, face.index, face.width}
+		family, legacy := strings.ToLower(face.family), strings.ToLower(face.legacy)
+		result[family] = append(result[family], item)
+		if legacy != "" && legacy != family {
+			result[legacy] = append(result[legacy], item)
+		}
+	}
+	return result, nil
+}
+
+func (f *fontCollection) systemFaces(name string, key fontKey) ([]systemFace, error) {
+	switch name {
+	case "sans", "sans-serif", "sans-serif-condensed", "serif", "monospace", "cursive", "fantasy", "system-ui":
+		// Query a base Latin character for generic families only. Matching the
+		// user's actual text here could choose a system fallback before our list.
+		matcher := android.CreateFontMatcher()
+		if matcher == 0 {
+			return nil, fmt.Errorf("androidtext: cannot create font matcher")
+		}
+		defer matcher.Destroy()
+		matcher.SetStyle(uint16(key.weight), key.style != 0)
+		font := matcher.Match(name, []uint16{'A'})
+		if font == 0 {
+			return nil, fmt.Errorf("androidtext: cannot resolve %s", name)
+		}
+		defer font.Close()
+		return []systemFace{{font.FilePath(), int32(font.CollectionIndex()), 5}}, nil
+	}
+	if f.system == nil {
+		families, err := systemFamilies()
+		if err != nil {
+			return nil, err
+		}
+		f.system = families
+	}
+	return f.system[name], nil
+}
+
+// family returns a local reference, or zero when the named family is absent.
+func (f *fontCollection) family(e jni.Env, name string, key fontKey) (sdk.FontFamily, error) {
+	faces := f.families[name]
+	if len(faces) == 0 {
+		files, err := f.systemFaces(name, key)
+		if err != nil {
+			return 0, err
+		}
+		for _, file := range files {
+			face, err := buildFace(e, file.path, file.index, file.width)
+			if err != nil {
+				return 0, err
+			}
+			defer e.DeleteGlobalRef(jni.Object(face.font))
+			faces = append(faces, face)
+		}
+	}
+	if len(faces) == 0 {
+		return 0, nil
+	}
+	width := faces[0].width
+	for _, face := range faces {
+		if abs(face.width-key.width) < abs(width-key.width) {
+			width = face.width
+		}
+	}
+	var builder sdk.FontFamilyBuilder
+	var err error
+	seen := make(map[[2]int32]bool)
+	for _, face := range faces {
+		style := [2]int32{face.weight, face.slant}
+		if face.width != width || seen[style] {
+			continue
+		}
+		seen[style] = true
+		if builder == 0 {
+			builder, err = sdk.NewFontFamilyBuilder(e, face.font)
+		} else {
+			prev := builder
+			builder, err = builder.AddFont(e, face.font)
+			e.DeleteLocalRef(jni.Object(prev))
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
+	defer e.DeleteLocalRef(jni.Object(builder))
+	return builder.Build(e)
+}
+
+func (f *fontCollection) resolve(e jni.Env, font typography.FontInfo, global string) (sdk.Typeface, error) {
+	name := font.Family
+	if name == "" {
+		name = "sans-serif"
+	}
+	if (name == "sans-serif" || name == "sans") && font.Width < 5 {
+		name = "sans-serif-condensed"
+	}
+	candidates := fontlist.Merge(name, font.Fallback, global)
+	key := fontKey{strings.ToLower(name), strings.Join(candidates, "\x00"), int32(font.Weight), int32(font.Width), int32(font.Style)}
 	if face := f.cache[key]; face != 0 {
 		return face, nil
 	}
+	var builder sdk.TypefaceCustomFallbackBuilder
+	if len(candidates) > 0 || len(f.families[key.family]) > 0 {
+		limit, err := sdk.MaxCustomFallbackCount(e)
+		if err != nil {
+			return 0, err
+		}
+		count := 0
+		for _, candidate := range append([]string{name}, candidates...) {
+			family, err := f.family(e, strings.ToLower(candidate), key)
+			if err != nil {
+				return 0, err
+			}
+			if family == 0 {
+				continue
+			}
+			count++
+			if count > limit {
+				return 0, fmt.Errorf("androidtext: more than %d font families", limit)
+			}
+			if builder == 0 {
+				builder, err = sdk.NewTypefaceCustomFallbackBuilder(e, family)
+			} else {
+				prev := builder
+				builder, err = builder.AddCustomFallback(e, family)
+				e.DeleteLocalRef(jni.Object(prev))
+			}
+			e.DeleteLocalRef(jni.Object(family))
+			if err != nil {
+				return 0, err
+			}
+		}
+	}
 	var face sdk.Typeface
 	var err error
-	if faces := f.families[key.family]; len(faces) > 0 {
-		chosen := faces[0].width
-		for _, candidate := range faces {
-			if abs(candidate.width-key.width) < abs(chosen-key.width) {
-				chosen = candidate.width
-			}
-		}
-		var builder sdk.FontFamilyBuilder
-		for _, candidate := range faces {
-			if candidate.width == chosen {
-				if builder == 0 {
-					builder, err = sdk.NewFontFamilyBuilder(e, candidate.font)
-				} else {
-					builder, err = builder.AddFont(e, candidate.font)
-				}
-				if err != nil {
-					return 0, err
-				}
-			}
-		}
-		family, err := builder.Build(e)
-		if err != nil {
-			return 0, err
-		}
-		fallback, err := sdk.NewTypefaceCustomFallbackBuilder(e, family)
-		if err != nil {
-			return 0, err
-		}
-		fallback, err = fallback.SetSystemFallback(e, "sans-serif")
+	if builder != 0 {
+		builder, err = builder.SetSystemFallback(e, "sans-serif")
 		if err != nil {
 			return 0, err
 		}
@@ -166,27 +330,23 @@ func (f *fontCollection) resolve(e jni.Env, font typography.FontInfo) (sdk.Typef
 		if err != nil {
 			return 0, err
 		}
-		fallback, err = fallback.SetStyle(e, style)
+		builder, err = builder.SetStyle(e, style)
 		if err != nil {
 			return 0, err
 		}
-		face, err = fallback.Build(e)
+		face, err = builder.Build(e)
+		if err != nil {
+			return 0, err
+		}
 	} else {
-		requested := font.Family
-		if requested == "" {
-			requested = "sans-serif"
+		base, err := sdk.CreateTypeface(e, name, 0)
+		if err != nil {
+			return 0, err
 		}
-		if (requested == "sans-serif" || requested == "sans") && key.width < 5 {
-			requested = "sans-serif-condensed"
+		face, err = sdk.CreateTypefaceWithWeight(e, base, key.weight, key.style != 0)
+		if err != nil {
+			return 0, err
 		}
-		var base sdk.Typeface
-		base, err = sdk.CreateTypeface(e, requested, 0)
-		if err == nil {
-			face, err = sdk.CreateTypefaceWithWeight(e, base, key.weight, key.style != 0)
-		}
-	}
-	if err != nil {
-		return 0, err
 	}
 	ref, err := retain(e, jni.Object(face))
 	if err != nil {
@@ -194,10 +354,4 @@ func (f *fontCollection) resolve(e jni.Env, font typography.FontInfo) (sdk.Typef
 	}
 	f.cache[key] = sdk.Typeface(ref)
 	return sdk.Typeface(ref), nil
-}
-func abs(v int32) int32 {
-	if v < 0 {
-		return -v
-	}
-	return v
 }
