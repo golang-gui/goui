@@ -8,8 +8,14 @@
 // 配置的 main 指向本目录，id 为 org.golanggui.SafeArea，Android debuggable=true；
 // -ldflags '-X main.painterName=software' 或 opengl 明确选择后端。
 // 移动 OpenGL 后端要求 OpenGL ES3；只有 ES2 的设备使用 Software。
-// 初始：蓝色完整绘制区，绿色建议摆放区。报告写入 os.TempDir()/safe-area/report.json。
+// 初始：蓝色完整绘制区，绿色建议摆放区，橙色斜线标出客户区边界。
+// 报告写入 os.TempDir()/safe-area/report.json。
 // 操作：读取初始报告；旋转；切后台并恢复；Android 私有模拟器切换系统栏显示。
+// Android 15 竖屏下与设置应用分屏，再交换上下位置。每次等待窗口尺寸和报告稳定，
+// 对照 dumpsys window windows 中本应用的 frame 和报告最新记录的 Size.PixelWidth、
+// Size.PixelHeight。两者应逐像素相等，不能少掉顶部状态栏或底部导航栏的高度。
+// 橙线应连续延伸到系统栏下方，允许系统图标和对比度遮罩覆盖。绿色区域只避让一次。
+// 全屏后再次核对。软件和 OpenGL 后端分别验证。
 // 预期：每个有效区域有限、非负且在客户区内；线程和尺寸与实际宿主一致；区域变化
 // 必须产生 SafeAreaEvent 并推进新帧。仅区域改变时无需更换 surface generation。
 // 静止期间不持续请求绘制，报告轮询不作为状态已经完成的保证；操作等待上限30秒。
@@ -141,6 +147,11 @@ func (c *check) event(event platform.Event) {
 		if c.valid {
 			c.painter.FillRect(c.area, graphics.RGB(32, 160, 96))
 		}
+		// 四条边均穿过图案，区分客户区绘制与窗口装饰填充同色背景。
+		w, h := c.size.Width, c.size.Height
+		ink := graphics.RGB(255, 170, 40)
+		c.painter.DrawLine(geometry.Point{X: w / 4}, geometry.Point{X: 3 * w / 4, Y: h}, 6, ink)
+		c.painter.DrawLine(geometry.Point{Y: 3 * h / 4}, geometry.Point{X: w, Y: h / 4}, 6, ink)
 		c.painter.End()
 		c.frames++
 		c.save()
