@@ -251,7 +251,8 @@ func main() {
 				// The mixed-script field baseline can place ASCII below the
 				// native layout origin (4 DIP on the Linux test font). Reveal
 				// aligns that actual caret with the padded viewport, not Y=0.
-				top := float32(math.Floor(float64(max(0, ctx.fieldBaseline-ctx.lines[0].Baseline))))
+				// 滚动坐标保留分数 DIP，不能把基线差向下取整。
+				top := max(0, ctx.fieldBaseline-ctx.lines[0].Baseline)
 				check(scroll.ScrollY() == top, fmt.Sprintf("document start: scroll=%g want=%g", scroll.ScrollY(), top))
 				complete = true
 				log.Printf("PASS cached text caret bytes=%d typography=%s", length, ctx.Name())
