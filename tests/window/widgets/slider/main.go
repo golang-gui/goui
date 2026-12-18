@@ -5,18 +5,22 @@
 // -fallback 使用 Basic 外观；-dark 使用深色 Modern；GOUI_PLAT_PAINTER=software/opengl，Windows 可 direct2d。
 // -focus 在首次绘制后通过正常 Shift+Tab 分发聚焦连续滑块，便于比较键盘焦点外观。
 // GOUI_PLAT_SCALE=2 请求 2x；-destroy-on-change 验证回调销毁后的通知失效。
-// 外观：18 DIP 浅色手柄与细描边；顶部 Button/Switch/TextInput 同屏比较，
+// 外观：连续滑块使用 4 DIP 轨道和 18 DIP 手柄，离散滑块为 6 和 22 DIP；顶部 Button/Switch/TextInput 同屏比较，
 // 连续/离散滑块采用紧凑设置行，滚动区域保留 48 DIP 触摸操作厚度。
-// 初始：连续值 0，离散值 6，垂直值 50，滚动内值 0.5，浅色 Modern。
+// 初始：连续值 0，离散值 6，垂直值 50，两个 Filled 均 60%，滚动内值 0.5，浅色 Modern。
 // 操作：1. 拖动连续滑块，数值实时变化；抓住边缘时按下不跳，越界到端点。
 // 2. Tab 聚焦；方向键小步、PageUp/Down 大步、Home/End 到端点，重复键有效。
 // 3. 离散值只能为 0/3/6/9/10；10 左移一次为 9。垂直值向上增大。
 // 4. 拖动时 Esc 保留最新值、取消计数加一，随后抬起不再次结束。
 // 5. 鼠标滚轮滚动下方列表，不调 Slider；触摸在 Slider 上横拖改值、纵拖滚动。
-// 6. Dark 切换主题；Disable 禁用前三项，数值保留；Reset 恢复值并启用。
+// 6. Dark 切换主题；Disable 禁用滚动区域以外的滑块，数值保留；Reset 恢复值并启用。
 // 7. Rebuild 不改值；拖动过程也持续重建，滑块应继续跟随。F6/Check 断言语义、
 // 值、控件身份和结束计数；1x/2x 检查 Tab 只将手柄边缘改为 3 DIP 焦点描边，
 // 外径/圆心不变且没有额外外圈；Home/End 处保持完整，鼠标聚焦恢复普通边缘。
+// 8. Filled 任意位置轻点不跳值；水平向右或垂直向上拖动全长的四分之一增加 25%。
+// 拖过端点后反向立刻响应。Tab 焦点包围整条轨道，Home/End 后两端圆角均保持不变。
+// 9. 两个 Filled 的图标分别固定在左端和底端。从图标上起手同样可拖动，
+// 填充分界线经过图标背面；图标不移动，不遮挡焦点，也不单独接收 Tab。
 // 副作用：窗口及终端日志，不操作系统设置或剪贴板。复位：Reset；退出：关闭窗口。
 // 关闭验证已记录控件均销毁并输出 DESTROY PASS；自动条件等待上限 20 秒。
 package main
@@ -25,10 +29,12 @@ import (
 	"flag"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/gui"
+	"github.com/golang-gui/goui/icon/svg"
 	"github.com/golang-gui/goui/layout"
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/theme/modern"
@@ -55,7 +61,9 @@ func main() {
 	focus := flag.Bool("focus", false, "启动时通过 Shift+Tab 聚焦连续滑块")
 	destroy := flag.Bool("destroy-on-change", false, "首次变化时销毁窗口")
 	flag.Parse()
-	values := map[string]float32{"continuous": 0, "discrete": 6, "vertical": 50, "scroll-slider": .5}
+	sun, err := svg.Parse(strings.NewReader(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" fill="#000"/><path d="M12 2V4 M12 20V22 M2 12H4 M20 12H22 M5 5L6.4 6.4 M17.6 17.6L19 19 M5 19L6.4 17.6 M17.6 6.4L19 5" stroke="#000" stroke-width="2" stroke-linecap="round"/></svg>`))
+	must(err)
+	values := map[string]float32{"continuous": 0, "discrete": 6, "vertical": 50, "scroll-slider": .5, "filled": .6, "filled-up": .6}
 	previous := make(map[string]*widgets.Slider)
 	changes, ends, cancels, late := 0, 0, 0, 0
 	dark, enabled := *darkMode, true
@@ -100,6 +108,8 @@ func main() {
 				info := s.Snapshot()
 				require(info.Role == widgets.RoleSlider && info.Range != nil && info.Range.Value == want && s.Value() == want, "值或语义错误: "+id)
 				require(info.Enabled == (enabled || id == "scroll-slider"), "启用状态错误: "+id)
+				filled := id == "filled" || id == "filled-up"
+				require((info.Attributes[widgets.SliderInfoKey].(widgets.SliderInfo).Mode == widgets.SliderModeFilled) == filled, "模式错误: "+id)
 			}
 			require(cancels <= ends, "取消计数超过结束计数")
 			fmt.Printf("ASSERT PASS changes=%d ends=%d cancels=%d values=%v\n", changes, ends, cancels, values)
@@ -202,6 +212,25 @@ func main() {
 					key(events.KeyArrowUp)
 					require(values["vertical"] == 55, "垂直方向键错误")
 				case 5:
+					b := gui.FindWidget(win(), "filled").Snapshot().Bounds
+					p := geometry.Point{X: b.X + b.Height/2, Y: b.Y + b.Height/2}
+					pointer(events.PointerDown, p, true)
+					pointer(events.PointerUp, p, true)
+					require(values["filled"] == .6, "填充模式轻点跳值")
+					pointer(events.PointerDown, p, true)
+					p.X += b.Width / 4
+					pointer(events.PointerMove, p, true)
+					pointer(events.PointerUp, p, true)
+					require(values["filled"] == .85, "填充模式未按相对位移调值")
+				case 6:
+					b := gui.FindWidget(win(), "filled-up").Snapshot().Bounds
+					p := geometry.Point{X: b.X + b.Width/2, Y: b.Y + b.Height - b.Width/2}
+					pointer(events.PointerDown, p, false)
+					p.Y -= b.Height / 4
+					pointer(events.PointerMove, p, false)
+					pointer(events.PointerUp, p, false)
+					require(values["filled-up"] == .85, "垂直填充模式方向或行程错误")
+				case 7:
 					check()
 					timer.Stop()
 					fmt.Println("AUTO PASS")
@@ -215,6 +244,7 @@ func main() {
 		}
 		reset := func() {
 			values["continuous"], values["discrete"], values["vertical"], values["scroll-slider"] = 0, 6, 50, .5
+			values["filled"], values["filled-up"] = .6, .6
 			enabled = true
 			update()
 		}
@@ -230,9 +260,11 @@ func main() {
 			ui.HBox(ui.Button("Reset").OnClick(reset), ui.Button("Dark").OnClick(func() { dark = !dark; update() }), ui.Button("Disable").OnClick(func() { enabled = !enabled; update() }), ui.Button("Rebuild").OnClick(update), ui.Button("Check / F6").OnClick(check)).Spacing(8),
 			ui.HBox(ui.Label("Modern controls").MinWidth(172).MaxWidth(172), ui.Button("Button"), wui.Switch("Switch").Checked(referenceSwitch).OnChange(func(value bool) { referenceSwitch = value; update() }), ui.TextInput().Placeholder("TextInput").Text(referenceText).OnText(func(value string) { referenceText = value }).MinWidth(140).MaxWidth(160)).Spacing(12).CrossAlign(layout.CrossCenter),
 			setting("Continuous [-1,1]", fmt.Sprintf("%.3f", values["continuous"]), wui.Slider().ID("continuous").Range(-1, 1).Value(values["continuous"]).Enabled(enabled).OnChange(change("continuous")).OnChangeEnd(ended)),
-			setting("Discrete, step 3", fmt.Sprintf("%.0f", values["discrete"]), wui.Slider().ID("discrete").Range(0, 10).Step(3).Value(values["discrete"]).Enabled(enabled).OnChange(change("discrete")).OnChangeEnd(ended)),
+			setting("Discrete, step 3", fmt.Sprintf("%.0f", values["discrete"]), wui.Slider().ID("discrete").TrackThickness(6).ThumbSize(22).Range(0, 10).Step(3).Value(values["discrete"]).Enabled(enabled).OnChange(change("discrete")).OnChangeEnd(ended)),
+			setting("Filled, relative", fmt.Sprintf("%.0f%%", values["filled"]*100), wui.Slider().ID("filled").Mode(wui.SliderModeFilled).Icon(sun).Value(values["filled"]).Enabled(enabled).OnChange(change("filled")).OnChangeEnd(ended)),
 			ui.HBox(
 				ui.VBox(ui.Label(fmt.Sprintf("Vertical: %.0f", values["vertical"])), wui.Slider().ID("vertical").Range(0, 100).Step(5).Value(values["vertical"]).Enabled(enabled).Orientation(layout.DirectionVertical).MinSize(48, 180).MaxSize(48, 180).OnChange(change("vertical")).OnChangeEnd(ended)).Spacing(4),
+				ui.VBox(ui.Label(fmt.Sprintf("Filled: %.0f%%", values["filled-up"]*100)), wui.Slider().ID("filled-up").Mode(wui.SliderModeFilled).Icon(sun).Value(values["filled-up"]).Enabled(enabled).Orientation(layout.DirectionVertical).MinSize(56, 180).MaxSize(56, 180).OnChange(change("filled-up")).OnChangeEnd(ended)).Spacing(4),
 				ui.ScrollView(ui.VBox(rows...).Spacing(8).CrossAlign(layout.CrossStretch)).ID("scroll").Direction(ui.ScrollVertical).MinSize(420, 220).MaxSize(1000, 220).MainWeight(1),
 			).Spacing(24),
 			ui.Label("Drag / arrows / Home / End / PageUp / PageDown. Esc cancels. Wheel scrolls."),
