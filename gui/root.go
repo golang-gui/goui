@@ -99,7 +99,7 @@ type rootBase struct {
 	safeAreaValid   bool
 	panelVisible    bool
 	panelOcclusion  []geometry.Rectangle // Local obstructions inside the usable area, in client DIP.
-	panelReveal     bool
+	panelReveal     panelRevealRequest
 }
 
 func (b *rootBase) rootState() *rootBase { return b }
@@ -321,10 +321,11 @@ func (b *rootBase) layoutFrameIn(content Widget, bounds geometry.Rectangle) {
 			content.base().rect = geometry.Rectangle{}
 		}
 	}
-	if b.panelReveal && !b.frameDestroyed {
-		b.panelReveal = false
+	if b.panelReveal.client != nil && !b.frameDestroyed {
+		request := b.panelReveal
+		b.panelReveal.client = nil
 		if host := surfaceCore(content.Root()); host != nil && &host.rootBase == b {
-			host.revealPanelFocus()
+			host.revealPanelFocus(request)
 		}
 	}
 }

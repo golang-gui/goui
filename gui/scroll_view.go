@@ -422,12 +422,20 @@ func (sv *ScrollView) disconnectReveal() {
 	sv.cancelReveal()
 }
 
-func (sv *ScrollView) cancelReveal() {
+func (sv *ScrollView) cancelPanelReveal() {
 	// A later scroll intent also supersedes a pending panel reveal, even
 	// when the requested position already equals the current offset.
-	if host := surfaceCore(sv.Root()); host != nil && host.panelReveal && sv.content != nil && sv.isDescendant(host.focusedWidget, sv.content) {
-		host.panelReveal = false
+	host := surfaceCore(sv.Root())
+	if host == nil || !host.panelVisible && host.panelReveal.client == nil {
+		return
 	}
+	if sv.content != nil && sv.isDescendant(host.focusedWidget, sv.content) {
+		host.panelReveal.cancel()
+	}
+}
+
+func (sv *ScrollView) cancelReveal() {
+	sv.cancelPanelReveal()
 	sv.scrollIntent++
 	sv.revealPending = false
 }
@@ -439,18 +447,32 @@ func (sv *ScrollView) cancelReveal() {
 // A later valid SetScrollX/Y cancels an older request, even at the same offset.
 // Large coordinate conversions round toward keeping the target visible.
 func (sv *ScrollView) ScrollIntoView(rect geometry.Rectangle) {
-	sv.scrollIntoView(rect, false)
+	if !sv.validReveal(rect) {
+		return
+	}
+	sv.cancelPanelReveal()
+	sv.queueReveal(rect, false)
 }
 
-func (sv *ScrollView) scrollIntoView(rect geometry.Rectangle, correction bool) {
+func (sv *ScrollView) validReveal(rect geometry.Rectangle) bool {
 	if sv.destroyed || sv.content == nil || rect.Width < 0 || rect.Height < 0 {
-		return
+		return false
 	}
 	for _, v := range []float32{rect.X, rect.Y, rect.Width, rect.Height, rect.X + rect.Width, rect.Y + rect.Height} {
 		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
-			return
+			return false
 		}
 	}
+	return true
+}
+
+func (sv *ScrollView) scrollIntoView(rect geometry.Rectangle, correction bool) {
+	if sv.validReveal(rect) {
+		sv.queueReveal(rect, correction)
+	}
+}
+
+func (sv *ScrollView) queueReveal(rect geometry.Rectangle, correction bool) {
 	if correction && sv.revealPending && !sv.revealCorrection {
 		return // An explicit request wins over a layout refinement.
 	}
@@ -472,21 +494,49 @@ func (sv *ScrollView) flushReveal() {
 		return // retain until the first allocation
 	}
 	sv.revealing = true
-	defer func() {
-		sv.revealing = false
-		// A callback may replace this request. Never recurse into user layout.
-		if sv.revealPending && !sv.destroyed {
-			sv.RequestLayout()
-		}
-		sv.syncBars()
-	}()
+	defer sv.finishReveal()
 	intent, rect, correction := sv.scrollIntent, sv.revealRect, sv.revealCorrection
 	extentChanged := sv.refreshContentSize()
 	if sv.destroyed || sv.content == nil || intent != sv.scrollIntent {
 		return
 	}
-	area = sv.contentAreaSize()
 	sv.revealPending = false
+	sv.applyReveal(rect, correction, extentChanged)
+}
+
+func (sv *ScrollView) finishReveal() {
+	sv.revealing = false
+	// A callback may replace this request. Never recurse into user layout.
+	if sv.revealPending && !sv.destroyed {
+		sv.RequestLayout()
+	}
+	sv.syncBars()
+}
+
+func (sv *ScrollView) canRevealNow() bool {
+	area := sv.contentAreaSize()
+	return area.Width > 0 && area.Height > 0 && sv.layoutDepth == 0 && !sv.revealing && !sv.revealPending &&
+		sv.motion.kind == scrollMotionIdle && (sv.touch == nil || !sv.touch.dragging)
+}
+
+// Implicit focus reveals use the committed extent and never leave a
+// rectangle queued for another editor or a later viewport allocation.
+func (sv *ScrollView) revealNow(rect geometry.Rectangle) {
+	if !sv.validReveal(rect) || !sv.canRevealNow() {
+		return
+	}
+	area := sv.contentAreaSize()
+	if rect.X >= sv.scrollX && rect.Y >= sv.scrollY &&
+		rect.X+rect.Width <= sv.scrollX+area.Width && rect.Y+rect.Height <= sv.scrollY+area.Height {
+		return
+	}
+	sv.revealing = true
+	defer sv.finishReveal()
+	sv.applyReveal(rect, false, false)
+}
+
+func (sv *ScrollView) applyReveal(rect geometry.Rectangle, correction, extentChanged bool) {
+	area := sv.contentAreaSize()
 	oldX, oldY := sv.scrollX, sv.scrollY
 	sv.scrollX = revealOffset(oldX, area.Width, rect.X, rect.Width)
 	sv.scrollY = revealOffset(oldY, area.Height, rect.Y, rect.Height)

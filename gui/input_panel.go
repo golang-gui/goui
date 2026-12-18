@@ -90,35 +90,115 @@ func (p *inputPanel) ConnectChanged(fn func()) signal.Handle {
 	})
 }
 
-// Editing after browsing should reveal the caret again. Scrolling alone
-// must never schedule a reveal, even if it invalidates text layout.
-func (t *textEditor) requestPanelReveal() {
-	if w := surfaceCore(t.owner.Root()); w != nil && w.focusedWidget == t.owner && w.panelVisible && !t.input.dragging {
-		w.panelReveal = true
+// The client identifies one edit binding. A later explicit scroll can
+// supersede the request even while a nested viewport is being arranged.
+type panelRevealRequest struct {
+	client   *platform.InputMethodClient
+	preserve bool
+	revision uint64
+}
+
+func (r *panelRevealRequest) cancel() {
+	r.client = nil
+	r.revision++
+}
+
+func (w *surfaceBase) canRevealPanelFocus() bool {
+	return w.Focused() && w.Visible() && !w.inputBlocked && w.imMethod() != nil &&
+		w.focusedWidget != nil && w.imWidget == w.focusedWidget && focusEligible(w.focusedWidget)
+}
+
+// Inspect the previous allocation before a size or panel change. A field
+// that the user has already scrolled away must not be pulled back.
+func (w *surfaceBase) preservePanelFocus() {
+	if _, ok := w.platformWindow.(platform.WindowInputPanel); !ok || w.panelReveal.client != nil || !w.canRevealPanelFocus() {
+		return
+	}
+	client, revision := w.imClient, w.panelReveal.revision
+	if w.panelFocusVisible() && client == w.imClient && revision == w.panelReveal.revision {
+		w.panelReveal.client = client
+		w.panelReveal.preserve = true
 	}
 }
 
-// Use the committed viewport sizes, before paint and anchor placement.
-func (w *surfaceBase) revealPanelFocus() {
+func (w *surfaceBase) panelFocusVisible() bool {
 	target := w.focusedWidget
-	if !w.panelVisible || target == nil || w.imMethod() == nil || w.imWidget != target || !focusEligible(target) {
+	origin, clip, _ := allocatedWidgetClips(target, geometry.Rect(0, 0, w.width, w.height), nil)
+	if emptyRect(clip) || w.destroyed || w.focusedWidget != target || w.activeIM == nil {
+		return false
+	}
+	bounds := target.base().windowRect()
+	if editor := w.activeIM.contextIdentity().editor; editor != nil {
+		// Use only committed geometry. Do not shape offscreen paragraphs while
+		// handling a native notification or turn a cache miss into a scroll.
+		index := editor.displayLineAt(editor.displayCaret().Offset)
+		caret, ok := editor.viewportCaret(index, editor.paragraphs[index])
+		if !ok {
+			return false
+		}
+		bounds = origin.rect(caret)
+	}
+	if emptyRect(bounds) || bounds.X < clip.X || bounds.Y < clip.Y ||
+		bounds.X+bounds.Width > clip.X+clip.Width || bounds.Y+bounds.Height > clip.Y+clip.Height {
+		return false
+	}
+	for _, block := range w.panelOcclusion {
+		if !emptyRect(bounds.Intersect(block)) {
+			return false
+		}
+	}
+	return true
+}
+
+func (w *surfaceBase) revealPanelEditor() {
+	if !w.canRevealPanelFocus() {
 		return
 	}
-	client := w.imClient
+	w.panelReveal = panelRevealRequest{client: w.imClient, revision: w.panelReveal.revision + 1}
+}
+
+// Capture priority before a filter or model callback can explicitly scroll,
+// change the binding or perform another edit. Only successful edits reveal.
+type panelEditIntent struct {
+	host     *surfaceBase
+	revision uint64
+}
+
+func (t *textEditor) panelEdit() panelEditIntent {
+	if w := surfaceCore(t.owner.Root()); w != nil && w.focusedWidget == t.owner && w.panelVisible && !t.input.dragging {
+		return panelEditIntent{w, w.panelReveal.revision}
+	}
+	return panelEditIntent{}
+}
+
+func (i panelEditIntent) reveal() {
+	if w := i.host; w != nil && w.panelReveal.revision == i.revision {
+		w.revealPanelEditor()
+	}
+}
+
+func (t *textEditor) requestPanelReveal() { t.panelEdit().reveal() }
+
+// Consume one request after layout. The target is measured anew at each
+// level because revealing an inner document changes its window coordinates.
+func (w *surfaceBase) revealPanelFocus(request panelRevealRequest) {
+	current := func() bool {
+		return w.panelVisible && w.imClient == request.client && w.panelReveal.revision == request.revision && w.canRevealPanelFocus()
+	}
+	target := w.focusedWidget
+	if !current() || request.preserve && w.panelFocusVisible() {
+		return
+	}
 	visitFocusScrolls(w.owner(), target, func(sv *ScrollView) bool {
-		if w.imClient != client || sv.motion.kind != scrollMotionIdle || sv.revealPending || sv.touch != nil && sv.touch.dragging {
+		if !current() || !sv.canRevealNow() {
 			return false
 		}
 		content, intent := sv.content, sv.scrollIntent
 		bounds, ok := w.editorBounds(target, sv.viewport.windowRect())
-		if !ok || sv.destroyed || sv.content != content || intent != sv.scrollIntent || target.Root() != w.owner() {
+		if !ok || !current() || sv.destroyed || sv.content != content || intent != sv.scrollIntent || target.Root() != w.owner() {
 			return false
 		}
-		rect := sv.panelRevealRect(sv.focusContentRect(bounds), w.panelOcclusion)
-		area := sv.contentAreaSize()
-		if rect.X < sv.scrollX || rect.Y < sv.scrollY || rect.X+rect.Width > sv.scrollX+area.Width || rect.Y+rect.Height > sv.scrollY+area.Height {
-			sv.ScrollIntoView(rect)
-		}
+		sv.revealNow(sv.panelRevealRect(sv.focusContentRect(bounds), w.panelOcclusion))
 		return true
 	})
 }

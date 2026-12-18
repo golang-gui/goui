@@ -123,6 +123,23 @@ func (c *imContext) emitCommit(commit IMCommit) {
 	c.commit.Emit(commit)
 }
 
+// Only edits to the composition reveal the caret. Marking an existing
+// range (e.g. Android setComposingRegion) also projects preedit text but
+// preserves both the selection and the user's browsing position.
+func (c *imContext) editPreedit(text string, caret int) {
+	t := c.editor
+	if t == nil || text == "" {
+		c.emitPreedit(text, caret)
+		return
+	}
+	intent, revision := t.panelEdit(), t.inputRevision
+	c.emitPreedit(text, caret)
+	if t.inputRevision == revision+1 && t.preedit != nil && !t.suspended && !t.owner.base().destroyed {
+		t.revealCaret = true
+		intent.reveal()
+	}
+}
+
 func (c *imContext) emitPreedit(text string, caret int) {
 	c.preediting = text != ""
 	c.preedit.Emit(text, caret)
