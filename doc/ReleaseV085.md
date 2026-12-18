@@ -1,7 +1,10 @@
 # GOUI v0.8.5 发布说明
 
-**发布准备中，候选提交尚未冻结。** 与 [v0.8.4](ReleaseV084.md) 比较，本轮计划同步更新
-Demo **0.8.5 / build 1**。0.8.x 仍为当前维护系列，重点维护最新迭代。
+**已发布（2026-12-19，北京时间）。** 比较基线为 [v0.8.4](ReleaseV084.md)，同步发布
+[Demo 0.8.5 / build 1](https://github.com/golang-gui/goui/releases/tag/v0.8.5)。
+[发布源码](https://github.com/golang-gui/goui/commit/d6ba84b86e552e5ce4b1143f6fa5f4213ca42726)固定为
+`d6ba84b86e552e5ce4b1143f6fa5f4213ca42726`。
+0.8.x 仍为当前维护系列，重点维护最新迭代。
 本版包含公共接口和行为变化，升级前请检查下方迁移表。
 
 ## 主要变化
@@ -97,9 +100,11 @@ DIP 仍使用 float32。计划中的 [float64 迁移](HiDPI.md#float64-dip-v090)
 在文本编辑页选择“多语混排”，再到布局与滚动页比较缩放范围，到菜单与覆盖层页切换
 滚动跟随、Overlay 呈现和遮罩动画。详见 [Demo 操作说明](../example/demo/README.md#v085-展示与发布准备)。
 
-计划提供 Windows amd64、Linux amd64/X11、macOS arm64 三种桌面附件。
-Windows 直接运行 EXE，Linux 为单文件添加执行权限，macOS 解压 ZIP 后打开应用。
-当前可下载的版本见[项目首页](../README.md)。本版的正式附件及平台验收范围待冻结后确认。
+[正式附件](https://github.com/golang-gui/goui/releases/tag/v0.8.5)覆盖 Windows amd64、
+Linux amd64/X11 和 macOS arm64。Windows 直接运行未签名的 EXE，Linux 为单文件添加执行权限，
+macOS 解压 ZIP 后打开应用。macOS 版本已完成 Developer ID 签名、Apple 公证和票据装订。
+三端均已检查文字输入、滚动、菜单、窗口调整和滑块交互。构建来源与校验值见
+BUILD-INFO.md 和 SHA256SUMS。
 
 Android 和 iOS 仍属实验性支持，未列入桌面 Demo 附件。浮动键盘遮挡取决于系统提供的范围，
 输入面板关闭与系统 Back 导航是独立操作。Android 写入 HTML 时还需提供纯文本。
@@ -120,9 +125,10 @@ clip modes and font contexts. Platform adapters bind input methods with `SetClie
 and use `Surface.InputPanel()` for keyboard requests. DIP remains float32.
 
 Run `go run ./example/demo` for the updated gallery, including mixed-script editing,
-zoom controls and popover tracking. Desktop builds of Demo 0.8.5 / build 1 are planned
-for Windows amd64 (run the EXE), Linux amd64/X11 (make the file executable) and macOS
-arm64 (unzip and open the app). See the [project page](../README.md) for current
-downloads. Final binary validation is pending. Mobile support remains experimental.
+zoom controls and popover tracking. [Demo 0.8.5 / build 1](https://github.com/golang-gui/goui/releases/tag/v0.8.5)
+is available for Windows amd64 (run the unsigned EXE), Linux amd64/X11 (make the file
+executable) and macOS arm64 (unzip and open the signed and notarized app). All three
+desktop builds were checked for text entry, scrolling, menus, resizing and slider interaction.
+Mobile support remains experimental.
 Available fonts determine script and emoji coverage. The 0.8.x series remains under
 active maintenance, with priority given to its latest iteration.

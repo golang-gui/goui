@@ -47,10 +47,10 @@ Linux 查询进程 locale 环境，中立 C/POSIX 由 GUI 默认英文；不修�
 
 <a id="v085-展示与发布准备"></a>
 
-## v0.8.5 展示与发布准备
+## v0.8.5 展示
 
 当前源码配置为 **0.8.5 / build 1**。从仓库根目录运行 `go run ./example/demo`。
-保留九类导航和八种语言。正式下载仍指向已发布版本，升级说明见
+保留九类导航和八种语言。正式下载见 [GOUI v0.8.5](https://github.com/golang-gui/goui/releases/tag/v0.8.5)，升级说明见
 [v0.8.5 发布说明](../../doc/ReleaseV085.md)。
 
 | 页面 | 试一试 | 预期结果 |
@@ -265,8 +265,8 @@ SplitView不为抓取带额外留白；Demo显式内缩相邻滚动控件，数�
 
 页面整体可纵向滚动，JSON 预览保留320 DIP阅读高度并独立滚动；窄窗口下仍可访问全部操作。
 
-当前公开附件为 Demo 0.8.4 / build 1，变化、迁移及验收边界见
-[v0.8.4 发布说明](../../doc/ReleaseV084.md)和该 [Release](https://github.com/golang-gui/goui/releases/tag/v0.8.4) 的 BUILD-INFO.md／SHA256SUMS。
+当前公开附件为 Demo 0.8.5 / build 1，变化、迁移及验收边界见
+[v0.8.5 发布说明](../../doc/ReleaseV085.md)和该 [Release](https://github.com/golang-gui/goui/releases/tag/v0.8.5) 的 BUILD-INFO.md／SHA256SUMS。
 三份附件来自同一 main 候选；macOS ZIP 已通过 Developer ID 签名、公证和最终解压验收。
 
 ## 代码组织与状态更新
