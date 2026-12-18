@@ -64,20 +64,20 @@ Windows — Direct2D, dark appearance, English · Graphics and animation
 The [demo](example/demo) is the widget gallery. It brings together controls, text editing, layouts, data views, detachable
 tabs, overlays, graphics, animations, and system integration. Switch between light/dark appearances, accent colors, and eight UI languages.
 
-Demo **0.8.4 / build 1** is available, with direct DrawingArea painting,
-continuous icon-size animation and a clearer Diagnostic HUD. See the
-[v0.8.4 notes and migration guide](doc/ReleaseV084.md) and the
+Demo **0.8.5 / build 1** is available. Try the filled volume slider, edit mixed-script
+text and compare popover tracking and dialog transitions. See the
+[v0.8.5 notes and migration guide](doc/ReleaseV085.md) and the
 [demo guide](example/demo/README.md).
 
 | Platform | Demo download |
 | --- | --- |
-| Windows x64 | [Download EXE](https://github.com/golang-gui/goui/releases/download/v0.8.4/goui-demo-v0.8.4-windows-amd64.exe) |
-| macOS Apple Silicon | [Download .app ZIP](https://github.com/golang-gui/goui/releases/download/v0.8.4/goui-demo-v0.8.4-darwin-arm64.zip) |
-| Linux x64 / X11 | [Download executable](https://github.com/golang-gui/goui/releases/download/v0.8.4/goui-demo-v0.8.4-linux-amd64) |
+| Windows x64 | [Download EXE](https://github.com/golang-gui/goui/releases/download/v0.8.5/goui-demo-v0.8.5-windows-amd64.exe) |
+| macOS Apple Silicon | [Download .app ZIP](https://github.com/golang-gui/goui/releases/download/v0.8.5/goui-demo-v0.8.5-darwin-arm64.zip) |
+| Linux x64 / X11 | [Download executable](https://github.com/golang-gui/goui/releases/download/v0.8.5/goui-demo-v0.8.5-linux-amd64) |
 
-The downloads above are Demo **0.8.4 / build 1**. See the [release notes](https://github.com/golang-gui/goui/releases/tag/v0.8.4) and its BUILD-INFO.md / SHA256SUMS attachments for provenance and validation scope.
+The downloads above are Demo **0.8.5 / build 1**. See the [release notes](https://github.com/golang-gui/goui/releases/tag/v0.8.5) and its BUILD-INFO.md / SHA256SUMS attachments for provenance and validation scope.
 
-On Linux, run `chmod +x goui-demo-v0.8.4-linux-amd64` before launching it.
+On Linux, run `chmod +x goui-demo-v0.8.5-linux-amd64` before launching it.
 On macOS, extract and open `GOUI Demo.app`; the bundle is Developer ID signed and Apple-notarized.
 
 ## Why GOUI?
@@ -125,12 +125,12 @@ Reference runtime figures on Linux: RSS includes resident shared-library pages, 
 | Area | Supported capabilities |
 | --- | --- |
 | Declarative UI | State and property bindings, local dependency tracking and subtree updates, composed views, common view modifiers, and custom Widgets/Views. |
-| Controls | Buttons and connected button groups, images/icons, check/radio/toggle buttons and groups, switches, dropdowns, composable settings/action ListRows with connected row groups, and linear/circular progress indicators. |
+| Controls | Buttons and connected button groups, images/icons, check/radio/toggle buttons and groups, switches, sliders, dropdowns, composable settings/action ListRows with connected row groups, and linear/circular progress indicators. |
 | Text | Formatted and selectable Labels; Unicode single-line/multiline editing, native window IME, word and triple-click logical-line selection with dragging, clipboard, undo/redo, placeholders, configurable obscuring, brief last-grapheme reveal, and composable input filters. |
 | Layout | Constraint-based horizontal/vertical boxes, wrapping, fixed positioning, baseline alignment, per-edge padding, scrolling, split views, overlays, layout-aware subtree zoom, and optional geometric safe-area insets. |
 | Data views | Virtualized lists and paged list/table/tree loading; trees with viewport-sized rows, local row styles and continuous selection backgrounds; tables with editable cells, independent stretch/shrink allocation, stable manual sizing, sorting, owned style parts, and separate cell, scrollbar-outline and viewport borders. |
 | Tabbed workspaces | Close requests and context menus, drag reordering, shrinking and overflow scrolling, cross-window transfer, and detaching into new windows. |
-| Menus and overlays | Adaptive menu bars (macOS system menus or in-window presentation), menu buttons, coordinated groups and cascading submenus, shared Commands with live availability and independent shortcut-text columns, context menus, popovers, tooltips, modal input boundaries, in-window Dialogs, and Toasts. |
+| Menus and overlays | Adaptive menu bars (macOS system menus or in-window presentation), menu buttons, coordinated groups and cascading submenus, shared Commands with live availability and independent shortcut-text columns, context menus, native and in-window popovers, tooltips, modal input boundaries, in-window Dialogs, and Toasts. |
 | Input | Shortcuts, Tab navigation and keyboard focus hints, typed controller callbacks with immediate consecutive-press counts, touch and multi-touch transforms, gesture competition, continuous scrolling and touch inertia, and drag and drop within and across applications. |
 | Graphics and appearance | Software/OpenGL/Direct2D backends, HiDPI, transforms, clipping and path erasure, transparency, independent corner radii, selective borders with a uniform width and color, box shadows, SVG and style-aware icons, custom painting, direct DrawingArea painting, and offscreen widget rendering. |
 | Themes and localization | Basic fallback and Modern themes, light/dark modes, accent and semantic colors, style scopes, system settings, localization resources, and built-in text in eight languages. |
@@ -140,20 +140,19 @@ Reference runtime figures on Linux: RSS includes resident shared-library pages, 
 Core controls live in `gui`, with declarative bindings in `ui`. Additional controls live in
 `widgets`, with their declarative bindings in `widgets/ui`.
 
-### v0.8.4 highlights
+### v0.8.5 highlights
 
-- **Pixel snapping:** explicit Auto/None/Prefer modes, process-wide `GOUI_PIXEL_SNAP=auto|custom|none`, and local Icon/Image policies. Layout, scrolling and animation keep continuous DIP geometry.
-- **Custom painting:** DrawingArea uses the current Widget Painter directly; applications own any caching. Rendering fixes cover viewport placement, nested clips, text origins and Direct2D curves.
-- **Layout:** Zoom applies consistent subtree scaling to layout, painting, input and semantic bounds. ContentBox offers selected-edge mobile safe-area insets; virtual-list sizing is corrected and redundant SplitView measurement is reduced.
-- **Text and diagnostics:** Label rounds desired text dimensions up to whole DIP while retaining continuous allocations; the Diagnostic HUD shows FPS first with aligned labels and values.
+- **Controls and overlays** — Standard and filled sliders, native and in-window popovers, configurable anchor tracking and animated dialog backdrops.
+- **Typography** — Private fonts, ordered font fallback, an optional GoText backend and improved alignment for right-to-left paragraphs.
+- **Mobile editing** — Native text input, selection handles, hardware keyboard support, clipboard exchange and input panel tracking. ContentBox accounts for keyboard insets.
+- **Rendering and input** — Independent clipping for widgets and descendants, explicit paint bounds, configurable touch inertia and clockwise gesture rotation in degrees.
 
-Demo **0.8.4 / build 1** retains nine pages and eight languages. Review the
-[v0.8.4 migration guide](doc/ReleaseV084.md), especially for DrawingArea and custom
-Painter implementations. Mobile support remains experimental; mobile Popover,
-Back input and complete native IME support are outside this release's scope.
+Demo **0.8.5 / build 1** has nine pages and eight languages. See the
+[v0.8.5 migration guide](doc/ReleaseV085.md) for Surface creation, popover placement
+and dismissal, rotation units and custom backend changes.
 
 For **v0.9.0**, logical DIP and shared geometry are planned to migrate directly
-from float32 to **float64**, changing public numeric API types. v0.8.4 still uses
+from float32 to **float64**, changing public numeric API types. v0.8.5 still uses
 float32; see the [migration plan](doc/HiDPI.md#float64-dip-v090).
 
 ## Quick start
@@ -257,11 +256,11 @@ CGO_ENABLED=0 go run ./cmd/goui build -config example/demo/goui.toml -ldflags="-
 
 ### Mobile support
 
-Android and iOS support is in development. The source includes native hosts, rendering,
-typography, application builds, basic touch and transform gestures, scrolling and system settings.
+Android and iOS support is experimental. The source includes native hosts, rendering,
+typography, application builds, touch gestures, scrolling, system settings, safe areas,
+in-window popovers, the system clipboard, native text input and keyboard avoidance.
 OpenGL ES is the default, with Software available explicitly or as an initialization fallback.
-Native IME, selection handles and safe-area integration remain in progress; this is not a claim
-of complete mobile text editing. Desktop applications remain the current focus.
+The downloadable Demo targets desktop platforms.
 
 ## Environment variables
 
@@ -350,7 +349,7 @@ Use only the layers you need. `animation`, `layout`, `style`, `icon`, and `mlang
 
 ## Roadmap
 
-- Add mobile text input and screen safe-area support, and improve the touch experience.
+- Expand mobile input coverage and refine touch interactions.
 - Support more architectures, window systems, and rendering backends.
 - Add more purpose-built controls and reusable application components.
 - Keep optimizing performance and memory use.

@@ -64,19 +64,19 @@ Windows — Direct2D，暗色外观，英文 · 图形与动画
 [Demo](../example/demo) 是控件展厅，集中展示基础控件、文本编辑、布局、数据视图、可拖出的
 标签页、覆盖层、图形、动画和系统集成，支持切换亮暗模式、主题色和八种界面语言。
 
-**Demo 0.8.4 / build 1** 已发布，更新 DrawingArea 直接绘图、连续尺寸动画和
-Diagnostic HUD 展示。变化与 API 迁移见 [v0.8.4 发布说明](ReleaseV084.md)，操作见
+**Demo 0.8.5 / build 1** 已发布。试试填充式音量滑块、多语混排编辑、浮层滚动跟随
+和对话框遮罩动画。变化与 API 迁移见 [v0.8.5 发布说明](ReleaseV085.md)，操作见
 [Demo 使用说明](../example/demo/README.md)。
 
 | 平台 | Demo 下载 |
 | --- | --- |
-| Windows x64 | [下载 EXE](https://github.com/golang-gui/goui/releases/download/v0.8.4/goui-demo-v0.8.4-windows-amd64.exe) |
-| macOS Apple Silicon | [下载 .app ZIP](https://github.com/golang-gui/goui/releases/download/v0.8.4/goui-demo-v0.8.4-darwin-arm64.zip) |
-| Linux x64 / X11 | [下载可执行文件](https://github.com/golang-gui/goui/releases/download/v0.8.4/goui-demo-v0.8.4-linux-amd64) |
+| Windows x64 | [下载 EXE](https://github.com/golang-gui/goui/releases/download/v0.8.5/goui-demo-v0.8.5-windows-amd64.exe) |
+| macOS Apple Silicon | [下载 .app ZIP](https://github.com/golang-gui/goui/releases/download/v0.8.5/goui-demo-v0.8.5-darwin-arm64.zip) |
+| Linux x64 / X11 | [下载可执行文件](https://github.com/golang-gui/goui/releases/download/v0.8.5/goui-demo-v0.8.5-linux-amd64) |
 
-上方为已发布的 **Demo 0.8.4 / build 1**。来源、摘要和验收范围见[发布说明](https://github.com/golang-gui/goui/releases/tag/v0.8.4)及其 BUILD-INFO.md / SHA256SUMS 附件。
+上方为已发布的 **Demo 0.8.5 / build 1**。来源、摘要和验收范围见[发布说明](https://github.com/golang-gui/goui/releases/tag/v0.8.5)及其 BUILD-INFO.md / SHA256SUMS 附件。
 
-Linux 下载后先执行 `chmod +x goui-demo-v0.8.4-linux-amd64`，再启动程序。
+Linux 下载后先执行 `chmod +x goui-demo-v0.8.5-linux-amd64`，再启动程序。
 macOS 解压后打开 `GOUI Demo.app`，已使用 Developer ID 签名并通过 Apple 公证。
 
 ## 为什么选择 GOUI？
@@ -124,12 +124,12 @@ Linux平台下的运行时数据参考(RSS 包含驻留的共享库页面，PSS 
 | 分类 | 已支持能力 |
 | --- | --- |
 | 声明式 UI | 状态与属性绑定、局部依赖追踪和子树更新、View 组合、通用修饰、自定义 Widget／View。 |
-| 基础控件 | 按钮与连排按钮组、图片／图标、复选／单选／按钮式选择及分组、Switch、DropDown、可组合设置／操作条目 ListRow 及连接行分组、长条／圆形进度指示。 |
+| 基础控件 | 按钮与连排按钮组、图片／图标、复选／单选／按钮式选择及分组、Switch、Slider、DropDown、可组合设置／操作条目 ListRow 及连接行分组、长条／圆形进度指示。 |
 | 文本 | 格式化与可选择的 Label；Unicode 单行／多行编辑、窗口原生 IME、选词与三击逻辑行拖选、剪贴板、撤销／重做、占位提示、自定义遮蔽、末字素短暂显露和可组合输入过滤。 |
 | 布局 | 约束式横纵线性盒、换行布局、Fixed 定位、基线对齐、四边 Padding、滚动、SplitView、Overlay、参与布局的子树缩放及可选安全区域几何退让。 |
 | 数据视图 | 虚拟化列表及列表／表格／树按需分页；具备视口行区域、局部行样式和连续选区背景的树；具备可编辑单元格、独立伸展／收缩分配、稳定手动列宽、排序、自有样式部件及独立单元格／滚动槽／视口边框的表格。 |
 | 多标签工作区 | 关闭请求与右键菜单、拖动排序、缩小与溢出滚动、跨窗口移交、拖出创建窗口。 |
-| 菜单与覆盖内容 | 自适应菜单栏、级联子菜单、菜单按钮及分组联动、共享 Command 与实时启用和勾选状态、独立快捷键文本列、右键菜单、Popover、Tooltip、模态输入边界、窗口内 Dialog 和 Toast。 |
+| 菜单与覆盖内容 | 自适应菜单栏、级联子菜单、菜单按钮及分组联动、共享 Command 与实时启用和勾选状态、独立快捷键文本列、右键菜单、原生与窗口内 Popover、Tooltip、模态输入边界、窗口内 Dialog 和 Toast。 |
 | 输入交互 | 快捷键、Tab 导航与键盘焦点提示、携带即时连续按下次数的类型化控制器回调、触摸和多指组合变换、手势竞争、连续滚动与触摸惯性，以及应用内和跨应用拖放。 |
 | 绘图与外观 | Software／OpenGL／Direct2D、HiDPI、变换、裁剪与路径擦除、透明、独立四角圆角、统一宽度与颜色的可选择边框、盒形阴影、SVG 与样式化图标、自定义绘制、DrawingArea 直接绘图及控件离屏渲染。 |
 | 主题与本地化 | Basic 兜底与 Modern 主题、亮暗模式、主题色和语义色、样式作用域、系统设置、本地化资源及八语言内置文案。 |
@@ -139,19 +139,18 @@ Linux平台下的运行时数据参考(RSS 包含驻留的共享库页面，PSS 
 核心控件位于 `gui`，声明式绑定位于 `ui`；配套控件位于 `widgets`，对应绑定位于
 `widgets/ui`。
 
-### v0.8.4 更新
+### v0.8.5 更新
 
-- **像素对齐：** 明确 Auto／None／Prefer 模式、`GOUI_PIXEL_SNAP=auto|custom|none` 和 Icon／Image 局部策略；布局、滚动和动画继续保留连续 DIP。
-- **自定义绘图：** DrawingArea 直接使用当前控件 Painter，应用自行管理缓存；修正视口定位、嵌套裁剪、文字原点和 Direct2D 曲线精度。
-- **布局：** Zoom 在布局、绘制、输入和语义边界中统一缩放子树；ContentBox 按选边处理移动安全区域，修正虚拟列表尺寸并减少 SplitView 的重复测量。
-- **文本与诊断：** Label 的文本期望宽高向上取整到 DIP，实际分配仍保持连续；Diagnostic HUD 首行显示 FPS，名称和值分别对齐。
+- **控件与浮层**　新增标准和填充式滑块、原生和窗口内浮层、锚点跟随开关与对话框遮罩动画。
+- **文字排版**　支持私有字体、有序字体回退及可选的 GoText 排版器，改进从右向左书写的段落对齐。
+- **移动编辑**　支持原生输入法、选区手柄、实体键盘、剪贴板和输入面板状态查询，ContentBox 可避让键盘。
+- **绘制与交互**　控件可独立设置自身和子树的裁剪、声明绘制边界、调整触摸惯性。手势旋转统一使用顺时针角度。
 
-Demo **0.8.4 / build 1** 保留九页导航和八种语言。升级前请阅读
-[v0.8.4 迁移说明](ReleaseV084.md)，特别是 DrawingArea 和自定义 Painter 实现。
-移动端继续属于实验性支持；移动 Popover、Back 输入和完整原生 IME 不在本版支持范围内。
+Demo **0.8.5 / build 1** 保留九页导航和八种语言。Surface 创建、Popover 定位与关闭、
+旋转单位和自定义后端的变化见 [v0.8.5 迁移说明](ReleaseV085.md)。
 
 计划在 **v0.9.0** 将逻辑 DIP 与共享几何从 float32 直接迁移为 **float64**，涉及
-公共数值 API 类型变更。v0.8.4 仍使用 float32，详见
+公共数值 API 类型变更。v0.8.5 仍使用 float32，详见
 [迁移计划](HiDPI.md#float64-dip-v090)。
 
 ## 快速上手
@@ -255,10 +254,10 @@ CGO_ENABLED=0 go run ./cmd/goui build -config example/demo/goui.toml -ldflags="-
 
 ### 移动端支持
 
-Android 与 iOS 支持正在开发。源码已包含原生宿主、绘制、排版、应用构建、基础触摸与
-组合手势、滚动和系统设置；默认 OpenGL ES，Software 可显式指定或在初始化失败时降级。
-原生 IME、文本选择手柄与安全区域仍在推进，不承诺完整的移动文本编辑体验。
-目前以桌面应用为主要使用场景。
+Android 与 iOS 仍属实验性支持。源码已包含原生宿主、绘制、排版、应用构建、
+触摸手势、滚动、系统设置、安全区域、窗口内浮层、系统剪贴板、原生输入法与键盘避让。
+默认使用 OpenGL ES，可显式选择 Software，或在初始化失败时回退到 Software。
+本次下载提供桌面版 Demo。
 
 ## 环境变量
 
@@ -345,7 +344,7 @@ platform  原生窗口、事件循环、输入、绘图与文字排版
 
 ## 后续路线
 
-- 移动端文本输入、屏幕安全区域，并优化触摸使用体验。
+- 扩大移动端输入场景的覆盖范围，优化触摸使用体验。
 - 适配更多架构、窗口系统与绘制后端。
 - 增加更多用途控件与可复用应用组件。
 - 持续优化性能和内存占用。
