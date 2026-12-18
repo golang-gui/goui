@@ -38,6 +38,10 @@ func (*Platform) NewInputMethod(window common.Window) (common.InputMethod, error
 func (im *inputMethod) detach() {
 	v := im.view
 	im.view = ui.UIView{}
+	releaseInputView(v)
+}
+
+func releaseInputView(v ui.UIView) {
 	if v.Valid() {
 		if v.IsFirstResponder() {
 			v.ResignFirstResponder()
@@ -55,12 +59,20 @@ func (im *inputMethod) SetClient(client *common.InputMethodClient) {
 	if client == nil {
 		im.requested = false
 	}
-	im.detach()
-	// Keyboard navigation can bind an editor without a touch. UIKit needs
-	// a text responder before the next hardware keystroke arrives.
-	if client != nil && im.input.Client == client && im.window != nil && (im.requested || im.window.dispatchingKeyDown) {
+	// Navigation by hardware keyboard needs a responder before the next key.
+	im.replaceView(client != nil && (im.requested || im.window.dispatchingKeyDown))
+}
+
+// Invalidate callbacks from the old editor first. Let UIKit transfer first
+// responder directly to the new view before taking the old one off screen.
+// Each binding keeps its own text ranges, tokenizer and secure input traits.
+func (im *inputMethod) replaceView(activate bool) {
+	previous := im.view
+	im.view = ui.UIView{}
+	if activate {
 		_ = im.activate()
 	}
+	releaseInputView(previous)
 }
 
 func (w *Window) ShowInputPanel() error {
@@ -130,10 +142,7 @@ func (im *inputMethod) Update(changes common.InputMethodChanges) {
 	}
 	if changes&common.InputMethodConfigChanged != 0 {
 		im.generation++
-		im.detach()
-		if im.requested {
-			_ = im.activate()
-		}
+		im.replaceView(im.requested)
 		return
 	}
 	im.view.NotifyInput(changes&common.InputMethodTextChanged != 0, changes&common.InputMethodSelectionChanged != 0)
