@@ -183,16 +183,18 @@ const (
 	TextRightToLeft
 )
 
-// TextAlignment controls horizontal paragraph alignment in the layout box.
+// TextAlignment positions lines in the layout box. Its start and end edges
+// follow the layout direction (currently left to right), independently of
+// the text direction within each paragraph.
 type TextAlignment int
 
 const (
-	// TextAlignBegin aligns text to the beginning edge of the paragraph.
+	// TextAlignBegin aligns text to the start edge of the layout box.
 	TextAlignBegin TextAlignment = iota
-	// TextAlignEnd aligns text to the ending edge of the paragraph.
+	// TextAlignEnd aligns text to the end edge of the layout box.
 	TextAlignEnd
 	// TextAlignCenter centers text within the layout width.
 	TextAlignCenter
-	// TextAlignFill expands eligible lines toward both layout edges.
+	// TextAlignFill expands eligible lines to both edges and otherwise uses Begin.
 	TextAlignFill
 )

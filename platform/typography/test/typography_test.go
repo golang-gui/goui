@@ -40,6 +40,83 @@ func newTestContext(t *testing.T) typography.Context {
 }
 
 func TestTypography(t *testing.T) {
+	// 当前布局起始边固定在左侧。RTL 只改变行内顺序，软换行与硬分段都沿用同一对齐框。
+	t.Run("LayoutAlignment", func(t *testing.T) {
+		ctx := newTestContext(t)
+		const width = 320
+		const text = "אבג\nabc\nאבג 123"
+		l, err := ctx.NewTextLayout(text, typography.TextFormat{Font: typography.FontInfo{Size: 12}}, width, 200)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Destroy()
+		for _, wrap := range []typography.WrapMode{typography.WrapNone, typography.WrapWordChar} {
+			l.SetWrapMode(wrap)
+			for _, align := range []typography.TextAlignment{typography.TextAlignBegin, typography.TextAlignEnd, typography.TextAlignCenter, typography.TextAlignFill} {
+				l.SetTextAlignment(align)
+				lines, cs := l.MeasureMetrics()
+				if len(lines) != 3 || len(cs) < 3 || cs[0].Direction != typography.TextRightToLeft || cs[0].X <= cs[1].X {
+					t.Fatalf("RTL 行内排列错误 %v %v", lines, cs)
+				}
+				for _, line := range lines {
+					var want float32
+					switch align {
+					case typography.TextAlignEnd:
+						want = width - line.Width
+					case typography.TextAlignCenter:
+						want = (width - line.Width) / 2
+					}
+					// 原生排版器可能把起点取整到相邻的整 DIP。
+					if math.Abs(float64(line.X-want)) > .5 {
+						t.Fatalf("换行 %v 对齐 %v 行首 %d 的 X=%g，期望 %g", wrap, align, line.Start, line.X, want)
+					}
+				}
+				if cs[2].X != lines[0].X {
+					t.Fatalf("RTL 最左交互单元 %g 与行起点 %g 不一致", cs[2].X, lines[0].X)
+				}
+			}
+		}
+	})
+
+	t.Run("Bidi", func(t *testing.T) {
+		ctx := newTestContext(t)
+		// 两段希伯来文包围数字，逻辑顺序与视觉顺序不同。各后端的
+		// 字体、字宽可以不同，但数字仍应从左向右，两侧单词应交换位置。
+		const text = "abc אבג 123 דהו xyz"
+		l, err := ctx.NewTextLayout(text, typography.TextFormat{WrapMode: typography.WrapWordChar}, 800, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Destroy()
+		lines, cs := l.MeasureMetrics()
+		if len(lines) != 1 {
+			t.Fatalf("意外换行 %v", lines)
+		}
+		x := func(r rune) float32 {
+			for _, c := range cs {
+				if text[c.Start:c.Start+c.Length] == string(r) {
+					return c.X
+				}
+			}
+			t.Fatalf("未找到 %c 的交互单元 %v", r, cs)
+			return 0
+		}
+		last := x('a')
+		for _, r := range "bcוהד123גבאxyz" {
+			pos := x(r)
+			if pos <= last {
+				t.Fatalf("嵌套方向排列错误，%c 的横坐标 %v 应大于 %v，%v", r, pos, last, cs)
+			}
+			last = pos
+		}
+		l.SetSize(35, 100)
+		l.MeasureMetrics()
+		l.SetSize(800, 100)
+		reflow, after := l.MeasureMetrics()
+		if !reflect.DeepEqual(lines, reflow) || !reflect.DeepEqual(cs, after) {
+			t.Fatal("宽度往返后双向排版改变")
+		}
+	})
 
 	red := graphics.RGB(180, 0, 0)
 	green := graphics.RGB(0, 180, 0)
