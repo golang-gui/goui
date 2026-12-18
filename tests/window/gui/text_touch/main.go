@@ -20,7 +20,12 @@
 // 按 Tab 切换焦点，在第二框输入 acxvzy，应原样显示。主修饰键+A 后按退格应清空。
 // 切换俄语等非拉丁布局，普通按键应输入当前布局文字。用主修饰键与 S 对应键时，
 // 若系统将组合交给应用，计数应再增加一次，不应插入字符。长按不应连续触发。
-// 本例只验收输入，键盘可能遮挡底部内容，先收起键盘再使用底部按钮。
+// 面板状态显示在第二行。普通停靠键盘显示时底部遮挡应大于零，若系统已经缩小
+// 客户区则只报告剩余遮挡。旋转或更换键盘后再次核对。浮动键盘可只报告矩形，
+// 平台没有提供范围时显示未知。收起后底部应为零，Android 10 可能只能报告未知。
+// 键盘收起时点多行区靠下的一行，键盘展开后光标应仍在可见区。上下滚动表单，
+// 松手后不能自动跳回。再次输入时应重新显露光标。切换前两框时键盘应保持展开，
+// 切换密码框允许系统调整键盘高度，正文底部不应额外扣除导航栏高度。
 // 移动端点“写入样例”再点“核对样例”，状态应显示 PASS，两端均检查含零字节的私有格式。
 // Android 可用不同应用 ID 安装两份。第一份写入后切到第二份核对，预期同样通过。
 // 可在核对前用 adb shell am kill <第一份包名> 回收后台进程，验证系统可重新启动 Provider。
@@ -70,10 +75,10 @@ func main() {
 		box.SetPadding(geometry.UniformInsets(16))
 		box.SetSpacing(10)
 		box.SetCrossAlign(layout.CrossStretch)
-		root.SetChild(box)
 		title := gui.NewLabel("GOUI   /   触摸文本编辑")
 		box.AddChild(title)
-		box.AddChild(gui.NewLabel("轻点后拖动水滴，长按选词"))
+		hint := gui.NewLabel("轻点后拖动水滴，长按选词")
+		box.AddChild(hint)
 		field := func() *gui.TextInput {
 			v := gui.NewTextInput()
 			v.SetMinSize(geometry.Size{Height: 46})
@@ -90,7 +95,6 @@ func main() {
 		scroll.SetStyleName("text-view")
 		scroll.SetDirection(gui.ScrollVertical)
 		scroll.SetChild(view)
-		scroll.SetMainWeight(1)
 		box.AddChild(scroll)
 		status := gui.NewLabel("")
 		box.AddChild(status)
@@ -104,6 +108,35 @@ func main() {
 		reset.SetMinSize(geometry.Size{Height: 44})
 		reset.ConnectClicked(func() { host.SetFocusedWidget(nil); restore(input, empty, read, secret, view, status) })
 		if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+			// 内层滚动文档，外层滚动表单。键盘压缩视口后仍可访问所有字段。
+			scroll.SetMinSize(geometry.Size{Height: 180})
+			scroll.SetMaxSize(geometry.Size{Height: 180})
+			form := gui.NewScrollView()
+			form.SetDirection(gui.ScrollVertical)
+			form.SetChild(box)
+			root.SetChild(form)
+			panel := host.InputPanel()
+			updatePanel := func() {
+				state, err := panel.State()
+				if err != nil {
+					hint.SetText("面板状态不可用")
+					return
+				}
+				visibility := "未知"
+				switch state.Visibility {
+				case gui.InputPanelHidden:
+					visibility = "隐藏"
+				case gui.InputPanelVisible:
+					visibility = "显示"
+				}
+				area := "未知"
+				if state.OccludedRects != nil {
+					area = fmt.Sprintf("%d 块", len(state.OccludedRects))
+				}
+				hint.SetText(fmt.Sprintf("面板%s  底部 %.1f DIP  范围%s", visibility, state.Insets.Bottom, area))
+			}
+			panel.ConnectChanged(updatePanel)
+			updatePanel()
 			gesture := gui.KeyGesture{Key: gui.KeyS, Modifiers: gui.ModPrimary}
 			shortcut := gui.NewShortcut(gesture)
 			count := 0
@@ -114,6 +147,8 @@ func main() {
 			host.Shortcuts().AddShortcut(shortcut)
 			box.AddChild(clipboardRow(app.Clipboard(), reset, status))
 		} else {
+			root.SetChild(box)
+			scroll.SetMainWeight(1)
 			box.AddChild(reset)
 		}
 		restore(input, empty, read, secret, view, status)
