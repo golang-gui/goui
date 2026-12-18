@@ -94,6 +94,13 @@ WrapWordChar、开始/结束/居中/两端对齐、TTF/TTC 族匹配及原生 fa
 Bitmap/Canvas 均按布局独立。更换/销毁 Bitmap 前先解除 Canvas 绑定并 recycle；
 Typeface/Font 没有这里使用的显式释放接口，移除强引用后的最终释放由系统管理。
 
+`TextAlignBegin` 和 `TextAlignEnd` 跟随布局框。每个硬段落使用与 StaticLayout
+一致的 `FIRSTSTRONG_LTR` 解析方向。LTR 段落依次使用 `ALIGN_NORMAL` 和
+`ALIGN_OPPOSITE`，RTL 段落交换这两个值，居中保持不变。`TextAlignFill`
+沿用 Begin 作为基础对齐。分数宽度补偿只取决于布局对齐，应用于绘制和交互度量。
+参考 Android 15 的 [Layout.java](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/core/java/android/text/Layout.java)，
+不调用隐藏的 ALIGN_LEFT／ALIGN_RIGHT。
+
 Tab 只生成实际需要的原生 stop，不按窗口最大宽度铺设成千上万个 span。对齐
 后的距离从本行实际原点计算，不把居中/靠右的位移计入 Tab 间隔。
 
