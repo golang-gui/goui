@@ -69,6 +69,11 @@ func (s *Source) Focused(value bool) {
 	s.window.loop.Deliver(func() { s.window.emit(events.FocusEvent{Focused: value}) })
 }
 
+// InputPanelChanged reports an updated window observation, not an input action.
+func (s *Source) InputPanelChanged() {
+	s.window.loop.Deliver(func() { s.window.emit(events.InputPanelEvent{}) })
+}
+
 // SafeAreaChanged invalidates an observation owned by the platform adapter.
 // It adds no safe-area capability to the shared logical Window.
 func (s *Source) SafeAreaChanged() {

@@ -66,6 +66,10 @@ type (
 	EditMenu           = common.EditMenu
 	MenuItem           = common.MenuItem
 	MenuShortcut       = common.MenuShortcut
+
+	WindowInputPanel     = common.WindowInputPanel
+	InputPanelState      = common.InputPanelState
+	InputPanelVisibility = common.InputPanelVisibility
 )
 
 type (
@@ -130,6 +134,10 @@ const (
 
 	ColorSchemeLight = common.ColorSchemeLight
 	ColorSchemeDark  = common.ColorSchemeDark
+
+	InputPanelUnknown = common.InputPanelUnknown
+	InputPanelHidden  = common.InputPanelHidden
+	InputPanelVisible = common.InputPanelVisible
 
 	InputMethodCommit            = common.InputMethodCommit
 	InputMethodReplace           = common.InputMethodReplace

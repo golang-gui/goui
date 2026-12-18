@@ -21,6 +21,13 @@ type WindowMoveEvent struct{}
 func (WindowMoveEvent) Type() EventType { return WindowMove }
 func (WindowMoveEvent) isEvent()        {}
 
+// InputPanelEvent invalidates the input panel observation. Query the
+// window for its latest state, including availability.
+type InputPanelEvent struct{}
+
+func (InputPanelEvent) Type() EventType { return InputPanel }
+func (InputPanelEvent) isEvent()        {}
+
 // SafeAreaEvent reports that a WindowSafeArea observation may have changed.
 // Query the capability for the current result, including availability. Native
 // observations are updated before delivery; notifications may be coalesced.

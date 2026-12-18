@@ -8,11 +8,77 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/platform/common"
 	"github.com/golang-gui/goui/platform/events"
 )
 
 type testWindowHost struct{ closed int }
+
+func TestInputPanelObservations(t *testing.T) {
+	var p InputPanel
+	if _, err := p.State(); err != common.ErrUnavailable {
+		t.Fatal("未观察到面板时不应报告隐藏")
+	}
+	state := common.InputPanelState{Visibility: common.InputPanelVisible}
+	if !p.Update(state, nil) || p.Update(state, nil) {
+		t.Fatal("初次观察或去重错误")
+	}
+	state.OccludedRects = []geometry.Rectangle{}
+	if !p.Update(state, nil) {
+		t.Fatal("范围未知与已知无遮挡必须区分")
+	}
+	if got, err := p.State(); err != nil || got.OccludedRects == nil {
+		t.Fatal("空范围快照变为未知")
+	}
+	state.OccludedRects = []geometry.Rectangle{geometry.Rect(20, 30, 40, 50)}
+	if !p.Update(state, nil) || p.Update(state, nil) {
+		t.Fatal("矩形变化通知错误")
+	}
+	got, _ := p.State()
+	got.OccludedRects[0].X = 99
+	next, _ := p.State()
+	if next.OccludedRects[0].X != 20 {
+		t.Fatal("调用者修改了后续快照")
+	}
+	state.Insets.Bottom = 10
+	if !p.Update(state, nil) {
+		t.Fatal("边缘变化未通知")
+	}
+	if !p.Update(state, common.ErrUnavailable) || p.Update(state, common.ErrUnavailable) {
+		t.Fatal("失效应只通知一次")
+	}
+	if got, err := p.State(); err != common.ErrUnavailable || got.OccludedRects != nil {
+		t.Fatal("失效后仍返回旧范围")
+	}
+	if !p.Update(state, nil) {
+		t.Fatal("恢复后未通知")
+	}
+}
+
+func TestInputPanelNotification(t *testing.T) {
+	loop := newTestEventLoop(t)
+	defer loop.Destroy()
+	count := 0
+	w, err := NewWindow(loop, func(event events.Event) {
+		if _, ok := event.(events.InputPanelEvent); ok {
+			count++
+		}
+	}, &testWindowHost{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loop.Post(func() {
+		w.Source().InputPanelChanged()
+		w.Destroy()
+		w.Source().InputPanelChanged()
+		loop.Quit()
+	})
+	loop.Run()
+	if count != 1 {
+		t.Fatalf("面板通知依赖绘制目标或销毁后仍交付：%d", count)
+	}
+}
 
 func TestSafeAreaNotificationWithoutDrawingTarget(t *testing.T) {
 	loop := newTestEventLoop(t)
