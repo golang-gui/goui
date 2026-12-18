@@ -2403,6 +2403,7 @@ func TestTouchToolbarCommands(t *testing.T) {
 func clippedTextDrag(t *testing.T, top, offset, scale float32) (*window, *timerTestQueue, *TextView, *ScrollView, *ScrollView, geometry.Point) {
 	t.Helper()
 	w, _, q := touchEditorFixture(t)
+	w.inputMethod = &shortcutIMEProbe{}
 	v := NewTextView()
 	v.SetModel(NewTextModel(strings.Repeat("row\n", 100)))
 	outer, inner := NewScrollView(), NewScrollView()
@@ -2442,6 +2443,29 @@ func clippedTextDrag(t *testing.T, top, offset, scale float32) (*window, *timerT
 		t.Fatalf("拖动未开始，%v", p)
 	}
 	return w, q, v, inner, outer, p
+}
+
+func TestTextEditorTouchDragComposingRegion(t *testing.T) {
+	w, q, v, inner, _, p := clippedTextDrag(t, 50, 200, 1)
+	touchInput(t, w, 2, events.PointerMove, p.X, 139)
+	mark := func() bool {
+		start := v.Selection().Caret / 4 * 4
+		return w.imClient.Apply(platform.InputMethodResult{Kind: platform.InputMethodMark, Start: start, End: start + 3})
+	}
+	// Android 键盘在光标跨行后尝试标记光标处的已有单词。
+	before := v.Selection()
+	if mark() || v.Selection() != before || v.touch == nil || v.touch.drag == nil || v.scrollFrame == nil {
+		t.Fatal("标记已有单词打断了手柄拖动")
+	}
+	q.advance(40 * time.Millisecond)
+	w.paint()
+	if inner.ScrollY() <= 200 {
+		t.Fatal("键盘标记后未继续滚动")
+	}
+	touchInput(t, w, 2, events.PointerUp, p.X, 139)
+	if !mark() || w.imClient.State().ComposingStart < 0 {
+		t.Fatal("释放后键盘不能重新标记单词")
+	}
 }
 
 func TestTextEditorTouchDragSpeed(t *testing.T) {
