@@ -422,20 +422,24 @@ func (sv *ScrollView) disconnectReveal() {
 	sv.cancelReveal()
 }
 
-func (sv *ScrollView) cancelPanelReveal() {
+func (sv *ScrollView) cancelImplicitReveal() {
 	// A later scroll intent also supersedes a pending panel reveal, even
 	// when the requested position already equals the current offset.
-	host := surfaceCore(sv.Root())
-	if host == nil || !host.panelVisible && host.panelReveal.client == nil {
+	root, ok := sv.Root().(interface{ rootState() *rootBase })
+	if !ok || sv.content == nil {
 		return
 	}
-	if sv.content != nil && sv.isDescendant(host.focusedWidget, sv.content) {
+	host := root.rootState()
+	if sv.isDescendant(host.focusedWidget, sv.content) {
 		host.panelReveal.cancel()
+		if editor, ok := host.focusedWidget.(interface{ cancelDragScroll() }); ok {
+			editor.cancelDragScroll()
+		}
 	}
 }
 
 func (sv *ScrollView) cancelReveal() {
-	sv.cancelPanelReveal()
+	sv.cancelImplicitReveal()
 	sv.scrollIntent++
 	sv.revealPending = false
 }
@@ -450,7 +454,7 @@ func (sv *ScrollView) ScrollIntoView(rect geometry.Rectangle) {
 	if !sv.validReveal(rect) {
 		return
 	}
-	sv.cancelPanelReveal()
+	sv.cancelImplicitReveal()
 	sv.queueReveal(rect, false)
 }
 

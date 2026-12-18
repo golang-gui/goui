@@ -104,6 +104,11 @@ func (r *panelRevealRequest) cancel() {
 }
 
 func (w *surfaceBase) canRevealPanelFocus() bool {
+	if w.activeIM != nil {
+		if editor := w.activeIM.contextIdentity().editor; editor != nil && editor.input.touchDrag != nil {
+			return false
+		}
+	}
 	return w.Focused() && w.Visible() && !w.inputBlocked && w.imMethod() != nil &&
 		w.focusedWidget != nil && w.imWidget == w.focusedWidget && focusEligible(w.focusedWidget)
 }
@@ -222,7 +227,7 @@ func (w *surfaceBase) editorBounds(target Widget, viewport geometry.Rectangle) (
 	// Leave room for the insertion handle when the viewport can fit it.
 	// A short viewport still prioritizes the insertion line itself.
 	if editor.touch != nil {
-		drop := handleSize / 2 * anchorPopoverScale(target)
+		drop := handleDrop * anchorPopoverScale(target)
 		if rect.Height+drop <= viewport.Height {
 			rect.Height += drop
 		}
