@@ -451,14 +451,28 @@ func verifyBackend(directory string) backendResult {
 					lines, _ := t.MeasureMetrics()
 					line := lines[0]
 					want := float32(0)
-					rtl := text == "אבג"
 					if align == typography.TextAlignCenter {
 						want = (100.375 - line.Width) / 2
-					} else if (align == typography.TextAlignBegin && rtl) || (align == typography.TextAlignEnd && !rtl) {
+					} else if align == typography.TextAlignEnd {
 						want = 100.375 - line.Width
 					}
 					result.check("fractional-alignment", len(lines) == 1 && math.Abs(float64(line.X-want)) < .02, fmt.Sprintf("%s %d got=%g want=%g", text, align, line.X, want))
 					t.Destroy()
+				}
+			}
+			// 双向排列按段落解析，起止边始终按布局框计算。Android 原生单位是 1/64 DIP。
+			mixed := create("אבג\nABC\nאבג 123", 240.375)
+			defer mixed.Destroy()
+			for _, align := range []typography.TextAlignment{typography.TextAlignBegin, typography.TextAlignEnd, typography.TextAlignFill} {
+				mixed.SetTextAlignment(align)
+				lines, cs := mixed.MeasureMetrics()
+				result.check("mixed-direction", len(lines) == 3 && len(cs) >= 3 && cs[0].Direction == typography.TextRightToLeft && cs[0].X > cs[1].X, cs)
+				for _, line := range lines {
+					var want float32
+					if align == typography.TextAlignEnd {
+						want = 240.375 - line.Width
+					}
+					result.check("mixed-alignment", math.Abs(float64(line.X-want)) < .02, line)
 				}
 			}
 			f := format

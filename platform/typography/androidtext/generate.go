@@ -41,6 +41,7 @@ public final class LayoutEngine {
     static final class Paragraph {
         int start,end,separator;
         float x,y;
+        boolean rtl;
         StaticLayout layout;
     }
 
@@ -75,7 +76,10 @@ public final class LayoutEngine {
         if(!Float.isFinite(nativeWidth) || (double)nativeWidth>Integer.MAX_VALUE)
             throw new IllegalArgumentException("Layout width exceeds native coordinate range");
         int integerWidth=Math.max(1,(int)Math.floor(nativeWidth));
-        Layout.Alignment align=alignment==1?Layout.Alignment.ALIGN_OPPOSITE:alignment==2?Layout.Alignment.ALIGN_CENTER:Layout.Alignment.ALIGN_NORMAL;
+        // ALIGN_NORMAL follows the paragraph. Begin and End follow the layout box.
+        boolean opposite=(alignment==1)!=p.rtl;
+        Layout.Alignment align=alignment==2?Layout.Alignment.ALIGN_CENTER:
+            opposite?Layout.Alignment.ALIGN_OPPOSITE:Layout.Alignment.ALIGN_NORMAL;
         return StaticLayout.Builder.obtain(text,p.start,p.end,paint,integerWidth).setIncludePad(false)
             .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR).setAlignment(align)
             .setUseLineSpacingFromFallbacks(true).setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
@@ -98,7 +102,9 @@ public final class LayoutEngine {
         for(int start=0;;){
             int end=original.indexOf('\n',start);int separator=end<0?0:1;if(end<0)end=original.length();
             if(separator!=0 && end>start && original.charAt(end-1)=='\r'){end--;separator++;}
-            Paragraph p=new Paragraph();p.start=start;p.end=end;p.separator=separator;paragraphs.add(p);
+            Paragraph p=new Paragraph();p.start=start;p.end=end;p.separator=separator;
+            p.rtl=TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(original,start,end-start);
+            paragraphs.add(p);
             if(separator==0)break;start=end+separator;
         }
         for(TabStopSpan span:text.getSpans(0,text.length(),TabStopSpan.class))text.removeSpan(span);
@@ -145,8 +151,9 @@ public final class LayoutEngine {
         }
         float y=0;
         for(Paragraph p:paragraphs){
-            float delta=width-p.layout.getWidth();boolean rtl=p.layout.getParagraphDirection(0)==Layout.DIR_RIGHT_TO_LEFT;
-            p.x=alignment==2?delta/2:alignment==1?(rtl?0:delta):(rtl?delta:0);p.y=y;y+=p.layout.getHeight();
+            float delta=width-p.layout.getWidth();
+            p.x=alignment==2?delta/2:alignment==1?delta:0;
+            p.y=y;y+=p.layout.getHeight();
         }
         dirty=false;
     }

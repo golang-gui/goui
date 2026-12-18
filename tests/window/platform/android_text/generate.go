@@ -33,7 +33,10 @@ final class BackendReference {
         for(int k=0;k<texts.length;k++){
             String text=texts[k];TextPaint paint=new TextPaint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG|Paint.LINEAR_TEXT_FLAG);
             paint.setTypeface(Typeface.createFromFile(new File(dir,"regular.ttf")));paint.setTextSize(24*64);paint.setColor(0xff000000);
+            // 样本中只有阿拉伯文以 RTL 开始，使用相反边让它与另外三个样本同样靠左。
+            Layout.Alignment left=text.equals(texts[2])?Layout.Alignment.ALIGN_OPPOSITE:Layout.Alignment.ALIGN_NORMAL;
             StaticLayout layout=StaticLayout.Builder.obtain(text,0,text.length(),paint,220*64).setIncludePad(false)
+                .setAlignment(left)
                 .setUseLineSpacingFromFallbacks(true).setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
                 .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE).build();
             JSONArray lines=new JSONArray(),carets=new JSONArray(),rasters=new JSONArray();
