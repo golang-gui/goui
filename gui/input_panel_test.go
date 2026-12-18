@@ -2,9 +2,11 @@ package gui
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/golang-gui/goui/core/geometry"
+	"github.com/golang-gui/goui/layout"
 	"github.com/golang-gui/goui/platform"
 	"github.com/golang-gui/goui/platform/events"
 )
@@ -125,4 +127,143 @@ func TestContentBoxInputPanelEdges(t *testing.T) {
 	check(native.area)
 	native.state = InputPanelState{Visibility: InputPanelHidden}
 	check(native.area)
+}
+
+func TestInputPanelScrollAndFocus(t *testing.T) {
+	setTestApplication(t, &contractTypography{})
+	native := &panelTestWindow{}
+	root := NewContentBox()
+	sv := NewScrollView()
+	sv.SetDirection(ScrollVertical)
+	form := NewLinearBox(layout.DirectionVertical)
+	form.SetCrossAlign(layout.CrossStretch)
+	var fields []*TextInput
+	for range 12 {
+		field := NewTextInput()
+		field.SetMinSize(geometry.Size{Height: 50})
+		form.AddChild(field)
+		fields = append(fields, field)
+	}
+	sv.SetChild(form)
+	root.SetChild(sv)
+	h := contentHost(t, native, root, geometry.Size{Width: 320, Height: 400})
+	h.inputMethod = &shortcutIMEProbe{}
+	h.layoutFrame(root)
+	h.SetFocusedWidget(fields[6])
+	original := h.imClient
+	native.state = InputPanelState{Visibility: InputPanelVisible, Insets: geometry.Insets{Bottom: 200}, OccludedRects: []geometry.Rectangle{geometry.Rect(0, 200, 320, 200)}}
+	mustDispatch(t, h, events.InputPanelEvent{})
+	if sv.ScrollY() != 0 {
+		t.Fatal("不应在分发面板事件时使用旧视口滚动")
+	}
+	check := func(offset float32) {
+		t.Helper()
+		h.layoutFrame(root)
+		if sv.ScrollY() != offset {
+			t.Fatalf("偏移 %g，预期 %g，视口 %v，焦点框 %v", sv.ScrollY(), offset, sv.Rect(), h.FocusedWidget().Snapshot().Bounds)
+		}
+	}
+	check(150)
+	h.SetFocusedWidget(fields[9])
+	check(300)
+	if original.Apply(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "old"}) || fields[9].Text() != "" || native.hides != 0 || native.shows != 0 {
+		t.Fatal("切换输入框不应接收旧绑定提交或显隐面板")
+	}
+	h.SetFocusedWidget(fields[1])
+	check(50)
+	h.SetFocusedWidget(fields[9])
+	sv.SetScrollY(0)
+	check(0)
+	h.RequestLayout()
+	check(0)
+	if !h.imClient.Apply(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "x"}) {
+		t.Fatal("输入失败")
+	}
+	check(300)
+	native.state = InputPanelState{Visibility: InputPanelHidden}
+	mustDispatch(t, h, events.InputPanelEvent{})
+	check(200) // 只钳制到新的最大范围，不恢复为零。
+	if h.FocusedWidget() != fields[9] || fields[9].Text() != "x" {
+		t.Fatal("收起面板改变了编辑状态")
+	}
+	// 浮动面板不改变视口，实际被遮挡时就近显露。
+	sv.SetScrollY(100)
+	h.SetFocusedWidget(fields[5])
+	native.state = InputPanelState{Visibility: InputPanelVisible, OccludedRects: []geometry.Rectangle{geometry.Rect(0, 180, 200, 100)}}
+	mustDispatch(t, h, events.InputPanelEvent{})
+	check(120)
+	if sv.Rect().Height != 400 {
+		t.Fatal("浮动面板不应压缩正文")
+	}
+}
+
+func TestInputPanelRevealsTextViewCaret(t *testing.T) {
+	setTestApplication(t, &contractTypography{})
+	native := &panelTestWindow{}
+	root, sv, view := NewContentBox(), NewScrollView(), NewTextView()
+	sv.SetDirection(ScrollVertical)
+	view.SetModel(NewTextModel(strings.Repeat("x\n", 50)))
+	sv.SetChild(view)
+	root.SetChild(sv)
+	h := contentHost(t, native, root, geometry.Size{Width: 320, Height: 400})
+	h.inputMethod = &shortcutIMEProbe{}
+	h.layoutFrame(root)
+	h.SetFocusedWidget(view)
+	view.SetSelection(TextSelection{Anchor: 28, Caret: 28})
+	h.layoutFrame(root)
+	before, ok := h.imClient.CaretRect(28)
+	if !ok || before.Y < 200 || before.Y+before.Height > 400 {
+		t.Fatalf("初始光标位置错误 %v", before)
+	}
+	native.state = InputPanelState{Visibility: InputPanelVisible, Insets: geometry.Insets{Bottom: 200}}
+	mustDispatch(t, h, events.InputPanelEvent{})
+	h.layoutFrame(root)
+	after, ok := h.imClient.CaretRect(28)
+	if !ok || after.Y < 0 || after.Y+after.Height > 200 || sv.ScrollY() <= 0 {
+		t.Fatalf("缩小视口后光标仍被遮挡 %v，偏移 %g", after, sv.ScrollY())
+	}
+}
+
+func TestInputPanelNestedZoomReveal(t *testing.T) {
+	setTestApplication(t, &contractTypography{})
+	native := &panelTestWindow{}
+	root, zoom, outer, inner := NewContentBox(), NewZoom(), NewScrollView(), NewScrollView()
+	zoom.SetScale(2)
+	root.SetChild(zoom)
+	zoom.SetChild(outer)
+	outer.SetDirection(ScrollVertical)
+	inner.SetDirection(ScrollVertical)
+	inner.SetMinSize(geometry.Size{Width: 140, Height: 100})
+	inner.SetMaxSize(geometry.Size{Width: 140, Height: 100})
+	page, form := NewFixed(), NewFixed()
+	page.SetMinSize(geometry.Size{Height: 400})
+	page.AddChild(inner)
+	page.SetChildPosition(inner, geometry.Point{Y: 140})
+	outer.SetChild(page)
+	form.SetMinSize(geometry.Size{Height: 300})
+	field := NewTextInput()
+	field.SetMaxSize(geometry.Size{Width: 120, Height: 30})
+	field.SetMinSize(geometry.Size{Width: 120, Height: 30})
+	form.AddChild(field)
+	form.SetChildPosition(field, geometry.Point{Y: 60})
+	inner.SetChild(form)
+	h := contentHost(t, native, root, geometry.Size{Width: 360, Height: 500})
+	h.inputMethod = &shortcutIMEProbe{}
+	h.layoutFrame(root)
+	h.SetFocusedWidget(field)
+	native.state = InputPanelState{Visibility: InputPanelVisible, Insets: geometry.Insets{Bottom: 100}, OccludedRects: []geometry.Rectangle{geometry.Rect(0, 400, 360, 100)}}
+	mustDispatch(t, h, events.InputPanelEvent{})
+	h.layoutFrame(root)
+	// 输入框在内层已经完整可见，外层向上移动 30 个局部 DIP 即可贴住面板。
+	if outer.ScrollY() != 30 || inner.ScrollY() != 0 || field.Snapshot().Bounds.RightBottom().Y != 400 {
+		t.Fatalf("外层 %g 内层 %g 目标 %v", outer.ScrollY(), inner.ScrollY(), field.Snapshot().Bounds)
+	}
+	form.SetChildPosition(field, geometry.Point{Y: 170})
+	native.state.Insets.Bottom = 140
+	native.state.OccludedRects = []geometry.Rectangle{geometry.Rect(0, 360, 360, 140)}
+	mustDispatch(t, h, events.InputPanelEvent{})
+	h.layoutFrame(root)
+	if inner.ScrollY() != 100 || outer.ScrollY() != 60 || field.Snapshot().Bounds.RightBottom().Y != 360 {
+		t.Fatalf("未按从内到外显露：外层 %g 内层 %g 目标 %v", outer.ScrollY(), inner.ScrollY(), field.Snapshot().Bounds)
+	}
 }

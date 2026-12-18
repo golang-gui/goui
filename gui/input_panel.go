@@ -1,6 +1,9 @@
 package gui
 
 import (
+	"math"
+
+	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/platform"
 )
@@ -85,4 +88,112 @@ func (p *inputPanel) ConnectChanged(fn func()) signal.Handle {
 			fn()
 		}
 	})
+}
+
+// Editing after browsing should reveal the caret again. Scrolling alone
+// must never schedule a reveal, even if it invalidates text layout.
+func (t *textEditor) requestPanelReveal() {
+	if w := surfaceCore(t.owner.Root()); w != nil && w.focusedWidget == t.owner && w.panelVisible && !t.input.dragging {
+		w.panelReveal = true
+	}
+}
+
+// Use the committed viewport sizes, before paint and anchor placement.
+func (w *surfaceBase) revealPanelFocus() {
+	target := w.focusedWidget
+	if !w.panelVisible || target == nil || w.imMethod() == nil || w.imWidget != target || !focusEligible(target) {
+		return
+	}
+	client := w.imClient
+	visitFocusScrolls(w.owner(), target, func(sv *ScrollView) bool {
+		if w.imClient != client || sv.motion.kind != scrollMotionIdle || sv.revealPending || sv.touch != nil && sv.touch.dragging {
+			return false
+		}
+		content, intent := sv.content, sv.scrollIntent
+		bounds, ok := w.editorBounds(target, sv.viewport.windowRect())
+		if !ok || sv.destroyed || sv.content != content || intent != sv.scrollIntent || target.Root() != w.owner() {
+			return false
+		}
+		rect := sv.panelRevealRect(sv.focusContentRect(bounds), w.panelOcclusion)
+		area := sv.contentAreaSize()
+		if rect.X < sv.scrollX || rect.Y < sv.scrollY || rect.X+rect.Width > sv.scrollX+area.Width || rect.Y+rect.Height > sv.scrollY+area.Height {
+			sv.ScrollIntoView(rect)
+		}
+		return true
+	})
+}
+
+// A short field can be exposed in full. For a document or an oversized
+// field use the current projected insertion point, including marked text.
+func (w *surfaceBase) editorBounds(target Widget, viewport geometry.Rectangle) (geometry.Rectangle, bool) {
+	c := w.imClient
+	if c == nil || w.imWidget != target || w.activeIM == nil {
+		return geometry.Rectangle{}, false
+	}
+	bounds := target.base().windowRect()
+	editor := w.activeIM.contextIdentity().editor
+	if editor == nil || editor.singleLine && bounds.Height <= viewport.Height && bounds.Width <= viewport.Width {
+		return bounds, true
+	}
+	rect, ok := c.CaretRect(editor.displayCaret().Offset)
+	if !ok || w.imClient != c || w.destroyed || w.focusedWidget != target {
+		return geometry.Rectangle{}, false
+	}
+	// Leave room for the insertion handle when the viewport can fit it.
+	// A short viewport still prioritizes the insertion line itself.
+	if editor.touch != nil {
+		drop := handleSize / 2 * anchorPopoverScale(target)
+		if rect.Height+drop <= viewport.Height {
+			rect.Height += drop
+		}
+	}
+	return rect, true
+}
+
+// A floating panel need not reserve a whole edge. Try the nearest reachable
+// clear strip above, below or beside the obstruction, using the same
+// unscrolled content coordinates as ScrollIntoView.
+func (sv *ScrollView) panelRevealRect(target geometry.Rectangle, occluded []geometry.Rectangle) geometry.Rectangle {
+	if len(occluded) == 0 {
+		return target
+	}
+	origin := widgetCoordinates(sv.viewport)
+	size := sv.contentAreaSize()
+	scale := float32(origin.factor())
+	limits := sv.scrollRange()
+	x := min(limits.Width, max(0, revealOffset(sv.scrollX, size.Width, target.X, target.Width)))
+	y := min(limits.Height, max(0, revealOffset(sv.scrollY, size.Height, target.Y, target.Height)))
+	projected := origin.rect(geometry.Rect(target.X-x, target.Y-y, target.Width, target.Height))
+	clear := func(r geometry.Rectangle) bool {
+		for _, block := range occluded {
+			if r.Intersect(block).Width > 0 {
+				return false
+			}
+		}
+		return true
+	}
+	if clear(projected) {
+		return target
+	}
+	best := math.Inf(1)
+	result := target
+	try := func(dx, dy float32) {
+		next := geometry.Point{X: x - dx/scale, Y: y - dy/scale}
+		cost := math.Abs(float64(next.X-sv.scrollX)) + math.Abs(float64(next.Y-sv.scrollY))
+		if cost >= best || next.X < 0 || next.Y < 0 || next.X > limits.Width || next.Y > limits.Height ||
+			next.X > target.X || next.Y > target.Y || next.X+size.Width < target.X+target.Width || next.Y+size.Height < target.Y+target.Height {
+			return
+		}
+		if clear(projected.Translate(geometry.Point{X: dx, Y: dy})) {
+			best = cost
+			result = geometry.Rectangle{Pos: next, Size: size}
+		}
+	}
+	for _, block := range occluded {
+		try(0, block.Y-(projected.Y+projected.Height))
+		try(0, block.Y+block.Height-projected.Y)
+		try(block.X-(projected.X+projected.Width), 0)
+		try(block.X+block.Width-projected.X, 0)
+	}
+	return result
 }

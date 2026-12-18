@@ -97,6 +97,9 @@ type rootBase struct {
 	screenPaint     uint64             // Per screen traversal, independent of the surface lifetime.
 	safeArea        geometry.Rectangle // Placement observation for the last layout, in this Root's DIP.
 	safeAreaValid   bool
+	panelVisible    bool
+	panelOcclusion  []geometry.Rectangle // Local obstructions inside the usable area, in client DIP.
+	panelReveal     bool
 }
 
 func (b *rootBase) rootState() *rootBase { return b }
@@ -316,6 +319,12 @@ func (b *rootBase) layoutFrameIn(content Widget, bounds geometry.Rectangle) {
 			content.Arrange(bounds)
 		} else {
 			content.base().rect = geometry.Rectangle{}
+		}
+	}
+	if b.panelReveal && !b.frameDestroyed {
+		b.panelReveal = false
+		if host := surfaceCore(content.Root()); host != nil && &host.rootBase == b {
+			host.revealPanelFocus()
 		}
 	}
 }

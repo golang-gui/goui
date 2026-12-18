@@ -113,26 +113,40 @@ func (d *EventDispatcher) navigateTab(host EventTarget, event events.Event) {
 	}
 }
 
-// Reveal inner viewports first so outer ones use the final target geometry.
-// This only visits the current tree; virtual records are not materialized.
 func revealFocusedWidget(host EventTarget, target Widget) {
+	visitFocusScrolls(host, target, func(scroll *ScrollView) bool {
+		scroll.ScrollIntoView(scroll.focusContentRect(target.base().windowRect()))
+		return true
+	})
+}
+
+// Visit inner viewports first so each outer one sees the updated geometry.
+// Only visit the current tree. Virtual records are not materialized.
+func visitFocusScrolls(host EventTarget, target Widget, visit func(*ScrollView) bool) {
+	root := target.Root()
 	for parent := target.Parent(); parent != nil; parent = parent.Parent() {
-		if host.FocusedWidget() != target || target.base().destroyed || target.Root() == nil {
+		if host.FocusedWidget() != target || target.base().destroyed || root == nil || target.Root() != root {
 			return
 		}
 		scroll, ok := parent.(*ScrollView)
 		if !ok || scroll.content == nil || !target.base().isDescendant(target, scroll.content) {
 			continue
 		}
-		bounds := target.base().windowRect()
-		contentOrigin := widgetCoordinates(scroll.content)
-		rect := geometry.Rectangle{Pos: contentOrigin.localPoint(bounds.Pos), Size: unscaleSize(bounds.Size, float32(contentOrigin.factor()))}
-		if scrollingWidget(scroll.content) != nil {
-			// Scrollable places visible children inside a fixed viewport-sized
-			// content widget; its origin does not include the scrolling offset.
-			rect.X += scroll.ScrollX()
-			rect.Y += scroll.ScrollY()
+		if !visit(scroll) {
+			return
 		}
-		scroll.ScrollIntoView(rect)
 	}
+}
+
+// Map a window-local target to the unscrolled coordinates of ScrollIntoView.
+func (sv *ScrollView) focusContentRect(bounds geometry.Rectangle) geometry.Rectangle {
+	origin := widgetCoordinates(sv.content)
+	rect := geometry.Rectangle{Pos: origin.localPoint(bounds.Pos), Size: unscaleSize(bounds.Size, float32(origin.factor()))}
+	if scrollingWidget(sv.content) != nil {
+		// Scrollable places visible children inside a fixed viewport-sized
+		// content widget. Its origin does not include the scrolling offset.
+		rect.X += sv.ScrollX()
+		rect.Y += sv.ScrollY()
+	}
+	return rect
 }

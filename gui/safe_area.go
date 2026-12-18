@@ -10,6 +10,7 @@ import (
 // coordinates for a Popup with its own Root.
 func (b *rootBase) refreshSafeArea() {
 	b.safeAreaValid = false
+	b.panelVisible, b.panelOcclusion = false, nil
 	native, width, height := b.surface, b.width, b.height
 	current := func() bool {
 		return !b.frameDestroyed && b.surface == native && b.width == width && b.height == height
@@ -35,6 +36,7 @@ func (b *rootBase) refreshSafeArea() {
 			return
 		}
 		if err == nil && state.Visibility != InputPanelHidden {
+			b.panelVisible = state.Visibility == InputPanelVisible
 			i := state.Insets
 			if i != (geometry.Insets{}) && i.Left >= 0 && i.Top >= 0 && i.Right >= 0 && i.Bottom >= 0 &&
 				i.Left+i.Right <= width && i.Top+i.Bottom <= height {
@@ -45,6 +47,13 @@ func (b *rootBase) refreshSafeArea() {
 				bottom := min(area.Y+area.Height, height-i.Bottom)
 				area = geometry.Rect(x, y, max(0, right-x), max(0, bottom-y))
 				valid = true
+			}
+			// ContentBox already accounts for edge bands. Treating them as
+			// floating obstacles would scroll nested documents unnecessarily.
+			for _, r := range state.OccludedRects {
+				if clipped := area.Intersect(r); clipped.Width > 0 && clipped.Height > 0 {
+					b.panelOcclusion = append(b.panelOcclusion, clipped)
+				}
 			}
 		}
 	}

@@ -524,6 +524,7 @@ func (w *surfaceBase) DispatchEvent(event events.Event) error {
 	}
 	switch e := event.(type) {
 	case events.InputPanelEvent:
+		w.panelReveal = true
 		w.requestLayout()
 		if w.panel != nil {
 			w.panel.changed.Emit()
@@ -679,6 +680,9 @@ func (w *surfaceBase) DispatchEvent(event events.Event) error {
 			}
 		}
 	case events.SizeEvent:
+		if event.Height < w.height || event.Width < w.width {
+			w.panelReveal = true
+		}
 		w.width = event.Width
 		w.height = event.Height
 		w.pixelWidth = event.PixelWidth
@@ -980,6 +984,9 @@ func (w *surfaceBase) setFocusedWidget(widget Widget) {
 		return
 	}
 	w.focusedWidget = widget
+	if w.panelVisible {
+		w.panelReveal = true
+	}
 	w.updateInputMethod(widget)
 	w.syncWidgetFocus()
 	w.requestPaint()
