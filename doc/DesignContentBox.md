@@ -167,6 +167,16 @@ BuildContext 增加控件特例，也不在 Build 期间读取原生区域。
 
 ## 原生接入与支持条件
 
+Android 的 GOUIActivity 请求 SurfaceView 铺满系统分配给应用的窗口，包括分屏
+窗口中系统栏下方的区域。Activity 保留系统栏的可见性和正常的 Insets 分发。
+根背景和自绘内容可以延伸到窗口边缘，ContentBox 依据实际收到的安全区域安排正文。
+系统图标、导航栏对比度遮罩和设备限定的不可绘制区域仍由系统控制。
+
+API30 起关闭窗口装饰对内容的自动避让，同时显式请求在状态栏和导航栏下布局。
+Android 15 分屏时，仅关闭自动避让仍可能让原生内容容器先扣除系统栏高度。
+API35 起额外请求透明标题栏。对于屏幕开孔，API29 请求短边布局，
+API30 起请求所有边缘布局。应用不应将关键操作放在开孔或系统控件下方。
+
 Android API30+ 使用当前可见 systemBars/displayCutout Insets，并按适用条件合并
 waterfall Insets。同侧取最大值，不相加。从 DecorView 尺寸和根窗口 Insets 得到安全矩形，
 减去 SurfaceView 在窗口中的原点，裁到当前绘制客户区，再转换为 DIP；不使用屏幕尺寸猜测。
