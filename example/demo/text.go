@@ -21,7 +21,7 @@ type textDemo struct {
 	host         *demo
 	text         *ui.TextModel
 	textSample   ui.State[int]
-	largeText    [2]*ui.TextModel
+	extraText    [3]*ui.TextModel
 	textRevision uint64
 	selection    ui.State[ui.TextSelection]
 	readonly     ui.State[bool]
@@ -34,7 +34,7 @@ func (d *textDemo) View() ui.View { return ui.Build(d.view) }
 
 func (d *textDemo) view() ui.View {
 	model := d.editorModel()
-	labels := []mlang.Getter{resource.RegularText, resource.LargeDocument, resource.LongJSON}
+	labels := []mlang.Getter{resource.RegularText, resource.LargeDocument, resource.LongJSON, resource.MixedScripts}
 	items := make([]*ui.MenuItemDecl, len(labels))
 	for i, label := range labels {
 		items[i] = ui.MenuItem(label(), func() { d.selectTextSample(i) })
@@ -79,24 +79,34 @@ func (d *textDemo) editorModel() *ui.TextModel {
 	if d.textSample.Get() == 0 {
 		return d.text
 	}
-	return d.largeText[d.textSample.Get()-1]
+	return d.extraText[d.textSample.Get()-1]
 }
 
 func (d *textDemo) selectTextSample(index int) {
-	if index < 0 || index > len(d.largeText) || index == d.textSample.Get() {
+	if index < 0 || index > len(d.extraText) || index == d.textSample.Get() {
 		return
 	}
-	// Build only declares the current model. Generate each larger sample once,
+	// Build only declares the current model. Generate each extra sample once,
 	// on explicit selection, and retain its independent editing history.
-	if index > 0 && d.largeText[index-1] == nil {
-		d.largeText[index-1] = ui.NewTextModel(largeTextSample(index))
-		d.events[d.largeText[index-1]] = &textEvents{model: d.largeText[index-1]}
+	if index > 0 && d.extraText[index-1] == nil {
+		d.extraText[index-1] = ui.NewTextModel(editorSample(index))
+		d.events[d.extraText[index-1]] = &textEvents{model: d.extraText[index-1]}
 	}
 	d.textSample.Set(index)
 	d.selection.Set(ui.TextSelection{})
 }
 
-func largeTextSample(index int) string {
+func editorSample(index int) string {
+	// Keep the same itinerary across languages for comparing paragraph direction,
+	// fallback fonts and caret movement at script boundaries.
+	if index == 3 {
+		return "東京 → 서울 → 上海     08:30\n" +
+			"القاهرة إلى دبي   •   الرحلة GO 285   •   ١٤:٣٠\n" +
+			"دبي\n" +
+			"Paris → Montréal     Café / Cafe\u0301 ☕\n" +
+			"Москва → Αθήνα     19:45\n" +
+			"✈️  GO 285   ·   البوابة B12   ·   登机口 B12   ·   Gate B12"
+	}
 	if index == 2 {
 		return `{"sample":"long-line","payload":"` + strings.Repeat("AbCdEf0123456789", 65536) + `","end":"End of sample"}`
 	}

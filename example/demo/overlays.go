@@ -18,15 +18,17 @@ import (
 // overlaysDemo owns this feature for the lifetime of the gallery.
 // host is borrowed for shared assets and application operations.
 type overlaysDemo struct {
-	host           *demo
-	panel          ui.State[bool]
-	mask           ui.State[bool]
-	popup          gui.Popover
-	toast          wui.ToastHandle
-	commandEnabled ui.State[bool]
-	commandCount   ui.State[int]
-	commandChecked ui.State[bool]
-	inWindowMenu   ui.State[bool]
+	host            *demo
+	panel           ui.State[bool]
+	mask            ui.State[bool]
+	popup           gui.Popover
+	toast           wui.ToastHandle
+	commandEnabled  ui.State[bool]
+	commandCount    ui.State[int]
+	commandChecked  ui.State[bool]
+	inWindowMenu    ui.State[bool]
+	followAnchor    ui.State[bool]
+	animateBackdrop ui.State[bool]
 }
 
 func (d *overlaysDemo) View() ui.View { return ui.Build(d.view) }
@@ -44,6 +46,7 @@ func (d *overlaysDemo) view() ui.View {
 			}),
 			ui.Label(resource.MenuBarHint()).WrapMode(gui.WrapWordChar).Style(modern.MutedText)),
 		section("PopoverMenu",
+			wui.Switch(resource.FollowAnchor()).ID("popover-follow").Checked(d.followAnchor.Get()).OnChange(d.followAnchor.Set),
 			ui.HWrap(ui.MenuButton(resource.ActionsMenu()).ID("command-menu").Menu(ui.MenuItem(resource.Execute()).Command("demo.execute"), d.moreActions(), ui.MenuItem(resource.DisabledMenuItem(), nil).Enabled(false), ui.MenuSeparator(), ui.MenuItem(resource.ShowToast(), func() { d.showToast(resource.MenuToast()) })),
 				ui.MenuButton(resource.LongMenu()).Menu(long...),
 				ui.Button(resource.Popover()).ID("popover-anchor").OnClick(d.openPopover),
@@ -59,6 +62,7 @@ func (d *overlaysDemo) view() ui.View {
 			}),
 			ui.Label(resource.CommandHint()).WrapMode(gui.WrapWordChar).Style(modern.MutedText)),
 		section("Overlay",
+			wui.Switch(resource.AnimateBackdrop()).ID("dialog-animated").Checked(d.animateBackdrop.Get()).OnChange(d.animateBackdrop.Set),
 			ui.HWrap(ui.Button(resource.SearchPanel()).ID("open-panel").OnClick(func() { d.panel.Set(!d.panel.Get()) }),
 				ui.Button(resource.MaskDialog()).ID("open-dialog").OnClick(func() {
 					if d.popup != nil {
@@ -86,7 +90,7 @@ func (d *overlaysDemo) dialog() ui.View {
 			ui.Button().ID("dialog-confirm").Content(ui.Label(resource.Confirm()).Style(modern.PrimaryContent)).Style(modern.Primary).OnClick(func() { d.closeDialog(); d.showToast(resource.Confirmed()) })).Spacing(12).MainAlign(layout.MainEnd),
 	).Spacing(16).CrossAlign(layout.CrossStretch).MaxWidth(450)).Padding(24).
 		BackdropCaptionMode(wui.BackdropCaptionTop).CloseOnOutside(true).
-		OnCloseRequest(d.closeDialog).ID("demo-dialog").Opened(d.mask.Get())
+		OnCloseRequest(d.closeDialog).ID("demo-dialog").Animated(d.animateBackdrop.Get()).Opened(d.mask.Get())
 }
 func (d *overlaysDemo) closeDialog() { d.mask.Set(false) }
 func (d *overlaysDemo) stop() {
@@ -132,6 +136,7 @@ func (d *overlaysDemo) openPopoverMode(anchorID string, presentation gui.Popover
 	box.AddChild(button)
 	p.SetWidget(box)
 	p.SetAutoAdjust(true)
+	p.SetFollowAnchor(d.followAnchor.Get())
 	p.SetPlacement(gui.PopoverPlacementBottom)
 	p.ConnectOutsidePress(func(events.PointerEvent) { p.Hide() })
 	p.ConnectOwnerFocus(func(focused bool) {
@@ -204,5 +209,8 @@ func (d *overlaysDemo) executeCommand() {
 func (d *overlaysDemo) toggleCommand() { d.commandEnabled.Set(!d.commandEnabled.Get()) }
 
 func newOverlaysDemo(host *demo) *overlaysDemo {
-	return &overlaysDemo{host: host, commandEnabled: ui.MakeState(true)}
+	return &overlaysDemo{
+		host: host, commandEnabled: ui.MakeState(true),
+		followAnchor: ui.MakeState(true), animateBackdrop: ui.MakeState(true),
+	}
 }

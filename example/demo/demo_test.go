@@ -111,7 +111,7 @@ func TestDemoCaptureSummary(t *testing.T) {
 // 样例须为真实可编辑 JSON：单行超过长段落阈值，多行包含完整记录和明确末尾。
 func TestDemoLargeTextSampleDocuments(t *testing.T) {
 	for _, index := range []int{1, 2} {
-		text := largeTextSample(index)
+		text := editorSample(index)
 		if len(text) <= 1<<20 || !json.Valid([]byte(text)) {
 			t.Fatal("大样例须超过 1 MiB 且为合法 JSON", index, len(text))
 		}
@@ -151,22 +151,28 @@ func TestDemoTextSamplesPreserveModelsAndHistory(t *testing.T) {
 	d.app = new(demoTestApp)
 	defer d.stopActivities()
 	regular := d.editor.text
-	if d.editor.editorModel() != regular || d.editor.largeText != ([2]*ui.TextModel{}) {
+	if d.editor.editorModel() != regular || d.editor.extraText != ([3]*ui.TextModel{}) {
 		t.Fatal("启动提前生成了大样例")
 	}
 	d.editor.selectTextSample(-1)
-	d.editor.selectTextSample(3)
-	if d.editor.textSample.Get() != 0 || d.editor.largeText != ([2]*ui.TextModel{}) {
+	d.editor.selectTextSample(4)
+	if d.editor.textSample.Get() != 0 || d.editor.extraText != ([3]*ui.TextModel{}) {
 		t.Fatal("非法选择改变了样例状态")
 	}
 	d.editor.selectTextSample(1)
 	large := d.editor.editorModel()
-	if d.editor.largeText[1] != nil {
+	if d.editor.extraText[1] != nil || d.editor.extraText[2] != nil {
 		t.Fatal("首次选择生成了其他大样例")
 	}
 	d.editor.selectTextSample(2)
 	line := d.editor.editorModel()
-	for _, model := range []*ui.TextModel{regular, large, line} {
+	d.editor.selectTextSample(3)
+	mixed := d.editor.editorModel()
+	if !strings.Contains(mixed.Text(), "دبي") || !strings.Contains(mixed.Text(), "登机口 B12") || !strings.Contains(mixed.Text(), "Cafe\u0301") {
+		t.Fatal("混排样例缺少从右向左的文字、汉字或组合字符")
+	}
+	models := []*ui.TextModel{regular, large, line, mixed}
+	for _, model := range models {
 		if model.CanUndo() || model.CanRedo() {
 			t.Fatal("初始样例带有编辑历史")
 		}
@@ -176,9 +182,9 @@ func TestDemoTextSamplesPreserveModelsAndHistory(t *testing.T) {
 	}
 	d.editor.wrap.Set(false)
 	d.editor.readonly.Set(true)
-	for _, index := range []int{0, 1, 2, 1} {
+	for _, index := range []int{0, 1, 2, 3, 1} {
 		d.editor.selectTextSample(index)
-		want := []*ui.TextModel{regular, large, line}[index]
+		want := models[index]
 		if d.editor.editorModel() != want || !want.CanUndo() || d.editor.wrap.Get() || !d.editor.readonly.Get() {
 			t.Fatal("切换样例替换模型、丢失历史或改变选项")
 		}
@@ -188,11 +194,11 @@ func TestDemoTextSamplesPreserveModelsAndHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 		d.translateUI()
-		if d.editor.editorModel() != large || large.Revision() != 1 || line.Revision() != 1 || regular.Revision() != 1 {
+		if d.editor.editorModel() != large || large.Revision() != 1 || line.Revision() != 1 || mixed.Revision() != 1 || regular.Revision() != 1 {
 			t.Fatal("语言切换重载了用户样例")
 		}
 	}
-	if !large.UndoWithSelection().Applied || large.CanUndo() || !large.CanRedo() || !line.CanUndo() || !regular.CanUndo() {
+	if !large.UndoWithSelection().Applied || large.CanUndo() || !large.CanRedo() || !line.CanUndo() || !mixed.CanUndo() || !regular.CanUndo() {
 		t.Fatal("撤销影响了其他样例或丢失历史")
 	}
 	d.editor.selectTextSample(2)
@@ -1376,7 +1382,7 @@ func TestDemoViewConstructionHasNoBusinessSideEffects(t *testing.T) {
 		}
 		d.tabs.View()
 	}
-	if app.updates != 0 || d.graphics.motion.Running() || d.system.tickTimer != nil || d.editor.largeText != ([2]*ui.TextModel{}) || d.editor.text.Revision() != 0 || len(d.tabs.documents) != 3 || d.overlays.commandCount.Get() != 0 || !d.overlays.commandEnabled.Get() {
+	if app.updates != 0 || d.graphics.motion.Running() || d.system.tickTimer != nil || d.editor.extraText != ([3]*ui.TextModel{}) || d.editor.text.Revision() != 0 || len(d.tabs.documents) != 3 || d.overlays.commandCount.Get() != 0 || !d.overlays.commandEnabled.Get() {
 		t.Fatal("视图构建产生业务副作用")
 	}
 }
