@@ -1,22 +1,23 @@
 # SafeArea 与 ContentBox
 
-平台通过同一原生 Window 的可选 `WindowSafeArea` 能力报告建议摆放区域；GUI
-集中处理观察与失效，ContentBox 根据自己的实际分配位置选择需要向内退让的边。
+ContentBox 将正文放在可用区域内。GUI 合并同一原生窗口的系统安全区域与输入面板
+边缘遮挡。ContentBox 根据自己的实际分配位置和 InsetEdges 选择需要退让的边。
 普通宿主和容器默认不退让，完整客户区仍用于根布局和绘制。
 
 ## 分层与范围
 
 | 层 | 职责 |
 | --- | --- |
-| platform/common | 可选 WindowSafeArea 查询，保留原生错误与线程亲和 |
-| platform/events | SafeAreaEvent 可合并失效通知，沿用 Window 的 EventHandler |
+| platform/common | 可选 WindowSafeArea 和 WindowInputPanel 查询，保留原生错误与线程亲和 |
+| platform/events | SafeAreaEvent 和 InputPanelEvent 失效通知，沿用 Window 的 EventHandler |
 | Android/iOS | 原生建议区域、单位换算、观察变化、宿主身份和资源有效期 |
 | gui | 内部宿主观察、失败策略、ContentBox 单子容器、布局与语义 |
 | ui | ContentBoxView，复用 Bin 协调和通用 View 属性 |
 
-不扩展基础 platform.Window/Surface，也不增加 gui.Root、Surface、Window 或 Widget
-公共方法。不公开屏幕打孔、刘海、胶囊的形状和位置，不引入设备分类或媒体查询。
-本期后端接入 Android/iOS；普通桌面后端无需实现查询桩。
+基础 platform.Window 和 platform.Surface 保持不变。ContentBox 无需了解屏幕打孔、
+刘海、胶囊或输入面板的来源。需要独立处理面板的应用可以使用
+[`Surface.InputPanel()`](DesignIME.md#34-输入面板) 查询和订阅面板状态。
+Android 和 iOS 接入原生能力，普通桌面后端无需实现查询桩。
 
 ## 平台查询与事件
 
@@ -51,9 +52,16 @@ type SafeAreaEvent struct{}
 
 ## GUI 宿主观察
 
-每次布局遍历入口统一查询一次，全部 ContentBox 使用这份 Root 局部观察。普通
-位置变化不让每个控件分别进入原生查询。SafeAreaEvent 仅请求布局和绘制，不建立
-逐控件信号、后台轮询或声明式状态追踪。
+每次布局遍历入口对每种可用能力各查询一次，全部 ContentBox 共享本次结果。
+SafeAreaEvent 和 InputPanelEvent 请求下一帧布局。各容器无需独立订阅或轮询。
+
+系统安全区域和输入面板的 Insets 使用同一客户区 DIP 坐标。GUI 将两个可用区域
+取交集，同侧遮挡只取较大的值。系统已经缩小客户区的部分由原生后端扣除。
+例如窗口高 800 DIP，系统底部安全距离 34 DIP，停靠键盘占用底部 336 DIP，
+正文底边为 464 DIP。收起后底边恢复到 766 DIP。浮动面板仅遮挡局部时，正文
+保持原有尺寸，滚动容器在可达范围内尝试显露编辑位置。
+
+下面的失败处理独立应用于每个来源。一个来源失效时保留另一来源的有效约束。
 
 | 情况 | GUI 排列策略 |
 | --- | --- |
@@ -103,7 +111,7 @@ ContentBox 实现现有 Bin。构造函数将配置写为 InsetAll，零值 Inse
 
 ## 几何规则
 
-R=(rx,ry,w,h) 为 ContentBox 本轮实际分配矩形，S 为同一 Root 坐标中的建议区域。
+R=(rx,ry,w,h) 为 ContentBox 本轮实际分配矩形，S 为同一 Root 坐标中合并后的可用区域。
 先取局部完整矩形 x0=0、y0=0、x1=w、y1=h，仅处理选中边：
 
 ```text
