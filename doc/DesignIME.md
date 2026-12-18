@@ -39,6 +39,8 @@ Android 使用 InputConnection，iOS 使用 UITextInput。
 | `gui.IMClient` | gui | `interface{ IMContext() IMContext }`,文本控件实现它,window 靠它在聚焦时找到上下文 |
 | `IMContext.SetCaretRect(geometry.Rectangle)` | gui | 报光标矩形(控件**本地坐标**)。用 `caret` 不用 GTK 的 `cursor`——goui 里 caret=文本插入点、cursor=鼠标 |
 | `platform.InputMethod` | platform | 每个窗口的原生输入法。通过 `Platform.NewInputMethod(window)` 创建，随窗口销毁。 |
+| `gui.InputPanel` | gui | 由 `Surface.InputPanel()` 取得的窗口级服务，管理系统输入面板的显示请求和遮挡查询。 |
+| `platform.WindowInputPanel` | platform | 原生窗口的可选能力，提供显示与隐藏请求、面板状态快照。 |
 | `platform.InputMethodClient` | platform | 每次焦点绑定的编辑回调和查询。编辑通过 `Apply(InputMethodResult)` 同步交付。 |
 
 **为什么砍 `FilterKey`**:GTK 的同步 `filter_keypress` 在 x11(`Xutf8LookupString` 同步)、cocoa(`interpretKeyEvents:` 同步)上成立,但 **win32 IMM 是异步的**——`WM_IME_COMPOSITION` 在 `WM_KEYDOWN` 之后才到,控件在 keyDown 里同步问"IME 吃了这键吗"答不出来。三后端有一个撑不住,统一的同步 `FilterKey(e) bool` 就是假的。所以**不给控件喂键**,改由平台后端自判(见 §4)。
@@ -55,7 +57,7 @@ Android 使用 InputConnection，iOS 使用 UITextInput。
 | 嵌入真货装饰 `ConnectCommit`/`SetCaretRect` 等监听信号 | ✅ 允许(Go 嵌入接口会提升全部方法,含未导出的,故 wrapper 仍满足接口) |
 | 篡改内部 `emitCommit`/`setSurface` 管线 | ❌ 挡掉(跨包同名未导出方法不覆盖提升来的 `gui.emitCommit`,框架管线不可劫持) |
 
-应用可以包装 `ConnectCommit`、`ConnectPreedit`、`SetCaretRect`、`Reset`、`Show` 和 `Hide`。
+应用可以包装 `ConnectCommit`、`ConnectPreedit`、`SetCaretRect` 和 `Reset`。
 框架内部使用 `contextIdentity`、`emitCommit`、`emitPreedit`、`hasPreedit` 和
 `setSurface(inputMethodHost)`（传入 nil 解绑）。`SetCaretRect` 在绑定时向平台转发光标矩形。
 控件获得焦点后在下一帧绘制时报告位置，窗口无需从上下文读回缓存。
@@ -89,9 +91,8 @@ im.SetClient(&platform.InputMethodClient{Apply: apply})
 `gui.Surface` 管理焦点、模态阻塞和输入目标寿命。`TextInput` 与 `TextView` 复用
 `textEditor`，只读或禁用时不提供可编辑上下文。触摸手势确认轻点后才请求键盘，
 滚动经过输入框不会主动弹出键盘。再次点击已聚焦的编辑框可重新请求显示。
-`IMContext.Show()`、`Hide()` 提交系统键盘请求，不改变 GUI 焦点。请求结果不代表
-实际可见性。当前桌面后端对主动显示和隐藏返回 `ErrUnsupported`。
-输入面板几何、遮挡、窗口调整和滚动避让独立于本契约。
+显示和隐藏请求统一由 `Surface.InputPanel()` 处理。编辑绑定、面板可见性和客户区
+遮挡是三个独立的状态，详见 §3.4。
 
 外接键盘的按键通过窗口分发，窗口快捷键和 Tab 导航无需编辑器绑定。iOS 在按键
 引起编辑器绑定时激活原生文本响应者。Android 的输入连接转交按键时仍须验证连接有效。
@@ -134,6 +135,76 @@ iOS 使用窗口内独立的透明 [UITextInput](https://developer.apple.com/doc
 归 GOUI 管理。原生位置附有绑定代次；编辑菜单只在需要时临时取得响应者资格。
 明文输入和密码输入采用不同的原生输入属性。当前编辑器提供可见文本的选区矩形，
 不提供富文本属性和段落书写方向编辑。
+
+### 3.4 输入面板
+
+应用在 GUI 线程通过 `Surface.InputPanel()` 获取同一宿主的面板服务。原先对
+`IMContext.Show()` 和 `IMContext.Hide()` 的调用迁移到这个服务。平台实现从
+`InputMethod` 迁移到可选的 `WindowInputPanel`，不支持的窗口无需实现。
+
+```go
+panel := surface.InputPanel()
+refresh := func() {
+    state, err := panel.State()
+    if err != nil {
+        return
+    }
+    report(state.Visibility, state.Insets, state.OccludedRects)
+}
+handle := panel.ConnectChanged(refresh)
+refresh()
+return handle.Disconnect
+```
+
+- `Show()` 为当前有效的编辑绑定请求显示系统面板。没有编辑目标时返回
+  `platform.ErrUnavailable`。`Hide()` 请求收起面板，保持 GUI 焦点和编辑绑定。
+  iOS 收起时需要原生文本响应者放弃第一响应者资格。
+- 请求成功只表示系统接收了请求。外接键盘、系统设置等都可能影响实际显示。
+  `State()` 返回最近一次完成的原生观察。窗口收到 `events.InputPanelEvent` 后
+  通过 `ConnectChanged` 通知观察者重新查询，包括可用性变化。通知不承诺逐帧交付。
+- 当前桌面后端返回 `platform.ErrUnsupported`。宿主销毁、移动宿主暂时断开或
+  尚未取得有效观察时返回 `platform.ErrUnavailable`。观察失败时不能沿用旧窗口的几何。
+
+`InputPanelState` 的几何使用窗口客户区局部 DIP。原生系统已调整客户区的部分
+不重复计入。面板事件请求下一帧布局。GUI 将面板边缘遮挡与系统安全区域合并，
+统一由 [ContentBox](DesignContentBox.md) 的 `InsetEdges` 选择退让的边。
+显示和隐藏面板不会主动切换编辑焦点。
+
+| 字段 | 读取方式 |
+|---|---|
+| `Visibility` | `InputPanelUnknown`、`InputPanelHidden` 或 `InputPanelVisible`。未知表示有观察结果，但不能判定是否显示。 |
+| `Insets` | 面板在客户区各边造成的剩余遮挡。浮动面板或已完全避让的窗口可为零。 |
+| `OccludedRects` | 裁到客户区内的遮挡矩形。调用者拥有返回的切片。`nil` 表示范围未知，非 nil 的空切片表示观察到客户区无遮挡。 |
+
+Android 11 起使用 [WindowInsets](https://developer.android.com/reference/android/view/WindowInsets)
+的 `isVisible(Type.ime())` 和 `getInsets(Type.ime())`。Android 15 起优先读取
+`getBoundingRects`。没有矩形时可由已知边缘构造遮挡带。Android 10 只能从超过
+稳定系统栏的底部 inset 推断停靠键盘，否则报告未知。窗口像素先根据 SurfaceView
+的位置和尺寸裁剪，再换算为 DIP。旋转和切换键盘期间可能观察到系统的中间状态。
+
+iOS 15 起读取当前内容视图的
+[UIKeyboardLayoutGuide](https://developer.apple.com/documentation/uikit/uikeyboardlayoutguide)，
+跟踪浮动键盘。窗口布局及键盘显示、隐藏、位置变化通知触发重新观察。仅全宽触底的
+遮挡计入底边。iOS 17 起关闭参考线的底部安全区占位，早期版本排除收起时的安全区。
+参考线只提供与当前视图相关的范围，无法恢复分离键盘中间的空隙。
+
+### 3.5 编辑位置显露和焦点切换
+
+推荐将表单放入 `ContentBox(ScrollView(form))`。面板出现、遮挡改变、视口缩小，
+以及面板可见时切换编辑目标或继续输入，都会安排一次显露检查。GUI 在布局完成后、
+绘制前从内向外检查祖先 ScrollView，逐层使用滚动后的最新坐标。单行输入框能放下
+时显示完整控件，多行或超大输入框优先显示当前光标及可容纳的触摸手柄。
+局部遮挡已知时尝试向上、下、左或右移动最短的可达距离。内容没有足够的滚动
+范围时无法保证显露，GUI 不移动整个窗口或凭空扩展文档。
+
+手动滚动会取消待执行的显露。浏览时不在每帧拉回光标，继续编辑才重新显露。
+收起面板会恢复可用区域，现有偏移按新的滚动范围钳制。没有可滚动祖先的页面仍
+需通过布局为正文留出足够空间。
+
+同一宿主内切换可编辑控件时，直接替换输入绑定。旧客户端失效后不能再提交到
+新控件。Android 在同一 SurfaceView 上更新连接。iOS 让新的文本响应者先接管
+输入，再移除旧视图。密码和普通编辑器各自保留独立的输入配置，系统可能更换
+键盘或调整高度。只读控件不提供编辑绑定，单行提交和多行换行沿用原有语义。
 
 ## 4. 键盘流:平台自判"透传 vs 消费"
 
