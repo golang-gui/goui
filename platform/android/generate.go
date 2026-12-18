@@ -12,6 +12,7 @@ func main() {
 import android.app.Activity;
 import android.content.Context;
 import android.content.res.Configuration;
+import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.os.Build;
 import android.os.Bundle;
@@ -27,7 +28,11 @@ import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import android.view.View;
+import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import java.util.Collections;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -56,6 +61,39 @@ public final class GOUIActivity extends Activity {
         GOUIView content = new GOUIView(this);
         token = nativeCreate(content, Build.VERSION.SDK_INT, getResources().getDisplayMetrics().densityDpi);
         setContentView(content);
+        layoutEdgeToEdge();
+    }
+
+    // The surface draws behind system bars. Root insets remain available
+    // to Go for content placement, including after a split-screen resize.
+    @SuppressWarnings("deprecation")
+    private void layoutEdgeToEdge() {
+        Window window = getWindow();
+        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false);
+
+        // Even with decor fitting disabled, Android 15 split-screen can
+        // inset the content unless layout behind the bars is explicit.
+        // These layout flags leave the bars and their gestures visible.
+        View decor = window.getDecorView();
+        decor.setSystemUiVisibility(decor.getSystemUiVisibility()
+                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+
+        WindowManager.LayoutParams attrs = window.getAttributes();
+        attrs.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= 30
+                ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        window.setAttributes(attrs);
+        if (Build.VERSION.SDK_INT < 35 || getApplicationInfo().targetSdkVersion < 35) {
+            window.setStatusBarColor(Color.TRANSPARENT);
+            window.setNavigationBarColor(Color.TRANSPARENT);
+        }
+        if (Build.VERSION.SDK_INT >= 35) {
+            WindowInsetsController controller = window.getInsetsController();
+            int transparent = WindowInsetsController.APPEARANCE_TRANSPARENT_CAPTION_BAR_BACKGROUND;
+            if (controller != null) controller.setSystemBarsAppearance(transparent, transparent);
+        }
     }
 
     @Override protected void onStart() {
