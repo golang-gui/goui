@@ -218,5 +218,3 @@ func (im *inputMethod) SetClient(client *common.InputMethodClient) {
 
 // This backend consumes key events and the caret directly, without a document mirror.
 func (*inputMethod) Update(common.InputMethodChanges) {}
-func (*inputMethod) Show() error                      { return common.ErrUnsupported }
-func (*inputMethod) Hide() error                      { return common.ErrUnsupported }

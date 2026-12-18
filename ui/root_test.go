@@ -586,6 +586,8 @@ type testWindow struct {
 	focusChanged  signal.Signal1[bool]
 }
 
+func (w *testWindow) InputPanel() gui.InputPanel { return nil }
+
 func (w *testWindow) Shortcuts() *gui.ShortcutController {
 	if w.shortcuts == nil {
 		w.shortcuts = gui.NewShortcutController()

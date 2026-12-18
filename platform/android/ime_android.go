@@ -52,7 +52,15 @@ func (im *inputMethod) command(action int32) error {
 	if im.window == nil {
 		return common.ErrUnavailable
 	}
-	a := im.window.application.activity
+	id := im.serial
+	if im.input.Client == nil {
+		id = 0
+	}
+	return im.window.inputCommand(id, action, im.caret)
+}
+
+func (w *Window) inputCommand(id int64, action int32, c geometry.Rectangle) error {
+	a := w.application.activity
 	if a == nil {
 		return common.ErrUnavailable
 	}
@@ -77,16 +85,11 @@ func (im *inputMethod) command(action int32) error {
 			return errors.New("android: missing view input method")
 		}
 	}
-	id := im.serial
-	if im.input.Client == nil {
-		id = 0
-	}
 	scale := a.density
 	if v := common.GetPreferScale(); v > 0 {
 		scale = v
 	}
 	px := func(v float32) jni.Value { return jni.Int(int32(math.Round(float64(v * scale)))) }
-	c := im.caret
 	ok := env.CallBooleanMethodA(jni.Object(a.view), a.input, jni.Long(id), jni.Int(action), px(c.X), px(c.Y), px(c.Width), px(c.Height))
 	if err := env.Exception(); err != nil {
 		return err
@@ -131,8 +134,18 @@ func (im *inputMethod) Reset() {
 		im.restart()
 	}
 }
-func (im *inputMethod) Show() error { return im.command(inputShow) }
-func (im *inputMethod) Hide() error { return im.command(inputHide) }
+func (w *Window) ShowInputPanel() error {
+	if w.Destroyed() || w.application.bound != w || w.im == nil || w.im.input.Client == nil {
+		return common.ErrUnavailable
+	}
+	return w.im.command(inputShow)
+}
+func (w *Window) HideInputPanel() error {
+	if w.Destroyed() || w.application.bound != w {
+		return common.ErrUnavailable
+	}
+	return w.inputCommand(0, inputHide, geometry.Rectangle{})
+}
 func (im *inputMethod) Destroy() {
 	if w := im.window; w != nil {
 		w.im = nil
