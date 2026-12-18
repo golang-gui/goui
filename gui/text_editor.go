@@ -3566,6 +3566,11 @@ func (t *textEditor) applyIM(r platform.InputMethodResult, current func() bool) 
 		t.setSelectionValue(TextSelection{Anchor: r.Anchor, Caret: r.Caret})
 		return true
 	case platform.InputMethodMark:
+		// A predictive IME can mark the word under each moving endpoint.
+		// Starting that projection would cancel the active touch gesture.
+		if t.input.touchDrag != nil && r.Start != r.End {
+			return false
+		}
 		if r.End < r.Start || !valid(r.Start) || !valid(r.End) {
 			return false
 		}
