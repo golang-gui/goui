@@ -103,6 +103,8 @@ DrawTextLayout 绘制；files/text.png 保留独立系统 Canvas 参考图，不
 Android 11 ARM64/Software 1x 的实测材料与限制见 doc/DesignMobilePlatform.md 9.5。
 
 生产包装验收还须读取 files/backend-go.json，Failures=0、Checks 至少 170 项。
+在带有希伯来文、阿拉伯文、中文、日文与韩文系统字体的 Android 镜像中，
+保留应用进程默认环境，确认 GoText 的五组 `gotext-distinct` 检查均能区分两个字形。
 原生参考独立于生产 Java helper，检查行/光标、1x/1.5x/2x 的完整 RGBA 字节，
 以及直接 Canvas.drawText 的两端对齐/下划线/删除线像素。另测 TTF/TTC 族匹配、
 字体替换、跨样式字素、重叠范围恢复、零宽、空行、带小数及对齐后的 Tab、

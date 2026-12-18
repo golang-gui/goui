@@ -19,6 +19,7 @@ import (
 
 	"github.com/golang-gui/goui/platform/typography"
 	"github.com/golang-gui/goui/platform/typography/androidtext"
+	"github.com/golang-gui/goui/platform/typography/gotext"
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/goitalic"
 	"golang.org/x/image/font/gofont/goregular"
@@ -53,6 +54,36 @@ func (r *backendResult) run(name string, fn func()) {
 
 func verifyBackend(directory string) backendResult {
 	var result backendResult
+	result.run("gotext-system-fonts", func() {
+		// 使用宿主的缓存目录和系统字体，不预先注册字体。缺字方框也有宽度和墨迹，
+		// 因而要比较同一文字系统内两个不同字形在相同位置的预乘 RGBA。
+		ctx, err := gotext.NewSystemContext("")
+		if err != nil {
+			panic(err)
+		}
+		defer ctx.Destroy()
+		glyph := func(r rune) []byte {
+			l, err := ctx.NewTextLayout(string(r), typography.TextFormat{
+				Font: typography.FontInfo{Size: 16}, TextColor: color.Black,
+			}, 64, 64)
+			if err != nil {
+				panic(err)
+			}
+			defer l.Destroy()
+			b, err := l.Rasterize(2, image.Rect(0, 0, 128, 128), nil)
+			if err != nil {
+				panic(err)
+			}
+			if bytes.Count(b.Pixels, []byte{0}) == len(b.Pixels) {
+				panic(fmt.Sprintf("字形 %c 没有墨迹", r))
+			}
+			return b.Pixels
+		}
+		for _, pair := range []string{"אב", "عج", "中文", "カナ", "한국"} {
+			r := []rune(pair)
+			result.check("gotext-distinct:"+pair, !bytes.Equal(glyph(r[0]), glyph(r[1])), pair)
+		}
+	})
 	result.run("jni", func() {
 		vm := jni.VM(ffi.CallRet[uintptr](symbol("probe_java_vm")))
 		e, status := vm.GetEnv(jni.Version16)
