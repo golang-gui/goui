@@ -11,6 +11,7 @@ require (
 	github.com/digitorus/pkcs7 v0.0.0-20230713084857-e76b763bdc49
 	github.com/digitorus/timestamp v0.0.0-20231217203849-220c5c2851b7
 	github.com/ebitengine/purego v0.10.2
+	github.com/go-text/typesetting v0.3.6-0.20261216161946-8e486eb17925
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/goexlib/cgo v0.1.2
 	github.com/goexlib/mathx v0.0.1

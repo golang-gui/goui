@@ -15,6 +15,7 @@ import (
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/graphics/software"
 	"github.com/golang-gui/goui/platform/typography"
+	"github.com/golang-gui/goui/platform/typography/gotext"
 	"github.com/golang-gui/goui/platform/typography/internal/typographytest"
 	"golang.org/x/image/font/gofont/gomono"
 	"golang.org/x/image/font/gofont/goregular"
@@ -24,11 +25,11 @@ func TestMain(m *testing.M) { os.Exit(typographytest.Main(m)) }
 
 // 每个叶子测试在实际调用原生 API 的 goroutine 锁线程，并独立拥有排版上下文。
 // 字体来自固定 testdata，不连接桌面，也不让父测试的线程锁掩盖子测试的问题。
-func newTestContext(t *testing.T) typography.Context {
+func newTestContext(t *testing.T, create func() (typography.Context, error)) typography.Context {
 	t.Helper()
 	runtime.LockOSThread()
 	t.Cleanup(runtime.UnlockOSThread)
-	ctx, err := newContext()
+	ctx, err := create()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,9 +41,17 @@ func newTestContext(t *testing.T) typography.Context {
 }
 
 func TestTypography(t *testing.T) {
+	testTypography(t, newContext)
+}
+
+func TestGoTextTypography(t *testing.T) {
+	testTypography(t, gotext.NewIsolatedContext)
+}
+
+func testTypography(t *testing.T, create func() (typography.Context, error)) {
 	// 当前布局起始边固定在左侧。RTL 只改变行内顺序，软换行与硬分段都沿用同一对齐框。
 	t.Run("LayoutAlignment", func(t *testing.T) {
-		ctx := newTestContext(t)
+		ctx := newTestContext(t, create)
 		const width = 320
 		const text = "אבג\nabc\nאבג 123"
 		l, err := ctx.NewTextLayout(text, typography.TextFormat{Font: typography.FontInfo{Size: 12}}, width, 200)
@@ -79,7 +88,7 @@ func TestTypography(t *testing.T) {
 	})
 
 	t.Run("Bidi", func(t *testing.T) {
-		ctx := newTestContext(t)
+		ctx := newTestContext(t, create)
 		// 两段希伯来文包围数字，逻辑顺序与视觉顺序不同。各后端的
 		// 字体、字宽可以不同，但数字仍应从左向右，两侧单词应交换位置。
 		const text = "abc אבג 123 דהו xyz"
@@ -129,7 +138,7 @@ func TestTypography(t *testing.T) {
 	align := typography.TextAlignEnd
 
 	t.Run("rasterize", func(t *testing.T) {
-		ctx := newTestContext(t)
+		ctx := newTestContext(t, create)
 		layout, err := newRichTextLayout(ctx, 200, 100, fontName, wrap, align, white)
 		if err != nil {
 			t.Fatal(err)
@@ -184,7 +193,7 @@ func TestTypography(t *testing.T) {
 	})
 
 	t.Run("lifecycle", func(t *testing.T) {
-		ctx := newTestContext(t)
+		ctx := newTestContext(t, create)
 		layout, err := ctx.NewTextLayout("lifecycle", typography.TextFormat{
 			Font:      typography.FontInfo{Family: fontName, Size: 12},
 			WrapMode:  typography.WrapNone,
@@ -221,7 +230,7 @@ func TestTypography(t *testing.T) {
 	})
 
 	t.Run("text", func(t *testing.T) {
-		ctx := newTestContext(t)
+		ctx := newTestContext(t, create)
 		layout, err := newRichTextLayout(ctx, 200, 100, fontName, wrap, align, white)
 		if err != nil {
 			t.Fatal(err)
@@ -250,7 +259,7 @@ func TestTypography(t *testing.T) {
 	})
 
 	t.Run("normal", func(t *testing.T) {
-		ctx := newTestContext(t)
+		ctx := newTestContext(t, create)
 		layout, err := newRichTextLayout(ctx, 200, 100, fontName, wrap, align, white)
 		if err != nil {
 			t.Fatal(err)
@@ -284,7 +293,7 @@ func TestTypography(t *testing.T) {
 	})
 
 	t.Run("small", func(t *testing.T) {
-		ctx := newTestContext(t)
+		ctx := newTestContext(t, create)
 		layout, err := newRichTextLayout(ctx, 200, 20, fontName, wrap, align, white)
 		if err != nil {
 			t.Fatal(err)
@@ -318,7 +327,7 @@ func TestTypography(t *testing.T) {
 	})
 
 	t.Run("large", func(t *testing.T) {
-		ctx := newTestContext(t)
+		ctx := newTestContext(t, create)
 		layout, err := newRichTextLayout(ctx, 400, 400, fontName, wrap, align, white)
 		if err != nil {
 			t.Fatal(err)
@@ -433,8 +442,12 @@ func (d *testPainter) Draw(img image.Image) error {
 // MiSans Latin 缺少 U+266A，Go 和 Go Mono 均有独立字形且 advance 不同。
 // 直接请求两个实际字体作为参照，检查同一布局中的独立范围、覆盖与快照。
 func TestFontFallback(t *testing.T) {
+	t.Run("Native", func(t *testing.T) { testFontFallback(t, newTestContext(t, newContext)) })
+	t.Run("GoText", func(t *testing.T) { testFontFallback(t, newTestContext(t, gotext.NewIsolatedContext)) })
+}
+
+func testFontFallback(t *testing.T, ctx typography.Context) {
 	dir := t.TempDir()
-	ctx := newTestContext(t)
 	for name, data := range map[string][]byte{"Go": goregular.TTF, "Go Mono": gomono.TTF} {
 		path := filepath.Join(dir, name+".ttf")
 		if err := os.WriteFile(path, data, 0600); err != nil {
@@ -539,14 +552,19 @@ func TestFontFallback(t *testing.T) {
 }
 
 func TestFontCollectionSnapshot(t *testing.T) {
+	t.Run("Native", func(t *testing.T) { testFontCollectionSnapshot(t, newContext) })
+	t.Run("GoText", func(t *testing.T) { testFontCollectionSnapshot(t, gotext.NewIsolatedContext) })
+}
+
+func testFontCollectionSnapshot(t *testing.T, create func() (typography.Context, error)) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	c, err := newContext()
+	c, err := create()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.Destroy()
-	other, err := newContext()
+	other, err := create()
 	if err != nil {
 		t.Fatal(err)
 	}
