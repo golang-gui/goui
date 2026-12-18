@@ -23,7 +23,8 @@ type ContentBoxView struct {
 	insetEdges optional.Optional[InsetEdges]
 }
 
-// ContentBox explicitly places one child within the host's safe area.
+// ContentBox explicitly places one child within the host's safe area,
+// including the remaining edge obstruction from the input panel.
 // By default all physical edges are selected; ordinary containers do not inset.
 func ContentBox(child View) *ContentBoxView {
 	v := &ContentBoxView{child: child}

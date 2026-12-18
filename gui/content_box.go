@@ -5,7 +5,8 @@ import (
 	"github.com/golang-gui/goui/layout"
 )
 
-// InsetEdges selects the physical edges constrained by a host's safe area.
+// InsetEdges selects the physical edges constrained by the system safe area
+// and the remaining edge obstruction from the input panel.
 // Zero applies no additional insetting. The value is independent of text direction.
 type InsetEdges uint8
 
