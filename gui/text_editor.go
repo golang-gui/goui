@@ -1319,6 +1319,7 @@ func (t *textEditor) layoutVisible(viewport geometry.Size, offset geometry.Point
 // geometry without invalidating the widget/ancestor measurement caches.
 // Missing or width-invalid measurements still use the normal layout path.
 func (t *textEditor) requestCaretReveal() {
+	t.requestPanelReveal()
 	t.revealCaret = true
 	t.anchorPending = false
 	t.ensureFormat()
@@ -2020,6 +2021,7 @@ func (t *textEditor) onPreedit(text string, caret int) {
 	t.inputRevision++
 	t.nextCommitAtomic = true
 	t.syncBlink(true)
+	t.requestPanelReveal()
 	t.revealCaret = true
 	t.hasDesiredX = false
 	t.owner.RequestLayout()
@@ -2440,6 +2442,7 @@ func (c *textEditController) GestureAccepted(ctx EventContext) {
 				c.view.showTouchSelection(selection.Anchor != selection.Caret || repeat && selection == previous)
 				if n.valid() && !c.view.readOnly && c.view.owner.Focused() {
 					if host := surfaceCore(c.view.owner.Root()); host != nil && host.FocusedWidget() == c.view.owner {
+						c.view.requestPanelReveal()
 						_ = host.InputPanel().Show()
 					}
 				}
@@ -3408,6 +3411,7 @@ func (t *textEditor) notifyIM(change platform.InputMethodChanges) {
 	}
 }
 func (t *textEditor) notifyIMText() {
+	t.requestPanelReveal()
 	t.notifyIM(platform.InputMethodTextChanged | platform.InputMethodSelectionChanged)
 }
 func (t *textEditor) notifyIMSelection() { t.notifyIM(platform.InputMethodSelectionChanged) }

@@ -423,6 +423,11 @@ func (sv *ScrollView) disconnectReveal() {
 }
 
 func (sv *ScrollView) cancelReveal() {
+	// A later scroll intent also supersedes a pending panel reveal, even
+	// when the requested position already equals the current offset.
+	if host := surfaceCore(sv.Root()); host != nil && host.panelReveal && sv.content != nil && sv.isDescendant(host.focusedWidget, sv.content) {
+		host.panelReveal = false
+	}
 	sv.scrollIntent++
 	sv.revealPending = false
 }
