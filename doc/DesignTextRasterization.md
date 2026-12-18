@@ -8,7 +8,7 @@ TextView、Label 和第三方文本控件复用正常 DrawTextLayout 路径。
 
 Typography 保留完整布局，在其坐标系中绘制指定区域；Painter 选择可见区域、处理
 变换、像素对齐和图片缓存。控件继续负责自己的文本、排版约束、滚动和结构裁剪。
-不切片字符串重新 shaping，不增加 SourceView 特例，不将 Direct2D 改为位图绘制。
+Direct2D 保留 DirectWrite 原生绘制，GoText 布局使用区域位图。
 
 ## Rasterize 契约
 
@@ -37,7 +37,7 @@ MeasureMetrics 使用原布局坐标。Pango、DirectWrite 不再减去 occupied
 
 ## Painter、缓存与像素对齐
 
-Software/OpenGL 按设备倍率乘以 Transform 的最大拉伸确定 rasterScale。先根据
+各 Painter 的文字位图路径按设备倍率乘以 Transform 的最大拉伸确定 rasterScale。先根据
 Painter PixelSnap 策略解析整个布局绘制原点，再逆变换有效 clip 的四角得到布局光栅区域。
 默认 `auto/Auto` 对齐支持变换下的整体原点；连续定位保留输入值，所有区域共享
 同一原点。字形 Hinting 和抗锯齿保持独立，详见 [Widget Painter](DesignWidgetPainter.md)。
@@ -66,8 +66,9 @@ destroy 删除记录并断开订阅；不同 Painter 的资源独立。临时拼
 
 ## 原生处理与失败恢复
 
-- Pango/Cairo：按 region.Min 做像素平移，再按 scale 缩放，直接绘制原 PangoLayout。
-  不调用 UpdateLayout，不将 logical extents 起点移至输出原点。
+- Pango/Cairo 按 region.Min 做像素平移，再按 scale 缩放。复用已排版的原生行，
+  对齐偏移与行度量一致，墨迹筛选、行绘制和删除线使用同一水平偏移。只绘制可能
+  进入请求区域的行，保留完整段落的塑形上下文与原始基线。
 - CoreText：将既有 CTFrame 的向上 Y 轴和布局向下 Y 轴转换到缓冲区顶部；复制本次
   请求的行，与保留缓冲区高度无关。排版不再使用 20,000 点固定高度，无折行布局先
   求自然宽度，保留完整文本的 frame，再在区域中绘制。
@@ -84,9 +85,9 @@ Destroy 同时清零原生句柄、位图及尺寸。绘制出现 sticky native 
 - [Qt 6.12.0 PaintContext.clip](https://doc.qt.io/qt-6/qabstracttextdocumentlayout-paintcontext.html#clip-var)
   将文档区域作为绘制提示，不能代替 Painter clip。采用区域选择与实际裁剪的职责区分，
   不照搬其文档对象体系。
-- [PangoCairo.show_layout](https://docs.gtk.org/PangoCairo/func.show_layout.html)
-  （页面 Library 1.58.2，Linux 实测 Pango 1.50.6）从 Cairo 当前点绘制既有布局；[Cairo translate](https://www.cairographics.org/manual/cairo-Transformations.html#cairo-translate)
-  修改坐标变换。采用在完整排版结果上平移/裁剪的方式。
+- [PangoCairo.show_layout_line](https://docs.gtk.org/PangoCairo/func.show_layout_line.html)
+  绘制已排版的行。通过 [Cairo translate](https://www.cairographics.org/manual/cairo-Transformations.html#cairo-translate)
+  移动坐标原点，保持不同裁剪区域下的分数位置。
 - [Direct2D DrawTextLayout](https://learn.microsoft.com/en-us/windows/win32/api/d2d1/nf-d2d1-id2d1rendertarget-drawtextlayout)
   （页面更新 2021-10-13，2026-10-20 查阅）以 origin 放置布局，CLIP 是显式选项；
   EndDraw 报告延迟绘制错误。

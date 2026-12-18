@@ -242,6 +242,8 @@ Appearance settings use XSETTINGS; GTK supplies theme accent colors and native f
 
 You can select a drawing backend with `GOUI_PLAT_PAINTER=software` or `opengl`; Windows also accepts `direct2d`. See the [demo guide](example/demo/README.md) for platform details.
 
+For offscreen text, [GoText](doc/DesignGoText.md) provides two independent contexts. `gotext.NewIsolatedContext()` uses the embedded Go Regular font and fonts you add with `AddFont`. `gotext.NewSystemContext(lang)` also looks up system fonts and accepts a BCP 47 language preference. Both leave the window’s native text backend unchanged.
+
 ### Build and package
 
 Ordinary `go build` is sufficient to build an application. The optional [`cmd/goui`](cmd/goui/README.md) tool handles platform resources and packaging from `goui.toml`: Windows icon/version resources, macOS Info.plist/ICNS/`.app` and explicit signing, and Linux desktop/icon resources.

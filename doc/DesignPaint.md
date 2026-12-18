@@ -96,7 +96,8 @@ changed 释放该 layout 的全部图片，destroy 额外断开订阅并删除�
 可以被多个 Painter 使用，各 Painter 独立持有资源。
 
 Direct2D 继续直接绘制 DirectWrite layout，不经过图片缓存；DirectWrite layout
-仍实现 `Rasterize`，以便用于 OpenGL、Software 或独立位图输出。
+仍实现 `Rasterize`，以便用于 OpenGL、Software 或独立位图输出。Direct2D 绘制
+GoText 布局时使用上述区域图片缓存，上传时将预乘 RGBA 转换为预乘 BGRA。
 
 `Platform.NewPainter` 因此只接收 Surface，Painter 不再持有 Typography Context。
 
