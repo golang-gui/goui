@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"math"
 	"testing"
 
 	"github.com/golang-gui/goui/core/geometry"
@@ -77,4 +78,51 @@ func TestInputPanelUnsupported(t *testing.T) {
 	if _, err := p.State(); err != platform.ErrUnsupported || p.Show() != platform.ErrUnsupported || p.Hide() != platform.ErrUnsupported {
 		t.Fatal("没有原生面板能力的窗口应报告不支持")
 	}
+}
+
+type panelAreaWindow struct {
+	panelTestWindow
+	area geometry.Rectangle
+	err  error
+}
+
+func (w *panelAreaWindow) SafeArea() (geometry.Rectangle, error) { return w.area, w.err }
+
+func TestContentBoxInputPanelEdges(t *testing.T) {
+	native := &panelAreaWindow{area: geometry.Rect(10, 24, 340, 742)}
+	outer, inner, leaf := NewContentBox(), NewContentBox(), newTestWidget()
+	outer.SetChild(inner)
+	inner.SetChild(leaf)
+	h := contentHost(t, native, outer, geometry.Size{Width: 360, Height: 800})
+	check := func(want geometry.Rectangle) {
+		t.Helper()
+		before := native.queries
+		mustDispatch(t, h, events.InputPanelEvent{})
+		h.layoutFrame(outer)
+		if got := leaf.Snapshot().Bounds; got != want || native.queries != before+1 || h.height != 800 {
+			t.Fatalf("正文区域 %v，预期 %v，查询次数 %d", got, want, native.queries-before)
+		}
+	}
+	native.state = InputPanelState{Visibility: InputPanelVisible, Insets: geometry.Insets{Left: 4, Top: 32, Right: 20, Bottom: 336}}
+	check(geometry.Rect(10, 32, 330, 432))
+	outer.SetInsetEdges(InsetNone)
+	inner.SetInsetEdges(InsetTop | InsetBottom)
+	check(geometry.Rect(0, 32, 360, 432))
+	inner.SetInsetEdges(InsetNone)
+	check(geometry.Rect(0, 0, 360, 800))
+	inner.SetInsetEdges(InsetAll)
+	native.err = platform.ErrUnavailable
+	check(geometry.Rect(4, 32, 336, 432))
+	native.err = nil
+	native.errPanel = platform.ErrUnavailable
+	check(native.area)
+	native.errPanel = nil
+	native.state.Insets = geometry.Insets{Bottom: float32(math.NaN())}
+	check(native.area)
+	native.state.Insets = geometry.Insets{Bottom: 800}
+	check(geometry.Rect(10, 24, 340, 0))
+	native.state = InputPanelState{Visibility: InputPanelVisible, OccludedRects: []geometry.Rectangle{geometry.Rect(40, 100, 200, 200)}}
+	check(native.area)
+	native.state = InputPanelState{Visibility: InputPanelHidden}
+	check(native.area)
 }
