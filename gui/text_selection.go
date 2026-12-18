@@ -26,7 +26,6 @@ type touchTextSelection struct {
 	anchor, caret, drag *textSelectionHandle
 	fixed               int
 	insertion           bool
-	offset              geometry.Point
 	origin              widgetOrigin
 }
 
@@ -39,6 +38,7 @@ func (t *textEditor) endTouchSelection() {
 	s.hideToolbar()
 	if s.drag != nil {
 		s.drag = nil
+		t.input.touchDrag = nil
 		t.input.dragging = false
 		t.syncAutoScroll()
 		t.syncBlink(true)
@@ -117,7 +117,50 @@ func (s *touchTextSelection) refresh() {
 	s.place(&s.caret, b, vb, -side)
 }
 
-const handleSize float32 = 44
+const (
+	handleSize float32 = 44
+	handleDrop float32 = 22
+)
+
+// The drop may extend past the document viewport. Only the host's usable
+// bottom limits its tip. Return that limit in the editor's local DIP.
+func (s *touchTextSelection) tipLimit() float32 {
+	bottom := s.area().RightBottom()
+	bottom.Y -= handleDrop * anchorPopoverScale(s.editor.owner)
+	return s.editor.ownerOrigin().localPoint(bottom).Y
+}
+
+// On tap or release, scroll only the part of the drop that would be clipped
+// by the host. A handle can overlap adjacent controls outside a ScrollView.
+func (s *touchTextSelection) makeRoom() {
+	t := s.editor
+	root, ok := t.owner.Root().(interface {
+		EventTarget
+		rootState() *rootBase
+	})
+	if !ok || t.singleLine || t.touch != s {
+		return
+	}
+	state := root.rootState()
+	revision := state.panelReveal.revision
+	visitFocusScrolls(root, t.owner, func(sv *ScrollView) bool {
+		if t.touch != s || state.panelReveal.revision != revision || !sv.canRevealNow() {
+			return false
+		}
+		r, ok := t.selectionEndpoint(t.selection.Caret, t.caretUpstream)
+		area := t.visibleTextRect(state)
+		if !ok || emptyRect(area) || emptyRect(area.Intersect(r)) {
+			return false
+		}
+		extra := r.Y + r.Height - s.tipLimit()
+		if extra <= 0 || r.Y-extra < area.Y {
+			return false
+		}
+		factor := widgetCoordinates(t.owner).factor() / widgetCoordinates(sv.viewport).factor()
+		sv.revealNow(geometry.Rect(sv.scrollX, sv.scrollY+float32(float64(extra)*factor), sv.contentAreaSize().Width, sv.contentAreaSize().Height))
+		return true
+	})
+}
 
 type textSelectionHandle struct {
 	WidgetBase
@@ -172,9 +215,7 @@ func (s *touchTextSelection) place(slot **textSelectionHandle, r geometry.Rectan
 	if !ok {
 		return
 	}
-	state := root.rootState()
-	origin, clip, _ := allocatedWidgetClips(t.owner, geometry.Rect(0, 0, state.width, state.height), nil)
-	if !visible || emptyRect(origin.rect(r).Intersect(clip)) || emptyRect(s.origin.rect(r).Intersect(s.available)) {
+	if !visible || emptyRect(r.Intersect(t.visibleTextRect(root.rootState()))) || emptyRect(s.origin.rect(r).Intersect(s.available)) {
 		if h := *slot; h != nil && h != s.drag && h.popup.Visible() {
 			h.popup.Hide()
 		}
@@ -236,7 +277,7 @@ func (h *textSelectionHandle) Paint(p Painter) {
 	p.FillPath(selectionHandlePath(tip, h.side, h.Rect().Size), brush)
 }
 
-// Orient a single 18 by 22 DIP drop about its tip. The shoulders and the
+// Orient a downward 18 by 22 DIP drop about its tip. The shoulders and the
 // circular base share tangents. Only the attachment point has a corner.
 func selectionHandlePath(tip geometry.Point, side float32, size geometry.Size) graphics.Path {
 	const radius = 9
@@ -253,9 +294,6 @@ func selectionHandlePath(tip geometry.Point, side float32, size geometry.Size) g
 	if side != 0 {
 		dx, dy = side*diagonal, diagonal
 	}
-	if size.Height-tip.Y < 13*dy+radius {
-		dy = -dy
-	}
 	point := func(x, y float32) geometry.Point {
 		return geometry.Point{X: tip.X + x*dy + y*dx, Y: tip.Y - x*dx + y*dy}
 	}
@@ -265,14 +303,14 @@ func selectionHandlePath(tip geometry.Point, side float32, size geometry.Size) g
 		path = path.BezierTo(a.X, a.Y, b.X, b.Y, end.X, end.Y)
 	}
 	curve(3, 3, 9, 8, 9, 13)
-	curve(9, 18, 5, 22, 0, 22)
-	curve(-5, 22, -9, 18, -9, 13)
+	curve(9, 18, 5, handleDrop, 0, handleDrop)
+	curve(-5, handleDrop, -9, 18, -9, 13)
 	curve(-9, 8, -3, 3, 0, 0)
 	return path.Close()
 }
 
-func (h *textSelectionHandle) point(info DragInfo) geometry.Point {
-	return h.session.editor.ownerOrigin().localPoint(h.popup.toOwner(widgetCoordinates(h).child(info.Position).point()))
+func (h *textSelectionHandle) ownerPoint(info DragInfo) geometry.Point {
+	return h.popup.toOwner(widgetCoordinates(h).child(info.Position).point())
 }
 
 func (h *textSelectionHandle) begin(_ EventContext, info DragInfo) {
@@ -291,7 +329,7 @@ func (h *textSelectionHandle) begin(_ EventContext, info DragInfo) {
 		s.fixed = t.selection.Caret
 	}
 	c.dragPoint = h.endpoint.Center()
-	s.offset = c.dragPoint.Add(h.point(info).Scale(-1))
+	c.beginTouchDrag(h.ownerPoint(info))
 	c.model, c.revision, c.dragging = t.model, t.model.Revision(), true
 	c.resetClicks()
 }
@@ -302,7 +340,7 @@ func (h *textSelectionHandle) update(_ EventContext, info DragInfo) {
 	if t.touch != s || s.drag != h {
 		return
 	}
-	t.input.dragPoint = h.point(info).Add(s.offset)
+	t.input.touchDrag.move(h.ownerPoint(info))
 	t.input.updateSelection()
 	if t.touch == s {
 		t.syncAutoScroll()
@@ -315,7 +353,17 @@ func (h *textSelectionHandle) finish(show bool) {
 	if t.touch != s || s.drag != h {
 		return
 	}
+	if show {
+		t.revealDragEndpoint()
+		if d := t.input.touchDrag; d != nil && d.direction != (geometry.Point{}) {
+			s.makeRoom()
+		}
+		if t.touch != s || s.drag != h {
+			return
+		}
+	}
 	s.drag = nil
+	t.input.touchDrag = nil
 	t.syncBlink(true)
 	t.input.dragging = false
 	t.syncAutoScroll()
@@ -334,8 +382,11 @@ func (s *touchTextSelection) move(pos textedit.Position) {
 		fixed = pos.Offset
 	}
 	t := s.editor
-	t.setSelection(TextSelection{Anchor: fixed, Caret: pos.Offset}, pos.Upstream, true)
+	// A touch drag controls the document offset itself. Revealing the same
+	// caret through ordinary keyboard navigation would scroll a second time.
+	t.setSelection(TextSelection{Anchor: fixed, Caret: pos.Offset}, pos.Upstream, t.singleLine)
 	if t.touch == s {
+		t.revealDragEndpoint()
 		s.refresh()
 	}
 }

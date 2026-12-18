@@ -276,6 +276,7 @@ type textEditor struct {
 	blinkDeadline     time.Time
 	blinkNow          func() time.Time
 	scrollTimer       *Timer
+	scrollFrame       signal.Handle
 	resizeTimer       *Timer
 	resizeWidth       float32
 	resizeReady       bool
@@ -1781,10 +1782,8 @@ func (t *textEditor) disconnectInteractionTimers() {
 		t.blinkTimer.Stop()
 		t.blinkTimer = nil
 	}
-	if t.scrollTimer != nil {
-		t.scrollTimer.Stop()
-		t.scrollTimer = nil
-	}
+	t.stopAutoScroll()
+	t.scrollTimer = nil
 	t.cancelResize()
 	t.resizeTimer = nil
 	t.caretVisible = true
@@ -1857,9 +1856,14 @@ func (t *textEditor) dragScrollOffset() geometry.Point {
 		}
 		return amount
 	}
-	extent := t.contentSize()
 	point := t.input.dragPoint
 	dx := step(point.X, t.padding.Left, t.padding.Right, t.viewport.Width)
+	dy := step(point.Y, t.padding.Top, t.padding.Bottom, t.viewport.Height)
+	return t.dragOffset(point, dx, dy)
+}
+
+func (t *textEditor) dragOffset(point geometry.Point, dx, dy float32) geometry.Point {
+	extent := t.contentSize()
 	if t.wrap != WrapNone {
 		dx = 0
 	} else if dx != 0 {
@@ -1887,7 +1891,6 @@ func (t *textEditor) dragScrollOffset() geometry.Point {
 		}
 		return min(max(0, next), scrollExtent(content, viewport))
 	}
-	dy := step(point.Y, t.padding.Top, t.padding.Bottom, t.viewport.Height)
 	next := geometry.Point{
 		X: advance(t.offset.X, dx, extent.Width, t.viewport.Width),
 		Y: advance(t.offset.Y, dy, extent.Height, t.viewport.Height),
@@ -1898,36 +1901,77 @@ func (t *textEditor) dragScrollOffset() geometry.Point {
 	return next
 }
 
+func (t *textEditor) stopAutoScroll() {
+	if t.scrollFrame != nil {
+		t.scrollFrame.Disconnect()
+		t.scrollFrame = nil
+	}
+	if t.scrollTimer != nil {
+		t.scrollTimer.Stop()
+	}
+}
+
 func (t *textEditor) syncAutoScroll() {
-	if !t.input.dragging || !t.interactive() || t.preedit != nil || App == nil || t.dragScrollOffset() == t.offset {
-		if t.scrollTimer != nil {
-			t.scrollTimer.Stop()
+	if !t.input.dragging || !t.interactive() || t.preedit != nil || App == nil {
+		t.stopAutoScroll()
+		return
+	}
+	if d := t.input.touchDrag; d != nil && !t.singleLine {
+		// A frame only needs to be requested while a viewport can move.
+		if !t.scrollTouchDrag(d, 0) {
+			t.stopAutoScroll()
+			return
 		}
+		if t.scrollFrame == nil {
+			d.last = d.root.frameNow()
+			t.scrollFrame = d.root.ConnectFrame(t.autoScroll)
+		}
+		t.owner.RequestPaint()
+		return
+	}
+	if t.dragScrollOffset() == t.offset {
+		t.stopAutoScroll()
 		return
 	}
 	if t.scrollTimer == nil {
 		t.scrollTimer = App.NewTimer()
-		t.scrollTimer.ConnectTimeout(t.autoScroll)
+		t.scrollTimer.ConnectTimeout(func() { t.autoScroll(time.Time{}) })
 	}
 	if !t.scrollTimer.Active() {
 		_ = t.scrollTimer.Start(textScrollInterval)
 	}
 }
 
-func (t *textEditor) autoScroll() {
+func (t *textEditor) autoScroll(now time.Time) {
 	if !t.input.dragging || !t.interactive() || t.preedit != nil {
-		t.syncAutoScroll()
+		t.stopAutoScroll()
 		return
 	}
 	model, epoch := t.model, t.mountEpoch
-	next := t.dragScrollOffset()
+	d := t.input.touchDrag
 	t.revealCaret = false // Do not reveal the old selection during this scroll.
-	t.emitReveal(geometry.Rect(next.X, next.Y, t.viewport.Width, t.viewport.Height))
-	if t.owner.base().destroyed || t.suspended || t.model != model || t.mountEpoch != epoch {
+	if d != nil && !t.singleLine {
+		if !now.After(d.last) {
+			t.owner.RequestPaint()
+			return
+		}
+		elapsed := min(now.Sub(d.last), 50*time.Millisecond)
+		d.last = now
+		if !t.scrollTouchDrag(d, elapsed) {
+			if t.input.touchDrag == d {
+				t.stopAutoScroll()
+			}
+			return
+		}
+	} else {
+		next := t.dragScrollOffset()
+		t.emitReveal(geometry.Rect(next.X, next.Y, t.viewport.Width, t.viewport.Height))
+	}
+	if t.owner.base().destroyed || t.suspended || t.model != model || t.mountEpoch != epoch || d != t.input.touchDrag || !t.input.dragging {
 		return
 	}
 	t.input.updateSelection()
-	if !t.owner.base().destroyed && !t.suspended && t.model == model && t.mountEpoch == epoch {
+	if !t.owner.base().destroyed && !t.suspended && t.model == model && t.mountEpoch == epoch && d == t.input.touchDrag {
 		t.syncAutoScroll()
 	}
 }
@@ -2378,11 +2422,13 @@ type textEditController struct {
 	selectionUnit   textSelectionUnit
 	selectionAnchor TextRange
 	dragPoint       geometry.Point
+	touchDrag       *textTouchDrag
 }
 
 func (c *textEditController) CapturingPointer() bool { return c.dragging }
 func (c *textEditController) Reset() {
 	c.view.endTouchSelection()
+	c.touchDrag = nil
 	c.longPress = false
 	gesture := c.gesture
 	c.gesture = nil
@@ -2391,9 +2437,7 @@ func (c *textEditController) Reset() {
 	c.resetClicks()
 	c.model = nil
 	c.selectionUnit, c.selectionAnchor = textSelectCharacter, TextRange{}
-	if c.view.scrollTimer != nil {
-		c.view.scrollTimer.Stop()
-	}
+	c.view.stopAutoScroll()
 	c.view.hideObscureHint()
 	if !IsEnabled(c.view.owner) {
 		t := c.view
@@ -2437,6 +2481,11 @@ func (c *textEditController) GestureAccepted(ctx EventContext) {
 			c.view.requestPanelReveal()
 		}
 		c.view.endTouchSelection()
+		host := surfaceCore(c.view.owner.Root())
+		var scrollRevision uint64
+		if host != nil {
+			scrollRevision = host.panelReveal.revision
+		}
 		c.beginSelection(ctx, event, point)
 		if touch && !c.longPress {
 			c.dragging = false
@@ -2445,6 +2494,9 @@ func (c *textEditController) GestureAccepted(ctx EventContext) {
 			if n.valid() {
 				selection := c.view.selection
 				c.view.showTouchSelection(selection.Anchor != selection.Caret || repeat && selection == previous)
+				if s := c.view.touch; s != nil && host != nil && host.panelReveal.revision == scrollRevision && n.valid() {
+					s.makeRoom()
+				}
 				if n.valid() && !c.view.readOnly && c.view.owner.Focused() {
 					if host := surfaceCore(c.view.owner.Root()); host != nil && host.FocusedWidget() == c.view.owner {
 						_ = host.InputPanel().Show()
@@ -2456,15 +2508,14 @@ func (c *textEditController) GestureAccepted(ctx EventContext) {
 }
 
 func (c *textEditController) GestureCanceled(GestureCancelReason) {
+	c.touchDrag = nil
 	c.longPress = false
 	c.gesture = nil
 	c.dragging = false
 	c.resetClicks()
 	c.model = nil
 	c.selectionUnit, c.selectionAnchor = textSelectCharacter, TextRange{}
-	if c.view.scrollTimer != nil {
-		c.view.scrollTimer.Stop()
-	}
+	c.view.stopAutoScroll()
 }
 
 func (c *textEditController) resetClicks() {
@@ -2510,6 +2561,9 @@ func (c *textEditController) beginSelection(ctx EventContext, event events.Point
 	c.model, c.revision = model, revision
 	c.selectionUnit, c.selectionAnchor = textSelectCharacter, TextRange{}
 	c.dragPoint = point
+	if c.longPress {
+		c.beginTouchDrag(t.ownerOrigin().child(point).point())
+	}
 	ctx.StopPropagation()
 	switch count {
 	case 3:
@@ -2550,7 +2604,10 @@ func (c *textEditController) updateSelection() {
 		c.Reset()
 		return
 	}
-	position := t.hitText(t.dragSelectionPoint())
+	position, ok := t.dragPosition()
+	if !ok {
+		return
+	}
 	if !current() {
 		return
 	}
@@ -2578,7 +2635,10 @@ func (c *textEditController) updateSelection() {
 	if rng.Start < anchor.Start {
 		selection = TextSelection{Anchor: anchor.End, Caret: rng.Start}
 	}
-	t.setSelection(selection, false, true)
+	t.setSelection(selection, false, c.touchDrag == nil || t.singleLine)
+	if current() && c.touchDrag != nil {
+		t.revealDragEndpoint()
+	}
 }
 
 func (c *textEditController) HandleEvent(ctx EventContext) {
@@ -2677,6 +2737,9 @@ func (c *textEditController) HandleEvent(ctx EventContext) {
 				}
 				t.syncBlink(true)
 				c.dragPoint = point
+				if d := c.touchDrag; d != nil {
+					d.move(t.ownerOrigin().child(point).point())
+				}
 				ctx.StopPropagation()
 				c.updateSelection()
 				if !t.owner.base().destroyed {
@@ -2686,6 +2749,7 @@ func (c *textEditController) HandleEvent(ctx EventContext) {
 		case events.PointerUp:
 			if event.PointerType == events.PointerTypeTouch && c.gesture != nil {
 				if c.longPress {
+					c.touchDrag = nil
 					c.longPress, c.dragging, c.gesture = false, false, nil
 					t.showTouchSelection(true)
 					t.syncAutoScroll()
@@ -2946,7 +3010,6 @@ func (t *textEditor) vertical(down bool, page bool) textedit.Position {
 		return t.hitText(point)
 	}
 	index := t.model.LineAt(pos.Offset)
-	rng, _ := t.model.LineRange(index)
 	p := t.paragraph(index)
 	if p == nil {
 		return pos
@@ -2962,6 +3025,13 @@ func (t *textEditor) vertical(down bool, page bool) textedit.Position {
 		}
 		return t.hitText(geometry.Point{X: current.X, Y: current.Y + delta + current.Height/2})
 	}
+	return t.adjacentVisualLine(pos, down, t.desiredX, index, p)
+}
+
+// Use the line index rather than sampling just beyond the caret. The leading
+// of an empty or mixed-font paragraph can extend beyond its caret rectangle.
+func (t *textEditor) adjacentVisualLine(pos textedit.Position, down bool, x float32, index int, p *textParagraph) textedit.Position {
+	rng, _ := t.model.LineRange(index)
 	line := p.editGeometry(t.lineHeight).LineIndex(textedit.Position{Offset: pos.Offset - rng.Start, Upstream: pos.Upstream})
 	if down {
 		line++
@@ -2990,7 +3060,7 @@ func (t *textEditor) vertical(down bool, page bool) textedit.Position {
 		line = 0
 	}
 	rng, _ = t.model.LineRange(index)
-	pos = p.editGeometry(t.lineHeight).HitLine(line, t.desiredX)
+	pos = p.editGeometry(t.lineHeight).HitLine(line, x)
 	pos.Offset += rng.Start
 	return pos
 }

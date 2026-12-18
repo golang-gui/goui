@@ -2160,6 +2160,8 @@ func TestTextEditorTouchHold(t *testing.T) {
 	for _, single := range []bool{false, true} {
 		t.Run(fmt.Sprint(single), func(t *testing.T) {
 			e, win, _ := multiclickFixture(t, single)
+			// 拖动命中需要窗口裁剪范围，和用例手动分配的编辑器尺寸一致。
+			win.width, win.height = e.owner.Rect().Width, e.owner.Rect().Height
 			q := newTimerTestQueue(t)
 			win.app = q.app
 			win.SetFocusedWidget(nil)
@@ -2397,6 +2399,419 @@ func TestTouchToolbarCommands(t *testing.T) {
 	}
 }
 
+// 200×140 的窗口内，表单裁剪高度为 180 的独立滚动文档。
+func clippedTextDrag(t *testing.T, top, offset, scale float32) (*window, *timerTestQueue, *TextView, *ScrollView, *ScrollView, geometry.Point) {
+	t.Helper()
+	w, _, q := touchEditorFixture(t)
+	v := NewTextView()
+	v.SetModel(NewTextModel(strings.Repeat("row\n", 100)))
+	outer, inner := NewScrollView(), NewScrollView()
+	outer.SetDirection(ScrollVertical)
+	inner.SetDirection(ScrollVertical)
+	size := geometry.Size{Width: 180, Height: 180}
+	inner.SetMinSize(size)
+	inner.SetMaxSize(size)
+	page := NewFixed()
+	page.SetMinSize(geometry.Size{Width: 190, Height: 500})
+	page.AddChild(inner)
+	page.SetChildPosition(inner, geometry.Point{Y: 100})
+	if scale == 1 {
+		inner.SetChild(v)
+	} else {
+		zoom := NewZoom()
+		zoom.SetScale(scale)
+		zoom.SetChild(v)
+		inner.SetChild(zoom)
+	}
+	outer.SetChild(page)
+	w.SetWidget(outer)
+	w.paint()
+	outer.SetScrollY(100 - top)
+	inner.SetScrollY(offset)
+	w.paint()
+	y := max(top, 0) + 30
+	touchInput(t, w, 1, events.PointerDown, 15, y)
+	touchInput(t, w, 1, events.PointerUp, 15, y)
+	w.paint()
+	if v.touch == nil || v.touch.caret == nil {
+		t.Fatalf("手柄缺失，%v, %v", v.Snapshot().Bounds, v.Selection())
+	}
+	p := v.touch.caret.popup.bodyInOwner().Center()
+	touchInput(t, w, 2, events.PointerDown, p.X, p.Y)
+	if v.touch == nil || v.touch.drag == nil {
+		t.Fatalf("拖动未开始，%v", p)
+	}
+	return w, q, v, inner, outer, p
+}
+
+func TestTextEditorTouchDragSpeed(t *testing.T) {
+	w, q, v, inner, outer, p := clippedTextDrag(t, 50, 200, 1)
+	// 扩大窗口，保留表单偏移。文本区域下缘为 50 + 180 - 4 = 226 DIP。
+	w.height = 340
+	w.RequestLayout()
+	w.paint()
+	if b := v.Snapshot().Bounds; b.Y != 50 || b.Height != 180 {
+		t.Fatalf("文档位置错误 %v", b)
+	}
+	// 同一手势拉远、停留、拉回。每个样本推进 25 ms，行高为 20 DIP。
+	for _, tc := range []struct{ distance, lines float32 }{
+		{-24, 0}, {-16, 1}, {-8, 2}, {0, 3}, {16, 5}, {32, 8}, {64, 14}, {96, 20}, {104, 20},
+		{64, 14}, {32, 8}, {16, 5}, {0, 3}, {-8, 2}, {-16, 1}, {-24, 0},
+	} {
+		touchInput(t, w, 2, events.PointerMove, p.X, 226+tc.distance)
+		for range 2 {
+			before := inner.ScrollY()
+			q.advance(25 * time.Millisecond)
+			w.paint()
+			if got := inner.ScrollY() - before; got != tc.lines/2 || outer.ScrollY() != 50 {
+				t.Fatalf("距边缘 %g DIP，单帧位移 %g，预期 %g，表单 %g", tc.distance, got, tc.lines/2, outer.ScrollY())
+			}
+		}
+	}
+	touchInput(t, w, 2, events.PointerCancel, p.X, 202)
+}
+
+func TestTextEditorTouchDragAvailableSpace(t *testing.T) {
+	w, q, _, inner, outer, p := clippedTextDrag(t, 50, 200, 1)
+	w.height = 400
+	w.RequestLayout()
+	w.paint()
+	for _, tc := range []struct{ bottom, y, lines float32 }{
+		// 文本下缘为 226，停靠键盘改变可继续向外拖动的距离。
+		{400, 226, 3}, {274, 242, 8}, {238, 226, 11}, {238, 238, 20},
+		// 键盘截到 180，无需触及键盘也能从慢速逐渐加速。
+		{180, 156, 0}, {180, 168, 3}, {180, 180, 20},
+	} {
+		w.safeAreaValid = true
+		w.safeArea = geometry.Rect(0, 0, 200, tc.bottom)
+		touchInput(t, w, 2, events.PointerMove, p.X, tc.y)
+		before := inner.ScrollY()
+		q.advance(50 * time.Millisecond)
+		w.paint()
+		// 每行 20 DIP，50 ms 内移动的 DIP 数与每秒行数相等。
+		if got := inner.ScrollY() - before; got != tc.lines || outer.ScrollY() != 50 {
+			t.Fatalf("可用下缘 %g，触点 %g，位移 %v，预期 %g", tc.bottom, tc.y, got, tc.lines)
+		}
+	}
+	touchInput(t, w, 2, events.PointerCancel, p.X, 180)
+}
+
+func TestTextEditorClippedHandleFrameRate(t *testing.T) {
+	for _, hz := range []int{60, 90, 120} {
+		t.Run(fmt.Sprint(hz), func(t *testing.T) {
+			w, q, v, inner, outer, p := clippedTextDrag(t, 50, 200, 1)
+			touchInput(t, w, 2, events.PointerMove, p.X, 140)
+			if v.scrollTimer != nil {
+				t.Fatal("多行触摸拖动仍使用固定周期计时器")
+			}
+			start := q.now
+			for i := 1; i <= hz/2; i++ {
+				q.now = start.Add(time.Second * time.Duration(i) / time.Duration(hz))
+				w.paint()
+				// 贴窗边缘每秒 20 行，每行 20 DIP。容差覆盖 60 次 float32 累加。
+				want := 200 + 400*float32(i)/float32(hz)
+				if abs32(inner.ScrollY()-want) > 0.003 || outer.ScrollY() != 50 {
+					t.Fatalf("第 %d 帧，内层 %g 预期 %g，外层 %g", i, inner.ScrollY(), want, outer.ScrollY())
+				}
+			}
+			touchInput(t, w, 2, events.PointerUp, p.X, 140)
+			stop := inner.ScrollY()
+			q.advance(time.Second / 60)
+			w.paint()
+			if v.scrollFrame != nil || inner.ScrollY() != stop {
+				t.Fatal("结束手势后仍在更新")
+			}
+		})
+	}
+}
+
+func TestTextEditorClippedHandleJitter(t *testing.T) {
+	w, q, v, inner, _, p := clippedTextDrag(t, 50, 200, 1)
+	for _, y := range []float32{139, 138.75, 139.25, 138.5, 132} {
+		before := inner.ScrollY()
+		touchInput(t, w, 2, events.PointerMove, p.X, y)
+		q.advance(time.Second / 120)
+		w.paint()
+		if inner.ScrollY() <= before {
+			t.Fatalf("边缘轻微回抖中止了滚动，触点 %g", y)
+		}
+	}
+	touchInput(t, w, 2, events.PointerMove, p.X, 95)
+	if v.scrollFrame != nil {
+		t.Fatal("离开边缘后未停止")
+	}
+	touchInput(t, w, 2, events.PointerCancel, p.X, 95)
+}
+
+func TestTextEditorClippedHandleTap(t *testing.T) {
+	for _, override := range []bool{false, true} {
+		t.Run(fmt.Sprint(override), func(t *testing.T) {
+			w, _, v, inner, outer, p := clippedTextDrag(t, 50, 200, 1)
+			touchInput(t, w, 2, events.PointerCancel, p.X, p.Y)
+			if override {
+				v.ConnectSelection(func(TextSelection) { outer.SetScrollY(50) })
+			}
+			touchInput(t, w, 3, events.PointerDown, 75, 130)
+			touchInput(t, w, 3, events.PointerUp, 75, 130)
+			w.paint()
+			// 行底在窗口 134 DIP，水滴需要另 22 DIP。窗口底为 140 DIP。
+			want := float32(216)
+			if override {
+				want = 200
+			}
+			if inner.ScrollY() != want || outer.ScrollY() != 50 {
+				t.Fatalf("点击后的水滴留白或显式定位错误：%g/%g，预期 %g/50", inner.ScrollY(), outer.ScrollY(), want)
+			}
+		})
+	}
+}
+
+func TestTextEditorClippedHandleScroll(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		top, end, scale float32
+	}{
+		{"下方裁剪", 50, 139, 1}, {"上方裁剪", -90, 1, 1}, {"两端裁剪", -20, 139, 1},
+		{"缩放文档", 50, 139, 1.25}, {"放大上缘", -90, 1, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// 2 倍缩放下也保留足够的上行滚动范围，避免触发首尾接力。
+			const start = 400
+			w, q, v, inner, outer, p := clippedTextDrag(t, tc.top, start, tc.scale)
+			active := func() bool { return v.scrollFrame != nil }
+			if active() {
+				t.Fatal("仅按下就开始滚动")
+			}
+			touchInput(t, w, 2, events.PointerMove, p.X, tc.end)
+			before := v.Selection()
+			for range 8 {
+				w.paint()
+				r, ok := v.selectionEndpoint(v.Selection().Caret, v.caretUpstream)
+				b := widgetCoordinates(v).rect(r)
+				if !ok || b.Y < max(0, tc.top) || b.Y+b.Height > min(140, tc.top+180) {
+					t.Fatalf("活动端点被裁剪：%v", b)
+				}
+				if !active() {
+					t.Fatal("停在可见边缘未持续滚动")
+				}
+				q.advance(40 * time.Millisecond)
+				w.paint()
+			}
+			direction := float32(1)
+			if tc.end < 70 {
+				direction = -1
+			}
+			if (inner.ScrollY()-start)*direction <= 0 || float32(v.Selection().Caret-before.Caret)*direction <= 0 || outer.ScrollY() != 100-tc.top || v.Selection().Anchor != v.Selection().Caret {
+				t.Fatalf("拖动方向或滚动层次错误：%v→%v，内层 %g 外层 %g", before, v.Selection(), inner.ScrollY(), outer.ScrollY())
+			}
+			middle := (max(0, tc.top) + min(140, tc.top+180)) / 2
+			touchInput(t, w, 2, events.PointerMove, p.X, middle)
+			if active() {
+				t.Fatal("离开边缘后未停止")
+			}
+			touchInput(t, w, 2, events.PointerUp, p.X, middle)
+		})
+	}
+}
+
+func TestTextEditorClippedHandleDocumentEnd(t *testing.T) {
+	for _, bottom := range []bool{false, true} {
+		t.Run(fmt.Sprintf("bottom=%t", bottom), func(t *testing.T) {
+			top, offset, y, want := float32(-90), float32(0), float32(1), float32(100)
+			if bottom {
+				// 文档下缘在 140 DIP 时，底部内边距只能容纳水滴的 4 DIP。
+				// 外层最多再向上移动 18 DIP，完整露出 22 DIP 水滴。
+				top, offset, y, want = 50, 10000, 139, 158
+			}
+			w, q, v, inner, outer, p := clippedTextDrag(t, top, offset, 1)
+			start := inner.ScrollY()
+			touchInput(t, w, 2, events.PointerMove, p.X, y)
+			for i := 0; i < 30 && v.scrollFrame != nil; i++ {
+				q.advance(40 * time.Millisecond)
+				w.paint()
+			}
+			if inner.ScrollY() != start || outer.ScrollY() != want || v.scrollFrame != nil {
+				t.Fatalf("到达文档边缘后应仅露出被裁剪区域：内层 %g→%g，外层 %g 预期 %g", start, inner.ScrollY(), outer.ScrollY(), want)
+			}
+			if row := v.Model().LineAt(v.Selection().Caret); bottom && row != 100 || !bottom && row != 0 {
+				t.Fatalf("无法选到首尾行，当前行 %d", row)
+			}
+			if bottom {
+				tip := widgetCoordinates(v).child(v.touch.caret.anchorPoint()).point()
+				if tip.Y+22 != 140 {
+					t.Fatalf("末行水滴未贴齐窗口底部，尖端 %v", tip)
+				}
+			}
+			touchInput(t, w, 2, events.PointerUp, p.X, y)
+		})
+	}
+}
+
+func TestTextEditorClippedHandleCancel(t *testing.T) {
+	for _, tc := range []string{"显式定位", "同值定位", "卸载", "取消", "切换方向", "选区回调定位", "零视口"} {
+		t.Run(tc, func(t *testing.T) {
+			w, q, v, inner, outer, p := clippedTextDrag(t, -20, 200, 1)
+			touchInput(t, w, 2, events.PointerMove, p.X, 139)
+			if v.scrollFrame == nil {
+				t.Fatal("没有开始滚动")
+			}
+			switch tc {
+			case "显式定位":
+				outer.SetScrollY(90)
+			case "同值定位":
+				inner.SetScrollY(200)
+			case "取消":
+				touchInput(t, w, 2, events.PointerCancel, p.X, 139)
+			case "卸载":
+				w.SetWidget(nil)
+			case "切换方向":
+				touchInput(t, w, 2, events.PointerMove, p.X, 1)
+				q.advance(40 * time.Millisecond)
+				w.paint()
+				if inner.ScrollY() >= 200 {
+					t.Fatal("反向拖动未向上滚动")
+				}
+				touchInput(t, w, 2, events.PointerUp, p.X, 1)
+			case "选区回调定位":
+				v.ConnectSelection(func(TextSelection) { outer.SetScrollY(80) })
+				for range 4 {
+					if v.scrollFrame == nil {
+						break
+					}
+					q.advance(40 * time.Millisecond)
+					w.paint()
+				}
+				if outer.ScrollY() != 80 {
+					t.Fatal("选区回调的显式滚动被覆盖")
+				}
+			case "零视口":
+				w.height = 0
+				q.advance(40 * time.Millisecond)
+				w.paint()
+				if inner.ScrollY() != 200 {
+					t.Fatal("空视口仍滚动")
+				}
+			}
+			if v.scrollFrame != nil {
+				t.Fatal("未停止滚动")
+			}
+		})
+	}
+}
+
+func TestTextEditorClippedHandleHandoff(t *testing.T) {
+	w, q, v, inner, outer, p := clippedTextDrag(t, 50, 0, 1)
+	// 重定位到末端前 3 DIP，重新开始一次手势。
+	touchInput(t, w, 2, events.PointerCancel, p.X, p.Y)
+	limit := inner.Snapshot().MaxScrollY
+	inner.SetScrollY(limit - 3)
+	w.paint()
+	touchInput(t, w, 3, events.PointerDown, 15, 80)
+	touchInput(t, w, 3, events.PointerUp, 15, 80)
+	w.paint()
+	p = v.touch.caret.popup.bodyInOwner().Center()
+	touchInput(t, w, 4, events.PointerDown, p.X, p.Y)
+	touchInput(t, w, 4, events.PointerMove, p.X, 140)
+	q.advance(40 * time.Millisecond)
+	w.paint()
+	// 20 DIP 行高，每秒 20 行，40ms 只能移动 16 DIP，外层消费剩余的 13 DIP。
+	if inner.ScrollY() != limit || outer.ScrollY() != 63 {
+		t.Fatalf("内外层重复消费同一次滚动：内层 %g/%g，外层 %g", inner.ScrollY(), limit, outer.ScrollY())
+	}
+	touchInput(t, w, 4, events.PointerUp, p.X, 140)
+}
+
+func TestTextEditorClippedHandleOcclusion(t *testing.T) {
+	w, _, v, inner, outer, p := clippedTextDrag(t, 50, 200, 1)
+	block := geometry.Rect(0, 85, 175, 35)
+	w.panelOcclusion = []geometry.Rectangle{block}
+	touchInput(t, w, 2, events.PointerMove, p.X, 120)
+	w.paint()
+	r, ok := v.selectionEndpoint(v.Selection().Caret, v.caretUpstream)
+	b := widgetCoordinates(v).rect(r)
+	if !ok || !emptyRect(b.Intersect(block)) || b.Y < 50 || b.Y+b.Height > 140 || inner.ScrollY() == 200 || outer.ScrollY() != 50 {
+		t.Fatalf("未就近避开浮动遮挡：%v，内层 %g 外层 %g", b, inner.ScrollY(), outer.ScrollY())
+	}
+	touchInput(t, w, 2, events.PointerUp, p.X, 120)
+}
+
+func TestTextEditorClippedRangeDrag(t *testing.T) {
+	for _, tc := range []string{"长按扩选", "首端越过固定端", "末端扩选"} {
+		t.Run(tc, func(t *testing.T) {
+			w, q, v, inner, outer, p := clippedTextDrag(t, 50, 200, 1)
+			touchInput(t, w, 2, events.PointerCancel, p.X, p.Y)
+			w.SetFocusedWidget(nil)
+			w.paint()
+			id := events.PointerID(3)
+			touchInput(t, w, id, events.PointerDown, 15, 80)
+			q.advance(500 * time.Millisecond)
+			q.dispatch(t)
+			original := v.Selection()
+			if original.Anchor == original.Caret {
+				t.Fatal("未选中单词")
+			}
+			fixed := original.Anchor
+			x := float32(15)
+			if tc != "长按扩选" {
+				touchInput(t, w, id, events.PointerUp, 15, 80)
+				w.paint()
+				h := v.touch.caret
+				if tc == "首端越过固定端" {
+					h = v.touch.anchor
+					fixed = original.Caret
+				}
+				point := h.popup.bodyInOwner().Center()
+				id++
+				touchInput(t, w, id, events.PointerDown, point.X, point.Y)
+				if v.touch == nil || v.touch.drag != h {
+					t.Fatal("选区手柄未捕获触点")
+				}
+				x = point.X
+			}
+			touchInput(t, w, id, events.PointerMove, x, 139)
+			before := v.Selection()
+			for range 6 {
+				q.advance(40 * time.Millisecond)
+				w.paint()
+			}
+			if v.Selection().Anchor != fixed || v.Selection().Caret <= before.Caret || inner.ScrollY() <= 200 || outer.ScrollY() != 50 {
+				t.Fatalf("固定端或移动端错误：原选区 %v，拖动 %v→%v，偏移 %g/%g", original, before, v.Selection(), inner.ScrollY(), outer.ScrollY())
+			}
+			touchInput(t, w, id, events.PointerUp, x, 139)
+			if v.input.dragging || v.scrollFrame != nil {
+				t.Fatal("释放后仍在扩选")
+			}
+		})
+	}
+}
+
+func TestTextEditorClippedHandleResize(t *testing.T) {
+	w, q, v, inner, outer, p := clippedTextDrag(t, -20, 200, 1)
+	touchInput(t, w, 2, events.PointerMove, p.X, 100)
+	if v.scrollFrame != nil {
+		t.Fatal("手指在中部时不应滚动")
+	}
+	// 按住不动，缩小窗口使触点位于下边缘。
+	w.height = 100
+	w.RequestLayout()
+	w.paint()
+	if v.scrollFrame == nil {
+		t.Fatal("窗口缩小后未重新计算拖动边缘")
+	}
+	q.advance(40 * time.Millisecond)
+	w.paint()
+	if inner.ScrollY() <= 200 || outer.ScrollY() != 120 {
+		t.Fatalf("窗口缩小后滚动层次错误 %g/%g", inner.ScrollY(), outer.ScrollY())
+	}
+	w.height = 140
+	w.RequestLayout()
+	w.paint()
+	if v.scrollFrame != nil {
+		t.Fatal("恢复窗口后仍在滚动")
+	}
+	touchInput(t, w, 2, events.PointerUp, p.X, 100)
+}
+
 func TestTextEditorTouchHandleScroll(t *testing.T) {
 	w, _, q := touchEditorFixture(t)
 	view := NewTextView()
@@ -2421,8 +2836,7 @@ func TestTextEditorTouchHandleScroll(t *testing.T) {
 	touchInput(t, w, 2, events.PointerMove, point.X, 190)
 	before := view.Selection()
 	for range 4 {
-		q.advance(textScrollInterval)
-		q.dispatch(t)
+		q.advance(40 * time.Millisecond)
 		w.paint()
 	}
 	if scroll.ScrollY() <= 0 || view.Selection().Anchor != 4 || view.Selection().Caret <= before.Caret {
@@ -2430,7 +2844,7 @@ func TestTextEditorTouchHandleScroll(t *testing.T) {
 	}
 	touchInput(t, w, 2, events.PointerUp, point.X, 190)
 	w.paint()
-	if view.touch == nil || view.touch.toolbar == nil || view.input.dragging || view.scrollTimer.Active() {
+	if view.touch == nil || view.touch.toolbar == nil || view.input.dragging || view.scrollFrame != nil {
 		t.Fatal("松开未恢复菜单或自动滚动仍在活动")
 	}
 	w.SetWidget(nil)
@@ -2454,7 +2868,8 @@ func TestTouchSelectionHandleContours(t *testing.T) {
 		{0, geometry.Point{X: 22, Y: 3}, geometry.Point{X: 22, Y: 16}, geometry.Point{X: 29, Y: 6}},
 		{-1, geometry.Point{X: 33, Y: 3}, geometry.Point{X: 24, Y: 12}, geometry.Point{X: 37, Y: 12}},
 		{1, geometry.Point{X: 11, Y: 3}, geometry.Point{X: 20, Y: 12}, geometry.Point{X: 7, Y: 12}},
-		{0, geometry.Point{X: 22, Y: 42}, geometry.Point{X: 22, Y: 29}, geometry.Point{X: 29, Y: 39}},
+		// 底部仅够容纳部分水滴时，尖端仍在光标下方，光标内部保持透明。
+		{0, geometry.Point{X: 22, Y: 34}, geometry.Point{X: 22, Y: 41}, geometry.Point{X: 22, Y: 21}},
 	} {
 		path := selectionHandlePath(tc.tip, tc.side, geometry.Size{Width: 44, Height: 44})
 		img, err := native.RenderImage(132, 132, 3, func() { native.FillPath(path, graphics.RGB(0, 255, 0)) })

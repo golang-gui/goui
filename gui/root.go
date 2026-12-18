@@ -320,6 +320,11 @@ func (b *rootBase) layoutFrameIn(content Widget, bounds geometry.Rectangle) {
 		} else {
 			content.base().rect = geometry.Rectangle{}
 		}
+		// A stationary captured pointer may now be over another line or edge.
+		// Wait until every ancestor has committed its viewport.
+		if drag, ok := b.focusedWidget.(interface{ refreshDragAfterLayout() }); ok && !b.frameDestroyed && content.Root() == root {
+			drag.refreshDragAfterLayout()
+		}
 	}
 	if b.panelReveal.client != nil && !b.frameDestroyed {
 		request := b.panelReveal
