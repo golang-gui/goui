@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/goexlib/cgo"
@@ -28,6 +29,7 @@ import (
 
 type Context struct {
 	fontMap     pango.FontMap
+	lang        string
 	fontFiles   []string
 	preferences fontPreferences
 }
@@ -37,7 +39,7 @@ func NewContext() (_ typography.Context, err error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Context{fontMap: m}, nil
+	return &Context{fontMap: m, lang: fontlist.ProcessLanguage()}, nil
 }
 
 func newFontMap(files []string, aliases map[string]string) (pango.FontMap, error) {
@@ -124,8 +126,9 @@ func registerFile(config fontconfig.Config, path string, aliases map[string]stri
 }
 
 type fontPreferences struct {
-	aliases map[string]string
-	global  string
+	aliases   map[string]string
+	global    string
+	koreanHan bool
 }
 
 func (c *Context) SetFontFallback(names ...string) error {
@@ -143,6 +146,9 @@ func (p fontPreferences) description(ctx pango.Context, request typography.FontI
 	}
 	primary := desc.GetFamily()
 	candidates := fontlist.Merge(primary, request.Fallback, p.global)
+	if p.koreanHan {
+		candidates = append(candidates, fontlist.HanFamilies("ko", primary)...)
+	}
 	if len(candidates) == 0 && len(p.aliases) == 0 && !strings.Contains(primary, ",") {
 		return desc, nil
 	}
@@ -188,7 +194,14 @@ func (c *Context) NewTextLayout(text string, format typography.TextFormat, width
 	if layoutContext.IsNull() {
 		return nil, errors.New("create pango context from font map failed")
 	}
-	desc, err := c.preferences.description(layoutContext, format.Font)
+	prefs := c.preferences
+	if lang := c.lang; lang != "" {
+		layoutContext.SetLanguage(pango.LanguageFromString(lang))
+		// Pango 1.50 may substitute a different language for Han in a
+		// Korean context. Keep Korean candidates after explicit requests.
+		prefs.koreanHan = lang == "ko" && strings.ContainsFunc(text, func(r rune) bool { return unicode.Is(unicode.Han, r) })
+	}
+	desc, err := prefs.description(layoutContext, format.Font)
 	if err != nil {
 		layoutContext.Unref()
 		return nil, err
@@ -213,7 +226,7 @@ func (c *Context) NewTextLayout(text string, format typography.TextFormat, width
 	layout.SetFontDescription(desc)
 
 	result := newTextLayout(layoutContext, layout, text, format, width, height)
-	result.preferences = c.preferences
+	result.preferences = prefs
 	diagnostic.Record(diagnostic.LayoutCreate, 1)
 	return result, nil
 }
