@@ -24,6 +24,11 @@ func (d *demo) loadAssets() error {
 		return err
 	}
 	d.rowArrow = rowArrow
+	volume, err := svg.Parse(strings.NewReader(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 9H6L12 4V20L6 15H2Z" fill="#303840"/><path d="M15 8Q19 12 15 16 M18 5Q25 12 18 19" fill="none" stroke="#303840" stroke-width="2" stroke-linecap="round"/></svg>`))
+	if err != nil {
+		return err
+	}
+	d.volume = volume
 	paths := []string{
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 3H14L19 8V21H6Z M14 3V8H19 M9 12H16 M9 16H16" fill="none" stroke="#303840" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 5H10L12 7H22V20H2Z" fill="#e0ac42"/><path d="M3 9H21V19H3Z" fill="#f4cd6b"/></svg>`,
