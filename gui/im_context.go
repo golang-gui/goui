@@ -46,10 +46,6 @@ type IMContext interface {
 	// composition on Escape.
 	Reset()
 
-	// Show and Hide request the system input panel without moving GUI focus.
-	Show() error
-	Hide() error
-
 	// Framework-internal
 	contextIdentity() *imContext
 	emitCommit(commit IMCommit)
@@ -204,16 +200,4 @@ func (c *imContext) method() platform.InputMethod {
 		return nil
 	}
 	return c.host.imMethod()
-}
-func (c *imContext) Show() error {
-	if im := c.method(); im != nil {
-		return im.Show()
-	}
-	return platform.ErrUnavailable
-}
-func (c *imContext) Hide() error {
-	if im := c.method(); im != nil {
-		return im.Hide()
-	}
-	return platform.ErrUnavailable
 }

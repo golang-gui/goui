@@ -210,7 +210,7 @@ func (h *nativeState) focus(scene ui.UIScene, active bool) {
 	if h.ownsScene(scene) && h.bound != nil {
 		h.bound.Source().Focused(active && h.window.ID != 0 && h.window.IsKeyWindow())
 		if active && h.bound != nil && h.bound.im != nil && h.bound.im.requested && !h.bound.im.view.Valid() {
-			_ = h.bound.im.Show()
+			_ = h.bound.im.activate()
 		}
 	}
 }
@@ -657,6 +657,8 @@ func (h *nativeState) commitImage() {
 		qc.CATransactionClassId.Commit()
 	}
 }
+
+var _ common.WindowInputPanel = (*Window)(nil)
 
 func (w *Window) InputPanelState() (common.InputPanelState, error) {
 	if w.Destroyed() || w.state.bound != w || !w.state.foreground || w.state.scene.ID == 0 {

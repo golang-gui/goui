@@ -2439,7 +2439,9 @@ func (c *textEditController) GestureAccepted(ctx EventContext) {
 				selection := c.view.selection
 				c.view.showTouchSelection(selection.Anchor != selection.Caret || repeat && selection == previous)
 				if n.valid() && !c.view.readOnly && c.view.owner.Focused() {
-					_ = c.view.im.Show()
+					if host := surfaceCore(c.view.owner.Root()); host != nil && host.FocusedWidget() == c.view.owner {
+						_ = host.InputPanel().Show()
+					}
 				}
 			}
 		}

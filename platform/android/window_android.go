@@ -507,6 +507,8 @@ func contentSafeArea(width, height int32, origin [2]int32, surfaceWidth, surface
 	return geometry.Rect(float32(x0), float32(y0), float32(x1-x0), float32(y1-y0))
 }
 
+var _ common.WindowInputPanel = (*Window)(nil)
+
 func (w *Window) InputPanelState() (common.InputPanelState, error) {
 	if w.Destroyed() || w.application.bound != w || w.application.activity == nil || !w.application.activity.started {
 		return common.InputPanelState{}, common.ErrUnavailable

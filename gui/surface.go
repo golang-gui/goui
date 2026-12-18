@@ -51,6 +51,9 @@ type Surface interface {
 	// runs after the focused widget's tree; modal targets receive input first.
 	Shortcuts() *ShortcutController
 
+	// InputPanel returns the same panel service throughout the Surface lifetime.
+	InputPanel() InputPanel
+
 	// Visible reports the latest known native visibility. Managed desktop
 	// windows derive it from presentation state; Unknown preserves the last
 	// observation. It does not report occlusion or focus.
@@ -124,7 +127,8 @@ type surfaceBase struct {
 	imClient       *platform.InputMethodClient
 	imBinding      uint64 // changes only when a binding actually changes
 	imResetting    bool
-	activeIM       IMContext            // the focused text widget's context bound to the native IME; nil when none
+	activeIM       IMContext // the focused text widget's context bound to the native IME; nil when none
+	panel          *inputPanel
 	inputMethod    platform.InputMethod // this host's native IME; nil when unsupported
 	cursor         platform.Cursor      // this host's cursor capability; nil when unsupported
 	lastCursor     platform.CursorShape // last shape applied to cursor; dedupes redundant native calls
@@ -519,6 +523,12 @@ func (w *surfaceBase) DispatchEvent(event events.Event) error {
 		return nil
 	}
 	switch e := event.(type) {
+	case events.InputPanelEvent:
+		w.requestLayout()
+		if w.panel != nil {
+			w.panel.changed.Emit()
+		}
+		return nil
 	case events.MenuEvent:
 		if host := w.managed(); host != nil && host.menuBar != nil {
 			host.menuBar.dispatchMenu(e)

@@ -14,10 +14,6 @@ type InputMethod interface {
 	Update(changes InputMethodChanges)
 	// Reset discards the native composition without changing focus.
 	Reset()
-	// Show and Hide submit keyboard requests. They do not report visibility.
-	// A backend without explicit control returns ErrUnsupported.
-	Show() error
-	Hide() error
 	Destroy()
 }
 

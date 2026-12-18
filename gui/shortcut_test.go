@@ -45,8 +45,6 @@ type shortcutIMEProbe struct {
 }
 
 func (p *shortcutIMEProbe) SetClient(v *platform.InputMethodClient) { p.enabled = v != nil }
-func (*shortcutIMEProbe) Show() error                               { return nil }
-func (*shortcutIMEProbe) Hide() error                               { return nil }
 func (*shortcutIMEProbe) Update(platform.InputMethodChanges)        {}
 func (p *shortcutIMEProbe) SetCaretRect(geometry.Rectangle)         {}
 func (p *shortcutIMEProbe) Reset()                                  { p.resets++ }

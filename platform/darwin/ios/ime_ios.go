@@ -59,11 +59,27 @@ func (im *inputMethod) SetClient(client *common.InputMethodClient) {
 	// Keyboard navigation can bind an editor without a touch. UIKit needs
 	// a text responder before the next hardware keystroke arrives.
 	if client != nil && im.input.Client == client && im.window != nil && (im.requested || im.window.dispatchingKeyDown) {
-		_ = im.Show()
+		_ = im.activate()
 	}
 }
 
-func (im *inputMethod) Show() error {
+func (w *Window) ShowInputPanel() error {
+	if w.Destroyed() || w.state.bound != w || w.im == nil {
+		return common.ErrUnavailable
+	}
+	return w.im.activate()
+}
+
+func (w *Window) HideInputPanel() error {
+	if w.Destroyed() || w.state.bound != w || !w.state.foreground || w.im == nil {
+		return common.ErrUnavailable
+	}
+	return w.im.deactivate()
+}
+
+// The editing responder also serves hardware input. Its activation is not
+// an observation of software keyboard visibility.
+func (im *inputMethod) activate() error {
 	w := im.window
 	if w == nil || w.Destroyed() || im.input.Client == nil {
 		return common.ErrUnavailable
@@ -74,18 +90,25 @@ func (im *inputMethod) Show() error {
 	}
 	im.requested = true
 	if !im.view.Valid() {
+		generation, parent := im.generation, h.view
 		state := im.input.State()
-		im.view = h.view.NewInputView(state.Obscured, state.Multiline)
+		if im.window != w || im.generation != generation || h.view.ID != parent.ID || !im.requested {
+			return common.ErrUnavailable
+		}
+		im.view = parent.NewInputView(state.Obscured, state.Multiline)
 	}
 	if !im.view.Valid() || !im.view.BecomeFirstResponder() {
 		return common.ErrUnavailable
 	}
 	return nil
 }
-func (im *inputMethod) Hide() error {
-	im.requested = false
-	if im.view.Valid() && im.view.IsFirstResponder() && !im.view.ResignFirstResponder() {
+func (im *inputMethod) deactivate() error {
+	view := im.view
+	if view.Valid() && view.IsFirstResponder() && !view.ResignFirstResponder() {
 		return common.ErrUnavailable
+	}
+	if im.view.ID == view.ID {
+		im.requested = false
 	}
 	return nil
 }
@@ -109,7 +132,7 @@ func (im *inputMethod) Update(changes common.InputMethodChanges) {
 		im.generation++
 		im.detach()
 		if im.requested {
-			_ = im.Show()
+			_ = im.activate()
 		}
 		return
 	}
@@ -164,7 +187,7 @@ func inputOverrides() ui.UITextInputOverride {
 					kind = common.InputMethodSubmit
 				}
 				if im.input.Edit(kind, 0, 0, text) && kind == common.InputMethodSubmit && im.view.ID == v {
-					_ = im.Hide()
+					_ = im.deactivate()
 				}
 			})
 		},
