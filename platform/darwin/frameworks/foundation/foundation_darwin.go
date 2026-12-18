@@ -27,6 +27,7 @@ func InitFoundation() (err error) {
 	initNSDictionary()
 	initNSSet()
 	initNSNotification()
+	initNSNotificationCenter()
 	initNSBundle()
 	initNSLocale()
 	initNSError()
@@ -470,6 +471,33 @@ func (b NSBundle) BundleIdentifier() NSString {
 
 func (b NSBundle) ObjectForInfoDictionaryKey(key NSString) NSObject {
 	return Cast[NSObject](b.Send(NSBundleSel.ObjectForInfoDictionaryKey, key.ID))
+}
+
+// NSNotificationCenter
+
+var NSNotificationCenterClassId NSNotificationCenterClass
+var NSNotificationCenterSel struct{ DefaultCenter, AddObserver, RemoveObserver objc.SEL }
+
+type NSNotificationCenterClass struct{ NSObjectClass }
+type NSNotificationCenter struct{ NSObject }
+
+func initNSNotificationCenter() {
+	NSNotificationCenterClassId.Class = objc.GetClass("NSNotificationCenter")
+	NSNotificationCenterSel.DefaultCenter = objc.RegisterName("defaultCenter")
+	NSNotificationCenterSel.AddObserver = objc.RegisterName("addObserver:selector:name:object:")
+	NSNotificationCenterSel.RemoveObserver = objc.RegisterName("removeObserver:name:object:")
+}
+
+func (c NSNotificationCenterClass) DefaultCenter() NSNotificationCenter {
+	return Cast[NSNotificationCenter](c.Send(NSNotificationCenterSel.DefaultCenter))
+}
+
+func (c NSNotificationCenter) AddObserver(observer objc.ID, selector objc.SEL, name NSString, object objc.ID) {
+	c.Send(NSNotificationCenterSel.AddObserver, observer, selector, name.ID, object)
+}
+
+func (c NSNotificationCenter) RemoveObserver(observer objc.ID, name NSString, object objc.ID) {
+	c.Send(NSNotificationCenterSel.RemoveObserver, observer, name.ID, object)
 }
 
 // NSNotification

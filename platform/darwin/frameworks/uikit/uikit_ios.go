@@ -28,6 +28,9 @@ func InitUIKit() (err error) {
 		return
 	}
 	if err = framework.LoadConstants([]utils.Constant{
+		utils.Const[NSString]{Name: "UIKeyboardDidShowNotification", PVar: &UIKeyboardDidShowNotification},
+		utils.Const[NSString]{Name: "UIKeyboardDidHideNotification", PVar: &UIKeyboardDidHideNotification},
+		utils.Const[NSString]{Name: "UIKeyboardDidChangeFrameNotification", PVar: &UIKeyboardDidChangeFrameNotification},
 		utils.Const[NSString]{Name: "UIFontTextStyleBody", PVar: &UIFontTextStyleBody},
 	}); err != nil {
 		return
@@ -54,6 +57,12 @@ func InitUIKit() (err error) {
 func UIApplicationMain(argc int32, argv uintptr, principal, delegate NSString) int32 {
 	return fnUIApplicationMain(argc, argv, principal.ID, delegate.ID)
 }
+
+var (
+	UIKeyboardDidShowNotification        NSString
+	UIKeyboardDidHideNotification        NSString
+	UIKeyboardDidChangeFrameNotification NSString
+)
 
 // UIResponder
 
@@ -234,7 +243,7 @@ func (c UIWindowSceneDelegateClass) Alloc() UIWindowSceneDelegate {
 // UIView
 
 var UIViewClassId UIViewClass
-var UIViewSel struct{ InitWithFrame, Bounds, Layer, Window, SafeAreaLayoutGuide, SafeAreaInsetsDidChange, SetHidden, Hidden, SetContentScaleFactor, SetBackgroundColor, SetMultipleTouchEnabled, TouchesBegan, TouchesMoved, TouchesEnded, TouchesCancelled objc.SEL }
+var UIViewSel struct{ InitWithFrame, Bounds, Layer, Window, SafeAreaLayoutGuide, KeyboardLayoutGuide, SafeAreaInsetsDidChange, SetHidden, Hidden, SetContentScaleFactor, SetBackgroundColor, SetMultipleTouchEnabled, TouchesBegan, TouchesMoved, TouchesEnded, TouchesCancelled objc.SEL }
 
 type UIViewClass struct{ UIResponderClass }
 type UIView struct{ UIResponder }
@@ -250,6 +259,7 @@ func initUIView() {
 	UIViewSel.Bounds = objc.RegisterName("bounds")
 	UIViewSel.Window = objc.RegisterName("window")
 	UIViewSel.SafeAreaLayoutGuide = objc.RegisterName("safeAreaLayoutGuide")
+	UIViewSel.KeyboardLayoutGuide = objc.RegisterName("keyboardLayoutGuide")
 	UIViewSel.SafeAreaInsetsDidChange = objc.RegisterName("safeAreaInsetsDidChange")
 	UIViewSel.Layer = objc.RegisterName("layer")
 	UIViewSel.SetHidden = objc.RegisterName("setHidden:")
@@ -264,6 +274,9 @@ func (v UIView) InitWithFrame(rect cg.CGRect) UIView {
 }
 func (v UIView) Bounds() cg.CGRect { return cgo.CallRet[cg.CGRect](message, v.ID, UIViewSel.Bounds) }
 func (v UIView) Window() UIWindow  { return Cast[UIWindow](v.Send(UIViewSel.Window)) }
+func (v UIView) KeyboardLayoutGuide() UIKeyboardLayoutGuide {
+	return Cast[UIKeyboardLayoutGuide](v.Send(UIViewSel.KeyboardLayoutGuide))
+}
 func (v UIView) SafeAreaLayoutGuide() UILayoutGuide {
 	return Cast[UILayoutGuide](v.Send(UIViewSel.SafeAreaLayoutGuide))
 }
@@ -323,9 +336,24 @@ func (v UIView) SetMultipleTouchEnabled(enabled bool) {
 
 type UILayoutGuide struct{ NSObject }
 
-var UILayoutGuideSel struct{ LayoutFrame objc.SEL }
+type UIKeyboardLayoutGuide struct{ UILayoutGuide }
 
-func initUILayoutGuide() { UILayoutGuideSel.LayoutFrame = objc.RegisterName("layoutFrame") }
+var UILayoutGuideSel struct{ LayoutFrame, SetFollowsUndockedKeyboard, SetUsesBottomSafeArea objc.SEL }
+
+func (g UIKeyboardLayoutGuide) SetFollowsUndockedKeyboard(value bool) {
+	g.Send(UILayoutGuideSel.SetFollowsUndockedKeyboard, value)
+}
+
+// SetUsesBottomSafeArea requires iOS 17.
+func (g UIKeyboardLayoutGuide) SetUsesBottomSafeArea(value bool) {
+	g.Send(UILayoutGuideSel.SetUsesBottomSafeArea, value)
+}
+
+func initUILayoutGuide() {
+	UILayoutGuideSel.LayoutFrame = objc.RegisterName("layoutFrame")
+	UILayoutGuideSel.SetFollowsUndockedKeyboard = objc.RegisterName("setFollowsUndockedKeyboard:")
+	UILayoutGuideSel.SetUsesBottomSafeArea = objc.RegisterName("setUsesBottomSafeArea:")
+}
 
 func (g UILayoutGuide) LayoutFrame() cg.CGRect {
 	return cgo.CallRet[cg.CGRect](message, g.ID, UILayoutGuideSel.LayoutFrame)
@@ -383,7 +411,7 @@ func (w UIWindow) IsKeyWindow() bool  { return objc.Send[bool](w.ID, UIWindowSel
 // UIViewController
 
 var UIViewControllerClassId UIViewControllerClass
-var UIViewControllerSel struct{ View, SetView, ViewDidLayoutSubviews objc.SEL }
+var UIViewControllerSel struct{ View, SetView, ViewDidLayoutSubviews, KeyboardChanged objc.SEL }
 
 type UIViewControllerClass struct{ UIResponderClass }
 type UIViewController struct{ UIResponder }
@@ -394,10 +422,12 @@ type UIViewControllerOverride struct {
 	// KeyPress returns true to consume the press. Release and cancellation end a press.
 	KeyPress              func(UIViewController, UIKey, bool) bool
 	ViewDidLayoutSubviews func(self UIViewController)
+	KeyboardChanged       func(self UIViewController)
 }
 
 func initUIViewController() {
 	UIViewControllerClassId.Class = objc.GetClass("UIViewController")
+	UIViewControllerSel.KeyboardChanged = objc.RegisterName("gouiKeyboardChanged:")
 	UIViewControllerSel.View = objc.RegisterName("view")
 	UIViewControllerSel.SetView = objc.RegisterName("setView:")
 	UIViewControllerSel.ViewDidLayoutSubviews = objc.RegisterName("viewDidLayoutSubviews")
@@ -409,6 +439,14 @@ func ImplementUIViewController(className string, override UIViewControllerOverri
 	methods := make([]objc.MethodDef, 0, 1)
 	if override.KeyPress != nil {
 		methods = append(methods, keyPressMethods(override.KeyPress)...)
+	}
+	if override.KeyboardChanged != nil {
+		methods = append(methods, objc.MethodDef{
+			Cmd: UIViewControllerSel.KeyboardChanged,
+			Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
+				override.KeyboardChanged(Cast[UIViewController](self))
+			},
+		})
 	}
 	if override.ViewDidLayoutSubviews != nil {
 		methods = append(methods, objc.MethodDef{
