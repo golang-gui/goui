@@ -43,6 +43,7 @@ const (
 	EditMenuAction
 	WindowMove
 	WindowFramePress
+	InputPanel
 )
 
 type EventHandler func(event Event)
