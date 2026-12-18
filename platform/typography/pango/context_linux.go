@@ -302,9 +302,21 @@ func (t *TextLayout) changed() {
 }
 
 type rasterLine struct {
-	line *pango.LayoutLine
-	ink  pango.Rectangle
-	x, y float64
+	line  *pango.LayoutLine
+	ink   pango.Rectangle
+	x, y  float64
+	shift float32
+}
+
+// Keep Pango's automatic paragraph direction for shaping. It also swaps
+// left and right alignment on RTL lines. Place those lines in the same
+// layout box as LTR text. With width -1 all lines need the requested box.
+func (t *TextLayout) lineShift(logical pango.Rectangle) float32 {
+	if t.format.WrapMode != typography.WrapNone && t.format.TextAlign == typography.TextAlignCenter {
+		return 0
+	}
+	x := utils.LineOffset(t.format.TextAlign, t.width, float32(logical.Width)/pango.Scale)
+	return x - float32(logical.X)/pango.Scale
 }
 
 func (t *TextLayout) prepareRasterLines() {
@@ -323,7 +335,8 @@ func (t *TextLayout) prepareRasterLines() {
 		var ink, logical pango.Rectangle
 		iter.GetLineExtents(&ink, &logical)
 
-		t.rasterLines = append(t.rasterLines, rasterLine{line: line, ink: ink, x: float64(logical.X) / pango.Scale, y: float64(iter.GetBaseline()) / pango.Scale})
+		shift := t.lineShift(logical)
+		t.rasterLines = append(t.rasterLines, rasterLine{line: line, ink: ink, shift: shift, x: float64(logical.X)/pango.Scale + float64(shift), y: float64(iter.GetBaseline()) / pango.Scale})
 		if !iter.NextLine() {
 			break
 		}
@@ -581,6 +594,7 @@ func (t *TextLayout) MeasureMetrics() (lines []typography.TextLine, clusters []t
 	iter := t.layout.GetIter()
 	defer iter.Free()
 	var previous *pango.LayoutLine
+	var shift float32
 	beg := 0
 	finishLine := func() {
 		if len(lines) == 0 {
@@ -611,12 +625,13 @@ func (t *TextLayout) MeasureMetrics() (lines []typography.TextLine, clusters []t
 				iter.GetLineExtents(nil, &rect)
 			}
 			baseline := iter.GetBaseline()
+			shift = t.lineShift(rect)
 			if buildRaster {
-				t.rasterLines = append(t.rasterLines, rasterLine{line: nativeLine, ink: ink, x: float64(rect.X) / pango.Scale, y: float64(baseline) / pango.Scale})
+				t.rasterLines = append(t.rasterLines, rasterLine{line: nativeLine, ink: ink, shift: shift, x: float64(rect.X)/pango.Scale + float64(shift), y: float64(baseline) / pango.Scale})
 			}
 			lines = append(lines, typography.TextLine{
 				Start: int(nativeLine.StartIndex), Length: int(nativeLine.Length),
-				X: float32(rect.X) / pango.Scale, Y: float32(rect.Y) / pango.Scale,
+				X: float32(rect.X)/pango.Scale + shift, Y: float32(rect.Y) / pango.Scale,
 				Width: float32(rect.Width) / pango.Scale, Height: float32(rect.Height) / pango.Scale,
 				Baseline: float32(baseline) / pango.Scale,
 			})
@@ -640,7 +655,7 @@ func (t *TextLayout) MeasureMetrics() (lines []typography.TextLine, clusters []t
 					j++
 				}
 				cluster := typography.TextCluster{
-					Start: start, X: float32(x) / pango.Scale, Y: line.Y,
+					Start: start, X: float32(x)/pango.Scale + shift, Y: line.Y,
 					Width: float32(advance) / pango.Scale, Height: line.Height,
 					LineIndex: len(lines) - 1,
 					Direction: typography.TextDirection(run.Item.Analysis.Level & 1),
@@ -765,9 +780,9 @@ func (p *textPainter) DrawTextLayout(t *TextLayout, region image.Rectangle, scal
 	t.prepareRasterLines()
 	for _, line := range t.rasterLines {
 		ink := line.ink
-		left := math.Floor(float64(ink.X)/pango.Scale*float64(scale)) - 1
+		left := math.Floor((float64(ink.X)/pango.Scale+float64(line.shift))*float64(scale)) - 1
 		top := math.Floor(float64(ink.Y)/pango.Scale*float64(scale)) - 1
-		right := math.Ceil(float64(int64(ink.X)+int64(ink.Width))/pango.Scale*float64(scale)) + 1
+		right := math.Ceil((float64(int64(ink.X)+int64(ink.Width))/pango.Scale+float64(line.shift))*float64(scale)) + 1
 		bottom := math.Ceil(float64(int64(ink.Y)+int64(ink.Height))/pango.Scale*float64(scale)) + 1
 		if right <= float64(region.Min.X) || left >= float64(region.Max.X) || bottom <= float64(region.Min.Y) || top >= float64(region.Max.Y) {
 			continue
@@ -813,6 +828,9 @@ func (t *TextLayout) drawStrikethrough(cr cairo.Context, originX, originY float3
 				}
 			}
 			_, rect := iter.GetRunExtents()
+			var logical pango.Rectangle
+			iter.GetLineExtents(nil, &logical)
+			shift := t.lineShift(logical)
 			for _, span := range t.strikes {
 				start, end := max(span.start, int(item.Offset)), min(span.end, int(item.Offset+item.Length))
 				if start >= end {
@@ -822,7 +840,7 @@ func (t *TextLayout) drawStrikethrough(cr cairo.Context, originX, originY float3
 				x1 := run.Glyphs.IndexToX(text, &item.Analysis, start-int(item.Offset), false)
 				x2 := run.Glyphs.IndexToX(text, &item.Analysis, end-int(item.Offset), false)
 				cr.SetSourceRGBA(r, g, b, a)
-				cr.Rectangle(float64(rect.X+int32(min(x1, x2)))/pango.Scale+float64(originX), center-thickness/2, float64(absInt(x2-x1))/pango.Scale, thickness)
+				cr.Rectangle(float64(rect.X+int32(min(x1, x2)))/pango.Scale+float64(originX+shift), center-thickness/2, float64(absInt(x2-x1))/pango.Scale, thickness)
 				cr.Fill()
 			}
 		}

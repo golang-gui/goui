@@ -762,10 +762,20 @@ func TestBulkMetricsMatchNativeClusters(t *testing.T) {
 						if !found {
 							t.Fatalf("native cluster at %d missing", index)
 						}
-						var rect pango.Rectangle
+						// Pango 会随段落方向交换左右边。保留原生簇在行内的精确位置，
+						// 以布局框的起止边独立计算整行平移量。居中沿用原生取整。
+						var rect, line pango.Rectangle
 						iter.GetClusterExtents(nil, &rect)
-						if got.X != float32(rect.X)/pango.Scale || got.Width != float32(rect.Width)/pango.Scale {
-							t.Fatalf("cluster %d geometry=(%v,%v), native=(%v,%v)", got.Start, got.X, got.Width, float32(rect.X)/pango.Scale, float32(rect.Width)/pango.Scale)
+						iter.GetLineExtents(nil, &line)
+						x := rect.X
+						switch align {
+						case typography.TextAlignBegin, typography.TextAlignFill:
+							x -= line.X
+						case typography.TextAlignEnd:
+							x += max(0, 173*pango.Scale-line.Width) - line.X
+						}
+						if got.X != float32(x)/pango.Scale || got.Width != float32(rect.Width)/pango.Scale {
+							t.Fatalf("交互单元 %d 坐标=(%v,%v)，期望=(%v,%v)", got.Start, got.X, got.Width, float32(x)/pango.Scale, float32(rect.Width)/pango.Scale)
 						}
 						delete(byStart, got.Start)
 						visited++
@@ -1483,4 +1493,142 @@ func TestTabWidth(t *testing.T) {
 	}
 	defer ctx.Destroy()
 	typographytest.Tabs(t, ctx)
+}
+
+// 不换行仍有对齐框。切换对齐和换行后，行、交互单元与实际墨迹应使用同一原点。
+func TestUnwrappedAlignment(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	c, err := NewContext()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Destroy()
+	for _, text := range []string{"Latin words", "العربية"} {
+		l, err := c.NewTextLayout(text, typography.TextFormat{Font: typography.FontInfo{Family: "DejaVu Sans", Size: 12}}, 240, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Destroy()
+		natural, _ := l.MeasureSize()
+		for _, align := range []typography.TextAlignment{typography.TextAlignBegin, typography.TextAlignEnd, typography.TextAlignCenter} {
+			l.SetTextAlignment(align)
+			want := float32(0)
+			if align == typography.TextAlignCenter {
+				want = (240 - natural) / 2
+			} else if align == typography.TextAlignEnd {
+				want = 240 - natural
+			}
+			lines, cs := l.MeasureMetrics()
+			if len(lines) != 1 || len(cs) == 0 || math.Abs(float64(lines[0].X-want)) > .5 {
+				t.Fatalf("不换行对齐错误 %q 对齐 %d 期望 %g，得到 %v", text, align, want, lines)
+			}
+			left := cs[0].X
+			for _, cl := range cs {
+				left = min(left, cl.X)
+			}
+			if left != lines[0].X {
+				t.Fatal("交互单元与行起点不一致")
+			}
+			// 检查透明背景预乘 RGBA 的 alpha，允许字形在度量框外伸。
+			b, err := l.Rasterize(1, image.Rect(0, 0, 240, 64), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			seen := false
+			for y := 0; y < b.Height; y++ {
+				for x := int(left); x < int(left+natural); x++ {
+					if b.Pixels[b.PixOffset(x, y)+3] != 0 {
+						seen = true
+					}
+				}
+			}
+			if !seen {
+				t.Fatal("对齐位置没有文字墨迹")
+			}
+		}
+		l.SetSize(8, 64)
+		for _, mode := range []typography.WrapMode{typography.WrapNone, typography.WrapChar, typography.WrapNone, typography.WrapWordChar, typography.WrapNone} {
+			l.SetWrapMode(mode)
+			lines, _ := l.MeasureMetrics()
+			if (len(lines) == 1) != (mode == typography.WrapNone) {
+				t.Fatalf("换行模式 %d 错误 %v", mode, lines)
+			}
+		}
+	}
+}
+
+func TestUnwrappedWidthIndependentOfBox(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	c, err := NewContext()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Destroy()
+	for _, s := range []string{"abc\nالعربية", "abc\tdef\tghi", "العربية", "中文\n\nEnglish\n"} {
+		l, err := c.NewTextLayout(s, typography.TextFormat{}, 240, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Destroy()
+		lines, _ := l.MeasureMetrics()
+		natural, _ := l.MeasureSize()
+		var widest float32
+		for _, line := range lines {
+			widest = max(widest, line.Width)
+		}
+		if natural != widest {
+			t.Fatalf("对齐改变了自然宽度 %q %g 期望 %g", s, natural, widest)
+		}
+		l.SetSize(8, 100)
+		narrow, _ := l.MeasureMetrics()
+		if len(narrow) != len(lines) {
+			t.Fatalf("禁止自动换行时行数改变 %q", s)
+		}
+		for i, line := range narrow {
+			if line.Width != lines[i].Width || line.X < 0 {
+				t.Fatalf("对齐改变宽度或导致负坐标 %q %v", s, narrow)
+			}
+		}
+	}
+}
+
+// RTL 短行在可换行模式下仍要跟随布局框。1.25 倍时多出的 128 DIP 正好是
+// 160 像素，两个区域应有完全相同的预乘 RGBA，包括删除线和透明边距。
+func TestRTLAlignedRaster(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	ctx, err := NewContext()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ctx.Destroy()
+	const text = "العربية"
+	l, err := ctx.NewTextLayout(text, typography.TextFormat{Font: typography.FontInfo{Family: "DejaVu Sans", Size: 12}, WrapMode: typography.WrapWordChar}, 300, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Destroy()
+	width, _ := l.MeasureSize()
+	l.SetSize(width+128, 64)
+	region := image.Rect(-5, 0, int(math.Ceil(float64(width)*1.25))+5, 80)
+	draw := func(rect image.Rectangle) []byte {
+		b, err := l.Rasterize(1.25, rect, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b.Pixels
+	}
+	plain := draw(region)
+	l.SetStrikethrough(0, len(text), true)
+	begin := draw(region)
+	if bytes.Equal(plain, begin) || bytes.Count(plain, []byte{0}) == len(plain) {
+		t.Fatal("布局起始边缺少文字或删除线")
+	}
+	l.SetTextAlignment(typography.TextAlignEnd)
+	l.MeasureMetrics()
+	if !bytes.Equal(begin, draw(region.Add(image.Pt(160, 0)))) {
+		t.Fatal("RTL 文字与删除线未一起移动到布局结束边")
+	}
 }

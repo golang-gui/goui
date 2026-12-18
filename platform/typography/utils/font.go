@@ -65,3 +65,16 @@ func CheckPlaceholder(text string, start int, metrics *typography.PlaceholderMet
 		panic("typography: invalid placeholder dimensions or baseline")
 	}
 }
+
+// LineOffset places a line in its layout box. Oversized text keeps its
+// entire natural extent and has no spare width to distribute.
+func LineOffset(align typography.TextAlignment, width, natural float32) float32 {
+	spare := max(0, width-natural)
+	if align == typography.TextAlignCenter {
+		return spare / 2
+	}
+	if align == typography.TextAlignEnd {
+		return spare
+	}
+	return 0
+}
