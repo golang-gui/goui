@@ -19,6 +19,7 @@ import (
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/graphics/software"
 	"github.com/golang-gui/goui/platform/typography"
+	"github.com/golang-gui/goui/platform/typography/gotext"
 	"github.com/golang-gui/goui/style"
 )
 
@@ -180,9 +181,24 @@ func (h *inputHost) SetFocusedWidget(w gui.Widget) bool {
 
 // 使用公开 EventDispatcher 和控件状态；不访问编辑器私有选择或原生窗口。
 func TestTextEditorNativeNavigation(t *testing.T) {
+	testTextEditorNavigation(t, nativeContext)
+}
+
+func TestTextEditorGoTextNavigation(t *testing.T) {
+	testTextEditorNavigation(t, func(t *testing.T) typography.Context {
+		ctx, err := gotext.NewIsolatedContext()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(ctx.Destroy)
+		return ctx
+	})
+}
+
+func testTextEditorNavigation(t *testing.T, create func(*testing.T) typography.Context) {
 	for _, single := range []bool{false, true} {
 		t.Run(map[bool]string{false: "TextView", true: "TextInput"}[single], func(t *testing.T) {
-			context := nativeContext(t)
+			context := create(t)
 			useTypography(t, context, nil)
 			var widget gui.Widget
 			var selectText func(gui.TextSelection)
