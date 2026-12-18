@@ -12,6 +12,7 @@ import (
 	native "github.com/golang-gui/goui/platform/android/libs/android"
 	"github.com/golang-gui/goui/platform/android/libs/jni"
 	"github.com/golang-gui/goui/platform/android/sdk"
+	"github.com/golang-gui/goui/platform/common"
 	"github.com/golang-gui/goui/platform/internal/androidruntime"
 	"github.com/golang-gui/goui/platform/internal/mobile"
 	"github.com/golang-gui/goui/platform/internal/mobileentry"
@@ -41,7 +42,7 @@ type activityState struct {
 	sdkVersion                    int32
 	started, focused              bool
 	density                       float32
-	safeAreaQueued, safeAreaKnown bool
+	insetsQueued, safeAreaKnown   bool
 	safeArea                      geometry.Rectangle
 	safeAreaErr                   error
 	safeAreaWidth, safeAreaHeight int32
@@ -214,6 +215,7 @@ func (h *nativeApplication) onStarted(_ jni.Env, _ jni.Object, token int64, star
 	withNativeThread(func() {
 		if a := h.activityFor(token); a != nil {
 			a.started = started != 0
+			h.queueInsets(a)
 			if a.started {
 				h.applyVisibility()
 				return
@@ -261,7 +263,7 @@ func (h *nativeApplication) onDensity(_ jni.Env, _ jni.Object, token int64, dpi 
 func (h *nativeApplication) onInsets(_ jni.Env, _ jni.Object, token int64) {
 	withNativeThread(func() {
 		if a := h.activityFor(token); a != nil {
-			h.queueSafeArea(a)
+			h.queueInsets(a)
 		}
 	})
 }
@@ -290,6 +292,9 @@ func (h *nativeApplication) detachActivity(env jni.Env, a *activityState) {
 		}
 		if h.bound == w && h.activity == nil {
 			w.Source().SafeAreaChanged()
+			if h.bound == w && h.activity == nil && w.panel.Update(common.InputPanelState{}, common.ErrUnavailable) {
+				w.Source().InputPanelChanged()
+			}
 		}
 	}
 }
