@@ -87,6 +87,8 @@ func main() {
 		column.AddChild(&renderingProbe{Label: gui.NewLabel(title)})
 		inputs[i] = gui.NewTextInput()
 		views[i] = gui.NewTextView()
+		// 单行控件与多行控件的默认水平内边距不同。正文对照须使用同一内容原点。
+		views[i].SetPadding(inputs[i].Padding())
 		views[i].SetWrapMode(gui.WrapNone)
 		inputs[i].SetPlaceholder("Find 中文")
 		views[i].SetPlaceholder("Find 中文")
@@ -171,7 +173,8 @@ func main() {
 		case 2:
 			for i := range inputs {
 				frameInset := scrolls[i].Children()[0].Rect().Y
-				expected := 2*oneLine[i] - 2*growing[i].Padding().Vertical() - 2*frameInset
+				// 两份单行高度中只需扣除一份上下内边距和一份外框。
+				expected := 2*oneLine[i] - growing[i].Padding().Vertical() - 2*frameInset
 				// 分数 DIP 的加减有浮点舍入；误差上限 0.001 DIP。
 				check(math.Abs(float64(scrolls[i].Rect().Height-expected)) < .001, fmt.Sprintf("multiline height %d: got=%g want=%g", i, scrolls[i].Rect().Height, expected))
 			}

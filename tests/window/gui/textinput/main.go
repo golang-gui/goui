@@ -102,7 +102,8 @@ func main() {
 	app, err := gui.NewApplication("org.golanggui.TextInputPolicies")
 	must(err)
 	app.SetStyleSheet(modern.Sheet(modern.Options{}))
-	win, err := app.NewWindow(&gui.WindowOptions{Size: geometry.Size{Width: 560, Height: 430}, Center: true})
+	// 给混合字体的行高、操作按钮和末尾帧探针留出可见空间。
+	win, err := app.NewWindow(&gui.WindowOptions{Size: geometry.Size{Width: 560, Height: 560}, Center: true})
 	must(err)
 	defer win.Destroy()
 	must(win.SetTitle("GOUI TextInput policies"))
