@@ -21,6 +21,7 @@ type basicDemo struct {
 	switched      ui.State[bool]
 	slider        ui.State[float32]
 	sliderStep    ui.State[float32]
+	sliderFilled  ui.State[float32]
 	toggle        ui.State[bool]
 	mixed         ui.State[wui.CheckState]
 	radio         ui.State[int]
@@ -88,8 +89,12 @@ func (d *basicDemo) view() ui.View {
 				wui.Slider().ID("basic-slider").Value(d.slider.Get()).Enabled(d.enabled.Get()).MinWidth(220).MaxWidth(280).OnChange(d.slider.Set),
 				ui.Label(fmt.Sprintf("%.0f%%", d.slider.Get()*100)).MinWidth(56)).Spacing(12),
 			ui.HBox(
-				wui.Slider().ID("basic-slider-step").Range(0, 100).Step(10).Value(d.sliderStep.Get()).Enabled(d.enabled.Get()).MinWidth(220).MaxWidth(280).OnChange(d.sliderStep.Set),
-				ui.Label(fmt.Sprintf("%.0f%%", d.sliderStep.Get())).MinWidth(56)).Spacing(12)),
+				wui.Slider().ID("basic-slider-step").TrackThickness(6).ThumbSize(22).Range(0, 100).Step(10).Value(d.sliderStep.Get()).Enabled(d.enabled.Get()).MinWidth(220).MaxWidth(280).OnChange(d.sliderStep.Set),
+				ui.Label(fmt.Sprintf("%.0f%%", d.sliderStep.Get())).MinWidth(56)).Spacing(12),
+			ui.Label(resource.FilledSliderHint()).WrapMode(gui.WrapWordChar).Style(modern.MutedText),
+			ui.HBox(
+				wui.Slider().ID("basic-slider-filled").Mode(wui.SliderModeFilled).Icon(d.host.volume).Value(d.sliderFilled.Get()).Enabled(d.enabled.Get()).MinWidth(220).MaxWidth(280).OnChange(d.sliderFilled.Set),
+				ui.Label(fmt.Sprintf("%.0f%%", d.sliderFilled.Get()*100)).MinWidth(56)).Spacing(12).CrossAlign(layout.CrossCenter)),
 		section(resource.Choices(),
 			ui.HWrap(
 				wui.CheckButton(resource.Checkbox()).Checked(d.checked.Get()).OnChange(func(v wui.CheckState) { d.checked.Set(v == wui.CheckChecked) }),
@@ -141,6 +146,7 @@ func (d *basicDemo) view() ui.View {
 
 func newBasicDemo(host *demo) *basicDemo {
 	d := &basicDemo{host: host, enabled: ui.MakeState(true), mixed: ui.MakeState(wui.CheckMixed), baselineInput: newSampleInput(resource.BaselineSample())}
+	d.sliderFilled = ui.MakeState(float32(.6))
 	d.choices = gui.NewSliceListModel([]widgets.DropDownItem{{Text: resource.DefaultOption()}, {Text: resource.CustomOption()}, {Text: resource.DisabledOption(), Disabled: true}, {Text: resource.LastOption()}})
 	return d
 }

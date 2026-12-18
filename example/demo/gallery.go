@@ -29,6 +29,7 @@ type demo struct {
 	language string
 	icons    []gui.IconSource
 	rowArrow gui.IconSource
+	volume   gui.IconSource
 	logo     gui.IconSource
 	wordmark *svg.Source
 	bitmap   image.Image
