@@ -8,11 +8,21 @@ import (
 	"github.com/golang-gui/goui/widgets"
 )
 
+type SliderMode = widgets.SliderMode
+
+const (
+	SliderModeStandard = widgets.SliderModeStandard
+	SliderModeFilled   = widgets.SliderModeFilled
+)
+
 // SliderView reconciles values and connections to one imperative Slider.
 type SliderView struct {
 	baseui.ViewBase[SliderView]
 	value, min, max, step, pageStep float32
 	orientation                     layout.Direction
+	mode                            SliderMode
+	trackThickness, thumbSize       float32
+	icon                            gui.IconSource
 	onChange                        func(float32)
 	onEnd                           func(float32, bool)
 }
@@ -21,6 +31,27 @@ type SliderView struct {
 func Slider() *SliderView {
 	v := &SliderView{max: 1, orientation: layout.DirectionHorizontal}
 	v.Self = v
+	return v
+}
+
+// Mode selects absolute positioning or relative adjustment on a filled track.
+func (v *SliderView) Mode(mode SliderMode) *SliderView { v.mode = mode; return v }
+
+// TrackThickness sets the Standard track thickness in DIP.
+func (v *SliderView) TrackThickness(thickness float32) *SliderView {
+	v.trackThickness = thickness
+	return v
+}
+
+// ThumbSize sets the Standard thumb diameter in DIP.
+func (v *SliderView) ThumbSize(size float32) *SliderView {
+	v.thumbSize = size
+	return v
+}
+
+// Icon sets a decorative source at the low end of the Filled track.
+func (v *SliderView) Icon(source gui.IconSource) *SliderView {
+	v.icon = source
 	return v
 }
 
@@ -70,6 +101,22 @@ func (v *SliderView) Update(ctx baseui.BuildContext, widget gui.Widget) {
 	s := widget.(*widgets.Slider)
 	state := ctx.State().(*sliderState)
 	state.onChange, state.onEnd = v.onChange, v.onEnd
+	s.SetMode(v.mode)
+	if s.Destroyed() {
+		return
+	}
+	s.SetTrackThickness(v.trackThickness)
+	if s.Destroyed() {
+		return
+	}
+	s.SetThumbSize(v.thumbSize)
+	if s.Destroyed() {
+		return
+	}
+	s.SetIcon(v.icon)
+	if s.Destroyed() {
+		return
+	}
 	s.SetRange(v.min, v.max)
 	if s.Destroyed() {
 		return
