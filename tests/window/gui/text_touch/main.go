@@ -7,6 +7,13 @@
 // 只读框不能剪切，密码框不能复制。多行快速滑动应滚动而不触发选词，
 // 长按选词后拖动手柄到边缘应自动滚动。复位按钮恢复文本，不恢复剪贴板。
 // 桌面鼠标仍走原有右键菜单。-auto 通过窗口分发模拟触摸，不修改剪贴板。
+// 桌面加 -nested 使用移动端的两层滚动布局。上下滚动表单，让多行框仅露出一半，
+// 拖动插入或选区手柄到可见边缘并停留，文本应持续滚动，光标应留在可见行。
+// 将多行框滚到窗口中部，拖到边缘时应慢速滚动，越过边缘继续拉远应加速，
+// 拉回时应减速。将多行框移到键盘上沿，再次拖动，无需越过键盘也能加速。
+// 在下边缘轻微回抖应持续滚动。到达文档末尾后，表单应最多滚到露出末行及手柄。
+// 水滴可伸出编辑器，靠近窗口底部时保持朝下，空间不足可裁剪。松开手柄应停止。
+// -nested -auto 自动检查下边缘拖动、内外层滚动顺序及松手后的偏移。
 // 移动端 IME 验收应先用系统键盘轻点第二个空框，输入英文单词，不按空格直接切到第一框。
 // 再返回第二框，应保留刚输入的词。切换中文输入法，选中一个词，输入拼音并选择候选，
 // 组合只在当前框显示，提交只替换一次。输入 Emoji 后退格应整体删除，移动光标后继续输入。
@@ -60,6 +67,7 @@ func must(err error) {
 
 func main() {
 	auto := flag.Bool("auto", false, "注入触摸并检查选择和弹层")
+	nested := flag.Bool("nested", false, "使用嵌套滚动的移动端布局")
 	dark := flag.Bool("dark", false, "使用暗色外观")
 	flag.Parse()
 	app, err := gui.NewApplication("org.golanggui.TextTouch")
@@ -67,10 +75,15 @@ func main() {
 	app.SetStyleSheet(modern.Sheet(modern.Options{Dark: *dark}))
 	app.ConnectActivate(func() {
 		var host gui.Surface
-		if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		mobile := runtime.GOOS == "android" || runtime.GOOS == "ios"
+		if mobile {
 			host, err = app.NewSurface(nil)
 		} else {
-			host, err = app.NewWindow(&gui.WindowOptions{Size: geometry.Size{Width: 380, Height: 720}})
+			height := float32(720)
+			if *nested {
+				height = 360
+			}
+			host, err = app.NewWindow(&gui.WindowOptions{Size: geometry.Size{Width: 380, Height: height}})
 		}
 		must(err)
 		root := gui.NewContentBox()
@@ -110,11 +123,12 @@ func main() {
 		reset.SetChild(gui.NewLabel("复位"))
 		reset.SetMinSize(geometry.Size{Height: 44})
 		reset.ConnectClicked(func() { host.SetFocusedWidget(nil); restore(input, empty, read, secret, view, status) })
-		if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		var form *gui.ScrollView
+		if mobile || *nested {
 			// 内层滚动文档，外层滚动表单。键盘压缩视口后仍可访问所有字段。
 			scroll.SetMinSize(geometry.Size{Height: 180})
 			scroll.SetMaxSize(geometry.Size{Height: 180})
-			form := gui.NewScrollView()
+			form = gui.NewScrollView()
 			form.SetDirection(gui.ScrollVertical)
 			form.SetChild(box)
 			root.SetChild(form)
@@ -160,7 +174,9 @@ func main() {
 			must(w.SetTitle("GOUI Text Touch"))
 			must(w.Show())
 		}
-		if *auto {
+		if *auto && form != nil {
+			checkNested(app, host, form, scroll, view)
+		} else if *auto {
 			check(app, host, input, view, scroll)
 		}
 	})
@@ -230,6 +246,75 @@ func restore(input, empty, read, secret *gui.TextInput, view *gui.TextView, stat
 	}
 	view.SetModel(gui.NewTextModel(strings.Repeat("Alpha beta gamma   中文段落\n组合字符 e\u0301   👩‍💻   العربية   123\n拖动手柄，跨行选择文字。\n\n", 18)))
 	status.SetText("Anchor  0      Caret  0")
+}
+
+func checkNested(app gui.Application, host gui.Surface, form, scroll *gui.ScrollView, view *gui.TextView) {
+	timer := app.NewTimer()
+	deadline := time.Now().Add(15 * time.Second)
+	stage := 0
+	var point geometry.Point
+	var start, stop float32
+	var before int
+	var id events.PointerID
+	send := func(kind events.EventType) {
+		if kind == events.PointerDown {
+			id++
+		}
+		must(host.DispatchEvent(events.PointerFrameEvent{Points: []events.PointerEvent{{PointerType: events.PointerTypeTouch, ID: id, EventType: kind, Position: point}}}))
+	}
+	timer.ConnectTimeout(func() {
+		if time.Now().After(deadline) {
+			panic(fmt.Sprintf("嵌套拖动阶段 %d 超时，窗口 %v，文本 %v，偏移 %g/%g", stage, form.Snapshot().Bounds, view.Snapshot().Bounds, scroll.ScrollY(), form.ScrollY()))
+		}
+		if !host.Focused() || view.Rect().Width <= 0 {
+			return
+		}
+		edge := form.Snapshot().Bounds.RightBottom().Y
+		b := view.Snapshot().Bounds
+		switch stage {
+		case 0:
+			form.SetScrollY(form.ScrollY() + b.Y + 90 - edge)
+			start = form.ScrollY()
+		case 1:
+			if height := edge - b.Y; height < 80 || height > 100 {
+				return
+			}
+			point = geometry.Point{X: b.X + 32, Y: b.Y + 28}
+			send(events.PointerDown)
+			send(events.PointerUp)
+		case 2:
+			for _, p := range host.Popovers() {
+				if p.Anchor() == view && p.Widget().Name() == "text-selection-handle" && p.Widget().Rect().Width > 0 {
+					point = b.Pos.Add(p.Widget().Root().(gui.Popover).Offset()).Add(p.Widget().Rect().Center())
+					send(events.PointerDown)
+					point.Y = edge - 1
+					send(events.PointerMove)
+					before = view.Selection().Caret
+					stage++
+					return
+				}
+			}
+			return
+		case 3:
+			if scroll.ScrollY() < 60 || view.Selection().Caret <= before {
+				return
+			}
+			if form.ScrollY() != start {
+				panic(fmt.Sprintf("文档可滚动时表单发生移动 %g→%g，文档 %g", start, form.ScrollY(), scroll.ScrollY()))
+			}
+			send(events.PointerUp)
+			stop = scroll.ScrollY()
+		case 4:
+			if stop != scroll.ScrollY() || form.ScrollY() != start {
+				panic("松手后仍滚动")
+			}
+			fmt.Println("NESTED TOUCH PASS", view.Selection(), stop, start)
+			timer.Stop()
+			app.Quit()
+		}
+		stage++
+	})
+	must(timer.Start(100 * time.Millisecond))
 }
 
 func check(app gui.Application, host gui.Surface, input *gui.TextInput, view *gui.TextView, scroll *gui.ScrollView) {
