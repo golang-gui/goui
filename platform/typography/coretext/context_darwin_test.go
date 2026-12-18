@@ -706,6 +706,50 @@ func TestTextMetricsClusterRanges(t *testing.T) {
 	}
 }
 
+// 单独成段的 RTL 行无需拉伸。Fill 和 Begin 必须在同一位置绘制，不能只移动度量。
+// 相同字体、相同子像素相位的预乘 RGBA 应逐字节一致，包含装饰和裁剪。
+func TestJustifiedRTLLineOrigins(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	ctx, err := NewContext()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ctx.Destroy()
+	const text = "אבג\nLatin\nالعربية"
+	l, err := ctx.NewTextLayout(text, typography.TextFormat{Font: typography.FontInfo{Size: 16}, WrapMode: typography.WrapWordChar}, 240, 150)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Destroy()
+	l.SetUnderline(0, len(text), true)
+	l.SetStrikethrough(0, len(text), true)
+	for _, scale := range []float32{1, 1.5, 3} {
+		region := image.Rect(-3, -4, int(240*scale), int(120*scale))
+		draw := func(align typography.TextAlignment) []byte {
+			l.SetTextAlignment(align)
+			lines, cs := l.MeasureMetrics()
+			if len(lines) != 3 || len(cs) < 3 || cs[0].X <= cs[1].X || cs[2].X != 0 {
+				t.Fatalf("对齐 %v 的 RTL 交互单元位置异常 %v", align, cs)
+			}
+			for _, line := range lines {
+				if line.X != 0 {
+					t.Fatalf("对齐 %v 的段落起点 %v", align, line.X)
+				}
+			}
+			b, err := l.Rasterize(scale, region, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return b.Pixels
+		}
+		want := draw(typography.TextAlignBegin)
+		if got := draw(typography.TextAlignFill); !bytes.Equal(got, want) {
+			t.Fatalf("倍率 %g 下短段落 Fill 与 Begin 的文字或装饰位置不同", scale)
+		}
+	}
+}
+
 func TestTextMetricsRTLVisualOrder(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
