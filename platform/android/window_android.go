@@ -23,7 +23,8 @@ import (
 
 // Window owns the logical adapter independently of Activity/target replacement.
 type Window struct {
-	im *inputMethod
+	panel mobile.InputPanel
+	im    *inputMethod
 	*mobile.Window
 	application   *nativeApplication
 	loop          *EventLoop
@@ -59,7 +60,7 @@ func (w *Window) bind() {
 		h := w.application
 		h.bound = w
 		if a := h.activity; a != nil {
-			h.queueSafeArea(a)
+			h.queueInsets(a)
 		}
 		h.publishTarget()
 		if w.Destroyed() || h.bound != w {
@@ -151,16 +152,23 @@ func (h *nativeApplication) updateTarget(handle uintptr, force bool) {
 	if !force && h.target.handle == handle && h.target.width == width && h.target.height == height {
 		return
 	}
+	resized := h.target.width != width || h.target.height != height
 	h.target = drawingTarget{handle: handle, width: width, height: height, generation: h.target.generation + 1}
 	if a := h.activity; a != nil {
 		if width > 0 && height > 0 && (a.safeAreaWidth != width || a.safeAreaHeight != height) {
 			a.safeAreaKnown = false
 		}
-		h.queueSafeArea(a)
+		h.queueInsets(a)
 	}
 	generation := h.target.generation
 	if w := h.bound; w != nil {
+		// A snapshot in the old client coordinates cannot be used by a
+		// synchronous resize handler. The queued insets pass will repopulate it.
+		invalidated := (resized || force) && w.panel.Update(common.InputPanelState{}, common.ErrUnavailable)
 		w.Source().Revoke()
+		if invalidated && h.bound == w && !w.Destroyed() && h.target.generation == generation {
+			w.Source().InputPanelChanged()
+		}
 	}
 	if h.target.generation == generation {
 		h.publishTarget()
@@ -275,25 +283,29 @@ func present(window uintptr, img image.Image) (result error) {
 	return nil
 }
 
-func (h *nativeApplication) queueSafeArea(a *activityState) {
+func (h *nativeApplication) queueInsets(a *activityState) {
 	loop := h.dispatcher.loop.Load()
-	if h.activity != a || loop == nil || a.safeAreaQueued || a.view == 0 {
+	if h.activity != a || loop == nil || a.insetsQueued || a.view == 0 {
 		return
 	}
-	a.safeAreaQueued = true
+	a.insetsQueued = true
 	loop.Post(func() {
-		a.safeAreaQueued = false
+		a.insetsQueued = false
 		if h.activity == a && a.view != 0 {
-			h.refreshSafeArea(a)
+			h.refreshInsets(a)
 		}
 	})
 }
 
-func (h *nativeApplication) refreshSafeArea(a *activityState) {
-	area, err := h.querySafeArea(a)
+func (h *nativeApplication) refreshInsets(a *activityState) {
+	observation, err := h.queryInsets(a)
+	if err != nil {
+		observation.areaErr, observation.panelErr = err, err
+	}
 	if h.activity != a {
 		return
 	}
+	area, err := observation.area, observation.areaErr
 	known := err == nil
 	changed := a.safeAreaKnown != known || known && a.safeArea != area
 	// Preserve native errors without repeatedly notifying for the same failure.
@@ -301,82 +313,117 @@ func (h *nativeApplication) refreshSafeArea(a *activityState) {
 	if known {
 		a.safeAreaWidth, a.safeAreaHeight = h.target.width, h.target.height
 	}
+	w := h.bound
+	if w == nil || w.Destroyed() {
+		return
+	}
+	panelChanged := w.panel.Update(observation.panel, observation.panelErr)
 	if changed {
-		if w := h.bound; w != nil && !w.Destroyed() {
-			w.Source().SafeAreaChanged()
-		}
+		w.Source().SafeAreaChanged()
+	}
+	if panelChanged && h.bound == w && h.activity == a && !w.Destroyed() {
+		w.Source().InputPanelChanged()
 	}
 }
 
-func (h *nativeApplication) querySafeArea(a *activityState) (geometry.Rectangle, error) {
+type insetObservation struct {
+	area              geometry.Rectangle
+	panel             common.InputPanelState
+	areaErr, panelErr error
+}
+
+type windowInsetsSample struct {
+	sdk.WindowInsets
+	width, height  int32
+	origin         [2]int32
+	system, stable sdk.Insets // Legacy API 29 values shared by both observations.
+}
+
+// Sample the decor, client origin and root insets once for both observations.
+func (h *nativeApplication) queryInsets(a *activityState) (insetObservation, error) {
 	if h.activity != a || a.view == 0 || h.target.width <= 0 || h.target.height <= 0 {
-		return geometry.Rectangle{}, common.ErrUnavailable
+		return insetObservation{}, common.ErrUnavailable
 	}
 	env, err := androidruntime.Environment()
 	if err != nil {
-		return geometry.Rectangle{}, err
+		return insetObservation{}, err
 	}
 	if err := sdk.InitWindowInsets(env, a.sdkVersion); err != nil {
-		return geometry.Rectangle{}, err
+		return insetObservation{}, err
 	}
 	window, err := a.object.GetWindow(env)
 	if err != nil {
-		return geometry.Rectangle{}, err
+		return insetObservation{}, err
 	}
 	if window == 0 {
-		return geometry.Rectangle{}, common.ErrUnavailable
+		return insetObservation{}, common.ErrUnavailable
 	}
 	defer env.DeleteLocalRef(jni.Object(window))
 	view, err := window.GetDecorView(env)
 	if err != nil {
-		return geometry.Rectangle{}, err
+		return insetObservation{}, err
 	}
 	if view == 0 {
-		return geometry.Rectangle{}, common.ErrUnavailable
+		return insetObservation{}, common.ErrUnavailable
 	}
 	defer env.DeleteLocalRef(jni.Object(view))
 	width, err := view.GetWidth(env)
 	if err != nil {
-		return geometry.Rectangle{}, err
+		return insetObservation{}, err
 	}
 	height, err := view.GetHeight(env)
 	if err != nil {
-		return geometry.Rectangle{}, err
+		return insetObservation{}, err
 	}
 	if width <= 0 || height <= 0 {
-		return geometry.Rectangle{}, common.ErrUnavailable
+		return insetObservation{}, common.ErrUnavailable
 	}
 	location, err := a.view.GetLocationInWindow(env)
 	if err != nil {
-		return geometry.Rectangle{}, err
+		return insetObservation{}, err
 	}
 	insets, err := view.GetRootWindowInsets(env)
 	if err != nil {
-		return geometry.Rectangle{}, err
+		return insetObservation{}, err
 	}
 	if insets == 0 {
-		return geometry.Rectangle{}, common.ErrUnavailable
+		return insetObservation{}, common.ErrUnavailable
 	}
 	defer env.DeleteLocalRef(jni.Object(insets))
+	sample := windowInsetsSample{WindowInsets: insets, width: width, height: height, origin: location}
+	if a.sdkVersion < 30 {
+		sample.system, err = insets.GetSystemWindowInsets(env)
+		if err != nil {
+			return insetObservation{}, err
+		}
+		sample.stable, err = insets.GetStableInsets(env)
+		if err != nil {
+			return insetObservation{}, err
+		}
+	}
+	var result insetObservation
+	result.area, result.areaErr = h.readSafeArea(env, a, view, sample)
+	if !a.started {
+		result.panelErr = common.ErrUnavailable
+	} else {
+		result.panel, result.panelErr = h.readInputPanel(env, a, sample)
+	}
+	return result, nil
+}
+
+func (h *nativeApplication) readSafeArea(env jni.Env, a *activityState, view sdk.View, insets windowInsetsSample) (geometry.Rectangle, error) {
+	var err error
 	var edges sdk.Insets
 	if a.sdkVersion >= 30 {
 		edges, err = insets.GetInsets(env, sdk.InsetsSystemBars|sdk.InsetsDisplayCutout)
 	} else {
 		// AndroidX's API29 compatibility contract separates the keyboard using
 		// root stable bottom insets and honors the legacy system UI flags.
-		edges, err = insets.GetSystemWindowInsets(env)
-		if err != nil {
-			return geometry.Rectangle{}, err
-		}
-		stable, e := insets.GetStableInsets(env)
-		if e != nil {
-			return geometry.Rectangle{}, e
-		}
 		flags, e := view.GetSystemUiVisibility(env)
 		if e != nil {
 			return geometry.Rectangle{}, e
 		}
-		edges = legacySystemBarInsets(edges, stable, flags&sdk.SystemUIFlagFullscreen != 0, flags&sdk.SystemUIFlagHideNavigation != 0)
+		edges = legacySystemBarInsets(insets.system, insets.stable, flags&sdk.SystemUIFlagFullscreen != 0, flags&sdk.SystemUIFlagHideNavigation != 0)
 	}
 	if err != nil {
 		return geometry.Rectangle{}, err
@@ -403,7 +450,7 @@ func (h *nativeApplication) querySafeArea(a *activityState) (geometry.Rectangle,
 	}
 	// Root insets describe the window. The SurfaceView may already have
 	// been inset by the window decor, especially before API 35.
-	return contentSafeArea(width, height, location, h.target.width, h.target.height, edges), nil
+	return contentSafeArea(insets.width, insets.height, insets.origin, h.target.width, h.target.height, edges), nil
 }
 
 // SafeArea returns a completed native observation in the current client DIP.
@@ -458,4 +505,106 @@ func contentSafeArea(width, height int32, origin [2]int32, surfaceWidth, surface
 	x1 := min(max(width-edges.Right-origin[0], x0), surfaceWidth)
 	y1 := min(max(height-edges.Bottom-origin[1], y0), surfaceHeight)
 	return geometry.Rect(float32(x0), float32(y0), float32(x1-x0), float32(y1-y0))
+}
+
+func (w *Window) InputPanelState() (common.InputPanelState, error) {
+	if w.Destroyed() || w.application.bound != w || w.application.activity == nil || !w.application.activity.started {
+		return common.InputPanelState{}, common.ErrUnavailable
+	}
+	return w.panel.State()
+}
+
+func (h *nativeApplication) readInputPanel(env jni.Env, a *activityState, insets windowInsetsSample) (common.InputPanelState, error) {
+	visibility := common.InputPanelUnknown
+	var edges sdk.Insets
+	var rects []sdk.Rect
+	if a.sdkVersion >= 30 {
+		visible, err := insets.IsVisible(env, sdk.InsetsIME)
+		if err != nil {
+			return common.InputPanelState{}, err
+		}
+		if !visible {
+			return common.InputPanelState{Visibility: common.InputPanelHidden, OccludedRects: []geometry.Rectangle{}}, nil
+		}
+		visibility = common.InputPanelVisible
+		edges, err = insets.GetInsets(env, sdk.InsetsIME)
+		if err != nil {
+			return common.InputPanelState{}, err
+		}
+		if a.sdkVersion >= 35 {
+			rects, err = insets.GetBoundingRects(env, sdk.InsetsIME)
+			if err != nil {
+				return common.InputPanelState{}, err
+			}
+		}
+	} else {
+		visibility, edges = legacyInputPanel(insets.system, insets.stable)
+	}
+	scale := a.density
+	if v := common.GetPreferScale(); v > 0 {
+		scale = v
+	}
+	if scale <= 0 {
+		return common.InputPanelState{}, common.ErrUnavailable
+	}
+	return clientInputPanel(insets.width, insets.height, insets.origin, h.target.width, h.target.height, scale, visibility, edges, rects), nil
+}
+
+// Android reports window-relative pixels. Only the part overlapping the
+// current SurfaceView survives system resizing and decor offsets.
+func clientInputPanel(width, height int32, origin [2]int32, w, h int32, scale float32, visibility common.InputPanelVisibility, edges sdk.Insets, rects []sdk.Rect) common.InputPanelState {
+	state := common.InputPanelState{Visibility: visibility}
+	if edges == (sdk.Insets{}) && len(rects) == 0 {
+		return state
+	}
+	state.OccludedRects = []geometry.Rectangle{}
+	x, y := origin[0], origin[1]
+	dip := func(px int32) float32 { return float32(px) / scale }
+	if edges.Left > 0 {
+		state.Insets.Left = dip(min(w, max(0, edges.Left-x)))
+	}
+	if edges.Top > 0 {
+		state.Insets.Top = dip(min(h, max(0, edges.Top-y)))
+	}
+	if edges.Right > 0 {
+		state.Insets.Right = dip(w) - dip(min(w, max(0, width-edges.Right-x)))
+	}
+	if edges.Bottom > 0 {
+		state.Insets.Bottom = dip(h) - dip(min(h, max(0, height-edges.Bottom-y)))
+	}
+	add := func(left, top, right, bottom int32) {
+		x0, y0 := max(0, left-x), max(0, top-y)
+		x1, y1 := min(w, right-x), min(h, bottom-y)
+		if x1 > x0 && y1 > y0 {
+			state.OccludedRects = append(state.OccludedRects, geometry.Rect(dip(x0), dip(y0), dip(x1)-dip(x0), dip(y1)-dip(y0)))
+		}
+	}
+	if len(rects) > 0 {
+		for _, r := range rects {
+			add(r.Left, r.Top, r.Right, r.Bottom)
+		}
+	} else {
+		if edges.Left > 0 {
+			add(0, 0, edges.Left, height)
+		}
+		if edges.Top > 0 {
+			add(0, 0, width, edges.Top)
+		}
+		if edges.Right > 0 {
+			add(width-edges.Right, 0, width, height)
+		}
+		if edges.Bottom > 0 {
+			add(0, height-edges.Bottom, width, height)
+		}
+	}
+	return state
+}
+
+// Android 10 reports one combined bottom edge. Only an excess over stable
+// system bars is evidence of a docked IME.
+func legacyInputPanel(system, stable sdk.Insets) (common.InputPanelVisibility, sdk.Insets) {
+	if system.Bottom > stable.Bottom {
+		return common.InputPanelVisible, sdk.Insets{Bottom: system.Bottom}
+	}
+	return common.InputPanelUnknown, sdk.Insets{}
 }

@@ -2,6 +2,7 @@ package sdk
 
 import (
 	"fmt"
+
 	"github.com/golang-gui/goui/platform/android/libs/jni"
 )
 
@@ -10,8 +11,8 @@ type DisplayCutout jni.Object
 
 var insetsInitialization, typedInsetsInitialization classBindings
 var windowInsetsMethods struct {
-	getDisplayCutout, getInsets jni.Method
-	system, stable              [4]jni.Method
+	getDisplayCutout, getInsets, visible jni.Method
+	system, stable                       [4]jni.Method
 }
 var cutoutMethods struct {
 	safe      [4]jni.Method
@@ -39,7 +40,10 @@ func initWindowInsets(env jni.Env) (jni.Object, error) {
 	return bindClass(env, "android/view/WindowInsets", methods)
 }
 func initTypedWindowInsets(env jni.Env) (jni.Object, error) {
-	return bindClass(env, "android/view/WindowInsets", []methodBinding{{"getInsets", "(I)Landroid/graphics/Insets;", &windowInsetsMethods.getInsets}})
+	return bindClass(env, "android/view/WindowInsets", []methodBinding{
+		{"isVisible", "(I)Z", &windowInsetsMethods.visible},
+		{"getInsets", "(I)Landroid/graphics/Insets;", &windowInsetsMethods.getInsets},
+	})
 }
 func initDisplayCutout(env jni.Env) (jni.Object, error) {
 	var methods []methodBinding
@@ -69,6 +73,7 @@ func initInsets(env jni.Env) (jni.Object, error) {
 // WindowInsets type masks are fixed by android.view.WindowInsets.Type.
 const (
 	InsetsSystemBars           int32 = 1 | 2 | 4
+	InsetsIME                  int32 = 1 << 3
 	InsetsDisplayCutout        int32 = 1 << 7
 	SystemUIFlagFullscreen     int32 = 4
 	SystemUIFlagHideNavigation int32 = 2
@@ -128,4 +133,80 @@ func (c DisplayCutout) GetWaterfallInsets(env jni.Env) (Insets, error) {
 	}
 	defer env.DeleteLocalRef(value)
 	return readInsets(env, value)
+}
+
+// The bounding rectangle API was added in Android 15. Keep its lookup
+// independent of the insets needed on older releases.
+var panelRectsInitialization classBindings
+var panelMethods struct{ boundingRects, listSize, listGet jni.Method }
+var rectFields [4]jni.Field
+
+func initPanelRects(env jni.Env) (jni.Object, error) {
+	return bindClass(env, "android/view/WindowInsets", []methodBinding{
+		{"getBoundingRects", "(I)Ljava/util/List;", &panelMethods.boundingRects},
+	})
+}
+func initRectList(env jni.Env) (jni.Object, error) {
+	return bindClass(env, "java/util/List", []methodBinding{
+		{"size", "()I", &panelMethods.listSize}, {"get", "(I)Ljava/lang/Object;", &panelMethods.listGet},
+	})
+}
+func initRect(env jni.Env) (jni.Object, error) {
+	c, err := bindClass(env, "android/graphics/Rect", nil)
+	if err != nil {
+		return 0, err
+	}
+	for i, field := range []string{"left", "top", "right", "bottom"} {
+		rectFields[i] = env.GetFieldID(c, field, "I")
+		if err := env.Exception(); err != nil {
+			env.DeleteGlobalRef(c)
+			return 0, err
+		}
+	}
+	return c, nil
+}
+
+// GetBoundingRects copies window-relative rectangles on API 35 and later.
+func (w WindowInsets) GetBoundingRects(env jni.Env, mask int32) ([]Rect, error) {
+	if err := panelRectsInitialization.init(env, initPanelRects, initRectList, initRect); err != nil {
+		return nil, err
+	}
+	list := env.CallObjectMethodA(jni.Object(w), panelMethods.boundingRects, jni.Int(mask))
+	if err := env.Exception(); err != nil {
+		return nil, err
+	}
+	if list == 0 {
+		return nil, fmt.Errorf("android sdk: null bounding rectangle list")
+	}
+	defer env.DeleteLocalRef(list)
+	n := env.CallIntMethodA(list, panelMethods.listSize)
+	if err := env.Exception(); err != nil {
+		return nil, err
+	}
+	out := make([]Rect, n)
+	for i := range out {
+		obj := env.CallObjectMethodA(list, panelMethods.listGet, jni.Int(int32(i)))
+		if err := env.Exception(); err != nil {
+			return nil, err
+		}
+		if obj == 0 {
+			return nil, fmt.Errorf("android sdk: null bounding rectangle")
+		}
+		var edges [4]int32
+		for j, field := range rectFields {
+			edges[j] = env.GetIntField(obj, field)
+			if err := env.Exception(); err != nil {
+				env.DeleteLocalRef(obj)
+				return nil, err
+			}
+		}
+		env.DeleteLocalRef(obj)
+		out[i] = Rect{edges[0], edges[1], edges[2], edges[3]}
+	}
+	return out, nil
+}
+
+func (w WindowInsets) IsVisible(env jni.Env, mask int32) (bool, error) {
+	v := env.CallBooleanMethodA(jni.Object(w), windowInsetsMethods.visible, jni.Int(mask))
+	return v, env.Exception()
 }
