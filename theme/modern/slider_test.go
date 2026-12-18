@@ -42,13 +42,31 @@ func TestSliderStyles(t *testing.T) {
 				t.Fatal("手柄被主题色染色", c)
 			}
 		}
+		thumbColors := func(state style.State) (color.RGBA, color.RGBA) {
+			s := sheet.Resolve(style.Sel{Name: "slider", Part: "thumb", State: state})
+			face, _ := s.BackgroundColor()
+			edge, _ := s.BorderColor()
+			return rgba(face), rgba(edge)
+		}
+		normal, normalEdge := thumbColors(style.Normal)
+		disabled, disabledEdge := thumbColors(style.Disabled)
+		// 最小值时已选轨道完全消失。手柄本身须明显变暗，超过悬停和按下时的轻微变化。
+		if luminance(disabled) >= luminance(normal) || contrast(normal, disabled) < 1.4 {
+			t.Errorf("禁用手柄与常态过于接近，常态 %v，禁用 %v", normal, disabled)
+		}
+		if contrast(disabled, disabledEdge) >= contrast(normal, normalEdge) {
+			t.Errorf("禁用手柄的轮廓应弱于常态，常态 %v/%v，禁用 %v/%v", normal, normalEdge, disabled, disabledEdge)
+		}
+		if face, edge := thumbColors(style.Disabled | style.Hovered | style.Pressed); face != disabled || edge != disabledEdge {
+			t.Error("禁用手柄仍响应悬停或按下样式")
+		}
 		var previous color.RGBA
 		for i, state := range []style.State{style.Normal, style.Hovered, style.Pressed} {
-			fill, _ := sheet.Resolve(style.Sel{Name: "slider", Part: "thumb", State: state}).BackgroundColor()
-			if i > 0 && rgba(fill) == previous {
+			face, _ := thumbColors(state)
+			if i > 0 && face == previous {
 				t.Fatal("手柄交互状态没有表面变化")
 			}
-			previous = rgba(fill)
+			previous = face
 		}
 		for _, state := range []style.State{style.Normal, style.Focused, style.FocusVisible} {
 			s := sheet.Resolve(style.Sel{Name: "slider", Part: "focus", State: state})
