@@ -6,9 +6,12 @@
 
 ## 1. 职责与边界
 
-`platform/typography` 提供原生字体匹配、文字 shaping、断行、排版度量、范围格式
-和离屏栅格化。Linux 使用 Pango／Cairo，Windows 使用 DirectWrite，macOS 使用
-CoreText／CoreGraphics；不依赖 `gui`、`ui` 或 `platform/graphics`。
+`platform/typography` 提供字体匹配、文字 shaping、断行、排版度量、范围格式
+和离屏栅格化。现有窗口平台使用各自的原生排版器，包括 Linux X11 的 Pango／Cairo、Windows
+的 DirectWrite、macOS 和 iOS 的 CoreText、Android 的 AndroidText。
+[GoText](DesignGoText.md) 提供独立的排版上下文，供离屏绘制或新平台直接使用。
+创建 GoText 上下文不改变窗口的排版器。现有平台遇到原生初始化错误时不自动切换。
+Typography 不依赖 `gui`、`ui` 或 `platform/graphics`。
 
 Typography 不负责文档模型、Markdown／HTML 解析、编辑历史、选区状态、IME、
 Widget 排布、链接交互或主题。它可以为这些能力提供排版依据，但不实现上层行为。
@@ -24,8 +27,8 @@ string 或 DirectWrite COM 对象。原生能力通过既有 libs／frameworks�
 
 ### 1.1 TextLayout 的定位与接口完整性
 
-TextLayout 对调用方提供的一段固定 UTF-8 文本进行原生排版，允许修改布局约束和
-格式，提供度量与绘制结果，并管理自身原生资源。
+TextLayout 对调用方提供的一段固定 UTF-8 文本进行排版，允许修改布局约束和
+格式，提供度量与绘制结果，并管理自身排版资源。
 
 当前接口已覆盖这一定位的主要能力，职责边界基本成立：
 
@@ -147,11 +150,38 @@ pt 到 DIP 的转换，CoreText 使用其 point 字号。不能把桌面缩放�
 - 不提供统一省略号、最大行数或自定义行距能力，不由上层猜测这些能力已随约束存在。
 
 换行枚举：`WrapNone` 不自动断行，`WrapChar` 允许按字符断行，`WrapWordChar`
-优先词边界，无法容纳时允许字符边界。零值为 WrapNone；实际合法断点由原生排版决定。
+优先词边界，无法容纳时允许字符边界。零值为 WrapNone；实际合法断点由排版后端决定。
 
-水平对齐枚举为 `TextAlignBegin`、`TextAlignEnd`、`TextAlignCenter`、`TextAlignFill`，
-零值为 Begin。公共起止边语义与 RTL 原生映射的核对范围见第 11 节，不能据此承诺
-三端所有双向段落具有完全相同的对齐与换行结果。
+### 3.3 文字方向与水平对齐
+
+段落基方向参与双向重排、塑形、光标定位与选择。`TextCluster.Direction` 表示
+交互单元的文字方向。`TextAlignment` 决定行在布局框内的水平位置，起止边由
+布局朝向决定。当前 GOUI 的布局朝向固定为 LTR，系统语言和段落首个强方向
+字符都不会翻转布局框。将来如引入 RTL 布局，起止边由该布局显式提供。
+
+| 对齐方式 | 当前 LTR 布局下的行位置 |
+| --- | --- |
+| `TextAlignBegin`（零值） | 靠左 |
+| `TextAlignEnd` | 靠右 |
+| `TextAlignCenter` | 居中 |
+| `TextAlignFill` | 扩展可两端对齐的行，末行及无法扩展的行按 Begin 放置 |
+
+例如语言菜单的阿拉伯文和中文标题在同一列靠左排列，阿拉伯文字形仍从右向左
+排列。切换对齐只移动行及其相关几何，保留行内的双向顺序。控件无需根据脚本
+选择对齐方式。这个区分也见于 Android 的
+[VIEW_START 与 TEXT_START](https://developer.android.com/reference/android/view/View#TEXT_ALIGNMENT_VIEW_START)
+以及 Avalonia 11.3.0 的
+[Start 与 DetectFromContent](https://github.com/AvaloniaUI/Avalonia/blob/11.3.0/src/Avalonia.Base/Media/TextFormatting/TextLineImpl.cs)。
+
+- GoText 独立计算视觉顺序和行偏移。Pango 保留
+  [自动段落方向](https://docs.gtk.org/Pango/method.Layout.set_auto_dir.html)，
+  按布局框修正原生左右对齐的偏移，换行和不换行均适用。`WrapNone` 保持原生宽度
+  为 -1。行、交互单元、墨迹裁剪、绘制和删除线共享同一偏移。
+- DirectWrite 沿用默认 LTR 阅读方向下的 leading／trailing。CoreText 使用
+  left／right，Fill 保留原生断行和字间调整，将靠右的短行放回布局起始边。
+  若行原点改变，按度量中的原点绘制已有 CTLine，保留原生基线及行内顺序。
+  AndroidText 按段落基方向选择 normal／opposite，详见
+  [Android Typography](DesignAndroidTypography.md#当前实现)。
 
 ## 4. 字体请求与注册
 
@@ -227,8 +257,22 @@ NewTextLayout 返回错误，SetTextFont 在修改前 panic。SetTextFont 完整
 `SetFontFallback` 接收独立族名，整体替换，传零个参数可清除。非法配置返回错误，
 不改变当前状态。局部回退与全局回退都不递归展开。私有字体注册不禁用系统回退。
 
+地区字形选择与应用翻译语言 `mlang.Language()` 相互独立。切换翻译语言不会
+重建字体集合或改变已有布局的匹配规则。
+Pango 在创建 Context 时读取进程语言环境，通过
+[PangoContext](https://docs.gtk.org/Pango/method.Context.set_language.html)
+向原生字体匹配和塑形传递语言。韩语环境下的汉字还会在应用回退列表之后尝试韩文字面。
+其他原生排版器沿用系统默认行为。语言偏好不改变段落方向，也不负责识别文本语种。
+没有明确地区或缺少相应字体时，不能保证共享汉字使用某个指定地区的字形。
+
 ### 4.4 后端映射
 
+- GoText 通过 fontscan 解析主字体和有序列表，私有族使用集合内别名。新布局捕获创建时
+  的字体集合和全局列表。`gotext.NewIsolatedContext()` 使用中立语言、内嵌与应用字体。
+  `gotext.NewSystemContext(lang)` 还会尝试加载系统字体。`lang` 接受 BCP 47 标签，
+  空字符串使用创建时的进程语言环境，`"und"` 表示无地区偏好。
+  组合 Emoji 可按字素尝试回退。双向排版、两端对齐和彩色字体的支持范围见
+  [GoText 排版与光栅化](DesignGoText.md#3-排版与光栅化分工)。
 - Pango 使用独立的 Fontconfig 配置与 FontMap。字体变更后发布新映射。通用主字体
   先解析成具体族，再用原生 FontDescription 表达列表，范围使用同一构造过程。私有字体
   通过 Fontconfig 扫描规则增加内部别名。Pango 无法直接表达含逗号的系统族名，此类
@@ -392,8 +436,8 @@ Painter 的位置、clip、Transform 与 HiDPI 不进入 Typography。OpenGL／S
 模式及变换范围见 [Widget Painter](DesignWidgetPainter.md)。
 
 OpenGL／Software 的文字 Image 缓存由各 Painter 独立管理，按布局身份与有效倍率
-及区域复用，并订阅布局通知。Direct2D 直接绘制原生 DirectWrite layout；其 Rasterize
-能力仍可供离屏输出或其他 Painter 使用。缓存容量、淘汰及绘制路径的详细设计见
+及区域复用，并订阅布局通知。Direct2D 对 GoText 使用相同的区域缓存，直接绘制
+原生 DirectWrite layout。DirectWrite 的 Rasterize 仍可供离屏输出或其他 Painter 使用。缓存容量、淘汰及绘制路径的详细设计见
 [绘制缓存设计](DesignPaint.md#31-textlayout-光栅能力与-painter-图片缓存核心收益)。
 
 ## 9. 通知、失效与错误
@@ -465,9 +509,8 @@ CoreFoundation 集合成员管理依据
 
 当前应明确区分的限制与待复核项：
 
-- TextAlignBegin／End 的公共意图是段落起止边；DirectWrite 当前映射 leading／trailing，
-  Pango／CoreText 使用原生 left／right 枚举。原生自动方向处理与段落基方向也会影响
-  结果；仅凭枚举映射不能认定缺陷已复现，RTL 对齐需专项核对，不能宣称三端一致。
+- 对齐验收应分别检查布局边、行内视觉顺序、交互单元和绘制位置。覆盖 RTL、
+  混排、空行、换行、超宽行和分数宽度。各后端的取整精度与溢出行为可能不同。
 - 原生段落基方向、font fallback、hinting 和抗锯齿允许差异；尾部中性字符不强制
   服从另一后端的方向策略。
 - 墨迹外伸边界、不同系统 DPI 和硬件 GPU 仍需独立验证；不由本文补出 InkBounds

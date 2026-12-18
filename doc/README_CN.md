@@ -240,6 +240,8 @@ Windows、macOS 使用操作系统提供的原生框架。Linux 当前后端需�
 
 可通过 `GOUI_PLAT_PAINTER=software` 或 `opengl` 选择绘图后端，Windows 还支持`direct2d`。平台详细说明见 Demo 使用说明。
 
+离屏排版可以直接使用 [GoText](DesignGoText.md)。`gotext.NewIsolatedContext()` 只使用内嵌的 Go Regular 和通过 `AddFont` 注册的字体。`gotext.NewSystemContext(lang)` 还会尝试加载系统字体，支持传入 BCP 47 语言偏好。两种方式都不影响窗口使用的原生排版器。
+
 ### 构建与打包
 
 普通 `go build` 即可构建应用。可选的 [`cmd/goui`](../cmd/goui/README.md) 从`goui.toml` 生成平台资源并协助打包：Windows 图标与版本资源，macOSInfo.plist／ICNS／`.app` 与显式签名，以及 Linux desktop／图标资源。
