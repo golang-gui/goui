@@ -26,6 +26,7 @@ import (
 
 // Window adapts UIKit's content window without exposing a native host protocol.
 type Window struct {
+	panel              mobile.InputPanel
 	im                 *inputMethod
 	dispatchingKeyDown bool
 	*mobile.Window
@@ -100,7 +101,7 @@ func initWindow() (err error) {
 			onSystemThread(func() {
 				objc.SendSuper[uintptr](v.ID, ui.UIViewSel.SafeAreaInsetsDidChange)
 				if h.view.ID == v.ID {
-					h.refreshSafeArea()
+					h.refreshGeometry()
 				}
 			})
 		},
@@ -116,6 +117,17 @@ func initWindow() (err error) {
 	}
 	contentControllerClass, err = ui.ImplementUIViewController("GoUIContent", ui.UIViewControllerOverride{
 		KeyPress: h.keyPress,
+		KeyboardChanged: func(self ui.UIViewController) {
+			// Notifications can arrive inside a responder change. Read only the
+			// current view's guide after returning to the main event loop.
+			if loop := iosApplication.loop.Load(); loop != nil {
+				loop.Post(func() {
+					if h.controller.ID == self.ID {
+						h.refreshInputPanel()
+					}
+				})
+			}
+		},
 		ViewDidLayoutSubviews: func(self ui.UIViewController) {
 			onSystemThread(func() {
 				objc.SendSuper[uintptr](self.ID, ui.UIViewControllerSel.ViewDidLayoutSubviews)
@@ -203,6 +215,10 @@ func (h *nativeState) focus(scene ui.UIScene, active bool) {
 	}
 }
 
+func keyboardNotifications() [3]NSString {
+	return [3]NSString{ui.UIKeyboardDidShowNotification, ui.UIKeyboardDidHideNotification, ui.UIKeyboardDidChangeFrameNotification}
+}
+
 func (h *nativeState) connect(scene ui.UIScene) {
 	if scene.ID == 0 || h.ownsScene(scene) {
 		return
@@ -222,6 +238,15 @@ func (h *nativeState) connect(scene ui.UIScene) {
 	h.view.SetBackgroundColor(ui.UIColorClassId.BlackColor())
 	h.controller.SetView(h.view)
 	h.window.SetRootViewController(h.controller)
+	center := NSNotificationCenterClassId.DefaultCenter()
+	for _, name := range keyboardNotifications() {
+		center.AddObserver(h.controller.ID, ui.UIViewControllerSel.KeyboardChanged, name, 0)
+	}
+	guide := h.view.KeyboardLayoutGuide()
+	guide.SetFollowsUndockedKeyboard(true)
+	if guide.RespondsToSelector("setUsesBottomSafeArea:") {
+		guide.SetUsesBottomSafeArea(false)
+	}
 	h.layer = Cast[qc.CALayer](qc.CAEAGLLayerClassId.Alloc().Send(NSObjectSel.Init))
 	h.layer.SetOpaque(true)
 	h.layer.SetHidden(true)
@@ -252,11 +277,18 @@ func (h *nativeState) target(force bool) {
 	if width <= 0 || height <= 0 || scale <= 0 {
 		return
 	}
-	if !force && width == h.width && height == h.height && float32(scale) == h.scale {
-		h.refreshSafeArea()
+	resized := width != h.width || height != h.height || float32(scale) != h.scale
+	if !force && !resized {
+		h.refreshGeometry()
 		return
 	}
 	generation := h.generation + 1
+	if w := h.bound; resized && w != nil && w.panel.Update(common.InputPanelState{}, common.ErrUnavailable) {
+		w.Source().InputPanelChanged()
+		if h.scene.ID != scene.ID || h.view.ID != view.ID || h.generation+1 != generation {
+			return
+		}
+	}
 	h.revoke()
 	// Revoke delivers SurfaceEvent synchronously after Run. A callback may
 	// detach this View or publish another target before returning here.
@@ -273,7 +305,7 @@ func (h *nativeState) target(force bool) {
 	qc.CATransactionClassId.Commit()
 	h.publishTarget()
 	if h.scene.ID == scene.ID && h.view.ID == view.ID && h.generation == generation {
-		h.refreshSafeArea()
+		h.refreshGeometry()
 	}
 }
 
@@ -293,6 +325,11 @@ func (w *Window) SafeArea() (geometry.Rectangle, error) {
 	x0, y0 := min(max(area.X, 0), width), min(max(area.Y, 0), height)
 	x1, y1 := min(max(area.X+area.Width, x0), width), min(max(area.Y+area.Height, y0), height)
 	return geometry.Rect(x0, y0, x1-x0, y1-y0), nil
+}
+
+func (h *nativeState) refreshGeometry() {
+	h.refreshSafeArea()
+	h.refreshInputPanel()
 }
 
 func (h *nativeState) refreshSafeArea() {
@@ -356,9 +393,14 @@ func (h *nativeState) visibility() {
 	if h.bound != nil {
 		h.bound.Source().Visible(h.foreground && h.view.ID != 0 && !h.view.Hidden())
 	}
+	h.refreshInputPanel()
 }
 
 func (h *nativeState) disconnect() {
+	center := NSNotificationCenterClassId.DefaultCenter()
+	for _, name := range keyboardNotifications() {
+		center.RemoveObserver(h.controller.ID, name, 0)
+	}
 	h.keyboard = keyboard{}
 	if h.bound != nil {
 		h.bound.closeEditMenu()
@@ -405,7 +447,7 @@ func (h *nativeState) disconnect() {
 		scene.Release()
 	}
 	if h.scene.ID == 0 {
-		h.refreshSafeArea()
+		h.refreshGeometry()
 	}
 }
 
@@ -614,4 +656,84 @@ func (h *nativeState) commitImage() {
 		Cast[qc.CALayer](h.view.Layer()).SetContents(ID(img))
 		qc.CATransactionClassId.Commit()
 	}
+}
+
+func (w *Window) InputPanelState() (common.InputPanelState, error) {
+	if w.Destroyed() || w.state.bound != w || !w.state.foreground || w.state.scene.ID == 0 {
+		return common.InputPanelState{}, common.ErrUnavailable
+	}
+	return w.panel.State()
+}
+
+func (h *nativeState) refreshInputPanel() {
+	w := h.bound
+	if w == nil || w.Destroyed() {
+		return
+	}
+	view, scene := h.view, h.scene
+	s, err := h.readInputPanel()
+	if h.bound != w || w.Destroyed() || h.scene.ID != scene.ID || h.view.ID != view.ID {
+		return
+	}
+	if w.panel.Update(s, err) {
+		w.Source().InputPanelChanged()
+	}
+}
+
+func (h *nativeState) readInputPanel() (common.InputPanelState, error) {
+	if h.scene.ID == 0 || !h.foreground || !h.view.Valid() || !h.window.Valid() ||
+		h.view.Window().ID != h.window.ID || h.width <= 0 || h.height <= 0 || h.scale <= 0 {
+		return common.InputPanelState{}, common.ErrUnavailable
+	}
+	guide := h.view.KeyboardLayoutGuide()
+	if !guide.Valid() {
+		return common.InputPanelState{}, common.ErrUnavailable
+	}
+	bounds := h.view.Bounds()
+	if int32(math.Round(bounds.Size.Width*float64(h.scale))) != h.width || int32(math.Round(bounds.Size.Height*float64(h.scale))) != h.height {
+		return common.InputPanelState{}, common.ErrUnavailable
+	}
+	frame := guide.LayoutFrame()
+	height := float32(frame.Size.Height)
+	if !guide.RespondsToSelector("setUsesBottomSafeArea:") {
+		// Before iOS 17 a hidden guide still covers the home indicator.
+		safe := h.view.SafeAreaLayoutGuide().LayoutFrame()
+		if frame.Origin.Y >= safe.Origin.Y+safe.Size.Height {
+			height = 0
+		}
+	}
+	scale := h.scale
+	if v := common.GetPreferScale(); v > 0 {
+		scale = v
+	}
+	return keyboardGuideState(geometry.Rect(float32(frame.Origin.X-bounds.Origin.X), float32(frame.Origin.Y-bounds.Origin.Y), float32(frame.Size.Width), height),
+		geometry.Size{Width: float32(bounds.Size.Width), Height: float32(bounds.Size.Height)}, h.scale/scale)
+}
+
+// The layout guide is view-local, in points. Only a full-width bottom
+// obstruction reserves an edge. Keep floating keyboards as local rectangles.
+func keyboardGuideState(frame geometry.Rectangle, size geometry.Size, factor float32) (common.InputPanelState, error) {
+	for _, v := range []float32{frame.X, frame.Y, frame.Width, frame.Height, size.Width, size.Height, factor} {
+		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+			return common.InputPanelState{}, common.ErrUnavailable
+		}
+	}
+	if size.Width <= 0 || size.Height <= 0 || factor <= 0 || frame.Width < 0 || frame.Height < 0 {
+		return common.InputPanelState{}, common.ErrUnavailable
+	}
+	s := common.InputPanelState{Visibility: common.InputPanelHidden, OccludedRects: []geometry.Rectangle{}}
+	if frame.Height == 0 || frame.Width == 0 {
+		return s, nil
+	}
+	r := frame.Intersect(geometry.Rectangle{Size: size})
+	if r.Width <= 0 || r.Height <= 0 {
+		s.Visibility = common.InputPanelUnknown
+		return s, nil
+	}
+	s.Visibility = common.InputPanelVisible
+	s.OccludedRects = append(s.OccludedRects, r.Scale(factor))
+	if r.X == 0 && r.Width == size.Width && frame.Y+frame.Height >= size.Height {
+		s.Insets.Bottom = size.Height*factor - r.Y*factor
+	}
+	return s, nil
 }
