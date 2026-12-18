@@ -1319,7 +1319,6 @@ func (t *textEditor) layoutVisible(viewport geometry.Size, offset geometry.Point
 // geometry without invalidating the widget/ancestor measurement caches.
 // Missing or width-invalid measurements still use the normal layout path.
 func (t *textEditor) requestCaretReveal() {
-	t.requestPanelReveal()
 	t.revealCaret = true
 	t.anchorPending = false
 	t.ensureFormat()
@@ -2021,8 +2020,6 @@ func (t *textEditor) onPreedit(text string, caret int) {
 	t.inputRevision++
 	t.nextCommitAtomic = true
 	t.syncBlink(true)
-	t.requestPanelReveal()
-	t.revealCaret = true
 	t.hasDesiredX = false
 	t.owner.RequestLayout()
 	t.owner.base().requestSemanticUpdate()
@@ -2188,7 +2185,11 @@ func (t *textEditor) runEditCommand(command textEditCommand) {
 	case textDeleteSelection:
 		t.replaceSelection("", true)
 	case textSelectAll:
-		t.setSelectionValue(TextSelection{Anchor: 0, Caret: t.model.Len()})
+		selection := TextSelection{Anchor: 0, Caret: t.model.Len()}
+		if selection != t.selection {
+			t.requestPanelReveal()
+		}
+		t.setSelectionValue(selection)
 	}
 }
 
@@ -2423,6 +2424,7 @@ func (c *textEditController) GestureAccepted(ctx EventContext) {
 	point, ok := ctx.Position()
 	if ok {
 		n := newInputNotification(ctx, nil)
+		alreadyFocused := c.view.owner.Focused()
 		focusTouchTap(ctx)
 		if !n.valid() {
 			return
@@ -2431,6 +2433,9 @@ func (c *textEditController) GestureAccepted(ctx EventContext) {
 		c.longPress = touch && event.EventType != events.PointerUp
 		previous := c.view.selection
 		repeat := c.view.touch != nil
+		if alreadyFocused && touch && !c.longPress {
+			c.view.requestPanelReveal()
+		}
 		c.view.endTouchSelection()
 		c.beginSelection(ctx, event, point)
 		if touch && !c.longPress {
@@ -2442,7 +2447,6 @@ func (c *textEditController) GestureAccepted(ctx EventContext) {
 				c.view.showTouchSelection(selection.Anchor != selection.Caret || repeat && selection == previous)
 				if n.valid() && !c.view.readOnly && c.view.owner.Focused() {
 					if host := surfaceCore(c.view.owner.Root()); host != nil && host.FocusedWidget() == c.view.owner {
-						c.view.requestPanelReveal()
 						_ = host.InputPanel().Show()
 					}
 				}
@@ -2758,6 +2762,9 @@ func (t *textEditor) moveTo(pos textedit.Position, extend bool) {
 	if !extend {
 		selection.Anchor = pos.Offset
 	}
+	if selection != t.selection || pos.Upstream != t.caretUpstream {
+		t.requestPanelReveal()
+	}
 	t.setSelection(selection, pos.Upstream, true)
 }
 
@@ -2801,8 +2808,13 @@ func (t *textEditor) filterUserEdit(edit TextEdit) (TextEdit, bool) {
 }
 
 func (t *textEditor) applyUserEdit(edit TextEdit, atomic bool) (TextEdit, bool) {
+	intent := t.panelEdit()
 	if edit, accept := t.filterUserEdit(edit); accept {
-		return edit, t.commitUserEdit(edit, atomic)
+		applied := t.commitUserEdit(edit, atomic)
+		if applied {
+			intent.reveal()
+		}
+		return edit, applied
 	}
 	return TextEdit{}, false
 }
@@ -3135,6 +3147,7 @@ func (t *textEditor) undo(redo bool) {
 	if redo && !model.CanRedo() || !redo && !model.CanUndo() {
 		return
 	}
+	intent := t.panelEdit()
 	t.revealCaret = true
 	var result textedit.HistoryResult
 	if redo {
@@ -3145,6 +3158,7 @@ func (t *textEditor) undo(redo bool) {
 	if t.owner.base().destroyed || t.model != model || t.mountEpoch != epoch || !result.Applied || model.Revision() != result.Revision {
 		return
 	}
+	intent.reveal()
 	if result.Selection != nil {
 		// Font/width may have changed since this history entry was created.
 		t.setSelectionValue(*result.Selection)
@@ -3168,6 +3182,7 @@ func (t *textEditor) copySelection(cut bool) {
 	}
 	model, epoch, revision, selection := t.model, t.mountEpoch, t.model.Revision(), t.selection
 	inputRevision := t.inputRevision
+	intent := t.panelEdit()
 	edit := TextEdit{Range: rng}
 	if cut {
 		var accept bool
@@ -3181,7 +3196,9 @@ func (t *textEditor) copySelection(cut bool) {
 	}
 	if cut && !t.owner.base().destroyed && !t.suspended && IsEnabled(t.owner) && !t.readOnly &&
 		t.model == model && t.mountEpoch == epoch && model.Revision() == revision && t.selection == selection && t.inputRevision == inputRevision {
-		t.commitUserEdit(edit, true)
+		if t.commitUserEdit(edit, true) {
+			intent.reveal()
+		}
 	}
 }
 
@@ -3411,7 +3428,6 @@ func (t *textEditor) notifyIM(change platform.InputMethodChanges) {
 	}
 }
 func (t *textEditor) notifyIMText() {
-	t.requestPanelReveal()
 	t.notifyIM(platform.InputMethodTextChanged | platform.InputMethodSelectionChanged)
 }
 func (t *textEditor) notifyIMSelection() { t.notifyIM(platform.InputMethodSelectionChanged) }
@@ -3462,6 +3478,10 @@ func (t *textEditor) applyIM(r platform.InputMethodResult, current func() bool) 
 		if !valid(r.Anchor) || !valid(r.Caret) {
 			return false
 		}
+		if r.Anchor == state.Anchor && r.Caret == state.Caret {
+			return true
+		}
+		t.requestPanelReveal()
 		if p := t.preedit; p != nil {
 			p.SetCaret(r.Caret - state.ComposingStart)
 			t.compositionSelection = TextSelection{Anchor: r.Anchor, Caret: r.Caret}
@@ -3504,7 +3524,7 @@ func (t *textEditor) applyIM(r platform.InputMethodResult, current func() bool) 
 			if r.Start >= state.ComposingStart && r.End <= state.ComposingEnd {
 				start, end := r.Start-state.ComposingStart, r.End-state.ComposingStart
 				text := p.Text()[:start] + r.Text + p.Text()[end:]
-				t.im.contextIdentity().emitPreedit(text, start+len(r.Text))
+				t.im.contextIdentity().editPreedit(text, start+len(r.Text))
 				return true
 			}
 			if !t.applyIM(platform.InputMethodResult{Kind: platform.InputMethodFinish}, current) {
@@ -3512,13 +3532,18 @@ func (t *textEditor) applyIM(r platform.InputMethodResult, current func() bool) 
 			}
 		}
 		t.nextCommitAtomic = false
+		intent := t.panelEdit()
 		edit, ok := t.filterUserEdit(TextEdit{Range: TextRange{Start: r.Start, End: r.End}, Text: r.Text})
 		if !ok || !current() {
 			return false
 		}
 		before := t.selection
 		after := TextSelection{Anchor: r.Start + len(edit.Text), Caret: r.Start + len(edit.Text)}
-		return t.applyIMBatch([]TextEdit{edit}, before, after, current)
+		applied := t.applyIMBatch([]TextEdit{edit}, before, after, current)
+		if applied {
+			intent.reveal()
+		}
+		return applied
 	}
 	return false
 }
@@ -3571,6 +3596,7 @@ func (t *textEditor) deleteIMSurrounding(s platform.InputMethodState, start, end
 	if start > lo || end < hi {
 		return false
 	}
+	intent := t.panelEdit()
 	edits := make([]TextEdit, 0, 2)
 	for _, rng := range []TextRange{{Start: start, End: lo}, {Start: hi, End: end}} {
 		if rng.Start == rng.End {
@@ -3599,6 +3625,7 @@ func (t *textEditor) deleteIMSurrounding(s platform.InputMethodState, start, end
 	if !t.applyIMBatch(edits, before, after, current) {
 		return false
 	}
+	intent.reveal()
 	if p != nil {
 		delta := lo - start
 		r := p.Replacement()

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/golang-gui/goui/core/geometry"
+	"github.com/golang-gui/goui/gui/textedit"
 	"github.com/golang-gui/goui/layout"
 	"github.com/golang-gui/goui/platform"
 	"github.com/golang-gui/goui/platform/events"
@@ -129,8 +130,20 @@ func TestContentBoxInputPanelEdges(t *testing.T) {
 	check(native.area)
 }
 
-func TestInputPanelScrollAndFocus(t *testing.T) {
-	setTestApplication(t, &contractTypography{})
+// 窗口持有原生焦点后，编辑器需要可控的光标闪烁计时器。
+func panelTestApplication(t *testing.T) {
+	t.Helper()
+	q := newTimerTestQueue(t)
+	q.app.typo = &contractTypography{}
+	old := App
+	App = q.app
+	t.Cleanup(func() { App = old })
+}
+
+func panelForm(t *testing.T) (*surface, *panelTestWindow, *ScrollView, []*TextInput) {
+	t.Helper()
+
+	panelTestApplication(t)
 	native := &panelTestWindow{}
 	root := NewContentBox()
 	sv := NewScrollView()
@@ -148,7 +161,14 @@ func TestInputPanelScrollAndFocus(t *testing.T) {
 	root.SetChild(sv)
 	h := contentHost(t, native, root, geometry.Size{Width: 320, Height: 400})
 	h.inputMethod = &shortcutIMEProbe{}
+	mustDispatch(t, h, events.FocusEvent{Focused: true})
 	h.layoutFrame(root)
+	return h, native, sv, fields
+}
+
+func TestInputPanelScrollAndFocus(t *testing.T) {
+	h, native, sv, fields := panelForm(t)
+	root := h.Widget()
 	h.SetFocusedWidget(fields[6])
 	original := h.imClient
 	native.state = InputPanelState{Visibility: InputPanelVisible, Insets: geometry.Insets{Bottom: 200}, OccludedRects: []geometry.Rectangle{geometry.Rect(0, 200, 320, 200)}}
@@ -197,8 +217,26 @@ func TestInputPanelScrollAndFocus(t *testing.T) {
 	}
 }
 
+func TestInputPanelPreservesVisibleCaret(t *testing.T) {
+	h, native, sv, fields := panelForm(t)
+	h.SetFocusedWidget(fields[5]) // 第六个字段在 [250,300]。
+	check := func(state InputPanelState, want float32) {
+		t.Helper()
+		native.state = state
+		mustDispatch(t, h, events.InputPanelEvent{})
+		h.layoutFrame(h.Widget())
+		if sv.ScrollY() != want {
+			t.Fatalf("面板 %v，偏移 %g，预期 %g", state, sv.ScrollY(), want)
+		}
+	}
+	check(InputPanelState{Visibility: InputPanelVisible, Insets: geometry.Insets{Bottom: 80}}, 0)
+	check(InputPanelState{Visibility: InputPanelVisible, Insets: geometry.Insets{Bottom: 160}}, 60)
+	check(InputPanelState{Visibility: InputPanelVisible, OccludedRects: []geometry.Rectangle{geometry.Rect(0, 300, 200, 90)}}, 60)
+	check(InputPanelState{Visibility: InputPanelVisible, OccludedRects: []geometry.Rectangle{geometry.Rect(0, 190, 200, 90)}}, 110)
+}
+
 func TestInputPanelRevealsTextViewCaret(t *testing.T) {
-	setTestApplication(t, &contractTypography{})
+	panelTestApplication(t)
 	native := &panelTestWindow{}
 	root, sv, view := NewContentBox(), NewScrollView(), NewTextView()
 	sv.SetDirection(ScrollVertical)
@@ -207,6 +245,7 @@ func TestInputPanelRevealsTextViewCaret(t *testing.T) {
 	root.SetChild(sv)
 	h := contentHost(t, native, root, geometry.Size{Width: 320, Height: 400})
 	h.inputMethod = &shortcutIMEProbe{}
+	mustDispatch(t, h, events.FocusEvent{Focused: true})
 	h.layoutFrame(root)
 	h.SetFocusedWidget(view)
 	view.SetSelection(TextSelection{Anchor: 28, Caret: 28})
@@ -225,7 +264,7 @@ func TestInputPanelRevealsTextViewCaret(t *testing.T) {
 }
 
 func TestInputPanelNestedZoomReveal(t *testing.T) {
-	setTestApplication(t, &contractTypography{})
+	panelTestApplication(t)
 	native := &panelTestWindow{}
 	root, zoom, outer, inner := NewContentBox(), NewZoom(), NewScrollView(), NewScrollView()
 	zoom.SetScale(2)
@@ -249,6 +288,7 @@ func TestInputPanelNestedZoomReveal(t *testing.T) {
 	inner.SetChild(form)
 	h := contentHost(t, native, root, geometry.Size{Width: 360, Height: 500})
 	h.inputMethod = &shortcutIMEProbe{}
+	mustDispatch(t, h, events.FocusEvent{Focused: true})
 	h.layoutFrame(root)
 	h.SetFocusedWidget(field)
 	native.state = InputPanelState{Visibility: InputPanelVisible, Insets: geometry.Insets{Bottom: 100}, OccludedRects: []geometry.Rectangle{geometry.Rect(0, 400, 360, 100)}}
@@ -265,5 +305,211 @@ func TestInputPanelNestedZoomReveal(t *testing.T) {
 	h.layoutFrame(root)
 	if inner.ScrollY() != 100 || outer.ScrollY() != 60 || field.Snapshot().Bounds.RightBottom().Y != 360 {
 		t.Fatalf("未按从内到外显露：外层 %g 内层 %g 目标 %v", outer.ScrollY(), inner.ScrollY(), field.Snapshot().Bounds)
+	}
+	// 内层显露触发应用回调时，外层更新的定位优先于同一轮显露。
+	inner.SetScrollY(0)
+	outer.SetScrollY(0)
+	client := new(scrollClientProbe)
+	defer inner.BindScroll(layout.DirectionVertical, client).Disconnect()
+	client.onSet = func(property string) {
+		if property == "value" && client.value > 0 {
+			outer.SetScrollY(10)
+		}
+	}
+	if !h.imClient.Apply(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "x"}) {
+		t.Fatal("输入失败")
+	}
+	h.layoutFrame(root)
+	if inner.ScrollY() != 100 || outer.ScrollY() != 10 {
+		t.Fatalf("内层回调被旧显露覆盖：外层 %g 内层 %g", outer.ScrollY(), inner.ScrollY())
+	}
+}
+
+func TestInputPanelBrowsing(t *testing.T) {
+	// 第十个字段在 [450,500]。先在已打开键盘的表单里聚焦它，再主动滚回顶部。
+	for _, tc := range []struct {
+		name string
+		want float32
+	}{
+		{"键盘升高", 0}, {"键盘变矮", 0}, {"浮动面板平移", 0}, {"只缩小窗口宽度", 0},
+		{"面板恢复", 0}, {"更新文本", 0}, {"相同选区", 0}, {"程序选择", 0}, {"输入法重复选区", 0},
+		{"拒绝输入", 0}, {"输入法输入", 300}, {"输入法移动选区", 300}, {"键盘移动光标", 300},
+		{"标记现有文本", 0}, {"标记后编辑", 300}, {"预编辑", 300}, {"输入法替换", 300}, {"撤销", 300}, {"重做", 300},
+		{"过滤器指定偏移", 30}, {"输入回调指定偏移", 30}, {"输入回调指定区域", 30}, {"切换后指定区域", 30},
+		{"零视口后失焦", 0}, {"零视口后切换", 0}, {"切换后窗口失焦", 0}, {"切换后重绑", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, native, sv, fields := panelForm(t)
+			frame := func() { h.layoutFrame(h.Widget()) }
+			panel := func(height float32) {
+				native.state = InputPanelState{Visibility: InputPanelVisible, Insets: geometry.Insets{Bottom: height}}
+				mustDispatch(t, h, events.InputPanelEvent{})
+			}
+			f := fields[9]
+			f.SetText("abc")
+			panel(200)
+			frame()
+			h.SetFocusedWidget(f)
+			frame()
+			if sv.ScrollY() != 300 {
+				t.Fatalf("聚焦后偏移错误：%g", sv.ScrollY())
+			}
+			sv.SetScrollY(0)
+			frame()
+			if sv.ScrollY() != 0 {
+				t.Fatal("未保持浏览位置")
+			}
+			region := func() { sv.ScrollIntoView(geometry.Rect(0, 30, 1, 200)) }
+			commit := func() bool {
+				return h.imClient.Apply(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "x"})
+			}
+			switch tc.name {
+			case "键盘升高":
+				panel(250)
+			case "键盘变矮":
+				panel(150)
+			case "浮动面板平移":
+				native.state = InputPanelState{Visibility: InputPanelVisible, OccludedRects: []geometry.Rectangle{geometry.Rect(10, 20, 50, 50)}}
+				mustDispatch(t, h, events.InputPanelEvent{})
+				frame()
+				sv.SetScrollY(0)
+				native.state.OccludedRects[0].X = 110
+				mustDispatch(t, h, events.InputPanelEvent{})
+			case "只缩小窗口宽度":
+				mustDispatch(t, h, events.SizeEvent{Width: 300, Height: 400, PixelWidth: 300, PixelHeight: 400})
+			case "面板恢复":
+				native.errPanel = platform.ErrUnavailable
+				mustDispatch(t, h, events.InputPanelEvent{})
+				frame()
+				native.errPanel = nil
+				panel(200)
+			case "更新文本":
+				f.SetText("updated")
+			case "相同选区":
+				f.SetSelection(f.Selection())
+			case "程序选择":
+				f.SetSelection(TextSelection{Anchor: 1, Caret: 1})
+			case "输入法重复选区", "输入法移动选区":
+				at := f.Selection().Caret
+				if tc.name == "输入法移动选区" {
+					at = 1
+				}
+				if !h.imClient.Apply(platform.InputMethodResult{Kind: platform.InputMethodSelect, Anchor: at, Caret: at}) {
+					t.Fatal("选区请求失败")
+				}
+			case "键盘移动光标":
+				mustDispatch(t, h, events.KeyEvent{EventType: events.KeyDown, Key: events.KeyArrowLeft})
+			case "标记现有文本", "标记后编辑":
+				f.SetSelection(TextSelection{Anchor: 1, Caret: 1})
+				if !h.imClient.Apply(platform.InputMethodResult{Kind: platform.InputMethodMark, Start: 0, End: 3}) || h.imClient.State().Caret != 1 {
+					t.Fatal("标记原有文字时改变了选区")
+				}
+				if tc.name == "标记后编辑" {
+					h.imClient.Apply(platform.InputMethodResult{Kind: platform.InputMethodPreedit, Text: "abcd", Caret: 4})
+				}
+			case "预编辑":
+				h.imClient.Apply(platform.InputMethodResult{Kind: platform.InputMethodPreedit, Text: "ab", Caret: 2})
+			case "拒绝输入":
+				f.SetInputFilter(func(textedit.Input) (string, bool) { return "", false })
+				if commit() {
+					t.Fatal("过滤未生效")
+				}
+			case "输入法替换":
+				if !h.imClient.Apply(platform.InputMethodResult{Kind: platform.InputMethodReplace, Start: 0, End: 1, Text: "A"}) || f.Text() != "Abc" {
+					t.Fatal("替换失败")
+				}
+			case "撤销", "重做":
+				if !commit() {
+					t.Fatal("输入失败")
+				}
+				after := f.Text()
+				key := func(mod events.Modifiers) {
+					frame()
+					sv.SetScrollY(0)
+					frame()
+					mustDispatch(t, h, events.KeyEvent{EventType: events.KeyDown, Key: events.KeyZ, Modifiers: textCommandModifier() | mod})
+				}
+				key(0)
+				if f.Text() != "abc" {
+					t.Fatal("撤销失败")
+				}
+				if tc.name == "重做" {
+					key(events.ModifierShift)
+					if f.Text() != after {
+						t.Fatal("重做失败")
+					}
+				}
+			case "输入法输入", "过滤器指定偏移", "输入回调指定偏移", "输入回调指定区域":
+				if tc.name == "过滤器指定偏移" {
+					f.SetInputFilter(func(in textedit.Input) (string, bool) {
+						sv.SetScrollY(30)
+						return in.Text, true
+					})
+				}
+				if tc.name == "输入回调指定偏移" {
+					f.ConnectText(func(string) { sv.SetScrollY(30) })
+				}
+				if tc.name == "输入回调指定区域" {
+					f.ConnectText(func(string) { region() })
+				}
+				if !commit() {
+					t.Fatal("输入失败")
+				}
+			case "切换后指定区域":
+				h.SetFocusedWidget(fields[8])
+				region()
+			case "切换后窗口失焦":
+				h.SetFocusedWidget(fields[8])
+				mustDispatch(t, h, events.FocusEvent{Focused: false})
+			case "切换后重绑":
+				h.SetFocusedWidget(fields[8])
+				fields[8].SetReadOnly(true)
+				fields[8].SetReadOnly(false)
+			case "零视口后失焦", "零视口后切换":
+				panel(400)
+				h.SetFocusedWidget(fields[8])
+				frame()
+				if tc.name == "零视口后失焦" {
+					h.SetFocusedWidget(nil)
+				} else {
+					h.SetFocusedWidget(fields[1])
+				}
+				native.state = InputPanelState{Visibility: InputPanelHidden}
+				mustDispatch(t, h, events.InputPanelEvent{})
+			default:
+				t.Fatalf("未处理场景 %q", tc.name)
+			}
+			frame()
+			if sv.ScrollY() != tc.want {
+				t.Fatalf("偏移 %g，预期 %g", sv.ScrollY(), tc.want)
+			}
+		})
+	}
+}
+
+func TestInputPanelSharedModelKeepsBrowsingPosition(t *testing.T) {
+	panelTestApplication(t)
+	native := &panelTestWindow{state: InputPanelState{Visibility: InputPanelVisible, Insets: geometry.Insets{Bottom: 200}}}
+	root, sv, view := NewContentBox(), NewScrollView(), NewTextView()
+	model := NewTextModel(strings.Repeat("x\n", 100))
+	view.SetModel(model)
+	sv.SetDirection(ScrollVertical)
+	sv.SetChild(view)
+	root.SetChild(sv)
+	h := contentHost(t, native, root, geometry.Size{Width: 320, Height: 400})
+	h.inputMethod = &shortcutIMEProbe{}
+	mustDispatch(t, h, events.FocusEvent{Focused: true})
+	h.layoutFrame(root)
+	h.SetFocusedWidget(view)
+	view.SetSelection(TextSelection{Anchor: 40, Caret: 40})
+	h.layoutFrame(root)
+	sv.SetScrollY(0)
+	h.layoutFrame(root)
+	if err := model.Replace(TextRange{Start: model.Len(), End: model.Len()}, "appended"); err != nil {
+		t.Fatal(err)
+	}
+	h.layoutFrame(root)
+	if sv.ScrollY() != 0 || view.Selection().Caret != 40 {
+		t.Fatalf("共享文档末尾更新干扰浏览：偏移 %g，选区 %v", sv.ScrollY(), view.Selection())
 	}
 }

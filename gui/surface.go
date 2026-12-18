@@ -254,7 +254,7 @@ func (w *surfaceBase) onInputMethod(r platform.InputMethodResult) {
 	case platform.InputMethodCommit:
 		w.activeIM.emitCommit(IMCommit{Text: r.Text, Composed: r.Composed})
 	case platform.InputMethodPreedit:
-		w.activeIM.emitPreedit(r.Text, r.Caret)
+		w.activeIM.contextIdentity().editPreedit(r.Text, r.Caret)
 	}
 }
 
@@ -293,6 +293,9 @@ func (w *surfaceBase) observeVisibility(visible bool) {
 		w.layoutDirty = true
 	}
 	w.visible = visible
+	if !visible {
+		w.panelReveal.cancel()
+	}
 	if visible && (w.claimed || w.managed() != nil) {
 		w.resumeFrames(w.platformWindow)
 	} else {
@@ -365,6 +368,7 @@ func (w *surfaceBase) Destroy() {
 		return
 	}
 	w.destroyed = true
+	w.panelReveal.cancel()
 	w.destroyPending = true
 	w.destroyFrames()
 	for p := range w.ownedPopovers {
@@ -524,7 +528,7 @@ func (w *surfaceBase) DispatchEvent(event events.Event) error {
 	}
 	switch e := event.(type) {
 	case events.InputPanelEvent:
-		w.panelReveal = true
+		w.preservePanelFocus()
 		w.requestLayout()
 		if w.panel != nil {
 			w.panel.changed.Emit()
@@ -681,7 +685,7 @@ func (w *surfaceBase) DispatchEvent(event events.Event) error {
 		}
 	case events.SizeEvent:
 		if event.Height < w.height || event.Width < w.width {
-			w.panelReveal = true
+			w.preservePanelFocus()
 		}
 		w.width = event.Width
 		w.height = event.Height
@@ -975,6 +979,9 @@ func (w *surfaceBase) setFocused(focused bool) {
 		return
 	}
 	w.focused = focused
+	if !focused {
+		w.panelReveal.cancel()
+	}
 	w.focusChanged.Emit(focused)
 }
 
@@ -984,10 +991,10 @@ func (w *surfaceBase) setFocusedWidget(widget Widget) {
 		return
 	}
 	w.focusedWidget = widget
-	if w.panelVisible {
-		w.panelReveal = true
-	}
 	w.updateInputMethod(widget)
+	if w.focusedWidget == widget && w.panelVisible {
+		w.revealPanelEditor()
+	}
 	w.syncWidgetFocus()
 	w.requestPaint()
 }
@@ -1048,6 +1055,7 @@ func (w *surfaceBase) imMethod() platform.InputMethod {
 }
 
 func (w *surfaceBase) imSetEnabled(enabled bool) {
+	w.panelReveal.cancel()
 	if w.inputMethod == nil {
 		return
 	}
