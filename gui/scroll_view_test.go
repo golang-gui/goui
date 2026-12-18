@@ -3563,3 +3563,24 @@ func BenchmarkScrollViewMoveContent(b *testing.B) {
 		sv.SetScrollY(float32(i%1000) + .25)
 	}
 }
+
+// 外框加回去再减掉时，最接近的 float32 可能装不下原来的分数行高。
+// 只要父布局给足期望大小，就不应凭空出现滚动条。
+func TestScrollViewFractionalFrameFitsContent(t *testing.T) {
+	const height float32 = 35.12267
+	sv := NewScrollView()
+	sv.SetDirection(ScrollVertical)
+	sv.SetChild(&mockWidget{size: geometry.Size{Width: 100, Height: height}})
+	ensureWidgetStyle(sv)
+	sv.frameInset = 4.1715727
+	m := sv.Measure(layout.Loose(geometry.Size{Width: 240, Height: 120}))
+	sv.Arrange(geometry.Rectangle{Size: m.Size})
+	if sv.vbar.Visible() || sv.Snapshot().MaxScrollY != 0 || sv.contentAreaSize().Height < height {
+		t.Fatalf("分数外框产生滚动范围，测量=%v 视口=%v 范围=%g", m.Size, sv.contentAreaSize(), sv.Snapshot().MaxScrollY)
+	}
+	// 真正比内容小的视口仍需保留小数滚动范围。
+	sv.Arrange(geometry.Rect(0, 0, m.Width, math.Nextafter32(m.Height, 0)))
+	if !sv.vbar.Visible() || sv.Snapshot().MaxScrollY <= 0 {
+		t.Fatal("小数溢出被忽略")
+	}
+}

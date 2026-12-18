@@ -785,6 +785,15 @@ func (sv *ScrollView) Measure(c layout.Constraint) layout.Measurement {
 	}
 	inset := sv.contentInset()
 	inner := sv.layoutConstraint(c).Inset(inset)
+	// Insetting the measured frame must leave room for the requested content.
+	// Rounding down by even one float32 step can trigger an Auto scrollbar.
+	framed := func(size geometry.Size) geometry.Size {
+		frame := 2 * float64(inset)
+		return sv.constrain(c, geometry.Size{
+			Width:  ceilScrollCoordinate(float64(size.Width) + frame),
+			Height: ceilScrollCoordinate(float64(size.Height) + frame),
+		})
+	}
 	if sc := scrollingWidget(sv.content); sc != nil {
 		content := sv.content
 		if !ensureWidgetStyle(content) {
@@ -822,7 +831,7 @@ func (sv *ScrollView) Measure(c layout.Constraint) layout.Measurement {
 			space, _ := sv.vOptions.space(inner.Max.Width)
 			width += space
 		}
-		measured.Size = sv.constrain(c, geometry.Size{Width: width + 2*inset, Height: height + 2*inset})
+		measured.Size = framed(geometry.Size{Width: width, Height: height})
 		if measured.HasBaseline {
 			measured.Baseline += min(inset, measured.Height/2)
 		}
@@ -855,9 +864,7 @@ func (sv *ScrollView) Measure(c layout.Constraint) layout.Measurement {
 		space, _ := sv.vOptions.space(inner.Max.Width)
 		size.Width += space
 	}
-	size.Width += 2 * inset
-	size.Height += 2 * inset
-	return layout.Measured(sv.constrain(c, size))
+	return layout.Measured(framed(size))
 }
 
 // measureContent releases scrolling axes, keeping a finite non-scrolling
