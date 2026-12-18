@@ -12,6 +12,7 @@ import (
 	"github.com/golang-gui/goui/platform/graphics/internal/boxshadow"
 	"github.com/golang-gui/goui/platform/graphics/internal/offscreen"
 	"github.com/golang-gui/goui/platform/graphics/internal/pixelsnap"
+	"github.com/golang-gui/goui/platform/graphics/internal/textbitmap"
 	"github.com/golang-gui/goui/platform/graphics/utils"
 	"github.com/golang-gui/goui/platform/typography"
 	"github.com/golang-gui/goui/platform/typography/directwrite"
@@ -49,7 +50,10 @@ type Painter struct {
 	rect                 d2d1.RectF
 	roundRect            d2d1.RoundRect
 	ellipse              d2d1.Ellipse
-	clip                 d2d1.RectF
+	viewport             image.Rectangle
+	clip                 image.Rectangle
+	textImages           *textbitmap.ImageCache[graphics.Image]
+	textPixels           []byte
 	clipActive           bool
 	images               map[*imageResource]struct{}
 	pendingImages        int
@@ -358,6 +362,9 @@ func (p *Painter) Destroy() {
 	if p.activeFrame {
 		panic("direct2d: destroy painter during active frame")
 	}
+	p.textImages.Destroy()
+	p.textImages = nil
+	p.textPixels = nil
 	p.destroyAllImages()
 	p.releaseDeviceResources()
 	if p.factory != nil {
@@ -370,7 +377,7 @@ func (p *Painter) releaseDeviceResources() {
 	p.releaseComposition()
 	p.activeFrame = false
 	p.clipActive = false
-	p.clip = d2d1.RectF{}
+	p.clip = image.Rectangle{}
 	p.deferredFrame = false
 	p.occluded = false
 	p.releaseImageNatives()
@@ -637,6 +644,7 @@ func (p *Painter) Begin(width, height, scale float32) {
 	p.render.BeginDraw()
 	p.scale = scale
 	p.activeFrame = true
+	p.viewport = image.Rect(0, 0, int(w), int(h))
 	// Reset transform to identity at the start of each frame.
 	p.SetTransform(geometry.Identity())
 }
@@ -1010,11 +1018,11 @@ func (p *Painter) DrawPath(path graphics.Path, strokeWidth float32, brush graphi
 }
 
 func (p *Painter) DrawTextLayout(origin graphics.Point, layout typography.TextLayout) {
-	if !p.activeFrame {
+	if !p.activeFrame || layout == nil {
 		return
 	}
+	origin = pixelsnap.TextOrigin(p.snapPolicy, p.snapMode, origin, p.transform, p.scale)
 	if textLayout, ok := layout.(*directwrite.TextLayout); ok {
-		origin = pixelsnap.TextOrigin(p.snapPolicy, p.snapMode, origin, p.transform, p.scale)
 		point := d2d1.Point2F{X: origin.X, Y: origin.Y}
 		// The Painter's clip controls visibility. Layout constraints affect
 		// shaping; they must not silently hide overflowing unwrapped text.
@@ -1022,7 +1030,37 @@ func (p *Painter) DrawTextLayout(origin graphics.Point, layout typography.TextLa
 		// snap can reshape text after an integral device-pixel translation at
 		// fractional DPI. GOUI resolves the complete layout origin once above.
 		textLayout.Draw(&p.render.RenderTarget, point, d2d1.D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT|d2d1.D2D1_DRAW_TEXT_OPTIONS_NO_SNAP)
+		return
 	}
+
+	// Non-DirectWrite layouts supply premultiplied RGBA on the layout's
+	// raster grid. Preserve that grid when uploading and placing the image.
+	rasterScale := p.PixelScale()
+	clip := p.viewport
+	if p.clipActive {
+		clip = clip.Intersect(p.clip)
+	}
+	region := textbitmap.Region(layout, origin, p.transform, p.scale, rasterScale, clip)
+	if region.Empty() {
+		return
+	}
+	if p.textImages == nil {
+		p.textImages = textbitmap.NewImageCache(textbitmap.CacheCapacity, func(img graphics.Image) { img.Destroy() })
+	}
+	img, ok := p.textImages.Lookup(layout, rasterScale, region)
+	if !ok {
+		bitmap, err := textbitmap.Rasterize(layout, rasterScale, region, p.textPixels)
+		if err != nil || bitmap.Width != region.Dx() || bitmap.Height != region.Dy() {
+			return
+		}
+		p.textPixels = bitmap.Pixels
+		img, err = p.NewImage(graphics.Bitmap{Width: bitmap.Width, Height: bitmap.Height, Stride: bitmap.Stride, Format: graphics.PixelFormatRGBA, Pixels: bitmap.Pixels})
+		if err != nil {
+			return
+		}
+		p.textImages.Store(layout, rasterScale, region, img)
+	}
+	p.drawImage(textbitmap.DrawRect(origin, region, rasterScale), img, false)
 }
 
 func (p *Painter) SetPixelSnap(mode graphics.PixelSnapMode) { p.snapMode = mode }
@@ -1057,6 +1095,10 @@ func d2dMatrix(t geometry.Transform) d2d1.Matrix3x2F {
 }
 
 func (p *Painter) DrawImage(rect graphics.Rectangle, img graphics.Image) {
+	p.drawImage(rect, img, true)
+}
+
+func (p *Painter) drawImage(rect graphics.Rectangle, img graphics.Image, snap bool) {
 	if !p.activeFrame {
 		return
 	}
@@ -1078,7 +1120,7 @@ func (p *Painter) DrawImage(rect graphics.Rectangle, img graphics.Image) {
 		native.bitmap = bitmap
 	}
 	native.lastDrawFrame = p.frameID
-	if pixelsnap.Enabled(p.snapPolicy, p.snapMode) {
+	if snap && pixelsnap.Enabled(p.snapPolicy, p.snapMode) {
 		rect = pixelsnap.ImageForMode(p.snapPolicy, p.snapMode, rect, native.width, native.height, p.transform, p.scale)
 	}
 	p.drawNativeImage(rect, native.bitmap)
@@ -1105,11 +1147,12 @@ func (p *Painter) SetClipRect(rect graphics.Rectangle) {
 		bounds := pixelsnap.Clip(rect, p.scale)
 		// Identity transform plus integer physical edges gives a hard clip
 		// without truncating an unsnapped path's boundary coverage.
-		p.clip = d2d1.RectF{
+		p.clip = bounds
+		clip := d2d1.RectF{
 			Left: float32(bounds.Min.X) / p.scale, Top: float32(bounds.Min.Y) / p.scale,
 			Right: float32(bounds.Max.X) / p.scale, Bottom: float32(bounds.Max.Y) / p.scale,
 		}
-		p.render.PushAxisAlignedClip(&p.clip, d2d1.D2D1_ANTIALIAS_MODE_ALIASED)
+		p.render.PushAxisAlignedClip(&clip, d2d1.D2D1_ANTIALIAS_MODE_ALIASED)
 		// An active empty clip must also be popped before replacing it or
 		// calling EndDraw.
 		p.clipActive = true
@@ -1465,6 +1508,7 @@ func (p *Painter) RenderImage(width, height int, scale float32, draw func()) (im
 	}
 	defer target.Release()
 	oldScale, oldTransform, oldMatrix, oldClip := p.scale, p.transform, p.matrix, p.clip
+	oldViewport := p.viewport
 	oldSnapMode := p.snapMode
 	dpiX, dpiY := p.render.GetDpi()
 	textMode := p.render.GetTextAntialiasMode()
@@ -1476,11 +1520,13 @@ func (p *Painter) RenderImage(width, height int, scale float32, draw func()) (im
 	p.frameID++
 	p.snapMode = graphics.PixelSnapAuto
 	p.activeFrame, p.scale = true, scale
+	p.viewport = image.Rect(0, 0, width, height)
 	defer func() {
 		if p.activeFrame {
 			p.SetClipRect(graphics.Rectangle{})
 			deviceFailure = p.render.EndDraw(nil, nil)
 		}
+		p.viewport = oldViewport
 		p.snapMode = oldSnapMode
 		p.activeFrame = false
 		p.flushPendingImages()

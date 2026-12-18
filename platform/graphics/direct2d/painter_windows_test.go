@@ -21,6 +21,7 @@ import (
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/typography"
 	"github.com/golang-gui/goui/platform/typography/directwrite"
+	"github.com/golang-gui/goui/platform/typography/gotext"
 	"github.com/golang-gui/goui/platform/windows/sdk/com"
 	"github.com/golang-gui/goui/platform/windows/sdk/d2d1"
 	"github.com/golang-gui/goui/platform/windows/sdk/d3d11"
@@ -1327,6 +1328,62 @@ func TestFractionalClipEnvelopeAndEmptyRestore(t *testing.T) {
 		if got := img.RGBAAt(tc.x, tc.y); got != tc.want {
 			t.Fatalf("空裁剪／恢复(%d,%d)=%v want=%v", tc.x, tc.y, got, tc.want)
 		}
+	}
+}
+
+// WARP 离屏。检查预乘 RGBA8 的半透明红字和蓝字、窗口坐标裁剪以及布局缓存失效。
+// 单色字形只有目标通道和 alpha 非零，二者使用同一覆盖率，无需抗锯齿容差。
+func TestGoTextLayout(t *testing.T) {
+	p := newRenderImageTestPainter(t)
+	ctx, err := gotext.NewIsolatedContext()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ctx.Destroy()
+	text, err := ctx.NewTextLayout("MMMMMMMM", typography.TextFormat{}, 120, 40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer text.Destroy()
+	for _, scale := range []float32{1, 1.25, 2} {
+		for _, ink := range []color.NRGBA{{R: 255, A: 128}, {B: 255, A: 128}} {
+			text.SetTextColor(0, len(text.Text()), ink)
+			if len(p.images) != 0 {
+				t.Fatal("文字颜色改变后未释放旧图片")
+			}
+			for range 2 {
+				img, err := p.RenderImage(160, 80, scale, func() {
+					p.SetTransform(geometry.Translate(8, 4))
+					p.SetClipRect(graphics.Rect(16, 0, 32, 40))
+					p.DrawTextLayout(graphics.Point{}, text)
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				rgba := img.(*image.RGBA)
+				seen := false
+				for y := 0; y < 80; y++ {
+					for x := 0; x < 160; x++ {
+						c := rgba.RGBAAt(x, y)
+						if c.A == 0 {
+							continue
+						}
+						if x < int(16*scale) || x >= int(48*scale) || y < int(4*scale) || c.A > 128 ||
+							c.R != uint8(uint16(ink.R)*uint16(c.A)/255) || c.B != uint8(uint16(ink.B)*uint16(c.A)/255) || c.G != 0 {
+							t.Fatalf("倍率 %g 坐标 (%d,%d) 的裁剪或颜色错误 %v", scale, x, y, c)
+						}
+						seen = true
+					}
+				}
+				if !seen || len(p.images) != 1 {
+					t.Fatalf("未绘制 GoText 或缓存错误，图片数 %d", len(p.images))
+				}
+			}
+		}
+	}
+	text.Destroy()
+	if len(p.images) != 0 {
+		t.Fatal("销毁布局后未释放图片")
 	}
 }
 
