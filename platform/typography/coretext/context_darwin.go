@@ -75,13 +75,14 @@ type TextLayout struct {
 
 	colorSpace CGColorSpaceRef
 
-	dirty        bool // whether attrString has been modified and CTFrame need rebuild
-	frame        CTFrameRef
-	layoutSize   CGSize
-	lines        []lineInfo
-	painter      textPainter
-	life         lifecycle.Layout
-	placeholders map[int]typography.PlaceholderMetrics
+	dirty           bool // whether attrString has been modified and CTFrame need rebuild
+	frame           CTFrameRef
+	layoutSize      CGSize
+	lines           []lineInfo
+	adjustedOrigins bool
+	painter         textPainter
+	life            lifecycle.Layout
+	placeholders    map[int]typography.PlaceholderMetrics
 }
 
 type inlineMetrics struct{ ascent, descent, width float64 }
@@ -528,6 +529,8 @@ func (t *TextLayout) releaseFrame() {
 	if t.frame != 0 {
 		CFRelease(t.frame)
 		t.frame = 0
+		t.lines = nil
+		t.adjustedOrigins = false
 		t.layoutSize = CGSize{}
 	}
 }
@@ -588,6 +591,12 @@ func (t *TextLayout) ensureFrame() {
 						line := CFArrayGetValueAtIndex(lines, i)
 						lineRange := CTLineGetStringRange(line)
 						width, ascent, descent, leading := CTLineGetTypographicBounds(line)
+						// CoreText places short justified RTL lines at the right
+						// edge. Keep the shaped runs and use the layout start.
+						if t.format.TextAlign == typography.TextAlignFill && origins[i].X > 0 {
+							origins[i].X = 0
+							t.adjustedOrigins = true
+						}
 						t.lines[i].line = line
 						t.lines[i].origin = origins[i]
 						t.lines[i].u16Start = lineRange.Location
@@ -690,8 +699,21 @@ func (p *textPainter) DrawTextLayout(t *TextLayout, region image.Rectangle, scal
 	// at the top-left of the retained buffer, regardless of its capacity.
 	CGContextTranslateCTM(p.cgCtx, -float64(region.Min.X), float64(p.bitmap.Height)+float64(region.Min.Y)-t.layoutSize.Height*float64(scale))
 	CGContextScaleCTM(p.cgCtx, float64(scale), float64(scale))
-	CGContextSetTextMatrix(p.cgCtx, CGAffineTransformIdentity)
-	CTFrameDraw(t.frame, p.cgCtx)
+	if !t.adjustedOrigins {
+		CGContextSetTextMatrix(p.cgCtx, CGAffineTransformIdentity)
+		CTFrameDraw(t.frame, p.cgCtx)
+		return nil
+	}
+	// CTFrameDraw uses the original frame positions. Draw the same CTLines
+	// at the origins used by MeasureMetrics. CTLineDraw may change graphics
+	// state, and the text matrix is independent of the saved graphics state.
+	for _, line := range t.lines {
+		CGContextSaveGState(p.cgCtx)
+		CGContextSetTextMatrix(p.cgCtx, CGAffineTransformIdentity)
+		CGContextSetTextPosition(p.cgCtx, line.origin.X, line.origin.Y)
+		CTLineDraw(line.line, p.cgCtx)
+		CGContextRestoreGState(p.cgCtx)
+	}
 	return nil
 }
 
