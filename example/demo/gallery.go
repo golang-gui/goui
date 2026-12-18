@@ -195,7 +195,9 @@ func (d *demo) sidebar() ui.View {
 			side = append(side, b)
 		}
 
-		return ui.VBox(side...).Spacing(8).Padding(12).CrossAlign(layout.CrossStretch).Style(modern.Sidebar).ID("demo-sidebar").MinWidth(190).MaxWidth(190)
+		links := ui.VBox(side...).Spacing(8).Padding(12).CrossAlign(layout.CrossStretch)
+		return ui.VBox(ui.ScrollView(links).Direction(ui.ScrollVertical)).
+			CrossAlign(layout.CrossStretch).Style(modern.Sidebar).ID("demo-sidebar").MinWidth(190).MaxWidth(190)
 	})
 }
 
