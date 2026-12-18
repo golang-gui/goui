@@ -16,6 +16,7 @@ func TestSliderStyles(t *testing.T) {
 		}
 	}
 	for _, sheet := range sheets {
+		checkFilledSliderStyle(t, sheet)
 		for _, state := range []style.State{style.Normal, style.Hovered, style.Pressed, style.Disabled, style.Disabled | style.Hovered | style.Pressed} {
 			for _, part := range []string{"track", "fill", "thumb"} {
 				s := sheet.Resolve(style.Sel{Name: "slider", Part: part, State: state})
@@ -79,5 +80,38 @@ func TestSliderStyles(t *testing.T) {
 				t.Fatal("焦点提示错误", state, width)
 			}
 		}
+	}
+}
+
+func checkFilledSliderStyle(t *testing.T, sheet style.StyleSheet) {
+	t.Helper()
+	ink, hasInk := sheet.Resolve(style.Sel{Name: "slider-icon"}).ForegroundColor()
+	if !hasInk || ink == nil {
+		t.Fatal("缺少填充模式图标颜色")
+	}
+	focus := sheet.Resolve(style.Sel{Name: "slider", Part: "filled-focus", State: style.FocusVisible})
+	edge, ok := focus.BorderColor()
+	if width, _ := focus.BorderWidth(); !ok || width != 2 {
+		t.Fatal("填充模式缺少整体焦点轮廓")
+	}
+	var lastTrack, lastFill color.RGBA
+	for _, state := range []style.State{style.Normal, style.Hovered, style.Pressed, style.Disabled} {
+		s := sheet.Resolve(style.Sel{Name: "slider", Part: "filled", State: state})
+		bg, b := s.BackgroundColor()
+		fg, f := s.ForegroundColor()
+		if !b || !f || rgba(bg) == rgba(fg) {
+			t.Fatal("填充模式的两段必须可区分", state)
+		}
+		track, fill := rgba(bg), rgba(fg)
+		if state == style.Normal && (contrast(track, rgba(ink)) < 2 || contrast(fill, rgba(ink)) < 2) {
+			t.Fatal("固定图标在部分轨道上不清晰", track, fill, rgba(ink))
+		}
+		if state != style.Normal && (lastTrack == track || lastFill == fill) {
+			t.Fatal("空值和满值都应保留状态反馈", state, track, fill)
+		}
+		if state == style.Normal && (contrast(track, fill) < 3 || contrast(fill, rgba(edge)) < 1.5 || contrast(track, rgba(edge)) < 1.5) {
+			t.Fatal("填充模式常态配色或端点焦点对比度过低", track, fill, rgba(edge))
+		}
+		lastTrack, lastFill = track, fill
 	}
 }

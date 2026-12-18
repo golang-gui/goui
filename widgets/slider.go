@@ -9,18 +9,32 @@ import (
 	"github.com/golang-gui/goui/layout"
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/golang-gui/goui/platform/graphics"
+	"github.com/golang-gui/goui/platform/graphics/utils"
 	"github.com/golang-gui/goui/style"
 )
 
 const SliderInfoKey = "goui.slider"
 
-const sliderEndInset float32 = 14
-const sliderThumbRadius float32 = 9
+const (
+	sliderDefaultTrackThickness float32 = 4
+	sliderDefaultThumbSize      float32 = 18
+)
 
-// SliderInfo supplements Range with value-space increments, not DIP distances.
+// SliderMode selects both the presentation and the pointer interaction.
+type SliderMode uint8
+
+const (
+	// SliderModeStandard uses a thumb and absolute track positioning.
+	SliderModeStandard SliderMode = iota
+	// SliderModeFilled adjusts a two-color track by relative drag distance.
+	SliderModeFilled
+)
+
+// SliderInfo supplements Range with the interaction mode and value-space increments.
 type SliderInfo struct {
-	Step     float32 `json:"step"`
-	PageStep float32 `json:"pageStep"`
+	Mode     SliderMode `json:"mode"`
+	Step     float32    `json:"step"`
+	PageStep float32    `json:"pageStep"`
 }
 
 // Slider selects one bounded value. Values change live; canceled input retains
@@ -29,9 +43,13 @@ type Slider struct {
 	gui.WidgetBase
 	value, min, max, step, pageStep float32
 	orientation                     layout.Direction
+	mode                            SliderMode
+	trackThickness, thumbSize       float32
+	icon                            *gui.Icon
 	revision, interaction           uint64
 	editing                         bool
 	grabOffset                      float32
+	dragOrigin, dragValue           float32
 	drag                            *sliderDrag
 	click                           *sliderClick
 	change                          signal.Signal2[float32, func() bool]
@@ -41,7 +59,7 @@ type Slider struct {
 // NewSlider creates a focusable horizontal continuous slider in [0,1], at zero.
 // Its natural size is 160x32 DIP; touch layouts can allocate a 48 DIP cross axis.
 func NewSlider() *Slider {
-	s := &Slider{max: 1, orientation: layout.DirectionHorizontal}
+	s := &Slider{max: 1, orientation: layout.DirectionHorizontal, trackThickness: sliderDefaultTrackThickness, thumbSize: sliderDefaultThumbSize}
 	s.SetFocusable(true)
 	s.SetLayoutManager(sliderLayout{s})
 	s.ConnectFocused(func(bool) { s.RequestPaint() })
@@ -54,6 +72,9 @@ func NewSlider() *Slider {
 			return
 		}
 		ctx.StopPropagation()
+		if s.mode == SliderModeFilled {
+			return
+		}
 		s.beginEdit()
 		id := s.interaction
 		if !s.onThumb(info.Position, true) {
@@ -71,7 +92,9 @@ func NewSlider() *Slider {
 			return
 		}
 		s.grabOffset = 0
-		if s.onThumb(info.Position, info.PointerType == gui.PointerTypeTouch) {
+		if s.mode == SliderModeFilled {
+			s.dragOrigin, s.dragValue = s.axis(info.Position), s.value
+		} else if s.onThumb(info.Position, info.PointerType == gui.PointerTypeTouch) {
 			s.grabOffset = s.axis(info.Position) - s.axis(s.thumbCenter())
 		}
 		s.beginEdit()
@@ -101,6 +124,91 @@ func (s *Slider) Max() float32                  { return s.max }
 func (s *Slider) Step() float32                 { return s.step }
 func (s *Slider) PageStep() float32             { return s.pageStep }
 func (s *Slider) Orientation() layout.Direction { return s.orientation }
+func (s *Slider) Mode() SliderMode              { return s.mode }
+func (s *Slider) TrackThickness() float32       { return s.trackThickness }
+func (s *Slider) ThumbSize() float32            { return s.thumbSize }
+
+// SetTrackThickness sets the Standard track thickness in DIP. Nonpositive
+// or non-finite values restore the 4 DIP default.
+func (s *Slider) SetTrackThickness(thickness float32) {
+	s.setStandardSize(&s.trackThickness, thickness, sliderDefaultTrackThickness)
+}
+
+// SetThumbSize sets the Standard thumb diameter in DIP. Nonpositive or
+// non-finite values restore the 18 DIP default.
+func (s *Slider) SetThumbSize(size float32) {
+	s.setStandardSize(&s.thumbSize, size, sliderDefaultThumbSize)
+}
+
+func (s *Slider) setStandardSize(field *float32, value, fallback float32) {
+	if value <= 0 || !sliderFinite(value) {
+		value = fallback
+	}
+	if s.Destroyed() || *field == value {
+		return
+	}
+	if s.mode == SliderModeFilled {
+		*field = value
+		return
+	}
+	if !s.prepare() {
+		return
+	}
+	*field = value
+	s.revision++
+	s.RequestLayout()
+	s.RequestPaint()
+}
+
+// Icon returns the optional decorative source for Filled mode.
+func (s *Slider) Icon() gui.IconSource {
+	if s.icon == nil {
+		return nil
+	}
+	return s.icon.Source()
+}
+
+// SetIcon displays a fixed icon over the low end of the Filled track.
+// As with Icon.SetSource, setting the same source refreshes its pixels.
+func (s *Slider) SetIcon(source gui.IconSource) {
+	if s.Destroyed() {
+		return
+	}
+	if source == nil {
+		if icon := s.icon; icon != nil {
+			s.icon = nil
+			icon.SetSource(nil)
+			s.WidgetBase.RemoveChild(icon)
+		}
+		return
+	}
+	if s.icon != nil {
+		s.icon.SetSource(source)
+		return
+	}
+	s.icon = gui.NewIcon(source)
+	s.icon.SetStyleName("slider-icon")
+	s.icon.SetVisible(s.mode == SliderModeFilled)
+	s.WidgetBase.AddStructuralChild(s, s.icon)
+}
+
+// SetMode cancels active input and preserves Value. Filled uses a 48 DIP
+// cross axis and ignores taps. Unknown modes select Standard.
+func (s *Slider) SetMode(mode SliderMode) {
+	if mode != SliderModeFilled {
+		mode = SliderModeStandard
+	}
+	if s.Destroyed() || s.mode == mode || !s.prepare() {
+		return
+	}
+	s.mode = mode
+	s.revision++
+	if s.icon != nil {
+		s.icon.SetVisible(mode == SliderModeFilled)
+	}
+	s.RequestLayout()
+	s.RequestPaint()
+}
 
 // prepare interrupts input before configuration changes. A reentrant callback
 // that changes state or destroys the widget supersedes the outer setter.
@@ -280,14 +388,24 @@ func (s *Slider) dimensions() (length, cross float32) {
 	}
 	return max(0, s.Rect().Width), max(0, s.Rect().Height)
 }
+func (s *Slider) fraction() float32 {
+	if s.max <= s.min {
+		return 0
+	}
+	return float32((float64(s.value) - float64(s.min)) / (float64(s.max) - float64(s.min)))
+}
+
+// Leave 5 DIP beyond the actual thumb at either end, including when a
+// constrained allocation reduces the preferred diameter.
+func (s *Slider) thumbGeometry(length, cross float32) (radius, margin float32) {
+	radius = min(s.thumbSize, length, cross) / 2
+	return radius, min(radius+5, length/2)
+}
+
 func (s *Slider) thumbCenter() geometry.Point {
 	length, cross := s.dimensions()
-	margin := min(sliderEndInset, length/2)
-	fraction := float64(0)
-	if s.max > s.min {
-		fraction = (float64(s.value) - float64(s.min)) / (float64(s.max) - float64(s.min))
-	}
-	position := margin + float32(fraction)*max(0, length-2*margin)
+	_, margin := s.thumbGeometry(length, cross)
+	position := margin + s.fraction()*max(0, length-2*margin)
 	if s.orientation == layout.DirectionVertical {
 		return geometry.Point{X: cross / 2, Y: length - position}
 	}
@@ -295,9 +413,9 @@ func (s *Slider) thumbCenter() geometry.Point {
 }
 func (s *Slider) onThumb(p geometry.Point, touch bool) bool {
 	center := s.thumbCenter()
-	radius := sliderThumbRadius
+	radius, _ := s.thumbGeometry(s.dimensions())
 	if touch {
-		radius = 24
+		radius = max(24, radius)
 	}
 	return math.Abs(float64(p.X-center.X)) <= float64(radius) && math.Abs(float64(p.Y-center.Y)) <= float64(radius)
 }
@@ -305,8 +423,25 @@ func (s *Slider) dragTo(p geometry.Point) {
 	if !s.editing {
 		return
 	}
-	length, _ := s.dimensions()
-	margin := min(sliderEndInset, length/2)
+	length, cross := s.dimensions()
+	if s.mode == SliderModeFilled {
+		if length <= 0 {
+			return
+		}
+		// Keep sub-step motion. Rebase only at the continuous limits so an
+		// overshoot never has to be undone before reversing direction.
+		position := s.axis(p)
+		delta := (float64(position) - float64(s.dragOrigin)) / float64(length)
+		lo, hi := float64(s.min), float64(s.max)
+		value := float64(s.dragValue) + delta*(hi-lo)
+		if value < lo || value > hi {
+			value = max(lo, min(hi, value))
+			s.dragOrigin, s.dragValue = position, float32(value)
+		}
+		s.setUserValue(value)
+		return
+	}
+	_, margin := s.thumbGeometry(length, cross)
 	travel := length - 2*margin
 	if travel <= 0 {
 		return
@@ -385,8 +520,20 @@ func (s *Slider) Paint(p gui.Painter) {
 	if !s.Visible() || length <= 0 || cross <= 0 {
 		return
 	}
-	margin := min(sliderEndInset, length/2)
-	thickness := min(float32(4), cross)
+	name := s.StyleName()
+	if name == "" {
+		name = "slider"
+	}
+	state := s.State()
+	if !gui.IsEnabled(s) || s.min == s.max {
+		state = style.Disabled
+	}
+	if s.mode == SliderModeFilled {
+		s.paintFilled(p, name, state)
+		return
+	}
+	radius, margin := s.thumbGeometry(length, cross)
+	thickness := min(s.trackThickness, cross)
 	track := geometry.Rect(margin, (cross-thickness)/2, max(0, length-2*margin), thickness)
 	center := s.thumbCenter()
 	fill := track
@@ -396,19 +543,10 @@ func (s *Slider) Paint(p gui.Painter) {
 	} else {
 		fill.Width = max(0, center.X-margin)
 	}
-	name := s.StyleName()
-	if name == "" {
-		name = "slider"
-	}
-	state := s.State()
-	if !gui.IsEnabled(s) || s.min == s.max {
-		state = style.Disabled
-	}
 	paintStyledBox(s, p, track, name, "track", state)
 	if fill.Width > 0 && fill.Height > 0 {
 		paintStyledBox(s, p, fill, name, "fill", state)
 	}
-	radius := min(sliderThumbRadius, min(length, cross)/2)
 	appearance := gui.ResolveWidgetStyle(s, name, "thumb", state)
 	outline := appearance
 	if s.FocusVisible() {
@@ -444,24 +582,80 @@ func (s *Slider) Paint(p gui.Painter) {
 	}
 }
 
+func (s *Slider) paintFilled(p gui.Painter, name string, state style.State) {
+	track := p.SnapRect(geometry.Rectangle{Size: s.Rect().Size})
+	if track.Width <= 0 || track.Height <= 0 {
+		return
+	}
+	part := gui.ResolveWidgetStyle(s, name, "filled", state)
+	radius, _ := part.CornerRadius()
+	var fill, base graphics.Color
+	if c, _ := part.ForegroundColor(); c != nil {
+		fill = graphics.ColorOf(c)
+	}
+	if c, _ := part.BackgroundColor(); c != nil {
+		base = graphics.ColorOf(c)
+	}
+	// One contour preserves both rounded ends, even when the split crosses a
+	// corner. Center a 1 DIP transition on the value without overlapping fills.
+	var brush graphics.Brush
+	switch f := s.fraction(); f {
+	case 0:
+		brush = base
+	case 1:
+		brush = fill
+	default:
+		g := graphics.LinearGradient{StartColor: fill, EndColor: base}
+		if s.orientation == layout.DirectionVertical {
+			y := track.Y + track.Height*(1-f)
+			g.Start.Y, g.End.Y = y+.5, y-.5
+		} else {
+			x := track.X + track.Width*f
+			g.Start.X, g.End.X = x-.5, x+.5
+		}
+		brush = g
+	}
+	p.FillPath(utils.RoundRectPath(track, radius), brush)
+	if s.FocusVisible() {
+		focus := gui.ResolveWidgetStyle(s, name, "filled-focus", state|style.FocusVisible)
+		gui.PaintStyledBorder(p, track, focus)
+	}
+}
+
 func (s *Slider) Snapshot() gui.WidgetInfo {
 	info := s.WidgetBase.Snapshot()
 	info.Role = RoleSlider
 	info.Range = &gui.RangeInfo{Value: s.value, Min: s.min, Max: s.max, Direction: s.orientation}
-	info.SetAttribute(SliderInfoKey, SliderInfo{Step: s.step, PageStep: s.pageStep})
+	info.SetAttribute(SliderInfoKey, SliderInfo{Mode: s.mode, Step: s.step, PageStep: s.pageStep})
 	return info
 }
 
 type sliderLayout struct{ slider *Slider }
 
 func (l sliderLayout) Measure(_ []layout.Child, c layout.Constraint) layout.Measurement {
-	size := geometry.Size{Width: 160, Height: 32}
+	size := geometry.Size{Width: 160, Height: max(32, l.slider.trackThickness, l.slider.thumbSize)}
+	if l.slider.mode == SliderModeFilled {
+		size.Height = 48
+	}
 	if l.slider.orientation == layout.DirectionVertical {
 		size.Width, size.Height = size.Height, size.Width
 	}
 	return layout.Measurement{Size: c.Clamp(size)}
 }
-func (sliderLayout) Arrange([]layout.Child, geometry.Rectangle) {}
+
+func (l sliderLayout) Arrange(children []layout.Child, rect geometry.Rectangle) {
+	if len(children) == 0 {
+		return
+	}
+	// The icon occupies the first square of the track without reducing travel.
+	slot := min(rect.Width, rect.Height)
+	edge := min(float32(24), slot/2)
+	x, y := slot/2, rect.Height/2
+	if l.slider.orientation == layout.DirectionVertical {
+		x, y = rect.Width/2, rect.Height-slot/2
+	}
+	children[0].Arrange(geometry.Rect(x-edge/2, y-edge/2, edge, edge))
+}
 
 type sliderClick struct {
 	*gui.ClickEventController
