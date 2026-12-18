@@ -21,6 +21,25 @@ func sliderRules(p palette, accent, focus color.RGBA, dark bool) []style.Rule {
 		disabledThumb = mix(thumb, p.window, .65)
 		disabledEdge = mix(p.window, p.text, .20)
 	}
+	// Either half can occupy the entire track. Keep pointer feedback and
+	// keyboard focus visible even for a black or white system accent.
+	filledTrack := mix(p.window, p.text, .14)
+	filledAccent := contrastColor(accent, p.text, []color.RGBA{filledTrack}, 3)
+	feedback, filledFocus := p.text, p.text
+	if contrast(filledAccent, p.text) < 2 {
+		feedback, filledFocus = p.window, p.disabled
+	}
+	// The value boundary can pass through the icon. Use a single ink that
+	// stays legible on both sides without recoloring during a drag.
+	icon := p.text
+	legibility := func(ink color.RGBA) float64 {
+		return min(contrast(ink, filledTrack), contrast(ink, filledAccent))
+	}
+	for _, ink := range []color.RGBA{black, rgb(0xFFFFFF), rgb(0x77777C)} {
+		if legibility(ink) > legibility(icon) {
+			icon = ink
+		}
+	}
 	rules := []style.Rule{style.Name("slider").BackgroundColor(color.Transparent).BorderWidth(0)}
 	for _, part := range []string{"track", "fill"} {
 		fill, disabled := mix(p.window, p.text, .14), disabledTrack
@@ -40,5 +59,12 @@ func sliderRules(p palette, accent, focus color.RGBA, dark bool) []style.Rule {
 		style.Name("slider").Part("thumb").State(style.Disabled).BackgroundColor(disabledThumb).BorderColor(disabledEdge),
 		style.Name("slider").Part("focus").BorderWidth(0),
 		style.Name("slider").Part("focus").State(style.FocusVisible).BorderColor(focus).BorderWidth(3),
+		style.Name("slider").Part("filled").BackgroundColor(filledTrack).ForegroundColor(filledAccent).Radius(12),
+		style.Name("slider").Part("filled").State(style.Hovered).BackgroundColor(mix(p.window, p.text, .18)).ForegroundColor(mix(filledAccent, feedback, .08)),
+		style.Name("slider").Part("filled").State(style.Pressed).BackgroundColor(mix(p.window, p.text, .22)).ForegroundColor(mix(filledAccent, feedback, .16)),
+		style.Name("slider").Part("filled").State(style.Disabled).BackgroundColor(disabledTrack).ForegroundColor(mix(p.window, p.text, .30)),
+		style.Name("slider").Part("filled-focus").State(style.FocusVisible).BorderWidth(2).BorderColor(filledFocus).Radius(12),
+		style.Name("slider-icon").ForegroundColor(icon),
+		style.Name("slider-icon").State(style.Disabled).ForegroundColor(p.muted),
 	)
 }

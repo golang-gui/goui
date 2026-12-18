@@ -195,7 +195,7 @@ func TestSliderPointerAndKeyboard(t *testing.T) {
 }
 
 func TestSliderCancellationAndReentry(t *testing.T) {
-	for _, kind := range []string{"escape", "focus", "disable", "hide", "setter", "range", "step", "orientation"} {
+	for _, kind := range []string{"escape", "focus", "disable", "hide", "setter", "range", "step", "orientation", "mode"} {
 		t.Run(kind, func(t *testing.T) {
 			s, h, d := sliderInput()
 			ends := 0
@@ -225,6 +225,8 @@ func TestSliderCancellationAndReentry(t *testing.T) {
 				s.SetStep(.1)
 			case "orientation":
 				s.SetOrientation(layout.DirectionVertical)
+			case "mode":
+				s.SetMode(SliderModeFilled)
 			}
 			dispatchTabPointer(t, d, h, events.PointerUp, 110, 24)
 			want := float32(.5)
@@ -261,11 +263,12 @@ func TestSliderCancellationAndReentry(t *testing.T) {
 	}
 }
 
-func TestSliderTouchAndScroll(t *testing.T) {
+func testSliderScrollAxes(t *testing.T, mode SliderMode) {
 	for _, vertical := range []bool{false, true} {
 		for _, moveAlong := range []bool{false, true} {
-			t.Run(fmt.Sprint(vertical, moveAlong), func(t *testing.T) {
+			t.Run(fmt.Sprint(mode, vertical, moveAlong), func(t *testing.T) {
 				s := NewSlider()
+				s.SetMode(mode)
 				if vertical {
 					s.SetOrientation(layout.DirectionVertical)
 				}
@@ -317,11 +320,26 @@ func TestSliderTouchAndScroll(t *testing.T) {
 					if changes == 0 || ends != 1 || scroll.ScrollX() != 0 || scroll.ScrollY() != 0 {
 						t.Fatal("轴向调节未获胜", s.Value(), ends, scroll.ScrollX(), scroll.ScrollY())
 					}
+					if mode == SliderModeFilled {
+						want := float32(30.0 / 124)
+						if vertical {
+							want = 30.0 / 80
+						}
+						if s.Value() != want {
+							t.Fatal("填充模式未使用完整主轴行程", s.Value(), want)
+						}
+					}
 				} else if changes != 0 || ends != 0 || scroll.ScrollX()+scroll.ScrollY() == 0 {
 					t.Fatal("垂直方向未交给滚动", changes, ends, scroll.ScrollX(), scroll.ScrollY())
 				}
 			})
 		}
+	}
+}
+
+func TestSliderTouchAndScroll(t *testing.T) {
+	for _, mode := range []SliderMode{SliderModeStandard, SliderModeFilled} {
+		testSliderScrollAxes(t, mode)
 	}
 	s, h, d := sliderInput()
 	for _, event := range []events.PointerEvent{
@@ -354,6 +372,23 @@ func TestSliderTouchAndScroll(t *testing.T) {
 	touch(events.PointerUp, 90)
 	if math.Abs(float64(s.Value()-float32(19.0/24))) > 1e-6 {
 		t.Fatal("轻点轨道无效", s.Value())
+	}
+	s.SetMode(SliderModeFilled)
+	s.SetValue(.25)
+	touch(events.PointerDown, 110)
+	touch(events.PointerUp, 110)
+	if s.Value() != .25 {
+		t.Fatal("填充模式轻点改变数值")
+	}
+	touch(events.PointerDown, 90)
+	touch(events.PointerMove, 96)
+	if s.Value() != .25 {
+		t.Fatal("手势判定前调值")
+	}
+	touch(events.PointerMove, 121)
+	touch(events.PointerUp, 121)
+	if s.Value() != .5 {
+		t.Fatal("相对拖动必须从按下位置算起", s.Value())
 	}
 }
 
@@ -560,5 +595,248 @@ func TestSliderFocusFitsEndpoints(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestFilledSliderRelativeDrag(t *testing.T) {
+	s, h, d := sliderInput()
+	s.SetMode(SliderModeFilled)
+	s.SetRange(-20, 80)
+	s.SetValue(30)
+	s.Arrange(geometry.Rect(0, 0, 200, 48))
+	pointer := func(kind events.EventType, x, want float32) {
+		t.Helper()
+		dispatchTabPointer(t, d, h, kind, x, 24)
+		if s.Value() != want {
+			t.Fatalf("位置 %g 时得到 %g，预期 %g", x, s.Value(), want)
+		}
+	}
+	pointer(events.PointerDown, 10, 30)
+	pointer(events.PointerUp, 10, 30)
+	pointer(events.PointerDown, 175, 30)
+	pointer(events.PointerMove, 195, 40)
+	pointer(events.PointerMove, 175, 30)
+	pointer(events.PointerMove, 305, 80)
+	pointer(events.PointerMove, 315, 80)
+	pointer(events.PointerMove, 313, 79)
+	pointer(events.PointerMove, -10, -20)
+	pointer(events.PointerMove, -8, -19)
+	pointer(events.PointerUp, 10, -10)
+
+	s.SetStep(10)
+	pointer(events.PointerDown, 110, -10)
+	for x := float32(111); x < 120; x++ {
+		pointer(events.PointerMove, x, -10)
+	}
+	pointer(events.PointerMove, 120, 0)
+	s.SetMode(SliderModeFilled)
+	pointer(events.PointerMove, 150, 10)
+	canceled := 0
+	s.ConnectChangeEnd(func(_ float32, cancel bool) {
+		if cancel {
+			canceled++
+		}
+	})
+	s.SetMode(SliderModeStandard)
+	pointer(events.PointerUp, 195, 10)
+	if canceled != 1 || s.State().Has(style.Pressed) {
+		t.Fatal("切换模式未正确取消拖动", canceled)
+	}
+	s.SetMode(SliderModeFilled)
+	switchKey(t, d, h, events.KeyEnd, false)
+	switchKey(t, d, h, events.KeyArrowLeft, false)
+	if s.Value() != 70 {
+		t.Fatal("填充模式未保留键盘步进", s.Value())
+	}
+}
+
+func TestFilledSliderGeometry(t *testing.T) {
+	s := NewSlider()
+	checkSize := func(w, h float32) {
+		t.Helper()
+		if got := s.Measure(layout.Unbounded()); got.Size != (geometry.Size{Width: w, Height: h}) || got.HasBaseline {
+			t.Fatal("模式切换未更新测量", got)
+		}
+	}
+	checkSize(160, 32)
+	s.SetMode(SliderModeFilled)
+	checkSize(160, 48)
+	s.SetOrientation(layout.DirectionVertical)
+	checkSize(48, 160)
+	if s.Snapshot().Attributes[SliderInfoKey].(SliderInfo).Mode != SliderModeFilled {
+		t.Fatal("缺少填充模式语义")
+	}
+	s.SetMode(255)
+	if s.Mode() != SliderModeStandard {
+		t.Fatal("非法模式未回退")
+	}
+	checkSize(32, 160)
+}
+
+func TestFilledSliderPixels(t *testing.T) {
+	// 透明底、预乘 sRGB RGBA8。两侧均用半透明色，分界不能叠加或漏底。
+	// 轨道长 128 DIP，厚 64 DIP，圆角 12 DIP，沿中心线采样，避开分界的过渡像素。
+	red, blue := color.RGBA{R: 128, A: 128}, color.RGBA{B: 128, A: 128}
+	useProgressApplication(t, &progressTestApplication{sheet: style.Sheet(
+		style.Name("slider").Part("filled").BackgroundColor(blue).ForegroundColor(red).Radius(12),
+	)})
+	for _, scale := range []float32{1, 1.25, 2} {
+		for _, vertical := range []bool{false, true} {
+			s := NewSlider()
+			s.SetMode(SliderModeFilled)
+			size := geometry.Size{Width: 128, Height: 64}
+			if vertical {
+				s.SetOrientation(layout.DirectionVertical)
+				size.Width, size.Height = size.Height, size.Width
+			}
+			s.Arrange(geometry.Rectangle{Size: size})
+			out := new(progressPixelSurface)
+			p, err := software.NewPainter(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(p.Destroy)
+			for _, split := range []float32{0, 4, 64, 124, 128} {
+				s.SetValue(split / 128)
+				p.Begin(160*scale, 160*scale, scale)
+				p.Clear(graphics.Color{})
+				p.SetTransform(geometry.Translate(8, 8))
+				s.Paint(checkPixelPainter{native: p})
+				p.End()
+				for i := 0; i < int(128*scale); i++ {
+					x, y := int(8*scale)+i, int(40*scale)
+					if vertical {
+						x, y = y, int(136*scale)-1-i
+					}
+					got := out.pixels.RGBAAt(x, y)
+					pos := (float32(i) + .5) / scale
+					if got.A != 128 || pos < split-.5 && got != red || pos > split+.5 && got != blue {
+						t.Fatalf("方向 %v 缩放 %g 分界 %g 位置 %g 颜色 %v", vertical, scale, split, pos, got)
+					}
+				}
+				// 距两侧各 1 DIP 的直边内部应完全覆盖，不能有固定厚度或额外留白。
+				for _, edge := range []float32{9, 71} {
+					x, y := float32(48), edge
+					if vertical {
+						x, y = y, x
+					}
+					if out.pixels.RGBAAt(int(x*scale), int(y*scale)).A != 128 {
+						t.Fatal("轨道未填满交叉轴", scale, vertical, split, edge)
+					}
+				}
+				// 左上角在圆弧外，选区与未选区必须共用相同轮廓。
+				if out.pixels.RGBAAt(int(9*scale), int(9*scale)).A != 0 {
+					t.Fatal("圆角外溢", scale, vertical, split)
+				}
+			}
+		}
+	}
+}
+
+func TestSliderStandardSizes(t *testing.T) {
+	s, h, d := sliderInput()
+	if s.ThumbSize() != 18 || s.TrackThickness() != 4 {
+		t.Fatal("默认尺寸改变")
+	}
+	s.SetThumbSize(30)
+	s.SetTrackThickness(8)
+	s.Arrange(geometry.Rect(0, 0, 140, 48))
+	s.SetValue(.5)
+	// 半径 15，两端各保留 20，行程 100。抓住距中心 13 DIP 的手柄边缘。
+	dispatchTabPointer(t, d, h, events.PointerDown, 83, 24)
+	if s.Value() != .5 {
+		t.Fatal("放大手柄后按下跳值", s.Value())
+	}
+	dispatchTabPointer(t, d, h, events.PointerMove, 103, 24)
+	dispatchTabPointer(t, d, h, events.PointerUp, 103, 24)
+	if s.Value() != .7 {
+		t.Fatal("拖动行程未随手柄大小变化", s.Value())
+	}
+	useProgressApplication(t, &progressTestApplication{sheet: style.Sheet(
+		style.Name("slider").Part("track").BackgroundColor(color.White).BorderWidth(0),
+		style.Name("slider").Part("fill").BackgroundColor(color.White).BorderWidth(0),
+		style.Name("slider").Part("thumb").BackgroundColor(color.RGBA{R: 255, A: 255}).BorderWidth(0),
+	)})
+	out := new(progressPixelSurface)
+	p, err := software.NewPainter(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Destroy()
+	s.SetValue(0)
+	p.Begin(140, 48, 1)
+	p.Clear(graphics.Color{})
+	s.Paint(checkPixelPainter{native: p})
+	p.End()
+	// 透明底预乘 sRGB RGBA8。8 DIP 轨道占 y=[20,28)，手柄中心 (20,24)。
+	if out.pixels.RGBAAt(80, 19).A != 0 || out.pixels.RGBAAt(80, 20).A != 255 ||
+		out.pixels.RGBAAt(80, 27).A != 255 || out.pixels.RGBAAt(80, 28).A != 0 ||
+		out.pixels.RGBAAt(6, 24) != (color.RGBA{R: 255, A: 255}) || out.pixels.RGBAAt(4, 24).A != 0 {
+		t.Fatal("实际轨道厚度、手柄直径或端点留白错误")
+	}
+	s.SetThumbSize(44)
+	s.SetTrackThickness(36)
+	if s.Measure(layout.Unbounded()).Height != 44 {
+		t.Fatal("大手柄测量不足")
+	}
+	s.SetOrientation(layout.DirectionVertical)
+	s.SetThumbSize(22)
+	if s.Measure(layout.Unbounded()).Width != 36 {
+		t.Fatal("垂直轨道测量不足")
+	}
+	s.SetMode(SliderModeFilled)
+	s.SetTrackThickness(72)
+	if s.Measure(layout.Unbounded()).Width != 48 {
+		t.Fatal("Standard 尺寸影响 Filled")
+	}
+	s.SetThumbSize(0)
+	s.SetTrackThickness(float32(math.NaN()))
+	if s.ThumbSize() != 18 || s.TrackThickness() != 4 {
+		t.Fatal("未恢复默认尺寸")
+	}
+}
+
+func TestFilledSliderIcon(t *testing.T) {
+	s, h, d := sliderInput()
+	s.SetIcon(tabTestIcon{})
+	if s.Icon() == nil || len(s.Children()) != 1 || s.Children()[0].Visible() {
+		t.Fatal("Standard 不应显示图标")
+	}
+	s.SetMode(SliderModeFilled)
+	s.Arrange(geometry.Rect(0, 0, 160, 48))
+	icon := s.Children()[0]
+	if icon.Rect() != geometry.Rect(12, 12, 24, 24) || gui.Pick(s, geometry.Point{X: 24, Y: 24}) != icon {
+		t.Fatal("图标未固定在左端", icon.Rect())
+	}
+	info := s.Snapshot()
+	if info.Role != RoleSlider || len(info.Children) != 1 || info.Children[0].Role != gui.RoleImage ||
+		info.Children[0].Focusable || len(info.Children[0].Actions) != 0 {
+		t.Fatal("装饰图标出现独立交互语义", info)
+	}
+	dispatchTabPointer(t, d, h, events.PointerDown, 24, 24)
+	dispatchTabPointer(t, d, h, events.PointerMove, 64, 24)
+	s.SetIcon(tabTestIcon{})
+	s.SetThumbSize(24)
+	s.SetTrackThickness(12)
+	dispatchTabPointer(t, d, h, events.PointerUp, 104, 24)
+	if s.Value() != .5 || s.Children()[0] != icon || icon.Rect() != geometry.Rect(12, 12, 24, 24) {
+		t.Fatal("图标遮挡输入、占用行程或重建打断操作", s.Value())
+	}
+	s.SetOrientation(layout.DirectionVertical)
+	s.Arrange(geometry.Rect(0, 0, 56, 180))
+	if icon.Rect() != geometry.Rect(16, 140, 24, 24) {
+		t.Fatal("图标未固定在底端", icon.Rect())
+	}
+	s.Arrange(geometry.Rect(0, 0, 16, 90))
+	if icon.Rect() != geometry.Rect(4, 78, 8, 8) {
+		t.Fatal("小尺寸下图标未收缩", icon.Rect())
+	}
+	s.SetMode(SliderModeStandard)
+	if icon.Visible() {
+		t.Fatal("切换模式后图标仍然可见")
+	}
+	s.SetIcon(nil)
+	if s.Icon() != nil || icon.Parent() != nil || len(s.Children()) != 0 {
+		t.Fatal("图标未移除")
 	}
 }

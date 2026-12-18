@@ -28,5 +28,12 @@ func sliderRules() []style.Rule {
 		style.Name("slider").Part("thumb").State(style.Disabled).BackgroundColor(color.RGBA{R: 214, G: 214, B: 218, A: 255}).BorderColor(color.RGBA{R: 196, G: 196, B: 202, A: 255}),
 		style.Name("slider").Part("focus").BorderWidth(0),
 		style.Name("slider").Part("focus").State(style.FocusVisible).BorderColor(accent).BorderWidth(3),
+		style.Name("slider").Part("filled").BackgroundColor(track).ForegroundColor(accent).Radius(12),
+		style.Name("slider").Part("filled").State(style.Hovered).BackgroundColor(color.RGBA{R: 210, G: 210, B: 216, A: 255}).ForegroundColor(color.RGBA{R: 43, G: 94, B: 171, A: 255}),
+		style.Name("slider").Part("filled").State(style.Pressed).BackgroundColor(color.RGBA{R: 200, G: 200, B: 208, A: 255}).ForegroundColor(color.RGBA{R: 38, G: 83, B: 152, A: 255}),
+		style.Name("slider").Part("filled").State(style.Disabled).BackgroundColor(color.RGBA{R: 232, G: 232, B: 235, A: 255}).ForegroundColor(color.RGBA{R: 184, G: 184, B: 190, A: 255}),
+		style.Name("slider").Part("filled-focus").State(style.FocusVisible).BorderWidth(2).BorderColor(color.Black).Radius(12),
+		style.Name("slider-icon").ForegroundColor(color.Black),
+		style.Name("slider-icon").State(style.Disabled).ForegroundColor(color.RGBA{R: 96, G: 96, B: 100, A: 255}),
 	)
 }
