@@ -484,7 +484,7 @@ OpenGL 环境为 llvmpipe；平台既有创建失败后回退 Software 的路径
 避让。边缘没有 Widget 命中时，事件分发器仍交给既有窗口控制器和手势竞争。
 该轮例程仍保留 8 DIP 外侧间距，随后按用户确认移除这段重复留白，见下节。
 包内/像素、全仓、race、跨编译及独立窗口验收记录见
-[DesignGUIWindowChrome](DesignGUIWindowChrome.md#2026-10-07-linux-integrated-布局修正与验证)。
+[DesignGUIWindowChrome](DesignGUIWindowChrome.md#2026-10-07-linux-integrated-布局修正与验证历史布局方案已替代)。
 
 ### 2026-10-07 demo 边缘调整
 

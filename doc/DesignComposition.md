@@ -59,8 +59,8 @@ wui.CheckButtonGroup(
 ```
 
 CheckButtonGroup 持有稳定的 widgets.CheckButtonGroup；成员默认通过
-FindAncestor[T](ctx) 使用最近的兼容对象作用域。显式 Group(shared) 覆盖该默认值，
-Group(nil) 保持独立。FindAncestor[T](ctx, id) 仍保留精确 ID 和同名遮蔽语义，
+`FindAncestor[T](ctx)` 使用最近的兼容对象作用域。显式 Group(shared) 覆盖该默认值，
+Group(nil) 保持独立。`FindAncestor[T](ctx, id)` 仍保留精确 ID 和同名遮蔽语义，
 供其他显式对象声明使用；不引入全局组表。详见 DesignButtonGroup.md。
 
 ## 释放、回调与移交

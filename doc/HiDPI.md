@@ -104,12 +104,13 @@ pointer／wheel 和 painter 共享该值，不再提供已删除的 Window.Scale
 
 ## 5. x11 scale 检测策略
 
-当前优先级以 [scale_linux.go](../platform/linux/x11/scale_linux.go) 为准：
+[启动缩放](../platform/linux/x11/window_linux.go)由 `detectScale` 按以下优先级查询，`currentScale` 缓存结果。
 
 1. 有效 GOUI_PLAT_SCALE 显式覆盖；
 2. 有效 GDK_SCALE；
-3. GTK Settings 的 gtk-xft-dpi（DPI × 1024），换算为 DPI／96；
-4. 缺失时使用 X11 96 DPI 对应的 1x 基线。
+3. XSETTINGS 的 `Xft/DPI`，按 DPI × 1024 的整数表示换算为 DPI／96；
+4. X Resources 的 `Xft.dpi`，换算为 DPI／96；
+5. 缺失时使用 X11 96 DPI 对应的 1x 基线。
 
 当前没有 gdk_monitor_get_scale_factor 查询或动态缩放监听；Cursor 的主题订阅
 也不能当作窗口 scale 已动态更新。动态缩放／跨显示器与更细的像素布局策略

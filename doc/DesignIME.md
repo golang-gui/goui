@@ -337,7 +337,7 @@ func (v *Editor) connectInput() {
 }
 ```
 
-示例中的编辑和投影方法由控件提供。完整的内置用法见 [text_editor_input_method.go](../gui/text_editor_input_method.go)，
+示例中的编辑和投影方法由控件提供。完整的内置用法见 [textEditor.connectInputMethod](../gui/text_editor.go)，
 包外接入见 [input_method_client_test.go](../gui/input_method_client_test.go)。
 
 ### 编辑请求

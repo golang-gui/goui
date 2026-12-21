@@ -34,8 +34,8 @@ CheckButton.Group 接收 *widgets.CheckButtonGroup；省略表示自动查找最
 显式对象覆盖默认关联，显式 nil 保持独立。显式对象由调用方稳定持有；普通
 重建保留 Widget／作用域对象，卸载解除关联，移交重新解析默认关联。
 
-复用现有 ObjectView；FindAncestor[T](ctx) 增加按兼容对象类型查询最近祖先的形式。
-既有 FindAncestor[T](ctx, id) 保留精确 ID 及遮蔽语义，不改 Root／BuildContext。
+复用现有 ObjectView；`FindAncestor[T](ctx)` 增加按兼容对象类型查询最近祖先的形式。
+既有 `FindAncestor[T](ctx, id)` 保留精确 ID 及遮蔽语义，不改 Root／BuildContext。
 MenuButtonGroup 与 ButtonGroup 使用普通 WidgetView／ui.Container 协调，不用对象声明。
 所有 API 按新契约迁移，不为组名保留字符串兼容分支。
 
