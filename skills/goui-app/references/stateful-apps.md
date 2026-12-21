@@ -111,6 +111,6 @@ Clipboard.RequestText 回调可能同步发生。应用自行管理异步粘贴�
 
 API 与示例入口（路径相对于选中的 GOUI 模块）：ui/target.go、ui/dragdrop.go、
 ui/scroll_view.go、widgets/ui/tabs.go、widgets/ui/tree_view.go、widgets/ui/table_view.go、
-gui/im_context.go、gui/popover.go、gui/menu.go、gui/application.go 和相应 tests/window。
+gui/input_method.go、gui/popover.go、gui/menu.go、gui/application.go 和相应 tests/window。
 SourceView 的文档、撤销、选区与行几何契约由其同版本文档和独立技能维护，不从
 GOUI 宿主接口推导。依赖迁移与验证方法见 [构建与调试](build-and-debug.md)。

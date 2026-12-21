@@ -868,7 +868,7 @@ ui.ScrollView(ui.TextView().BindText(&text).BindSelection(&selection)).Style("te
 `label_test.go` 保留 Label 行为测试；
 通用 ScrollView 测量期间替换内容的回归归入 `scroll_view_test.go`，
 TextView 的滚动集成仍在 `text_view_test.go`。
-`im_context_test.go` 保留 IMContext 和 Window 输入路由测试。
+`input_method_test.go` 保留 IMContext 和 Window 输入路由测试。
 
 `gui/textedit/model_test.go` 集中模型、存储块生命周期、通知、行定位与模型
 基准；几何、高度索引、投影仍各自对应实现文件。外部包 `textedit_test` 的
