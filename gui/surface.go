@@ -238,25 +238,25 @@ func (w *surfaceBase) paint() {
 	w.paintFrame(w.root, w.backgroundStyle())
 }
 
-// onInputMethod routes native
-// input-method output to the focused widget's IMContext (see doc/DesignIME.md §3).
-func (w *surfaceBase) onInputMethod(r platform.InputMethodResult) {
+// onInputMethod routes text operations to the current context.
+func (w *surfaceBase) onInputMethod(r platform.InputMethodResult) bool {
 	previous := w.imBinding
 	ensureModal(w.owner())
 	if w.destroyed || w.activeIM == nil || previous != w.imBinding || (w.imResetting && w.imResetClient == w.imClient) {
-		return
+		return false
 	}
-	// A modal target owns keyboard input. A trailing native result must not
-	// edit the underlying field; allow only the cancellation of its preedit.
-	if (modalRootBlocked(w.owner()) || w.modalTarget != nil || w.focusedWidget == nil || !modalWidgetAllowed(w.focusedWidget)) && (r.Kind != platform.InputMethodPreedit || r.Text != "") {
-		return
+	// While modal, only allow canceling an existing preedit.
+	blocked := modalRootBlocked(w.owner()) || w.modalTarget != nil || w.focusedWidget == nil || !modalWidgetAllowed(w.focusedWidget)
+	if blocked && (r.Kind != platform.InputMethodPreedit || r.Text != "") {
+		return false
 	}
 	switch r.Kind {
 	case platform.InputMethodCommit:
-		w.activeIM.emitCommit(IMCommit{Text: r.Text, Composed: r.Composed})
-	case platform.InputMethodPreedit:
-		w.activeIM.contextIdentity().editPreedit(r.Text, r.Caret)
+		return w.activeIM.emitCommit(IMCommit{Text: r.Text, Composed: r.Composed})
+	case platform.InputMethodPreedit, platform.InputMethodSetComposingText:
+		return w.activeIM.contextIdentity().editPreedit(r)
 	}
+	return false
 }
 
 func (w *surfaceBase) ID() string {
@@ -1149,36 +1149,15 @@ func (w *surfaceBase) newIMClient() *platform.InputMethodClient {
 		if !current() {
 			return false
 		}
-		if t != nil && (t.suspended || t.readOnly || !IsEnabled(widget)) {
+		if !IsEnabled(widget) || t != nil && (t.suspended || t.readOnly) {
 			return false
 		}
 		switch r.Kind {
-		case platform.InputMethodCommit:
-			if t == nil {
-				w.onInputMethod(r)
-				return current()
-			}
-			model, rev := t.model, t.model.Revision()
-			empty := r.Text == "" && t.selection.Anchor == t.selection.Caret
-			w.onInputMethod(r)
-			return current() && t.model == model && (model.Revision() == rev+1 || empty && model.Revision() == rev)
-		case platform.InputMethodPreedit:
-			w.onInputMethod(r)
-			if !current() {
-				return false
-			}
-			if t != nil && t.preedit != nil {
-				if r.HasSelection {
-					a := textedit.ClampOffset(r.Text, r.Anchor)
-					start := t.preedit.Replacement().Start
-					t.compositionSelection = TextSelection{Anchor: start + len(t.normalizeInput(r.Text[:a])), Caret: start + t.preedit.Caret()}
-				}
-				t.retainOnBlur = r.RetainOnBlur
-			}
-			return true
+		case platform.InputMethodCommit, platform.InputMethodPreedit, platform.InputMethodSetComposingText:
+			return w.onInputMethod(r) && current()
 		case platform.InputMethodCancel:
 			ctx.emitPreedit("", 0)
-			return true
+			return current()
 		}
 		if t == nil {
 			return false

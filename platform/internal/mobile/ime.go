@@ -179,9 +179,8 @@ func (in *Input) Edit(kind common.InputMethodKind, a, b int, text string) bool {
 			r.Start, r.End = min(start, end), max(start, end)
 		}
 		first = min(first, start, end)
-	case common.InputMethodPreedit:
+	case common.InputMethodSetComposingText:
 		r.HasSelection = true
-		r.RetainOnBlur = true
 		r.Anchor, r.Caret = byteIn(text, a), byteIn(text, b)
 	case common.InputMethodCommit:
 		r.Composed = s.ComposingStart >= 0

@@ -290,7 +290,7 @@ type textEditor struct {
 	// Independent of the committed selection during native composition.
 	compositionSelection TextSelection
 	compositionOriginal  TextSelection
-	retainOnBlur         bool
+	compositionKind      platform.InputMethodKind
 }
 
 // Only scalar natural-size results are retained here. Allocated paragraphs,
@@ -309,9 +309,10 @@ func newTextEditor(owner Widget, singleLine bool, padding geometry.Insets) *text
 	t.owner.SetCursor(CursorText)
 	t.setModel(NewTextModel(""))
 	t.im = NewIMContext()
-	t.im.contextIdentity().editor = t
-	t.im.ConnectCommit(t.onCommit)
-	t.im.ConnectPreedit(t.onPreedit)
+	ctx := t.im.contextIdentity()
+	ctx.editor = t
+	ctx.applyCommit = t.onCommit
+	ctx.applyPreedit = t.applyPreedit
 	t.input = &textEditController{EventControllerBase: NewEventControllerBase(PhaseTarget), view: t, now: time.Now}
 	t.owner.AddEventController(t.input)
 	menu := NewContextMenuEventController()
@@ -2015,38 +2016,77 @@ func (t *textEditor) displayCaret() textedit.Position {
 }
 
 func (t *textEditor) onPreedit(text string, caret int) {
+	t.applyPreedit(platform.InputMethodResult{Kind: platform.InputMethodPreedit, Text: text, Caret: caret})
+}
+
+func (t *textEditor) preparePreedit() bool {
 	t.endTouchSelection()
 	if t.owner.base().destroyed || t.suspended || !IsEnabled(t.owner) || t.readOnly {
-		return
+		return false
 	}
 	model, epoch, revision, input := t.model, t.mountEpoch, t.model.Revision(), t.inputRevision
 	t.hideObscureHint()
-	if t.owner.base().destroyed || t.suspended || !IsEnabled(t.owner) || t.readOnly ||
-		t.model != model || t.mountEpoch != epoch || model.Revision() != revision || t.inputRevision != input {
-		return
+	return !t.owner.base().destroyed && !t.suspended && IsEnabled(t.owner) && !t.readOnly &&
+		t.model == model && t.mountEpoch == epoch && model.Revision() == revision && t.inputRevision == input
+}
+
+func (t *textEditor) applyPreedit(r platform.InputMethodResult) bool {
+	text, caret := r.Text, r.Caret
+	intent := t.panelEdit()
+	if !t.preparePreedit() {
+		return false
 	}
 	if text == "" {
 		t.cancelPreedit(false)
-		return
+		return true
 	}
 	if t.preedit == nil && !t.normalizeEditingSelection() {
-		return
+		return false
 	}
 	// Native caret positions refer to the supplied text, before CRLF/invalid
 	// UTF-8 normalization. Convert the prefix along with the text itself.
 	caret = len(t.normalizeInput(text[:textedit.ClampOffset(text, caret)]))
+	anchor := caret
+	if r.HasSelection {
+		anchor = len(t.normalizeInput(text[:textedit.ClampOffset(text, r.Anchor)]))
+	}
 	text = t.normalizeInput(text)
+	start := t.selection.Range().Start
+	if t.preedit != nil {
+		start = t.preedit.Replacement().Start
+	}
+	selection := TextSelection{Anchor: start + anchor, Caret: start + caret}
+	t.compositionKind = r.Kind
+	if p := t.preedit; p != nil && p.Text() == text && t.compositionSelection == selection {
+		return true
+	}
+	t.updateProjection(text, caret, t.selection, selection)
+	t.revealCaret = true
+	intent.reveal()
+	return true
+}
+
+// A marked range can be independent of both the committed selection and
+// the projected selection. Publish all three before notifying observers.
+func (t *textEditor) projectRange(kind platform.InputMethodKind, text string, caret int, replacement, selection TextSelection) bool {
+	if text == "" || t.preedit != nil || !t.preparePreedit() {
+		return false
+	}
+	t.compositionKind = kind
+	t.updateProjection(text, caret, replacement, selection)
+	t.im.contextIdentity().notifyPreedit(text, caret)
+	return t.preedit != nil
+}
+
+func (t *textEditor) updateProjection(text string, caret int, replacement, selection TextSelection) {
 	if p := t.preedit; p != nil && p.Text() == text {
-		if p.Caret() == caret {
-			return
-		}
 		p.SetCaret(caret)
 	} else {
 		p := t.preedit
 		removed := 0
 		if p == nil {
 			t.compositionOriginal = t.selection
-			p = textedit.NewProjection(t.model, t.selection)
+			p = textedit.NewProjection(t.model, replacement)
 			removed = p.LastLine() - p.FirstLine() + 1
 			t.model.BreakUndoGroup()
 		} else {
@@ -2056,7 +2096,7 @@ func (t *textEditor) onPreedit(text string, caret int) {
 		t.preedit = p
 		t.spliceParagraphs(p.FirstLine(), removed, p.ParagraphCount())
 	}
-	t.compositionSelection = TextSelection{Anchor: t.preedit.Replacement().Start + caret, Caret: t.preedit.Replacement().Start + caret}
+	t.compositionSelection = selection
 	t.inputRevision++
 	t.nextCommitAtomic = true
 	t.syncBlink(true)
@@ -2065,19 +2105,24 @@ func (t *textEditor) onPreedit(text string, caret int) {
 	t.owner.base().requestSemanticUpdate()
 }
 
-func (t *textEditor) onCommit(commit IMCommit) {
+func (t *textEditor) onCommit(commit IMCommit) bool {
 	if t.owner.base().destroyed || t.suspended || !IsEnabled(t.owner) || t.readOnly {
-		return
+		return false
 	}
-	atomic := commit.Composed || t.preedit != nil || t.nextCommitAtomic
+	atomic := commit.Composed || t.nextCommitAtomic
+	t.nextCommitAtomic = false
+	var edit TextEdit
+	var applied bool
 	if p := t.preedit; p != nil {
 		t.cancelPreedit(false)
-		t.selection = p.Selection()
+		edit, applied = t.applyUserEdit(TextEdit{Range: p.Replacement(), Text: commit.Text}, true, p.Selection())
+	} else {
+		edit, applied = t.replaceSelection(commit.Text, atomic)
 	}
-	t.nextCommitAtomic = false
-	if edit, applied := t.replaceSelection(commit.Text, atomic); applied {
+	if applied {
 		t.showObscureHint(edit, commit.Text)
 	}
+	return applied
 }
 
 // cancelPreedit restores committed content without modifying model/history.
@@ -2091,7 +2136,7 @@ func (t *textEditor) cancelPreedit(resetNative bool) bool {
 	t.preedit = nil
 	t.selection = t.compositionOriginal
 	t.compositionSelection = TextSelection{}
-	t.retainOnBlur = false
+	t.compositionKind = platform.InputMethodPreedit
 	t.im.contextIdentity().preediting = false
 	t.inputRevision++
 	t.spliceParagraphs(p.FirstLine(), p.ParagraphCount(), p.LastLine()-p.FirstLine()+1)
@@ -2510,8 +2555,10 @@ func (c *textEditController) resetClicks() {
 
 func (c *textEditController) beginSelection(ctx EventContext, event events.PointerEvent, point geometry.Point) {
 	t := c.view
-	if t.retainOnBlur {
-		t.finishProvisional()
+	if t.documentComposition() {
+		if !t.finishProvisional() {
+			return
+		}
 		if t.owner.base().destroyed || t.suspended || !t.owner.Focused() {
 			return
 		}
@@ -2829,7 +2876,7 @@ func (t *textEditor) replaceSelection(text string, atomic bool) (TextEdit, bool)
 		return TextEdit{}, false
 	}
 	rng := t.selection.Range()
-	return t.applyUserEdit(TextEdit{Range: rng, Text: text}, atomic)
+	return t.applyUserEdit(TextEdit{Range: rng, Text: text}, atomic, t.selection)
 }
 
 func (t *textEditor) filterUserEdit(edit TextEdit) (TextEdit, bool) {
@@ -2854,10 +2901,13 @@ func (t *textEditor) filterUserEdit(edit TextEdit) (TextEdit, bool) {
 	return edit, true
 }
 
-func (t *textEditor) applyUserEdit(edit TextEdit, atomic bool) (TextEdit, bool) {
+func (t *textEditor) applyUserEdit(edit TextEdit, atomic bool, selection TextSelection) (TextEdit, bool) {
 	intent := t.panelEdit()
 	if edit, accept := t.filterUserEdit(edit); accept {
-		applied := t.commitUserEdit(edit, atomic)
+		if edit.Range.Start == edit.Range.End && edit.Text == "" {
+			return edit, true
+		}
+		applied := t.commitUserEdit(edit, atomic, selection)
 		if applied {
 			intent.reveal()
 		}
@@ -2866,11 +2916,18 @@ func (t *textEditor) applyUserEdit(edit TextEdit, atomic bool) (TextEdit, bool) 
 	return TextEdit{}, false
 }
 
-func (t *textEditor) commitUserEdit(edit TextEdit, atomic bool) bool {
+func (t *textEditor) commitUserEdit(edit TextEdit, atomic bool, selection TextSelection) bool {
+	// Recomposition can replace a marked span different from the original
+	// selection. Map the span through the edit but store the original for undo.
 	model, epoch, before := t.model, t.mountEpoch, t.selection
+	t.selection = selection
 	revision, input, enabled := model.Revision(), t.inputRevision, t.owner.base().enabledRevision
 	t.revealCaret = true
 	err := model.Apply(edit, textedit.EditOptions{Atomic: atomic, Source: t.editOwner, Selection: &before})
+	if err != nil {
+		t.selection = before
+		return false
+	}
 	// Signals may edit again, replace the model, unmount, or destroy the view.
 	// The model change handler has already mapped the selection in order.
 	if t.owner.base().destroyed || t.model != model || t.mountEpoch != epoch {
@@ -2881,7 +2938,7 @@ func (t *textEditor) commitUserEdit(edit TextEdit, atomic bool) bool {
 	t.revealCaret = true
 	t.owner.RequestLayout()
 	end := edit.Range.Start + len(edit.Text)
-	return err == nil && model.Revision() == revision+1 && t.selection == (TextSelection{Anchor: end, Caret: end}) &&
+	return model.Revision() == revision+1 && t.selection == (TextSelection{Anchor: end, Caret: end}) &&
 		t.inputRevision == input && t.owner.base().enabledRevision == enabled
 }
 
@@ -3075,6 +3132,28 @@ func (t *textEditor) lineEdge(end, document bool) textedit.Position {
 }
 
 func (t *textEditor) editingKey(event events.KeyEvent) bool {
+	if t.documentComposition() {
+		switch event.Key {
+		case events.KeyTab:
+			// Let actual focus loss finish the composition. A shortcut or
+			// a single tab stop can leave focus on this editor.
+			if !t.acceptsTab || event.Modifiers&events.ModifierShift != 0 || textCommand(event.Modifiers) {
+				return false
+			}
+			if !t.finishProvisional() {
+				return true
+			}
+		case events.KeyArrowUp, events.KeyArrowDown, events.KeyPageUp, events.KeyPageDown:
+			if t.singleLine {
+				return false
+			}
+			fallthrough
+		case events.KeyArrowLeft, events.KeyArrowRight, events.KeyHome, events.KeyEnd, events.KeyEnter, events.KeyNumpadEnter:
+			if !t.finishProvisional() {
+				return true
+			}
+		}
+	}
 	if t.preedit != nil && cancelsTextPreedit(event) {
 		if !t.cancelPreedit(true) || event.Key == events.KeyEscape {
 			return true
@@ -3150,7 +3229,7 @@ func (t *textEditor) editingKey(event events.KeyEvent) bool {
 			}
 		}
 		if rng.Start != rng.End {
-			t.applyUserEdit(TextEdit{Range: rng}, false)
+			t.applyUserEdit(TextEdit{Range: rng}, false, t.selection)
 		}
 		return true
 	case events.KeyArrowLeft, events.KeyArrowRight:
@@ -3247,7 +3326,7 @@ func (t *textEditor) copySelection(cut bool) {
 	}
 	if cut && !t.owner.base().destroyed && !t.suspended && IsEnabled(t.owner) && !t.readOnly &&
 		t.model == model && t.mountEpoch == epoch && model.Revision() == revision && t.selection == selection && t.inputRevision == inputRevision {
-		if t.commitUserEdit(edit, true) {
+		if t.commitUserEdit(edit, true, selection) {
 			intent.reveal()
 		}
 	}
@@ -3514,7 +3593,7 @@ func (t *textEditor) applyIM(r platform.InputMethodResult, current func() bool) 
 		if a == b {
 			return true
 		}
-		_, ok := t.applyUserEdit(TextEdit{Range: TextRange{Start: a, End: b}}, false)
+		_, ok := t.applyUserEdit(TextEdit{Range: TextRange{Start: a, End: b}}, false, t.selection)
 		return ok && current()
 	case platform.InputMethodSubmit:
 		if !t.singleLine {
@@ -3562,16 +3641,9 @@ func (t *textEditor) applyIM(r platform.InputMethodResult, current func() bool) 
 			return true
 		}
 		text := t.imText(r.Start, r.End)
-		original := t.selection
-		t.selection = TextSelection{Anchor: r.Start, Caret: r.End}
-		t.im.contextIdentity().emitPreedit(text, max(0, min(original.Caret-r.Start, len(text))))
-		if !current() || t.preedit == nil {
-			return false
-		}
-		t.compositionOriginal = original
-		t.compositionSelection = original
-		t.selection = original
-		return true
+		caret := max(0, min(t.selection.Caret-r.Start, len(text)))
+		replacement := TextSelection{Anchor: r.Start, Caret: r.End}
+		return t.projectRange(r.Kind, text, caret, replacement, t.selection) && current()
 	case platform.InputMethodReplace:
 		if r.End < r.Start || !valid(r.Start) || !valid(r.End) {
 			return false
@@ -3580,8 +3652,8 @@ func (t *textEditor) applyIM(r platform.InputMethodResult, current func() bool) 
 			if r.Start >= state.ComposingStart && r.End <= state.ComposingEnd {
 				start, end := r.Start-state.ComposingStart, r.End-state.ComposingStart
 				text := p.Text()[:start] + r.Text + p.Text()[end:]
-				t.im.contextIdentity().editPreedit(text, start+len(r.Text))
-				return true
+				update := platform.InputMethodResult{Kind: t.compositionKind, Text: text, Caret: start + len(r.Text)}
+				return t.im.contextIdentity().editPreedit(update) && current()
 			}
 			if !t.applyIM(platform.InputMethodResult{Kind: platform.InputMethodFinish}, current) {
 				return false
@@ -3604,15 +3676,19 @@ func (t *textEditor) applyIM(r platform.InputMethodResult, current func() bool) 
 	return false
 }
 
-// A mobile predictive keyboard often marks the entire last word until a
-// separator arrives. Preserve it when a user moves the caret or focus.
-// Explicit resets and traditional desktop preedits still cancel.
-func (t *textEditor) finishProvisional() {
-	if !t.retainOnBlur || t.preedit == nil || t.readOnly || t.suspended || t.owner.base().destroyed || !IsEnabled(t.owner) {
-		return
+func (t *textEditor) documentComposition() bool {
+	return t.preedit != nil && (t.compositionKind == platform.InputMethodSetComposingText || t.compositionKind == platform.InputMethodMark)
+}
+
+// Keep document text on normal focus or caret changes, unless explicitly canceled.
+func (t *textEditor) finishProvisional() bool {
+	if !t.documentComposition() || t.readOnly || t.suspended || t.owner.base().destroyed || !IsEnabled(t.owner) {
+		return false
 	}
-	model, epoch := t.model, t.mountEpoch
-	t.finishIM(func() bool { return !t.owner.base().destroyed && t.model == model && t.mountEpoch == epoch })
+	model, epoch, focus := t.model, t.mountEpoch, t.owner.Focused()
+	return t.finishIM(func() bool {
+		return !t.owner.base().destroyed && !t.suspended && t.model == model && t.mountEpoch == epoch && t.owner.Focused() == focus && IsEnabled(t.owner) && !t.readOnly
+	})
 }
 
 func (t *textEditor) finishIM(current func() bool) bool {
@@ -3628,12 +3704,17 @@ func (t *textEditor) finishIM(current func() bool) bool {
 		return current()
 	}
 	model, rev := t.model, t.model.Revision()
-	t.im.contextIdentity().emitCommit(IMCommit{Text: p.Text(), Composed: true})
+	if !t.im.emitCommit(IMCommit{Text: p.Text(), Composed: true}) {
+		return false
+	}
+	// Even after acceptance, an observer may have changed the model.
 	if !current() || t.model != model || model.Revision() != rev+1 || t.preedit != nil {
 		return false
 	}
 	if t.selection.Caret == p.Replacement().Start+len(p.Text()) && t.selection.Anchor == t.selection.Caret {
-		t.setSelection(selection, false, true)
+		if value, err := model.Slice(TextRange{Start: p.Replacement().Start, End: t.selection.Caret}); err == nil && value == p.Text() {
+			t.setSelection(selection, false, true)
+		}
 	}
 	return current()
 }
@@ -3667,7 +3748,7 @@ func (t *textEditor) deleteIMSurrounding(s platform.InputMethodState, start, end
 	if len(edits) == 0 {
 		return true
 	}
-	old, retain := t.compositionSelection, t.retainOnBlur
+	old, kind := t.compositionSelection, t.compositionKind
 	before := t.selection
 	if p != nil {
 		before = t.compositionOriginal
@@ -3685,15 +3766,9 @@ func (t *textEditor) deleteIMSurrounding(s platform.InputMethodState, start, end
 	if p != nil {
 		delta := lo - start
 		r := p.Replacement()
-		t.selection = TextSelection{Anchor: r.Start - delta, Caret: r.End - delta}
-		t.im.contextIdentity().emitPreedit(p.Text(), p.Caret())
-		if !current() || t.preedit == nil {
-			return false
-		}
-		t.selection = after
-		t.compositionOriginal = after
-		t.retainOnBlur = retain
-		t.compositionSelection = TextSelection{Anchor: old.Anchor - delta, Caret: old.Caret - delta}
+		replacement := TextSelection{Anchor: r.Start - delta, Caret: r.End - delta}
+		selection := TextSelection{Anchor: old.Anchor - delta, Caret: old.Caret - delta}
+		return t.projectRange(kind, p.Text(), p.Caret(), replacement, selection) && current()
 	}
 	return true
 }

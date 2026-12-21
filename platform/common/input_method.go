@@ -74,6 +74,9 @@ const (
 	InputMethodDeleteSurrounding
 	// Delete the current selection or the previous character.
 	InputMethodDeleteBackward
+	// Set or replace composing text in the projected document.
+	// Anchor and Caret are byte offsets within Text.
+	InputMethodSetComposingText
 )
 
 // InputMethodResult is a synchronous native edit, delivered only to the
@@ -84,12 +87,10 @@ type InputMethodResult struct {
 	// Start and End specify a half-open range for Replace and Mark.
 	Start, End int
 	// Anchor and Caret are absolute for Select and relative to Text for
-	// Preedit. Without HasSelection, Preedit uses a collapsed Caret.
+	// Preedit and SetComposingText. Without HasSelection, the selection
+	// is collapsed at Caret.
 	Anchor, Caret int
 	HasSelection  bool
-	// RetainOnBlur marks provisional inline text (for example a word being
-	// spell-checked) that should survive a normal focus or caret change.
-	RetainOnBlur bool
 	// Composed identifies a text service commit even without a visible preedit.
 	Composed bool
 }

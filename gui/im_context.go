@@ -48,7 +48,7 @@ type IMContext interface {
 
 	// Framework-internal
 	contextIdentity() *imContext
-	emitCommit(commit IMCommit)
+	emitCommit(commit IMCommit) bool
 	emitPreedit(text string, caret int)
 	hasPreedit() bool
 	setSurface(w inputMethodHost) // binds to the focused host; nil unbinds
@@ -81,11 +81,13 @@ type inputMethodHost interface {
 
 // imContext is the sole IMContext implementation.
 type imContext struct {
-	editor     *textEditor
-	commit     signal.Signal1[IMCommit]
-	preedit    signal.Signal2[string, int]
-	host       inputMethodHost // non-nil only while the owning widget is focused
-	preediting bool            // known native preedit; maintained before signal callbacks
+	editor       *textEditor
+	applyCommit  func(IMCommit) bool
+	applyPreedit func(platform.InputMethodResult) bool
+	commit       signal.Signal1[IMCommit]
+	preedit      signal.Signal2[string, int]
+	host         inputMethodHost // non-nil only while the owning widget is focused
+	preediting   bool            // known native preedit; maintained before signal callbacks
 }
 
 // NewIMContext creates an input-method context. A text widget owns one for its
@@ -118,31 +120,31 @@ func (c *imContext) Reset() {
 	}
 }
 
-func (c *imContext) emitCommit(commit IMCommit) {
+// The editor decides acceptance before observers run. Keep the result local:
+// an observer can synchronously submit another edit or replace the text.
+// Signal-only contexts acknowledge delivery as before.
+func (c *imContext) emitCommit(commit IMCommit) bool {
 	c.preediting = false
+	accepted := c.applyCommit == nil || c.applyCommit(commit)
 	c.commit.Emit(commit)
+	return accepted
 }
 
-// Only edits to the composition reveal the caret. Marking an existing
-// range (e.g. Android setComposingRegion) also projects preedit text but
-// preserves both the selection and the user's browsing position.
-func (c *imContext) editPreedit(text string, caret int) {
-	t := c.editor
-	if t == nil || text == "" {
-		c.emitPreedit(text, caret)
-		return
+func (c *imContext) editPreedit(r platform.InputMethodResult) bool {
+	if c.applyPreedit != nil && !c.applyPreedit(r) {
+		return false
 	}
-	intent, revision := t.panelEdit(), t.inputRevision
-	c.emitPreedit(text, caret)
-	if t.inputRevision == revision+1 && t.preedit != nil && !t.suspended && !t.owner.base().destroyed {
-		t.revealCaret = true
-		intent.reveal()
-	}
+	c.notifyPreedit(r.Text, r.Caret)
+	return true
+}
+
+func (c *imContext) notifyPreedit(text string, caret int) {
+	c.preediting = text != ""
+	c.preedit.Emit(text, caret)
 }
 
 func (c *imContext) emitPreedit(text string, caret int) {
-	c.preediting = text != ""
-	c.preedit.Emit(text, caret)
+	c.editPreedit(platform.InputMethodResult{Kind: platform.InputMethodPreedit, Text: text, Caret: caret})
 }
 
 func (c *imContext) hasPreedit() bool { return c.preediting }
