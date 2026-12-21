@@ -235,6 +235,32 @@ func TestInputPanelPreservesVisibleCaret(t *testing.T) {
 	check(InputPanelState{Visibility: InputPanelVisible, OccludedRects: []geometry.Rectangle{geometry.Rect(0, 190, 200, 90)}}, 110)
 }
 
+func TestInputPanelRespectsChildrenClip(t *testing.T) {
+	for _, tc := range []struct {
+		bottom, wantOffset float32
+	}{{300, 100}, {299, 100}, {250, 0}} {
+		h, native, sv, fields := panelForm(t)
+		root := h.Widget().(*ContentBox)
+		root.SetChild(nil)
+		panel := new(testClipPanel)
+		panel.mode = ClipChildren
+		panel.clip = geometry.Rect(0, 0, 320, tc.bottom)
+		panel.SetLayoutManager(layout.NewFillLayout())
+		panel.AddChild(sv)
+		root.SetChild(panel)
+		h.layoutFrame(root)
+		h.SetFocusedWidget(fields[5])
+		h.layoutFrame(root)
+		// 第六项在 [250,300)。裁掉底部 1 DIP 时插入点仍可见，整行裁出时不应追随。
+		native.state = InputPanelState{Visibility: InputPanelVisible, Insets: geometry.Insets{Bottom: 200}}
+		mustDispatch(t, h, events.InputPanelEvent{})
+		h.layoutFrame(root)
+		if sv.ScrollY() != tc.wantOffset || h.FocusedWidget() != fields[5] {
+			t.Fatalf("裁剪下缘 %g，滚动 %g，期望 %g 且焦点不变", tc.bottom, sv.ScrollY(), tc.wantOffset)
+		}
+	}
+}
+
 func TestInputPanelRevealsTextViewCaret(t *testing.T) {
 	panelTestApplication(t)
 	native := &panelTestWindow{}

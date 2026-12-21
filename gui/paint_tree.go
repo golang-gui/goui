@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"math"
 	"reflect"
 
 	"github.com/golang-gui/goui/core/geometry"
@@ -70,8 +71,8 @@ func paintClips(widget Widget, origin widgetOrigin, size geometry.Size, clip geo
 		}
 		if mode&ClipChildren != 0 {
 			children = allocated
-			if v, ok := widget.(interface{ childClipRect() geometry.Rectangle }); ok {
-				children = intersectScaledRect(children, origin.point(), origin.factor(), v.childClipRect())
+			if v, ok := widget.(ChildrenClipper); ok && !emptyRect(children) {
+				children = intersectChildrenClip(children, origin, v.ChildrenClipRect())
 			}
 		}
 	}
@@ -93,6 +94,15 @@ func paintClips(widget Widget, origin widgetOrigin, size geometry.Size, clip geo
 		}
 	}
 	return self, children
+}
+
+func intersectChildrenClip(clip geometry.Rectangle, origin widgetOrigin, rect geometry.Rectangle) geometry.Rectangle {
+	for _, v := range [...]float32{rect.X, rect.Y, rect.Width, rect.Height} {
+		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+			return geometry.Rectangle{}
+		}
+	}
+	return intersectScaledRect(clip, origin.point(), origin.factor(), rect)
 }
 
 func overlapsAllocation(pos geometry.Point, scale float64, size geometry.Size, clip geometry.Rectangle) bool {

@@ -40,7 +40,8 @@ func NewContentBox() *ContentBox {
 	return &ContentBox{insetEdges: InsetAll}
 }
 
-func (b *ContentBox) childClipRect() geometry.Rectangle {
+// ChildrenClipRect confines descendants to the content allocated after insetting.
+func (b *ContentBox) ChildrenClipRect() geometry.Rectangle {
 	if child := b.liveChild(); child != nil {
 		return child.Rect()
 	}

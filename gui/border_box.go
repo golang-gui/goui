@@ -37,7 +37,8 @@ func NewBorderBox() *BorderBox {
 	return b
 }
 
-func (b *BorderBox) childClipRect() geometry.Rectangle {
+// ChildrenClipRect confines descendants to the allocated content inside the frame.
+func (b *BorderBox) ChildrenClipRect() geometry.Rectangle {
 	if child := b.liveChild(); child != nil {
 		return child.Rect()
 	}
