@@ -88,6 +88,11 @@ Android 的 Java 宿主仍通过编号 1 报告非空 setComposingText，由 Go 
 引起编辑器绑定时激活原生文本响应者。Android 的输入连接转交按键时仍须验证连接有效。
 布局与快捷键转换见[移动端外接键盘](DesignShortcuts.md#移动端外接键盘)。
 
+macOS 的多个编辑控件共享窗口内容视图。由 AppKit 通过第一响应者管理输入上下文的激活。
+取消活动预编辑时，如果该视图仍是第一响应者且持有当前输入上下文，先让它交回响应者身份，
+再清除标记并调用 [discardMarkedText](https://developer.apple.com/documentation/appkit/nstextinputcontext/discardmarkedtext())。
+仅当窗口仍持有第一响应者身份时恢复原视图。此过程不切换 Widget 逻辑焦点，也不接受原生回送的编辑。
+
 文字服务通过绑定的 Client 编辑。Android 输入连接的
 标准菜单动作使用 ID 为零的 `EditMenuEvent`，由当前编辑器处理。已有原生编辑菜单
 继续使用非零会话 ID。所有自定义控件均可连接公开的编辑、周边文字和几何信号。

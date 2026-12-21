@@ -10,7 +10,10 @@
 // User_12@、验证码 12x34567、密码 ab#12、多行 line1 换行 line2；在右侧多行输入 x
 // 应被拒绝。密码全选后复制／剪切应无效。按 F6 检查上述结果；本模式也适用于
 // xdotool / Computer Use，不会从日志调用任何控件动作。
-// Linux X11 另起 -auto=false -native-check，使用 Fcitx 4 拼音，分别验证默认和内联模式。
+// 另起 -auto=false -native-check。Linux X11 使用 Fcitx 4 拼音分别验证默认和内联模式，
+// macOS 使用系统简体拼音。先在明文参考框和左侧多行框间往返切换，两边各输入
+// zhong 保持候选后直接点击另一框。每次都在输入下一键前检查旧候选窗已消失、
+// 新框没有旧预编辑，随后在新框输入拼音仍能在新光标处显示候选。复位后继续。
 // 在明文参考框输入 nihao 后按 Escape，重新输入并选中“你好”。输入 zhong 保持候选，
 // 直接点击左侧多行框，在这里重新输入并选中“你好”，切为英文输入 x，按 F7。
 // 参考框应只有“你好”，两侧多行框均为“你好x”，不能带入上一框的“中”。
@@ -101,7 +104,7 @@ func pixels(w gui.Widget) []byte {
 func main() {
 	auto := flag.Bool("auto", true, "自动验证后退出")
 	clipboard := flag.Bool("clipboard", false, "允许自动检查覆盖剪贴板")
-	nativeCheck := flag.Bool("native-check", false, "F6 检查桌面输入，F7 检查 XIM 换焦")
+	nativeCheck := flag.Bool("native-check", false, "F6 检查桌面输入，F7 检查输入法换焦")
 	flag.Parse()
 	app, err := gui.NewApplication("org.golanggui.TextInputPolicies")
 	must(err)

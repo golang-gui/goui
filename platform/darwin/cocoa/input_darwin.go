@@ -223,7 +223,7 @@ func keyDown(self NSView, event NSEvent) {
 	// While a text widget is focused, route through the input context: text
 	// becomes insertText/setMarkedText (commit/preedit); other keys come back via
 	// doCommandBySelector and are re-emitted as KeyEvents (see doc/DesignIME.md).
-	if window.im != nil && window.im.enabled {
+	if window.im != nil && window.im.client != nil {
 		window.im.interpret(self, event)
 		return
 	}
