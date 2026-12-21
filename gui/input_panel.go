@@ -103,12 +103,19 @@ func (r *panelRevealRequest) cancel() {
 	r.revision++
 }
 
+// InputPanelTarget optionally describes what an input panel should leave
+// visible. Both rectangles use widget-local DIP. Widgets without this
+// capability use their whole allocation.
+type InputPanelTarget interface {
+	// InputPanelAnchor reports the previously arranged insertion area without
+	// forcing layout. Return false when unavailable or while dragging a handle.
+	InputPanelAnchor() (geometry.Rectangle, bool)
+	// InputPanelRevealRect returns the current target for an enclosing viewport
+	// of the given local size. Return false to suppress automatic scrolling.
+	InputPanelRevealRect(viewport geometry.Size) (geometry.Rectangle, bool)
+}
+
 func (w *surfaceBase) canRevealPanelFocus() bool {
-	if w.activeIM != nil {
-		if editor := w.activeIM.contextIdentity().editor; editor != nil && editor.input.touchDrag != nil {
-			return false
-		}
-	}
 	return w.Focused() && w.Visible() && !w.inputBlocked && w.imMethod() != nil &&
 		w.focusedWidget != nil && w.imWidget == w.focusedWidget && focusEligible(w.focusedWidget)
 }
@@ -133,15 +140,12 @@ func (w *surfaceBase) panelFocusVisible() bool {
 		return false
 	}
 	bounds := target.base().windowRect()
-	if editor := w.activeIM.contextIdentity().editor; editor != nil {
-		// Use only committed geometry. Do not shape offscreen paragraphs while
-		// handling a native notification or turn a cache miss into a scroll.
-		index := editor.displayLineAt(editor.displayCaret().Offset)
-		caret, ok := editor.viewportCaret(index, editor.paragraphs[index])
-		if !ok {
+	if target, ok := target.(InputPanelTarget); ok {
+		rect, available := target.InputPanelAnchor()
+		if !available {
 			return false
 		}
-		bounds = origin.rect(caret)
+		bounds = origin.rect(rect)
 	}
 	if emptyRect(bounds) || bounds.X < clip.X || bounds.Y < clip.Y ||
 		bounds.X+bounds.Width > clip.X+clip.Width || bounds.Y+bounds.Height > clip.Y+clip.Height {
@@ -162,27 +166,26 @@ func (w *surfaceBase) revealPanelEditor() {
 	w.panelReveal = panelRevealRequest{client: w.imClient, revision: w.panelReveal.revision + 1}
 }
 
-// Capture priority before a filter or model callback can explicitly scroll,
-// change the binding or perform another edit. Only successful edits reveal.
-type panelEditIntent struct {
-	host     *surfaceBase
-	revision uint64
-}
-
-func (t *textEditor) panelEdit() panelEditIntent {
-	if w := surfaceCore(t.owner.Root()); w != nil && w.focusedWidget == t.owner && w.panelVisible && !t.input.dragging {
-		return panelEditIntent{w, w.panelReveal.revision}
+// PrepareInputPanelReveal captures the focused widget's scroll priority.
+// Call the returned function synchronously after a successful user edit.
+// Explicit scrolling, reentrant edits and binding changes supersede it.
+// A hidden panel or an unfocused widget returns a no-op.
+func PrepareInputPanelReveal(widget Widget) func() {
+	if widget == nil || widget.base().destroyed {
+		return func() {}
 	}
-	return panelEditIntent{}
-}
-
-func (i panelEditIntent) reveal() {
-	if w := i.host; w != nil && w.panelReveal.revision == i.revision {
-		w.revealPanelEditor()
+	w := surfaceCore(widget.Root())
+	if w == nil || w.focusedWidget != widget || !w.panelVisible || w.imClient == nil {
+		return func() {}
+	}
+	client, revision := w.imClient, w.panelReveal.revision
+	return func() {
+		if w.imClient == client && w.panelReveal.revision == revision && !w.destroyed && w.panelVisible {
+			w.revealPanelEditor()
+			w.requestPaint()
+		}
 	}
 }
-
-func (t *textEditor) requestPanelReveal() { t.panelEdit().reveal() }
 
 // Consume one request after layout. The target is measured anew at each
 // level because revealing an inner document changes its window coordinates.
@@ -208,31 +211,16 @@ func (w *surfaceBase) revealPanelFocus(request panelRevealRequest) {
 	})
 }
 
-// A short field can be exposed in full. For a document or an oversized
-// field use the current projected insertion point, including marked text.
 func (w *surfaceBase) editorBounds(target Widget, viewport geometry.Rectangle) (geometry.Rectangle, bool) {
-	c := w.imClient
-	if c == nil || w.imWidget != target || w.activeIM == nil {
+	if w.imClient == nil || w.imWidget != target || w.activeIM == nil {
 		return geometry.Rectangle{}, false
 	}
-	bounds := target.base().windowRect()
-	editor := w.activeIM.contextIdentity().editor
-	if editor == nil || editor.singleLine && bounds.Height <= viewport.Height && bounds.Width <= viewport.Width {
-		return bounds, true
+	if provider, ok := target.(InputPanelTarget); ok {
+		origin := widgetCoordinates(target)
+		rect, valid := provider.InputPanelRevealRect(scaleSize(viewport.Size, 1/float32(origin.factor())))
+		return origin.rect(rect), valid && !emptyRect(rect)
 	}
-	rect, ok := c.CaretRect(editor.displayCaret().Offset)
-	if !ok || w.imClient != c || w.destroyed || w.focusedWidget != target {
-		return geometry.Rectangle{}, false
-	}
-	// Leave room for the insertion handle when the viewport can fit it.
-	// A short viewport still prioritizes the insertion line itself.
-	if editor.touch != nil {
-		drop := handleDrop * anchorPopoverScale(target)
-		if rect.Height+drop <= viewport.Height {
-			rect.Height += drop
-		}
-	}
-	return rect, true
+	return target.base().windowRect(), true
 }
 
 // A floating panel need not reserve a whole edge. Try the nearest reachable

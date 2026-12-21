@@ -2066,7 +2066,7 @@ func (t *textEditor) applyPreedit(r platform.InputMethodResult) bool {
 	}
 	t.updateProjection(text, caret, t.selection, selection)
 	t.revealCaret = true
-	intent.reveal()
+	intent()
 	return true
 }
 
@@ -2913,7 +2913,7 @@ func (t *textEditor) applyUserEdit(edit TextEdit, atomic bool, selection TextSel
 		}
 		applied := t.commitUserEdit(edit, atomic, selection)
 		if applied {
-			intent.reveal()
+			intent()
 		}
 		return edit, applied
 	}
@@ -3292,7 +3292,7 @@ func (t *textEditor) undo(redo bool) {
 	if t.owner.base().destroyed || t.model != model || t.mountEpoch != epoch || !result.Applied || model.Revision() != result.Revision {
 		return
 	}
-	intent.reveal()
+	intent()
 	if result.Selection != nil {
 		// Font/width may have changed since this history entry was created.
 		t.setSelectionValue(*result.Selection)
@@ -3331,7 +3331,7 @@ func (t *textEditor) copySelection(cut bool) {
 	if cut && !t.owner.base().destroyed && !t.suspended && IsEnabled(t.owner) && !t.readOnly &&
 		t.model == model && t.mountEpoch == epoch && model.Revision() == revision && t.selection == selection && t.inputRevision == inputRevision {
 		if t.commitUserEdit(edit, true, selection) {
-			intent.reveal()
+			intent()
 		}
 	}
 }
@@ -3673,7 +3673,7 @@ func (t *textEditor) applyIM(r platform.InputMethodResult, current func() bool) 
 		after := TextSelection{Anchor: r.Start + len(edit.Text), Caret: r.Start + len(edit.Text)}
 		applied := t.applyIMBatch([]TextEdit{edit}, before, after, current)
 		if applied {
-			intent.reveal()
+			intent()
 		}
 		return applied
 	}
@@ -3689,10 +3689,7 @@ func (t *textEditor) finishProvisional() bool {
 	if !t.documentComposition() || t.readOnly || t.suspended || t.owner.base().destroyed || !IsEnabled(t.owner) {
 		return false
 	}
-	model, epoch, focus := t.model, t.mountEpoch, t.owner.Focused()
-	return t.finishIM(func() bool {
-		return !t.owner.base().destroyed && !t.suspended && t.model == model && t.mountEpoch == epoch && t.owner.Focused() == focus && IsEnabled(t.owner) && !t.readOnly
-	})
+	return t.finishIM(t.imGuard())
 }
 
 func (t *textEditor) finishIM(current func() bool) bool {
@@ -3766,7 +3763,7 @@ func (t *textEditor) deleteIMSurrounding(s platform.InputMethodState, start, end
 	if !t.applyIMBatch(edits, before, after, current) {
 		return false
 	}
-	intent.reveal()
+	intent()
 	if p != nil {
 		delta := lo - start
 		r := p.Replacement()

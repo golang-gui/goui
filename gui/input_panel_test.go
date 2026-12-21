@@ -513,3 +513,59 @@ func TestInputPanelSharedModelKeepsBrowsingPosition(t *testing.T) {
 		t.Fatalf("共享文档末尾更新干扰浏览：偏移 %g，选区 %v", sv.ScrollY(), view.Selection())
 	}
 }
+
+type panelEditor struct {
+	WidgetBase
+	im             IMContext
+	anchor, target geometry.Rectangle
+	available      bool
+}
+
+func (v *panelEditor) IMContext() IMContext                         { return v.im }
+func (v *panelEditor) InputPanelAnchor() (geometry.Rectangle, bool) { return v.anchor, v.available }
+func (v *panelEditor) InputPanelRevealRect(size geometry.Size) (geometry.Rectangle, bool) {
+	return v.target, v.available
+}
+
+func TestInputPanelCustomEditor(t *testing.T) {
+	panelTestApplication(t)
+	native := &panelTestWindow{}
+	root, sv := NewContentBox(), NewScrollView()
+	sv.SetDirection(ScrollVertical)
+	v := &panelEditor{im: NewIMContext(), anchor: geometry.Rect(0, 250, 1, 15), target: geometry.Rect(0, 280, 1, 20), available: true}
+	v.SetFocusable(true)
+	v.SetMinSize(geometry.Size{Width: 120, Height: 620})
+	sv.SetChild(v)
+	root.SetChild(sv)
+	h := contentHost(t, native, root, geometry.Size{Width: 320, Height: 400})
+	h.inputMethod = &shortcutIMEProbe{}
+	mustDispatch(t, h, events.FocusEvent{Focused: true})
+	h.layoutFrame(root)
+	h.SetFocusedWidget(v)
+	h.layoutFrame(root)
+	native.state = InputPanelState{Visibility: InputPanelVisible, Insets: geometry.Insets{Bottom: 200}}
+	mustDispatch(t, h, events.InputPanelEvent{})
+	h.layoutFrame(root)
+	if got := sv.ScrollY(); got != 100 {
+		t.Fatalf("未按局部目标显露：%g", got)
+	}
+	request := PrepareInputPanelReveal(v)
+	sv.SetScrollY(0)
+	request()
+	h.layoutFrame(root)
+	if sv.ScrollY() != 0 {
+		t.Fatal("较早的显露覆盖了主动滚动")
+	}
+	v.available = false
+	PrepareInputPanelReveal(v)()
+	h.layoutFrame(root)
+	if sv.ScrollY() != 0 {
+		t.Fatal("无几何时滚动了整个控件")
+	}
+	v.available = true
+	PrepareInputPanelReveal(v)()
+	h.layoutFrame(root)
+	if sv.ScrollY() != 100 {
+		t.Fatal("主动编辑后没有返回插入点", sv.ScrollY())
+	}
+}
