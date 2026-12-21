@@ -354,6 +354,16 @@ IMContext 仅记录已知 preedit 状态，先更新状态再通知；不替代�
 - preedit 分段样式、输入用途提示、reconversion／高级 substring 查询尚未实现；作为需求触发的评估方向记录于 [未来路线](Roadmap.md#future-input)。
 - x11 callback 样式不暴露 XIM feedback 子句样式；多输入法、布局和候选定位仍需验证。
 
+### X11 组合取消与焦点
+
+[Xutf8ResetIC](https://github.com/mirror/libX11/blob/libX11-1.7.5/man/XmbResetIC.man)
+返回的预编辑串由绑定层释放。[Fcitx 4.2.9.8](https://github.com/fcitx/fcitx/blob/4.2.9.8/src/frontend/xim/ximhandler.c#L85-L107)
+还会在重置当前 XIC 时调用 FcitxUICommitPreedit，独立提交可能在 Reset 返回后才送达。
+因此 X11 后端对启用中的 XIC 先通知输入法失焦，再重置并在上下文仍有效时恢复输入法焦点。
+该版本的失焦处理会清空组合，避免旧候选进入新编辑目标。此操作复用原 XIC，
+不改变窗口焦点和 Widget 焦点。[XUnsetICFocus](https://github.com/mirror/libX11/blob/libX11-1.7.5/man/XSetICFocus.man)
+本身不保证所有输入法服务停止发送事件。GUI 仍检查客户端身份，不按文字或到达时间丢弃输入。
+
 ### XIM 服务生命周期
 
 `XOpenIM` 成功后必须注册 `XNDestroyCallback`；如果原生拒绝注册，关闭新建 XIM，

@@ -10,6 +10,10 @@
 // User_12@、验证码 12x34567、密码 ab#12、多行 line1 换行 line2；在右侧多行输入 x
 // 应被拒绝。密码全选后复制／剪切应无效。按 F6 检查上述结果；本模式也适用于
 // xdotool / Computer Use，不会从日志调用任何控件动作。
+// Linux X11 另起 -auto=false -native-check，使用 Fcitx 4 拼音，分别验证默认和内联模式。
+// 在明文参考框输入 nihao 后按 Escape，重新输入并选中“你好”。输入 zhong 保持候选，
+// 直接点击左侧多行框，在这里重新输入并选中“你好”，切为英文输入 x，按 F7。
+// 参考框应只有“你好”，两侧多行框均为“你好x”，不能带入上一框的“中”。
 // 初始：用户名（ASCII 字母数字 _-.，12 字素）、验证码（6 位数字）、遮蔽密码、
 // 明文参考框与共享模型的两个多行框（分别限 12 字素／仅数字）。
 // 自动步骤与逐项预期：
@@ -97,7 +101,7 @@ func pixels(w gui.Widget) []byte {
 func main() {
 	auto := flag.Bool("auto", true, "自动验证后退出")
 	clipboard := flag.Bool("clipboard", false, "允许自动检查覆盖剪贴板")
-	nativeCheck := flag.Bool("native-check", false, "F6 检查约定的真实桌面输入结果")
+	nativeCheck := flag.Bool("native-check", false, "F6 检查桌面输入，F7 检查 XIM 换焦")
 	flag.Parse()
 	app, err := gui.NewApplication("org.golanggui.TextInputPolicies")
 	must(err)
@@ -193,13 +197,20 @@ func main() {
 				}
 			})
 			win.Shortcuts().AddShortcut(s)
+			ime := gui.NewShortcut(gui.KeyGesture{Key: gui.KeyF7})
+			ime.ConnectActivate(func() {
+				check(reference.Text() == "你好", "取消或换焦时错误提交了组合文字")
+				check(model.Text() == "你好x", "换焦后收到旧候选或丢失新输入")
+				fmt.Println("PASS native IME focus transfer")
+			})
+			win.Shortcuts().AddShortcut(ime)
 			ready := app.NewTimer()
 			ready.ConnectTimeout(func() {
 				if probe.frames == 0 {
 					return
 				}
 				bounds := map[string]geometry.Rectangle{}
-				for _, w := range []gui.Widget{username, pin, secret, notes[0], notes[1]} {
+				for _, w := range []gui.Widget{username, pin, secret, reference, notes[0], notes[1]} {
 					bounds[w.ID()] = w.Snapshot().Bounds
 				}
 				data, err := json.Marshal(bounds)
