@@ -62,8 +62,7 @@ func (t *TextInput) SetText(text string) {
 		return
 	}
 	model, epoch := t.model, t.mountEpoch
-	t.cancelPreedit(true)
-	if t.destroyed || t.model != model || t.mountEpoch != epoch {
+	if !t.cancelPreedit(true) || t.destroyed {
 		return
 	}
 	model.SetText(text)

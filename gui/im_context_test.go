@@ -239,7 +239,17 @@ type reentrantIMClient struct {
 // 用可观察的原生能力替身检查绑定，而非用 CommitText 绕过绑定结果。
 type refreshIMProbe struct {
 	shortcutIMEProbe
-	reset func()
+	client    *platform.InputMethodClient
+	installed func(*platform.InputMethodClient)
+	reset     func()
+}
+
+func (p *refreshIMProbe) SetClient(c *platform.InputMethodClient) {
+	p.shortcutIMEProbe.SetClient(c)
+	p.client = c
+	if c != nil && p.installed != nil {
+		p.installed(c)
+	}
 }
 
 func (p *refreshIMProbe) Reset() {
@@ -355,12 +365,15 @@ func TestRefreshInputMethodReentrantReset(t *testing.T) {
 	for _, action := range []string{"refresh", "focus", "destroy"} {
 		t.Run(action, func(t *testing.T) {
 			win, input, probe := refreshIMFixture(t)
-			old := input.im
+			old, prior := input.im, probe.client
 			oldCommits := 0
 			old.ConnectCommit(func(IMCommit) { oldCommits++ })
 			input.im = NewIMContext()
 			probe.reset = func() {
-				win.onInputMethod(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "tail"})
+				if prior.Apply(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "tail"}) ||
+					prior.Apply(platform.InputMethodResult{Kind: platform.InputMethodPreedit}) {
+					t.Error("重置中的旧客户端接受了尾随操作")
+				}
 				switch action {
 				case "refresh":
 					RefreshInputMethod(input)
@@ -371,7 +384,7 @@ func TestRefreshInputMethodReentrantReset(t *testing.T) {
 				}
 			}
 			RefreshInputMethod(input)
-			if probe.resets != 1 || oldCommits != 1 {
+			if probe.resets != 1 || oldCommits != 0 {
 				t.Fatalf("Reset 递归或尾随提交路由错误：%d/%d", probe.resets, oldCommits)
 			}
 			if action == "refresh" {
@@ -382,6 +395,28 @@ func TestRefreshInputMethodReentrantReset(t *testing.T) {
 				t.Fatal("过期请求恢复了绑定")
 			}
 		})
+	}
+}
+
+// 新客户端安装时可以同步接收输入，旧客户端的 Reset 不得阻塞它。
+func TestRefreshInputMethodInputDuringRebind(t *testing.T) {
+	win, input, probe := refreshIMFixture(t)
+	old := probe.client
+	input.im = NewIMContext()
+	var received []string
+	input.im.ConnectCommit(func(commit IMCommit) { received = append(received, commit.Text) })
+	probe.installed = func(c *platform.InputMethodClient) {
+		if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "new"}) {
+			t.Error("新绑定拒绝了合法输入")
+		}
+	}
+	probe.reset = func() { RefreshInputMethod(input) }
+	RefreshInputMethod(input)
+	probe.reset, probe.installed = nil, nil
+	if probe.resets != 1 || probe.client == old || win.FocusedWidget() != input ||
+		old.Apply(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "late"}) ||
+		len(received) != 1 || received[0] != "new" {
+		t.Fatal("重入时的绑定或提交归属错误", probe.resets, received)
 	}
 }
 
@@ -501,15 +536,16 @@ func TestPointerFocusPolicyPreservesInputMethodAndSelection(t *testing.T) {
 func imeBinding(t *testing.T, text string) (*window, *TextInput, *platform.InputMethodClient) {
 	t.Helper()
 	win := testWindowWithSurface(&window{})
-	win.inputMethod = &shortcutIMEProbe{}
+	probe := new(refreshIMProbe)
+	win.inputMethod = probe
 	input := NewTextInput()
 	input.SetText(text)
 	win.SetWidget(input)
-	if !win.SetFocusedWidget(input) || win.imClient == nil {
+	if !win.SetFocusedWidget(input) || probe.client == nil {
 		t.Fatal("未绑定编辑器")
 	}
 	t.Cleanup(win.Destroy)
-	return win, input, win.imClient
+	return win, input, probe.client
 }
 
 func TestIMEProjectedQueriesAndFinish(t *testing.T) {
@@ -628,5 +664,38 @@ func TestIMEClientModalIsolation(t *testing.T) {
 	win.SetModalTarget(nil)
 	if win.imClient == nil || win.imClient == c || win.imClient.State().ComposingStart != -1 || field.Text() != "start" {
 		t.Fatal("恢复输入后保留了已经撤销的组合", field.Text(), field.preedit)
+	}
+}
+
+// 同一个控件在 Reset 回调中失焦又重新获得焦点，新绑定与正在撤销的旧绑定不同。
+func TestIMERebindSameEditorDuringReset(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(*TextInput)
+	}{
+		{"Selection", func(f *TextInput) { f.SetSelection(TextSelection{}) }},
+		{"Text", func(f *TextInput) { f.SetText("stale") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, f, old := imeBinding(t, "a")
+			probe := w.inputMethod.(*refreshIMProbe)
+			if !old.Apply(platform.InputMethodResult{Kind: platform.InputMethodPreedit, Text: "old", Caret: 3}) {
+				t.Fatal("建立预编辑失败")
+			}
+			probe.reset = func() {
+				w.SetFocusedWidget(nil)
+				w.SetFocusedWidget(f)
+			}
+			probe.installed = func(client *platform.InputMethodClient) {
+				if !client.Apply(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "b"}) {
+					t.Error("同一控件的新绑定未接收输入")
+				}
+			}
+			tc.set(f)
+			probe.reset, probe.installed = nil, nil
+			if probe.resets != 1 || probe.client == old || f.Text() != "ab" || f.Selection() != (TextSelection{Anchor: 2, Caret: 2}) {
+				t.Fatal("旧重置覆盖了新绑定的输入或选区", probe.resets, f.Text(), f.Selection())
+			}
+		})
 	}
 }
