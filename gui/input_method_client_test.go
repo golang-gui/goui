@@ -317,3 +317,22 @@ func TestInputMethodMissingAndRejectedRequests(t *testing.T) {
 		t.Fatal("内层结果覆盖了外层拒绝", calls)
 	}
 }
+
+func TestInputMethodExternalDeleteRange(t *testing.T) {
+	p := new(inputProbe)
+	w := gui.NewInputMethodTestWindow(t, p)
+	im := gui.NewInputMethodContext()
+	v := &customEditor{im: im}
+	v.SetFocusable(true)
+	w.SetWidget(v)
+	const end = len("👩‍💻")
+	im.ConnectQueryState(func(out *optional.Optional[gui.InputMethodState]) {
+		out.SetValue(gui.InputMethodState{Length: end, Selection: gui.TextSelection{Anchor: end, Caret: end}})
+	})
+	im.ConnectDelete(func(r gui.InputMethodDeleteRequest, ok *bool) {
+		*ok = r.Kind == gui.InputMethodDeleteSurrounding && r.Before == (gui.TextRange{Start: len("👩‍"), End: end}) && r.After == (gui.TextRange{Start: end, End: end})
+	})
+	if !w.SetFocusedWidget(v) || p.client == nil || !p.client.Apply(platform.InputMethodResult{Kind: platform.InputMethodDeleteSurrounding, Start: len("👩‍"), End: end}) {
+		t.Fatal("包外编辑器必须收到原始码点删除范围")
+	}
+}

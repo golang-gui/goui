@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/goexlib/mathx"
 	"github.com/golang-gui/goui/core/colors"
@@ -20,6 +22,7 @@ import (
 	"github.com/golang-gui/goui/platform/graphics"
 	"github.com/golang-gui/goui/platform/typography"
 	"github.com/golang-gui/goui/style"
+	"github.com/rivo/uniseg"
 )
 
 type textParagraph struct {
@@ -3591,11 +3594,65 @@ func (t *textEditor) finishIM(current func() bool) bool {
 	return current()
 }
 
+// Some soft keyboards implement backspace by deleting only the last code
+// point. Protect a whole grapheme only when the caret is at its trailing edge.
+// Use source text so masking, shaping ligatures and layout availability cannot
+// change the deletion range.
+func (t *textEditor) imBackspaceStart(start, caret int) int {
+	if start == 0 || start >= caret || caret-start > utf8.UTFMax {
+		return start
+	}
+	last, err := t.model.Slice(TextRange{Start: start, End: caret})
+	if err != nil || utf8.RuneCountInString(last) != 1 {
+		return start
+	}
+
+	// One following rune is enough to check the break at the caret. Grow
+	// the lookbehind only if the sampled prefix can affect segmentation.
+	end := min(t.model.Len(), caret+utf8.UTFMax)
+	for !t.model.IsRuneBoundary(end) {
+		end--
+	}
+	for size := 64; ; size *= 2 {
+		base := max(0, caret-size)
+		for !t.model.IsRuneBoundary(base) {
+			base++
+		}
+		text, err := t.model.Slice(TextRange{Start: base, End: end})
+		if err != nil {
+			return start
+		}
+		known := base == 0
+		g := uniseg.NewGraphemes(text)
+		for g.Next() {
+			a, b := g.Positions()
+			if base+b >= caret {
+				if !known {
+					break
+				}
+				if base+b == caret {
+					return base + a
+				}
+				return start
+			}
+			// A ZWJ or a run of regional indicators may depend on text
+			// preceding the window (UAX #29 GB11–GB13).
+			r, _ := utf8.DecodeLastRuneInString(g.Str())
+			if r != '\u200d' && !unicode.Is(unicode.Regional_Indicator, r) {
+				known = true
+			}
+		}
+	}
+}
+
 // Surrounding deletion may have two disjoint parts. Validate both before
 // changing the model and publish one undo item, preserving the marked span.
 func (t *textEditor) deleteIMSurrounding(req InputMethodDeleteRequest, current func() bool) bool {
 	start, lo, hi, end := req.Before.Start, req.Before.End, req.After.Start, req.After.End
 	p := t.preedit
+	if p == nil && lo == hi && hi == end {
+		start = t.imBackspaceStart(start, lo)
+	}
 	if p != nil {
 		end = p.ModelOffset(end, true)
 		hi = p.ModelOffset(hi, true)
