@@ -10,6 +10,7 @@ import (
 	"github.com/goexlib/mathx"
 	"github.com/golang-gui/goui/core/colors"
 	"github.com/golang-gui/goui/core/geometry"
+	"github.com/golang-gui/goui/core/optional"
 	"github.com/golang-gui/goui/core/signal"
 	"github.com/golang-gui/goui/gui/textedit"
 	"github.com/golang-gui/goui/internal/resource"
