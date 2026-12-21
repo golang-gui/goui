@@ -7,6 +7,9 @@ the project evolves.
 
 ## Core Thesis
 
+GOUI aims to keep the kernel small, give applications room to choose their
+own behavior, and remain maintainable by one person over the long term.
+
 GOUI is built around a clear three-layer architecture:
 
 - platform: low-level platform facts and native integration.
@@ -21,6 +24,69 @@ The design favors clarity over cleverness. GOUI should not force Go to imitate
 GTK, Qt, SwiftUI, Flutter, or the web. It may learn from them, but the final
 shape must fit Go's language model: explicit data flow, simple interfaces,
 ordinary values, and minimal hidden behavior.
+
+## Small Kernel and Orthogonal Composition
+
+As the component library grows, the concepts needed to understand the kernel
+should stay roughly stable. Prefer adding a feature by composing existing
+capabilities. Extend the kernel when a real use case exposes a gap in a shared
+contract. Weigh the benefit against the dependencies, platform work, and
+regression tests that a maintainer will have to carry forward.
+
+### Mechanisms, policies, and components
+
+A **mechanism** provides a general operation, such as propagating an event or
+changing focus. A **policy** decides when and how to use it, such as choosing
+where Tab moves focus. A **component** combines mechanisms and policies to
+deliver a complete interaction. These responsibilities can live in the same
+package or type.
+
+Keep decisions with the object that has the information to make them. For
+example, an editor knows which caret rectangle matters. A policy can decide
+when to bring it into view and when to respect a user's intervening scroll.
+The scrolling container knows which offsets it can reach. Sharing the intent
+to reveal a rectangle lets each part keep its own state and rules.
+
+### Defaults and independent use
+
+Standard components should work with sensible defaults. Give applications a
+way to replace or disable a policy when a concrete workflow requires it.
+Keep reusable capabilities available to custom controls through the same
+public contracts that built-in controls use.
+
+For example, a `ScrollView` supplies standard scroll bars. An application can
+also bind a document overview to one axis through `ScrollClient`. The overview
+requests positions and receives the actual scroll metrics. The view retains
+authority over the offset and the application owns the overview. Disconnecting
+the binding leaves ordinary scrolling intact.
+
+### Choosing an abstraction
+
+Use functions for calculations and plain structs for state with a clear
+owner. Compose them directly. Use a signal for a change that others need to
+observe and a small interface when a consumer needs interchangeable behavior.
+An `EventController` can add an interaction without adding a method to every
+`Widget`. Introduce a coordinator only when several objects need shared
+ordering or lifecycle management and its ownership is clear.
+
+An independent responsibility can fit in a private function. Giving each
+policy a public switch or each responsibility a service adds concepts that
+callers and maintainers have to learn.
+
+### Evaluating complexity
+
+Consider how a feature will change over its lifetime. **Independence** means
+removing it leaves unrelated behavior intact. **Locality** means changing
+its rules touches the objects that own them. **Substitutability** lets a
+custom implementation participate through the documented contract.
+**Composability** lets independently designed features work together without
+special cases for each pairing. For example, a widget can draw with `Painter`
+in local coordinates whether it appears in a scrolling view or a fixed layout.
+
+Finally, consider **cognitive cost**. A developer writing a simple custom
+control should be able to understand its input, painting, and lifetime
+without first learning the protocols of advanced components. File counts,
+line counts, and API counts alone cannot measure that cost.
 
 ## Cross-platform Scope
 
