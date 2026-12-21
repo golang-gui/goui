@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/golang-gui/goui/core/geometry"
@@ -1064,5 +1065,112 @@ func TestIMEFilterRebindsSameEditor(t *testing.T) {
 				t.Fatal("新绑定无法输入", field.Text())
 			}
 		})
+	}
+}
+
+// LatinIME 的普通退格会只请求删除光标前的一个码点。范围已换算成 UTF-8。
+func TestIMEDeleteTrailingGrapheme(t *testing.T) {
+	for _, tc := range []struct{ text, last string }{
+		{"a", "a"}, {"中", "中"}, {"😀", "😀"}, {"e\u0301", "\u0301"},
+		{"👩‍💻", "💻"}, {"👨‍👩‍👧‍👦", "👦"}, {"👍🏽", "🏽"}, {"🇨🇳", "🇳"}, {"1️⃣", "\u20e3"},
+	} {
+		t.Run(tc.text, func(t *testing.T) {
+			text := "A" + tc.text + "B"
+			_, field, c := imeBinding(t, text)
+			end := len(text) - 1
+			field.SetSelection(TextSelection{Anchor: end, Caret: end})
+			var filtered TextRange
+			field.SetInputFilter(func(in textedit.Input) (string, bool) {
+				filtered = in.Range
+				return in.Text, true
+			})
+			if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodDeleteSurrounding, Start: end - len(tc.last), End: end}) {
+				t.Fatal("拒绝退格")
+			}
+			if field.Text() != "AB" || filtered != (TextRange{Start: 1, End: end}) || field.Selection() != (TextSelection{Anchor: 1, Caret: 1}) {
+				t.Fatalf("退格未删除完整字素：文本 %q，过滤范围 %v，选区 %v", field.Text(), filtered, field.Selection())
+			}
+			field.undo(false)
+			if field.Text() != text || field.Selection() != (TextSelection{Anchor: end, Caret: end}) {
+				t.Fatal("一次撤销未恢复字素和选区", field.Text(), field.Selection())
+			}
+		})
+	}
+}
+
+func TestIMEDeleteKeepsExactRanges(t *testing.T) {
+	const text = "e\u0301x"
+	for _, tc := range []struct {
+		name       string
+		selection  TextSelection
+		start, end int
+		want       string
+	}{
+		{"反向选区", TextSelection{Anchor: 4, Caret: 3}, 1, 4, "ex"},
+		{"多个码点", TextSelection{Anchor: 4, Caret: 4}, 1, 4, "e"},
+		{"两侧", TextSelection{Anchor: 3, Caret: 3}, 1, 4, "e"},
+		{"仅后方", TextSelection{Anchor: 1, Caret: 1}, 1, 3, "ex"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, field, c := imeBinding(t, text)
+			field.SetSelection(tc.selection)
+			if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodDeleteSurrounding, Start: tc.start, End: tc.end}) || field.Text() != tc.want {
+				t.Fatalf("意外扩大删除范围，得到 %q，预期 %q", field.Text(), tc.want)
+			}
+		})
+	}
+
+	_, field, c := imeBinding(t, text)
+	if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodMark, Start: 3, End: 4}) ||
+		!c.Apply(platform.InputMethodResult{Kind: platform.InputMethodDeleteSurrounding, Start: 1, End: 4}) ||
+		mustIMText(t, c, 0, 2) != "ex" || mustIMState(t, c).ComposingStart != 1 {
+		t.Fatal("组合期间改变了请求范围或丢失组合")
+	}
+	if field.Text() != "ex" {
+		t.Fatal("原文与投影不同步", field.Text())
+	}
+}
+
+func TestIMEDeleteObscuredGrapheme(t *testing.T) {
+	const text = "A👩‍💻"
+	_, field, c := imeBinding(t, text)
+	field.SetObscured(true)
+	field.SetInputFilter(func(in textedit.Input) (string, bool) {
+		if in.Range != (TextRange{Start: 1, End: len(text)}) {
+			t.Fatal("过滤器收到的源范围错误", in.Range)
+		}
+		return "", false
+	})
+	del := platform.InputMethodResult{Kind: platform.InputMethodDeleteSurrounding, Start: len("A👩‍"), End: len(text)}
+	if c.Apply(del) || field.Text() != text {
+		t.Fatal("拒绝删除后仍修改了密码")
+	}
+	field.SetInputFilter(nil)
+	if !c.Apply(del) || field.Text() != "A" || field.Selection().Caret != 1 {
+		t.Fatal("遮蔽改变了字素删除边界")
+	}
+}
+
+func TestIMEDeleteTextViewLongGrapheme(t *testing.T) {
+	// 字素跨越初始回看区。前面的连续旗帜还要求从正确的区域指示符奇偶位置开始分组。
+	for _, tc := range []struct{ prefix, cluster, last string }{
+		{"a\n" + strings.Repeat("x", 4096), "e" + strings.Repeat("\u0301", 80), "\u0301"},
+		{"a\n" + strings.Repeat("🇨🇳", 20), "🇨🇳", "🇳"},
+		{"a\n" + strings.Repeat("🇨🇳", 20), "🇨", "🇨"},
+		{"a\n", strings.Repeat("👩‍", 12) + "💻", "💻"},
+	} {
+		w, _, _ := imeBinding(t, "")
+		v := NewTextView()
+		end := len(tc.prefix) + len(tc.cluster)
+		v.SetModel(NewTextModel(tc.prefix + tc.cluster + "z"))
+		w.SetWidget(v)
+		if !w.SetFocusedWidget(v) || w.imClient == nil {
+			t.Fatal("未绑定多行编辑器")
+		}
+		v.SetSelection(TextSelection{Anchor: end, Caret: end})
+		if !w.imClient.Apply(platform.InputMethodResult{Kind: platform.InputMethodDeleteSurrounding, Start: end - len(tc.last), End: end}) ||
+			v.Model().Text() != tc.prefix+"z" || v.Selection().Caret != len(tc.prefix) {
+			t.Fatal("跨越回看区的删除边界错误", v.Selection(), len(tc.prefix))
+		}
 	}
 }
