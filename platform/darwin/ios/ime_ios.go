@@ -103,8 +103,8 @@ func (im *inputMethod) activate() error {
 	im.requested = true
 	if !im.view.Valid() {
 		generation, parent := im.generation, h.view
-		state := im.input.State()
-		if im.window != w || im.generation != generation || h.view.ID != parent.ID || !im.requested {
+		state, ok := im.input.State()
+		if !ok || im.window != w || im.generation != generation || h.view.ID != parent.ID || !im.requested {
 			return common.ErrUnavailable
 		}
 		im.view = parent.NewInputView(state.Obscured, state.Multiline)
@@ -180,19 +180,26 @@ func inputOverrides() ui.UITextInputOverride {
 	return ui.UITextInputOverride{
 		State: func(v ID) (s ui.TextState) {
 			withInput(v, func(im *inputMethod) {
-				value := im.input.State()
+				value, ok := im.input.State()
+				if !ok || im.view.ID != v {
+					return
+				}
 				s = ui.TextState{Length: value.Length, Anchor: value.Anchor, Caret: value.Caret, Start: value.ComposingStart, End: value.ComposingEnd, Generation: im.generation}
 			})
 			return
 		},
-		Text: func(v ID, a, b int) (text string) {
-			withInput(v, func(im *inputMethod) { text = im.input.Text(a, b) })
+		Text: func(v ID, a, b int) (text string, ok bool) {
+			withInput(v, func(im *inputMethod) { text, ok = im.input.Text(a, b); ok = ok && im.view.ID == v })
 			return
 		},
 		Insert: func(v ID, text string) {
 			withInput(v, func(im *inputMethod) {
 				kind := common.InputMethodCommit
-				if text == "\n" && !im.input.State().Multiline {
+				state, ok := im.input.State()
+				if !ok || im.view.ID != v {
+					return
+				}
+				if text == "\n" && !state.Multiline {
 					kind = common.InputMethodSubmit
 				}
 				if im.input.Edit(kind, 0, 0, text) && kind == common.InputMethodSubmit && im.view.ID == v {
@@ -207,7 +214,11 @@ func inputOverrides() ui.UITextInputOverride {
 				if client.SelectionRects == nil {
 					return
 				}
-				for _, r := range client.SelectionRects(im.input.Byte(a), im.input.Byte(b)) {
+				start, end, ok := im.input.Range(a, b)
+				if !ok || im.input.Client != client || im.view.ID != v {
+					return
+				}
+				for _, r := range client.SelectionRects(start, end) {
 					rects = append(rects, cg.CGRectMake(float64(r.X)*scale, float64(r.Y)*scale, float64(r.Width)*scale, float64(r.Height)*scale))
 				}
 			})

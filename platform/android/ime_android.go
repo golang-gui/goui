@@ -166,7 +166,10 @@ func (h *nativeApplication) imState(env jni.Env, _ jni.Object, token, id int64) 
 		if im == nil {
 			return
 		}
-		s := im.input.State()
+		s, ok := im.input.State()
+		if !ok || h.currentInput(token, id) != im {
+			return
+		}
 		v := []int32{int32(s.Length), int32(s.Anchor), int32(s.Caret), int32(s.ComposingStart), int32(s.ComposingEnd), 0, 0}
 		if s.Multiline {
 			v[5] = 1
@@ -187,7 +190,9 @@ func (h *nativeApplication) imText(env jni.Env, _ jni.Object, token, id int64, a
 		if im == nil {
 			return
 		}
-		result = env.NewString(im.input.Text(int(a), int(b)))
+		if text, ok := im.input.Text(int(a), int(b)); ok && h.currentInput(token, id) == im {
+			result = env.NewString(text)
+		}
 	})
 	return
 }

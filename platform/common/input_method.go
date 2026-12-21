@@ -18,15 +18,16 @@ type InputMethod interface {
 }
 
 // InputMethodClient describes one focus binding. Apply is required. An editor
-// that supports surrounding text provides State and Text together. Coordinates
+// that supports surrounding text provides State and Text together. Both return
+// false when unavailable, distinct from a valid empty document. Coordinates
 // are window-local DIP. A callback can synchronously replace the binding.
 type InputMethodClient struct {
 	// Apply reports whether the bound editor accepted the operation.
 	Apply func(InputMethodResult) bool
-	State func() InputMethodState
+	State func() (InputMethodState, bool)
 	// Text returns the requested UTF-8 byte interval of the projected text.
 	// An end inside a rune is rounded down. The start must be a boundary.
-	Text       func(start, end int) string
+	Text       func(start, end int) (string, bool)
 	CaretRect  func(offset int) (geometry.Rectangle, bool)
 	PositionAt func(geometry.Point) (int, bool)
 	// SelectionRects returns visible selection fragments in window-local DIP.
