@@ -1397,20 +1397,31 @@ func hasNSTextInputClient(o NSTextInputClientOverride) bool {
 // NSTextInputContext
 
 func initNSTextInputContext() {
+	NSTextInputContextClassId.Class = objc.GetClass("NSTextInputContext")
+	NSTextInputContextSel.CurrentInputContext = objc.RegisterName("currentInputContext")
 	NSTextInputContextSel.HandleEvent = objc.RegisterName("handleEvent:")
 	NSTextInputContextSel.Activate = objc.RegisterName("activate")
 	NSTextInputContextSel.Deactivate = objc.RegisterName("deactivate")
 	NSTextInputContextSel.DiscardMarkedText = objc.RegisterName("discardMarkedText")
 }
 
+var NSTextInputContextClassId NSTextInputContextClass
+
 var NSTextInputContextSel struct {
-	HandleEvent       objc.SEL
-	Activate          objc.SEL
-	Deactivate        objc.SEL
-	DiscardMarkedText objc.SEL
+	CurrentInputContext objc.SEL
+	HandleEvent         objc.SEL
+	Activate            objc.SEL
+	Deactivate          objc.SEL
+	DiscardMarkedText   objc.SEL
 }
 
+type NSTextInputContextClass struct{ NSObjectClass }
 type NSTextInputContext struct{ NSObject }
+
+func (c NSTextInputContextClass) CurrentInputContext() (res NSTextInputContext) {
+	res.ID = c.Send(NSTextInputContextSel.CurrentInputContext)
+	return
+}
 
 // InputContext returns the view's input context, or a zero context (Valid()==false)
 // if the view is not an active text input client.
@@ -1618,6 +1629,7 @@ func initNSWindow() {
 	NSWindowSel.SetRestorable = objc.RegisterName("setRestorable:")
 	NSWindowSel.SetReleasedWhenClosed = objc.RegisterName("setReleasedWhenClosed:")
 	NSWindowSel.BackingScaleFactor = objc.RegisterName("backingScaleFactor")
+	NSWindowSel.FirstResponder = objc.RegisterName("firstResponder")
 	NSWindowSel.MakeFirstResponder = objc.RegisterName("makeFirstResponder:")
 	NSWindowSel.MakeKeyAndOrderFront = objc.RegisterName("makeKeyAndOrderFront:")
 	NSWindowSel.OrderFront = objc.RegisterName("orderFront:")
@@ -1679,6 +1691,7 @@ var (
 		SetHasShadow                      objc.SEL
 		SetBackgroundColor                objc.SEL
 		BackingScaleFactor                objc.SEL
+		FirstResponder                    objc.SEL
 		MakeFirstResponder                objc.SEL
 		MakeKeyAndOrderFront              objc.SEL
 		OrderFront                        objc.SEL
@@ -1844,6 +1857,11 @@ func (w NSWindow) SetBackgroundColor(color NSColor) { w.Send(NSWindowSel.SetBack
 
 func (w NSWindow) BackingScaleFactor() CGFloat {
 	return objc.Send[CGFloat](w.ID, NSWindowSel.BackingScaleFactor)
+}
+
+func (w NSWindow) FirstResponder() (res NSResponder) {
+	res.ID = w.Send(NSWindowSel.FirstResponder)
+	return
 }
 
 func (w NSWindow) MakeFirstResponder(responder NSResponder) bool {

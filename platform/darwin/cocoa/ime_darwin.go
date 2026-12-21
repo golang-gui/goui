@@ -19,8 +19,8 @@ import (
 // protocol methods find this per-window state via windowForView(self).
 type inputMethod struct {
 	window            *Window
-	handler           func(common.InputMethodResult)
-	enabled           bool
+	client            *common.InputMethodClient
+	discarding        bool
 	marked            string             // current preedit
 	caret             geometry.Rectangle // caret rect in window-logical coordinates
 	pending           NSEvent            // key being interpreted, re-emitted from doCommandBySelector
@@ -39,42 +39,32 @@ func newInputMethod(window common.Window) (*inputMethod, error) {
 	return im, nil
 }
 
-func (im *inputMethod) SetEnabled(enabled bool) {
-	if im.enabled == enabled {
-		return
-	}
-	im.enabled = enabled
-	if im.window != nil {
-		if ctx := im.window.view.InputContext(); ctx.Valid() {
-			if enabled {
-				ctx.Activate()
-			} else {
-				ctx.Deactivate()
-			}
-		}
-	}
-	if !enabled {
-		im.discardMarked()
-	}
-}
-
 // SetCaretRect stores logical coordinates so candidate placement can use the
 // current backing scale when AppKit requests it, including after a screen move.
 func (im *inputMethod) SetCaretRect(rect geometry.Rectangle) {
-	if im.window == nil || !im.enabled {
+	if im.window == nil || im.client == nil {
 		return
 	}
 	im.caret = rect
 }
 
 func (im *inputMethod) Reset() {
+	if im.marked == "" || im.client == nil || im.discarding {
+		return
+	}
+	client := im.client
 	im.discardMarked()
+	if im.window != nil && im.client == client {
+		client.Apply(common.InputMethodResult{Kind: common.InputMethodPreedit})
+	}
 }
 
 func (im *inputMethod) Destroy() {
 	if im.window != nil {
 		im.window.im = nil
 		im.window = nil
+		im.client = nil
+		im.marked = ""
 	}
 }
 
@@ -93,23 +83,41 @@ func (im *inputMethod) interpret(view NSView, event NSEvent) {
 	}
 	// A command such as Cmd+S need not be an NSTextInputClient editing
 	// selector. Do not lose it when the input context declines the event.
-	if !handled && !im.pendingDispatched && im.enabled && im.window != nil {
+	if !handled && !im.pendingDispatched && im.client != nil && im.window != nil {
 		im.pendingDispatched = true
 		im.window.emitKey(events.KeyDown, event, event.IsARepeat())
 	}
 }
 
+// Widget focus can change without changing the first responder. On macOS 15
+// Simplified Pinyin can leave the candidate panel open if the mark is discarded
+// before the input session ends. Let AppKit deactivate the active view first.
 func (im *inputMethod) discardMarked() {
-	if im.window != nil {
-		if ctx := im.window.view.InputContext(); ctx.Valid() {
-			ctx.DiscardMarkedText()
-		}
+	w := im.window
+	if w == nil || im.marked == "" || im.discarding {
+		return
 	}
-	if im.marked != "" {
+	ctx := w.view.InputContext()
+	if !ctx.Valid() {
 		im.marked = ""
-		if im.handler != nil {
-			im.handler(common.InputMethodResult{Kind: common.InputMethodPreedit})
-		}
+		return
+	}
+	// Resigning and discarding may synchronously call NSTextInputClient.
+	// Keep the mark queryable until resignation, but reject edits throughout.
+	im.discarding = true
+	defer func() { im.discarding = false }()
+	ctx.Retain()
+	defer ctx.Release()
+	resigned := ctx.ID == NSTextInputContextClassId.CurrentInputContext().ID &&
+		w.window.FirstResponder().ID == w.view.ID && w.window.MakeFirstResponder(NSResponder{})
+	if im.window != w {
+		return
+	}
+	im.marked = ""
+	ctx.DiscardMarkedText()
+	// Never displace a responder installed by a nested callback.
+	if resigned && im.window == w && w.window.FirstResponder().ID == w.window.ID {
+		w.window.MakeFirstResponder(w.view.NSResponder)
 	}
 }
 
@@ -124,42 +132,36 @@ func imForView(self NSView) *inputMethod {
 
 func imInsertText(self NSView, text string, replace NSRange) {
 	im := imForView(self)
-	if im == nil {
+	if im == nil || im.client == nil || im.discarding {
 		return
 	}
 	im.pendingDispatched = true
 	composed := im.marked != ""
 	im.marked = ""
-	if im.handler != nil {
-		im.handler(common.InputMethodResult{Kind: common.InputMethodCommit, Text: text, Composed: composed})
-	}
+	im.client.Apply(common.InputMethodResult{Kind: common.InputMethodCommit, Text: text, Composed: composed})
 }
 
 func imSetMarkedText(self NSView, text string, selected, replace NSRange) {
 	im := imForView(self)
-	if im == nil {
+	if im == nil || im.client == nil || im.discarding {
 		return
 	}
 	im.pendingDispatched = true
 	im.marked = text
-	if im.handler != nil {
-		im.handler(common.InputMethodResult{
-			Kind:  common.InputMethodPreedit,
-			Text:  text,
-			Caret: byteOffsetForUTF16(text, int(selected.Location)),
-		})
-	}
+	im.client.Apply(common.InputMethodResult{
+		Kind:  common.InputMethodPreedit,
+		Text:  text,
+		Caret: byteOffsetForUTF16(text, int(selected.Location)),
+	})
 }
 
 func imUnmarkText(self NSView) {
 	im := imForView(self)
-	if im == nil {
+	if im == nil || im.client == nil || im.discarding {
 		return
 	}
 	im.marked = ""
-	if im.handler != nil {
-		im.handler(common.InputMethodResult{Kind: common.InputMethodPreedit})
-	}
+	im.client.Apply(common.InputMethodResult{Kind: common.InputMethodPreedit})
 }
 
 func imHasMarkedText(self NSView) bool {
@@ -207,7 +209,7 @@ func imCharacterIndexForPoint(self NSView, point NSPoint) uint { return NSNotFou
 
 func imDoCommandBySelector(self NSView, selector SEL) {
 	im := imForView(self)
-	if im == nil || im.window == nil || !im.pendingValid {
+	if im == nil || im.window == nil || im.discarding || !im.pendingValid {
 		return
 	}
 	if im.pendingDispatched {
@@ -248,13 +250,12 @@ func byteOffsetForUTF16(s string, utf16Pos int) int {
 }
 
 func (im *inputMethod) SetClient(client *common.InputMethodClient) {
-	if client == nil {
-		im.handler = nil
-		im.SetEnabled(false)
+	if im.client == client {
 		return
 	}
-	im.handler = func(r common.InputMethodResult) { client.Apply(r) }
-	im.SetEnabled(true)
+	// AppKit manages input context activation through the first responder.
+	im.client = client
+	im.discardMarked()
 }
 
 // This backend consumes key events and the caret directly, without a document mirror.
