@@ -85,6 +85,9 @@ func TestContentBoxEdgesAndNestedGeometry(t *testing.T) {
 			if inner.Rect() != expectedContentArea(a) {
 				t.Fatalf("外层选边 %d：%v", a, inner.Rect())
 			}
+			if outer.ChildrenClipRect() != inner.Rect() || inner.ChildrenClipRect() != leaf.Rect() {
+				t.Fatalf("内外层裁剪未使用各自局部内容区：%v/%v", outer.ChildrenClipRect(), inner.ChildrenClipRect())
+			}
 			if got := leaf.Snapshot().Bounds; got != expectedContentArea(a|b) {
 				t.Fatalf("内外层选边 %d/%d 重复或遗漏退让：%v", a, b, got)
 			}

@@ -2495,6 +2495,43 @@ func TestTextEditorTouchDragSpeed(t *testing.T) {
 	touchInput(t, w, 2, events.PointerCancel, p.X, 202)
 }
 
+func TestTextEditorTouchDragChildrenClip(t *testing.T) {
+	w, _, q := touchEditorFixture(t)
+	v := NewTextView()
+	v.SetModel(NewTextModel(strings.Repeat("row\n", 100)))
+	sv := NewScrollView()
+	sv.SetChild(v)
+	panel := new(testClipPanel)
+	panel.mode = ClipChildren
+	panel.clip = geometry.Rect(0, 0, 200, 140)
+	panel.SetLayoutManager(layout.NewFillLayout())
+	panel.AddChild(sv)
+	w.SetWidget(panel)
+	w.paint()
+	touchInput(t, w, 1, events.PointerDown, 15, 30)
+	touchInput(t, w, 1, events.PointerUp, 15, 30)
+	w.paint()
+	if v.touch == nil || v.touch.caret == nil {
+		t.Fatal("未显示光标手柄")
+	}
+	p := v.touch.caret.popup.bodyInOwner().Center()
+	touchInput(t, w, 2, events.PointerDown, p.X, p.Y)
+	defer touchInput(t, w, 2, events.PointerCancel, p.X, 100)
+	// 同一触点只在收窄祖先裁剪后接近可见下缘，布局和视口没有改变。
+	for _, bottom := range []float32{140, 100} {
+		panel.clip.Height = bottom
+		if err := w.RequestPaint(); err != nil {
+			t.Fatal(err)
+		}
+		touchInput(t, w, 2, events.PointerMove, p.X, 100)
+		q.advance(50 * time.Millisecond)
+		w.paint()
+		if (sv.ScrollY() > 0) != (bottom == 100) {
+			t.Fatalf("祖先裁剪下缘 %g，实际滚动 %g", bottom, sv.ScrollY())
+		}
+	}
+}
+
 func TestTextEditorTouchDragAvailableSpace(t *testing.T) {
 	w, q, _, inner, outer, p := clippedTextDrag(t, 50, 200, 1)
 	w.height = 400

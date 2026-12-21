@@ -16,6 +16,7 @@ import (
 
 // ClipMode selects which paint callbacks are clipped to a widget's allocation.
 // Empty allocations always suppress painting of the entire subtree.
+// ChildrenClipper can further restrict the clip shared by all descendants.
 // The flags are independent and do not affect layout or hit testing.
 type ClipMode uint8
 
@@ -25,6 +26,20 @@ const (
 	ClipChildren ClipMode = 1 << 1 // Restrict all descendant callbacks.
 	ClipAll               = ClipSelf | ClipChildren
 )
+
+// ChildrenClipper optionally narrows the painting area shared by all
+// descendants when ClipMode includes ClipChildren. The widget's own Paint
+// callback is unaffected.
+type ChildrenClipper interface {
+	// ChildrenClipRect returns a rectangle in this widget's local DIP.
+	// It is intersected with the allocation and all inherited clips. Empty
+	// rectangles and non-finite components suppress descendant painting.
+	//
+	// The GUI thread may query it repeatedly outside Paint, even before
+	// StyleChanged. Keep it cheap and side-effect free. If the clip changes
+	// independently of layout, request a repaint from the Root.
+	ChildrenClipRect() geometry.Rectangle
+}
 
 type Widget interface {
 	base() *WidgetBase

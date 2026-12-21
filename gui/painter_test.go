@@ -1527,6 +1527,170 @@ func TestClipModePixels(t *testing.T) {
 	}
 }
 
+type testClipPanel struct {
+	painterTestWidget
+	clip        geometry.Rectangle
+	clipQueries int
+}
+
+func (p *testClipPanel) AddChild(child Widget) { p.WidgetBase.AddChild(p, child) }
+
+func (p *testClipPanel) ChildrenClipRect() geometry.Rectangle {
+	p.clipQueries++
+	return p.clip
+}
+
+func TestChildrenClipperModes(t *testing.T) {
+	bounds := geometry.Rect(0, 0, 80, 60)
+	root := newPainterTestWidget(nil)
+	root.mode = ClipChildren
+	root.Arrange(bounds)
+	target := geometry.Rect(0, 0, 100, 100)
+	allocated := geometry.Rect(10, 20, 40, 30)
+	local := geometry.Rect(2.25, 3.5, 25, 15)
+	inset := geometry.Rect(12.25, 23.5, 25, 15)
+	panel := new(testClipPanel)
+	root.AddChild(panel)
+	panel.Arrange(allocated)
+	panel.paint = func(p Painter) {
+		p.FillRect(local, graphics.RGB(255, 0, 0))
+		p.SetClipRect(geometry.Rect(0, 0, 1, 1))
+	}
+	for range 2 {
+		child := newPainterTestWidget(func(p Painter) {
+			p.SetClipRect(geometry.Rect(-100, -100, 300, 300))
+			p.FillRect(geometry.Rectangle{Size: allocated.Size}, graphics.RGB(0, 0, 255))
+		})
+		child.Arrange(geometry.Rect(0, 0, 40, 30))
+		panel.AddChild(child)
+	}
+	for _, tc := range []struct {
+		mode                 ClipMode
+		rect, self, children geometry.Rectangle
+		queries              int
+	}{
+		{ClipNone, local, bounds, bounds, 0},
+		{ClipSelf, local, allocated, bounds, 0},
+		{ClipChildren, local, bounds, inset, 1},
+		{ClipAll, local, allocated, inset, 1},
+		{ClipAll, geometry.Rect(-10, -10, 80, 60), allocated, allocated, 1},
+		{ClipChildren, geometry.Rect(-5, 2, 10, 40), bounds, geometry.Rect(10, 22, 5, 28), 1},
+	} {
+		panel.mode, panel.clip, panel.clipQueries = tc.mode, tc.rect, 0
+		backend := new(recordingPainterBackend)
+		paintWidget(root, newPainter(backend, target))
+		fills := backend.fills
+		if panel.clipQueries != tc.queries || len(fills) != 3 || fills[0].clip != tc.self ||
+			fills[1].clip != tc.children || fills[2].clip != tc.children {
+			t.Fatalf("模式 %v，局部裁剪 %v：查询 %d 次，绘制 %v", tc.mode, tc.rect, panel.clipQueries, fills)
+		}
+	}
+	nan, inf := float32(math.NaN()), float32(math.Inf(1))
+	panel.mode = ClipChildren
+	for _, r := range []geometry.Rectangle{
+		{}, geometry.Rect(0, 0, -1, 12), geometry.Rect(40, 0, 10, 30),
+		geometry.Rect(nan, 0, 8, 8), geometry.Rect(0, -inf, 8, 8),
+		geometry.Rect(0, 0, inf, 8), geometry.Rect(0, 0, 8, nan),
+	} {
+		panel.clip = r
+		backend := new(recordingPainterBackend)
+		paintWidget(root, newPainter(backend, target))
+		if len(backend.fills) != 1 || backend.fills[0].clip != bounds {
+			t.Fatalf("空或非法裁剪 %v 应只绘制父控件，实际 %v", r, backend.fills)
+		}
+	}
+}
+
+func TestChildrenClipperNestedDrawing(t *testing.T) {
+	out := new(transparentFrame)
+	backend, err := software.NewPainter(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Destroy()
+	w := testWindowWithSurface(&window{surfaceBase: surfaceBase{rootBase: rootBase{
+		width: 64, height: 48, pixelWidth: 128, pixelHeight: 96, transparent: true, painter: backend,
+	}}})
+	outer, inner := new(testClipPanel), new(testClipPanel)
+	outer.mode, inner.mode = ClipChildren, ClipAll
+	outer.clip = geometry.Rect(12, 0, 30, 48)
+	inner.clip = geometry.Rect(2, 4, 32, 16)
+	zoom := NewZoom()
+	zoom.SetScale(1.5)
+	zoom.SetChild(inner)
+	outer.AddChild(zoom)
+	child := newPainterTestWidget(func(p Painter) {
+		p.SetClipRect(geometry.Rect(-100, -100, 200, 200))
+		p.FillRect(geometry.Rect(0, 0, 40, 24), graphics.RGBA(0, 0, 255, 128))
+	})
+	inner.AddChild(child)
+	w.SetWidget(outer)
+	defer w.SetWidget(nil)
+	outer.Arrange(geometry.Rect(0, 0, 64, 48))
+	zoom.Arrange(geometry.Rect(2, 4, 60, 36))
+	child.Arrange(geometry.Rect(0, 0, 40, 24))
+	original := child.Snapshot().Bounds
+	// 内层经 Zoom 映射到 [5,53)×[10,34)，再由外层限制横向范围。
+	// 在各边内外的整数像素中心检查预乘 sRGB RGBA8，无抗锯齿误差。
+	blue := color.RGBA{B: 128, A: 128}
+	clear := color.RGBA{}
+	check := func(img image.Image, x, y int, want color.RGBA) {
+		t.Helper()
+		if got := color.RGBAModel.Convert(img.At(x, y)); got != want {
+			t.Fatalf("像素 (%d,%d)=%v，期望 %v", x, y, got, want)
+		}
+	}
+	w.drawFrame(outer, style.Style{})
+	for _, xy := range [][2]int{{24, 20}, {83, 67}} {
+		check(out.image, xy[0], xy[1], blue)
+	}
+	for _, xy := range [][2]int{{23, 40}, {84, 40}, {40, 19}, {40, 68}} {
+		check(out.image, xy[0], xy[1], clear)
+	}
+	if !IsDrawable(child) || testing.AllocsPerRun(100, func() { _ = IsDrawable(child) }) != 0 {
+		t.Fatal("祖先裁剪下可绘制性错误或查询发生堆分配")
+	}
+	// 两个边界映射到同一物理像素，但逻辑上仍有间隙。
+	outer.clip = geometry.Rect(0, 0, 5.125, 48)
+	inner.clip = geometry.Rect(2.25, 4, 32, 16)
+	w.layoutDirty, w.paintDirty = false, false
+	if err := outer.Root().RequestPaint(); err != nil || !w.paintDirty || w.layoutDirty {
+		t.Fatalf("仅改变裁剪时应无需布局即可重绘：%v", err)
+	}
+	w.drawFrame(outer, style.Style{})
+	if IsDrawable(child) || child.paints != 1 || !child.Snapshot().Visible || child.Snapshot().Bounds != original {
+		t.Fatal("裁空后仍绘制或改变了子项语义")
+	}
+	if Pick(outer, geometry.Point{X: 20, Y: 20}) != child {
+		t.Fatal("绘制裁剪改变了普通命中范围")
+	}
+	check(out.image, 40, 40, clear)
+	w.paintDirty = false
+	child.RequestPaint()
+	if w.paintDirty {
+		t.Fatal("稳定裁空的后代不应请求重绘")
+	}
+	// 独立渲染内层时忽略外层和祖先 Zoom，但保留内层对后代的裁剪。
+	img, err := RenderWidget(inner, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(img, 1, 10, clear)
+	check(img, 10, 10, blue)
+	if IsDrawable(child) {
+		t.Fatal("离屏绘制改变了屏幕可绘制性")
+	}
+	outer.clip = geometry.Rect(0, 0, 64, 48)
+	if err := outer.Root().RequestPaint(); err != nil {
+		t.Fatal(err)
+	}
+	w.drawFrame(outer, style.Style{})
+	check(out.image, 40, 40, blue)
+	if !IsDrawable(child) || child.Snapshot().Bounds != original {
+		t.Fatal("恢复裁剪失败或改变了布局")
+	}
+}
+
 func TestClipModeEmptyAllocationSkipsSubtree(t *testing.T) {
 	w := testWindowWithSurface(&window{surfaceBase: surfaceBase{rootBase: rootBase{width: 40, height: 40, painter: new(recordingPainterBackend)}}})
 	root := new(painterTestContainer)

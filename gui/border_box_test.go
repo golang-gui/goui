@@ -260,6 +260,10 @@ func TestBorderBoxStyledSoftwareClip(t *testing.T) {
 		}
 		b := NewBorderBox()
 		b.SetStyleName("frame")
+		var clipper ChildrenClipper = b
+		if clipper.ChildrenClipRect() != (geometry.Rectangle{}) {
+			t.Fatal("未设置内容时应返回空裁剪")
+		}
 		child := newPainterTestWidget(func(p Painter) {
 			p.SetClipRect(geometry.Rect(-100, -100, 400, 400))
 			p.SetTransform(geometry.Translate(-20, -20))
@@ -269,6 +273,9 @@ func TestBorderBoxStyledSoftwareClip(t *testing.T) {
 		b.Arrange(geometry.Rect(0, 0, 80, 60))
 		if b.contentInset() < 8 {
 			t.Fatal("rounded safety inset not applied")
+		}
+		if got := clipper.ChildrenClipRect(); got != child.Rect() {
+			t.Fatalf("外框裁剪 %v 与实际内容分配 %v 不符", got, child.Rect())
 		}
 		p.Begin(80*scale, 60*scale, scale)
 		p.Clear(Color{})
