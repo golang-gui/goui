@@ -355,3 +355,7 @@ Android/iOS 通过 platform.NewPlatform 进入，原有 surface/text 验收例�
 转交验证消息；正式队列的覆盖仍由包内测试和 surface/paint 例程保留。
 当前入口、默认后端、前台 GPU 许可及最新验收见
 [DesignMobilePlatform 第 11 节](DesignMobilePlatform.md#11-正式平台工厂与共享实现收敛2026-11-05)。
+
+## 设备生命周期待验收
+
+- [ ] 在 iOS 真机核对 Scene 断开与重连、多 Scene 和最低支持版本。在 Android 上覆盖多 Activity、更多系统版本与后台恢复。模拟器结果不扩大真机支持范围。

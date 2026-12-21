@@ -3,7 +3,7 @@
 状态：三平台代码已接入；Linux/X11 的核心桌面场景已验收，Windows/macOS 仅完成无头测试与交叉编译，真实桌面互操作待验收。
 用户确认 RenderWidget 已验证。位图导出契约见 [RenderWidget](DesignRenderWidget.md)。
 源端发起已接入 [GUI 手势竞争](DesignGesture.md)；目标端 Offer 协商保持独立。
-功能进度和验收结果分别记录在 Plan / Roadmap。
+本文维护功能进度和待验收项，执行结果随对应 PR 记录。
 2026-10-04：补充独立 DragMotionEventController 及 ScrollView 边缘自动滚动，
 Window/Popover 复用 rootBase；不读取数据或替应用决定放下策略。此切片已实现，
 三平台核心窗口验证及未覆盖组合见 [交互扩展设计](DesignInteractionExtensions.md)。
@@ -12,7 +12,7 @@ Window/Popover 复用 rootBase；不读取数据或替应用决定放下策略�
 按需补充；DropEvent 更名为 DropRequest。ID 查询预览路径已加入窗口用例，
 真实桌面验收另行记录。
 2026-11-13：§9.3 明确虚拟化内容的源归属：稳定视图持有DragSource，Prepare解析节点，
-数据／会话不依赖行Widget；自动滚动回收与真正卸载的验收分别记录在Plan。
+数据／会话不依赖行Widget；自动滚动回收与真正卸载的验收分别随 PR 记录。
 
 ## 1. 目标与取舍
 
@@ -232,7 +232,7 @@ OLE／AppKit会话启动等真正使拖放无法继续的错误仍返回，不�
 仓库之外。脚本通过Go overlay精确替换预览构造步骤，可注入X11 create／draw、
 Windows bitmap／helper／partial、macOS
 image／encode，以及用于反证的X11 session错误。overlay只用于测试构建，无生产
-故障开关；--source可加载旧实现作为负对照。待补的外部互操作验收见[Plan](Plan.md#文本剪贴板与拖放)。
+故障开关；--source可加载旧实现作为负对照。待补的外部互操作验收见[外部互操作](#外部互操作待验收)。
 
 ```go
 source := gui.NewDragSource()
@@ -664,7 +664,7 @@ GTK4 [DragSource::prepare文档](https://docs.gtk.org/gtk4/signal.DragSource.pre
 
 独立回归为`tests/window/widgets/tree_drag_lifetime`：正常模式必须在自动滚动中确认
 原行壳已复用后仍能Drop；`-row-source`是行源用法负对照，回收时应取消并退出1。
-历史验证范围通过对应修复的 PR 与 Git 历史查询；待补验收见[Plan](Plan.md#文本剪贴板与拖放)。
+历史验证范围通过对应修复的 PR 与 Git 历史查询；待补验收见[外部互操作](#外部互操作待验收)。
 
 ## 10. UI 与语义快照
 
@@ -840,3 +840,8 @@ Windows 10 amd64 远端仅做 OLE 数据对象、文件/URL、拖拽图像和 CO
 无头测试。两者的真实 Explorer/Finder 互操作、窗口销毁竞态和 HiDPI 尚未验收，
 不能因编译和无头测试通过就标记 P0/P1 全部完成。
 因此 P0 尚未完成，不能以新契约或编译通过代替桌面互操作验收。
+
+## 外部互操作待验收
+
+- [ ] 核对原生文件、文本、URL 和 MIME 在 Explorer／Finder 中的双向交互、动作协商、会话取消和销毁竞态。在 Linux 补验外部大文本反向 INCR。
+- [ ] 覆盖虚拟行回收、[标签跨窗口移交](DesignTabTransfer.md)和预览失败后的继续拖动。已有内部路径的测试不能证明与外部应用互通。

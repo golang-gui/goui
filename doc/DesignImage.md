@@ -190,4 +190,4 @@ NanoVG 依据为当前 nanovgo v0.0.10 的 `Context.UpdateImage`／`renderUpdate
 及 EndFrame 批提交：帧内沿用当前 context，只有帧外更新自行绑定与解除。
 
 新增独立窗口入口 `tests/window/graphics/image_update`；本机、Windows、macOS 的
-实际后端、缩放与原生运行结果随对应修复记录；当前绘制验收缺口见 [Plan](Plan.md#窗口浮层与绘制)。
+实际后端、缩放与原生运行结果随对应修复记录；当前绘制验收缺口见 [原生绘制](DesignGraphicsClipping.md#原生绘制待验收)。

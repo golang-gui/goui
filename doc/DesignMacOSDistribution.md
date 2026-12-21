@@ -104,3 +104,7 @@ Apple 签名和当前 cdhash。未知版本、错误目标、损坏或非 Apple 
 - [rcodesign 0.29.0](https://gregoryszorc.com/docs/apple-codesign/stable/)：跨平台实现参考，不引入 Rust 工具依赖，也不据此承诺完整复刻 Apple 工具。
 - [Wails v3.1.0 internal/notaryticket](https://github.com/wailsapp/wails/tree/v3.1.0/v3/internal/notaryticket)：s8ch/v1、g8tk/v2 的字段与 ECDSA 签名范围参考；GOUI 独立校验 Apple 证书角色、链和当前代码摘要。
 - [AWS Smithy Go v1.22.2 路径编码](https://github.com/aws/smithy-go/blob/v1.22.2/encoding/httpbinding/path_replace.go)：复用 SDK 的 UTF-8 百分号编码；测试以明确 URI 字面量和独立 SigV4 验算验证请求与签名一致。
+
+## 跨平台组包待验收
+
+- [ ] 在 Windows 原生 NTFS 上使用独立 `.p12`／`.p8`，完成 macOS 组包、签名、公证与归档全流程。Linux 和 macOS 已有独立文件验收，Windows 目标编译不代替原生执行。

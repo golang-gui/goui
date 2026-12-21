@@ -149,7 +149,7 @@ libadwaita 将菜单模型放在 TabView 并非 GOUI 必须遵循的归属：GOU
 
 验证入口仍为 `tests/window/widgets/tabs`，增加中文操作步骤；包内覆盖信号顺序／取消／
 模型复用、多个 TabBar 共享 TabView 的菜单隔离、未选中标签和关闭按钮右键、空白、滚动坐标、焦点菜单、移交／卸载重入、
-UI builder 更新／省略／断开及错误反馈。运行结果与平台缺口记录在 Plan/Roadmap。
+UI builder 更新／省略／断开及错误反馈。运行结果随 PR 记录，平台缺口留在本文。
 
 TabBar 是一行水平标签。标准标签包含可选 16 DIP 图标、标题、可选
 24 DIP 关闭按钮；最小高度 32 DIP。标题先按实际字体测量，水平方向留白
@@ -361,3 +361,9 @@ HeaderBar 和缩放验收见 `tests/window/widgets/tabs` 的入口注释。执�
 实现参考：Qt 6.8.0 的 [QTabBar](https://github.com/qt/qtbase/blob/v6.8.0/src/widgets/widgets/qtabbar.cpp#L1951)
 包含拖动跟随、相邻标签滑动和释放归位处理。GOUI 采用这一交互方式，但使用
 原 Widget 的位置与绘制顺序，并保留释放时一次提交的页面模型契约。
+
+## 焦点与测量待复核
+
+- [ ] 在 `tests/window/widgets/tabs` 复核未溢出时零宽 `tab-scroll-button` 进入 Tab 顺序的问题。检查焦点准入，保留正常关闭按钮的键盘操作。
+- [ ] 在 Windows 复查旧版测量失败 `removing close retained stale reserved width`。运行
+  `go test ./tests/integration/typography -run '^TestTabLabelRetainsRealLineHeight$/^14$' -count=1`，核对移除关闭按钮后保留宽度与行高。

@@ -154,7 +154,7 @@ UI 仅把 NoKeepRunning 值交给 GUI，复用已有窗口身份与创建期选�
 [GTK 4.24 Application.add_window](https://docs.gtk.org/gtk4/method.Application.add_window.html)
 以应用关联的窗口维持运行。GOUI 采用独立的保活参与开关，保留应用对所有窗口的所有权，
 不通过撤销应用关联改变资源或命令范围，也不引入 Qt 的可见窗口计数规则。
-这些是设计参考，不代替 GOUI 的实际验证；待处理缺口见 [Plan](Plan.md)。
+这些是设计参考，不代替 GOUI 的实际验证。
 
 ### 3.6 UI 宿主绘制回调的退出边界
 

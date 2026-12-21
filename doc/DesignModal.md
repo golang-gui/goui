@@ -2,7 +2,7 @@
 
 > 状态（2026-10-30）：通用 ModalScope、OverlayItem.Modal、Dialog、Toast 及其声明绑定已实现。
 > 本机 X11 与 Windows Direct2D 验收通过；macOS 仅交叉编译，按用户要求跳过真机。
-> 采用普通 Overlay 组合，不增加 HostOverlay。待补的设备交互验收见 [Plan](Plan.md#触摸与滚动)。
+> 采用普通 Overlay 组合，不增加 HostOverlay。待补的设备交互验收见 [实体触屏](DesignTouchInput.md#实体触屏待验收)。
 
 ## 1. 分层和边界
 

@@ -104,4 +104,4 @@ RenderWidget 不发出 Root.Frame／AfterPaint，也不改变屏幕根裁剪缓�
 - 运行 go test ./...、相关 race／vet、Windows amd64／macOS arm64 交叉构建；
   本机独立 X11 的 Software／OpenGL 1x／2x 验证。跨平台编译不等于原生验收。
 
-实际结果记录到 Plan，按通用内核和视觉动画／Demo 接入拆分提交。
+实际结果随 PR 记录，按通用内核和视觉动画／Demo 接入拆分提交。

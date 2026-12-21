@@ -744,7 +744,7 @@ outline-horizontal/vertical。普通网格可再开启两个内部Part，不必�
 各后端像素一致。GTK **4.18.6** [Default主题非overlay滚动条与junction](https://github.com/GNOME/gtk/blob/4.18.6/gtk/theme/Default/_common.scss#L2387)
 提供槽边和交汇角衔接的源码参考。GOUI采用职责分离与明确线带，紧包围包络是本库
 按已确认需求作出的选择，不复制Qt样式提示、GTK CSS或overlay机制。上述为源码
-证据；本库像素与原生交互结果随对应变更记录，待补验收见[Plan](Plan.md#窗口浮层与绘制)。
+证据；本库像素与原生交互结果随对应变更记录，待补验收见[原生绘制](DesignGraphicsClipping.md#原生绘制待验收)。
 
 2026-11-12滚动槽整合：TableView显式将内置ScrollView的StyleName设为自己的
 有效样式名（未指定时为table-view），ScrollView继续将该名交给两条ScrollBar。
@@ -814,7 +814,7 @@ Basic/Modern显式提供top/left的中性网格色，默认宽度0，保持主�
 收缩/恢复、两个Name的独立表头Part、完整单元格边缘、小数视口End定位及重建。
 `tests/window/widgets/table -appearance=grid -rows=3`继续展示可编辑单元格、排序、
 条纹及显隐；`-rows=0`检查空表，`-gui`切换命令式入口。操作说明与明确断言在
-各程序入口；实际OS/后端/缩放与原有失败随对应变更记录，待补验收见[Plan](Plan.md#窗口浮层与绘制)。
+各程序入口；实际OS/后端/缩放与原有失败随对应变更记录，待补验收见[原生绘制](DesignGraphicsClipping.md#原生绘制待验收)。
 
 ```go
 style.Name("table-view").BackgroundColor(background).BorderColor(border).BorderWidth(1)
@@ -993,7 +993,7 @@ Snapshot 明确断言真实逻辑数量、模型身份、Current／Selection，�
 PNG 产物，本轮未迁移这些测试。条件跳过不算作相应桌面场景通过。
 
 待验收：Windows Direct2D／OpenGL／Software、macOS OpenGL 的原生操作，
-以及 2x 的完整菜单／拖宽交互。当前待补验收见 [Plan](Plan.md#窗口浮层与绘制)。
+以及 2x 的完整菜单／拖宽交互。当前待补验收见 [原生绘制](DesignGraphicsClipping.md#原生绘制待验收)。
 
 ## 14. 边框与背景补充验证（2026-10-05）
 

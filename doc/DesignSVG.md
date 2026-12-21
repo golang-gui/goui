@@ -90,7 +90,7 @@ SVG 仍先输出 CPU 位图，再按普通图片接入三个绘制后端，不�
 本机独立 X11 会话运行 tests/window/ui/svgicon：Software/OpenGL 的 1x/2x，
 检查 Brain/People/Dev tool、亮暗/主题/尺寸、资源替换、多窗口共享及新增兼容性行。
 真实操作经过正常平台事件；不以 DevServer 或仅打开窗口代替操作验收。
-执行全仓 go test、相关 race/fuzz、Windows amd64/macOS arm64 编译；实际结果另记 Plan。
+执行全仓 go test、相关 race/fuzz、Windows amd64/macOS arm64 编译；实际结果随 PR 记录。
 
 ### v0.1.0 接入验收（2026-10-29）
 

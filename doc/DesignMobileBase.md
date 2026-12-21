@@ -242,3 +242,8 @@ Go1.25既有134项、新版本130项与失败注入覆盖不变。Go1.24 的普�
   native App各137pass/1原skip，0失败；包含133项官方选择集、文件、HTTPS/
   证书信任、localhost DNS和GC，GLES FBO在1x/2x检查颜色、clip和Transform。
   这四次运行均使用本轮Go1.24.13产物；验收后清理专属AVD进程和Simulator。
+
+## 工具链与分发待复核
+
+- [ ] 在 Windows 上运行 `go test ./platform/mobile/base -run '^TestDriverToolchainInsideModuleCache$' -count=1`，复核旧版移动 driver 在模块缓存内无法确定 GOROOT 的失败。
+- [ ] 逐项核对 SDK 派生输入的再分发许可、组件公开分发条件和新 Go 版本对应的基座。已有目标构建结果不覆盖这些项目。

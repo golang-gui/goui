@@ -162,3 +162,8 @@ desktop 的 Icon、StartupWMClass 使用 ID，Exec 指向 /usr/bin/executable。
 - [Apple CFBundleVersion](https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html)、[ICO 的 256 尺寸表示](https://learn.microsoft.com/en-us/windows/win32/menurc/iconresdir)。
 
 以上是格式/API 参考；本工具是否满足具体桌面显示由原生验收确认，不推断所有桌面一致。
+
+## 启动器待验收
+
+- [ ] 按当前打包格式和应用入口验证 Linux 启动器安装集成及真实外部打开行为。范围不含 DEB／RPM、提权或自动安装。
+- 正式签名与设备验证分别见 [macOS 分发](DesignMacOSDistribution.md#跨平台组包待验收)和[移动构建](DesignMobileBuild.md#签名与设备待验收)。

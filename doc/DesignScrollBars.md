@@ -3,7 +3,7 @@
 > 状态：2026-11-19 首批 A 已交付 ScrollBarOptions、TableView 转发和边框适配。
 > 2026-11-21 补充外部 GUI 绑定、PageSize 与 TableView；2026-11-22 声明式入口
 > 收敛为 Target／ScrollBar，GUI 协议命名为 ScrollClient／BindScroll。
-> 下文维护完整契约，历史验证随对应变更记录，当前待办见 [Plan](Plan.md)。
+> 下文维护完整契约，历史验证随对应变更记录，当前待办见 [滚动设备](DesignScrolling.md#滚动设备待验收)。
 > 2026-12-03：输入适配、小数位置、可选步进平滑呈现和直接触摸惯性已实现，见
 > [DesignScrolling](DesignScrolling.md)。逻辑位置不再按整数 DIP 量化。
 

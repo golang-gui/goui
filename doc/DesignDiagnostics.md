@@ -204,7 +204,7 @@ JSON 的 Widget 字段使用 measureCalls／paintCalls／offscreenPaintCalls／s
 - `tests/window/gui/diagnostics` 通过公开 API 验证主窗口／Popover、离屏、资源、空闲与停止。
   默认自动检查并退出；`-auto=false` 用于手工及 HTTP 协议检查，操作说明见程序入口。
 - 同环境前后基准比较关闭状态及可选详细计数，检查分配；不外推应用实际 FPS。
-- 完整测试、相关 race／vet、受影响目标编译及本机／远端验证；实际结果记录在 Plan。
+- 完整测试、相关 race／vet、受影响目标编译及本机／远端验证；实际结果随 PR 记录。
 
 本切片不含 UI Build 追踪、逐 Widget 资源归因和 GPU 计时，不以桌面启动或交叉编译
 代替实际操作验收。后续缓存优化必须基于同环境、同工作量的测量证据。

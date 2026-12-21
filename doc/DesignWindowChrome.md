@@ -326,7 +326,7 @@ geometry changes, callback requests and destruction. The pixel_snap -peer
 window example documents repeated fast activation drags and the existing
 double-click/resize/button checks. Windows uses native WM_NCHITTEST; macOS
 also uses the GUI fallback, so its native timing remains a separate validation
-item. Measured results accompany the change; remaining native checks are tracked in [Plan](Plan.md#窗口浮层与绘制).
+item. Measured results accompany the change; see [pending native checks](#pending-native-checks).
 
 #### Completed chrome geometry and pending content layout (2026-11-12)
 
@@ -368,7 +368,7 @@ real invalidation. `tests/window/gui/chrome_layout` keeps the body pending on
 every Arrange and asserts actual window movement, unchanged tab selection,
 ordinary button delivery and semantic snapshots. Old code fails HeaderBar and
 TabBar blank-space drags on X11; measured backend/platform results and remaining
-coverage accompany the change; pending checks are tracked in [Plan](Plan.md#窗口浮层与绘制).
+coverage accompany the change; see [pending native checks](#pending-native-checks).
 
 #### X11 focus during native move/resize (2026-11-11)
 
@@ -735,8 +735,7 @@ existing style and top inset are unchanged and are not revalidated by this resul
 sends WM_NCPAINT through the normal window procedure and asserts exact opaque RGB
 at three top-client pixels. It fails on the old style. GetPixel observes the
 window DC, not scanout; this deterministic regression complements actual animated
-dragging, native shadow, Snap and caption-button acceptance. See Plan for the
-validation scope and remaining gaps.
+dragging, native shadow, Snap and caption-button acceptance. See [pending native checks](#pending-native-checks).
 
 #### 本轮验证（2026-10-12）
 
@@ -985,3 +984,8 @@ Normal 状态作回归断言。Native/Integrated zoom 的契约没有改变。
 - [Electron custom title bars and controls overlay](https://www.electronjs.org/docs/latest/tutorial/custom-title-bar)
 - [Electron Windows caption button source](https://github.com/electron/electron/blob/main/shell/browser/ui/views/win_caption_button.cc)
 - [Electron macOS native-button positioning](https://github.com/electron/electron/blob/main/shell/browser/ui/cocoa/window_buttons_proxy.mm)
+
+## Pending native checks
+
+- [ ] Verify Windows 11 frame, title and buttons under combinations of system and application appearance. Check macOS dark appearance and button placement after theme changes. Observe the rendered result independently of request acceptance.
+- [ ] Exercise fullscreen transitions, restoration and button avoidance across displays with different DPI settings. See [popover placement](DesignSharedPopover.md#多屏呈现待验收) for the separate popup cases.

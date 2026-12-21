@@ -281,3 +281,7 @@ PointerDown/Up 打开菜单，不把三层一致当作唯一证据。运行期�
 
 后续独立处理：X11 桌面 Window.Visible 事实同步、Tooltip/DropDown 的不透明降级
 缺口、运行期透明资源重建。它们不在本次 Settings 迁移内。
+
+## 合成能力变化待复核
+
+- [ ] 在 X11 合成能力运行中改变时，核对 Visible 观察值、Tooltip 与 DropDown 的不透明降级及表面重建。需分别确认可见性、输入和资源释放，不能只验证创建时的能力判断。

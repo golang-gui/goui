@@ -8,7 +8,7 @@
 
 关联：[手势竞争](DesignGesture.md)、[输入回调](DesignInputCallbacks.md)、
 [呈现宿主](DesignPresentationHosts.md)、[移动平台复核](PlanMobileAPI.md)、
-[IME](DesignIME.md)。待补的设备验收见 [Plan](Plan.md#触摸与滚动)，历史验证随对应变更记录。
+[IME](DesignIME.md)。待补的设备验收见 [实体触屏](#实体触屏待验收)，历史验证随对应变更记录。
 
 触摸友好控件构造入口的候选方向另见 [讨论记录](DesignTouchWidgets.md)，
 尚未决定新增包、预设值或移动可用性承诺；它不改变本文已实现的输入契约。
@@ -259,7 +259,7 @@ Scale 为增量倍率，Rotation 为顺时针增量角度（度），Delta 为�
 [WM_GESTURE](https://learn.microsoft.com/en-us/windows/win32/wintouch/windows-touch-gestures-overview)、
 [XInput2](https://gitlab.freedesktop.org/xorg/proto/xorgproto/-/raw/master/specs/XI2proto.txt)、
 [AppKit TN3212（2026-06-08）](https://developer.apple.com/documentation/technotes/tn3212-adopting-gesture-recognizers-for-sidecar-touch-support)。
-以上是文档契约，运行结果单独记录在 Plan。
+以上是文档契约，运行结果随 PR 记录。
 
 ### 采样与联合认领
 
@@ -304,3 +304,8 @@ Operations、MinTouches 和四种生命周期回调。只替换回调保留同�
 [GtkGesture](https://github.com/GNOME/gtk/blob/4.24.1/gtk/gtkgesture.c)
 使用多接触集合与手势分组。GOUI 采用统一的变换识别器和小的联合认领协议，
 不要求应用为常见的缩放+旋转额外创建公开 GestureGroup。
+
+## 实体触屏待验收
+
+- [ ] 用普通按钮、滚动容器和模态 Dialog 验证快速滑动不误按、按住后滑动取消、短轻点可见反馈且只点击一次。覆盖焦点变化、控件卸载和新接触接管。见[按压反馈](DesignGesture.md#9-触摸竞争期间的按压反馈)。
+- [ ] 在 Android 和 iOS 真机验证多指缩放、旋转和屏幕旋转中持续触摸。桌面直接触屏与触控板分开验收；合成输入只能验证相应分发路径。滚动手感见[滚动设备验收](DesignScrolling.md#滚动设备待验收)。

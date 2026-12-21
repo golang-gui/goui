@@ -2,7 +2,7 @@
 
 状态：共享边界、原生主线程、GUI/UI Surface、基础原生触摸与 GUI 手势已接入；
 移动 Settings 和默认 GPU 选择亦已实现。当前继续资源失败路径、原生 IME、安全区域
-与真机闭环，待办集中见 [Plan](Plan.md)。具体宿主方案见
+与真机闭环，见[跨层验收](#移动应用跨层验收)。具体宿主方案见
 [呈现宿主与窗口管理](DesignPresentationHosts.md)。下方带日期的阶段记录保留当时
 证据与实施顺序，不把早期“先平台再 GUI”的未完成描述当作当前状态；模拟器与
 构建通过仍不是完整移动应用可交付的声明。
@@ -475,7 +475,7 @@ Context.Destroy 不关闭已有 Layout 的字体设施。只更新所需 Android
 沿用 Settings.Language/ColorScheme，接入 Android 系统 Resources、API33+ 应用语言
 服务与 iOS Foundation/Screen traits。GUI/UI 沿用激活时首份快照、两秒轮询、单一
 Changed 和自动重建；没有增加设置事件、通知接口或协调层特例。设计与资源归属见
-[移动 Settings](DesignMobileSettings.md)，当前未完成验收见[Plan](Plan.md#移动绘制生命周期与设置)。
+[移动 Settings](DesignMobileSettings.md)，后续工作见[跨层验收](#移动应用跨层验收)。
 后续同批补充 Android 当前 Activity 原生普通文本字体/字号与 iOS 推荐正文字体/字号，
 仍复用同一快照和更新契约。强调色及系统版本、网络、方向查询继续暂缓；不据此宣称
 完整移动支持。
@@ -487,3 +487,8 @@ Android 和 iOS 共用应用级 [Clipboard](Clipboard.md)。编辑器可以通�
 [文本编辑](DesignTextEditing.md)。真机复核应分别覆盖跨应用粘贴、授权拒绝、
 切换编辑目标、宿主重建和原生菜单关闭。Android 通过只读 ContentProvider 共享首项的多种 MIME 表示。
 真机复核还需覆盖发送进程被回收后的读取、URI 授权与撤销、缓存过期、慢速数据源和大数据写入时的交互响应。
+
+## 移动应用跨层验收
+
+- [ ] 用小型真实应用验证桌面和移动分别组织入口与视图、共享状态和组件的完整使用流程。构建成功或单个触摸场景不足以扩大支持承诺。
+- 系统宿主的[生命周期](DesignMobileLifecycle.md#设备生命周期待验收)、[绘制资源](DesignMobilePlatform.md#绘制资源与恢复)、[输入法](DesignIME.md#原生输入待验收)、[系统设置](DesignMobileSettings.md#设备设置待验收)及[排版](DesignAndroidTypography.md#排版待验收)分别由对应专题维护。

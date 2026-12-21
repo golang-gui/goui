@@ -527,7 +527,7 @@ CoreFoundation 集合成员管理依据
 
 布局私有工作区的内存优化不能恢复共享可变 textPainter；Measure／Rasterize 的
 性能结论必须来自同环境、后端与规模的对照。未来方向见
-[Roadmap](Roadmap.md#布局与文字)，待验收项见 [Plan](Plan.md#文本剪贴板与拖放)，不重新扩张本轮切片。
+[Roadmap](Roadmap.md#布局与文字)，待验收项见 [原生排版](#原生排版待验收)，不重新扩张本轮切片。
 
 ## 13. 可配置 Tab 间隔（2026-10-16）
 
@@ -642,3 +642,7 @@ cluster 序列；只在 run 边界重新查询所属行和 run。每个 cluster 
 原生 GetClusterExtents，保留 font fallback、run offset、RTL、组合字及占位度量。
 不复制 line iterator 去遍历 cluster，不按字形宽度估算坐标，不为该优化引入缓存、
 视区或帧调度。依据与同环境对照见 [排版记录](PlanIncrementalTextLayout.md)。
+
+## 原生排版待验收
+
+- [ ] 在桌面核对双向文本、混合 DPI、测量与命中边界的真实交互。离屏排版不能替代窗口验证。输入法另见[原生输入待验收](DesignIME.md#原生输入待验收)。

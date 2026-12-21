@@ -104,4 +104,4 @@ GUI边框例程单独测尖端及其外侧，平台圆角例程用独立椭圆�
   超粗选边另检查外部透明像素，确保选边和背景均不穿出对面圆角。
 - tests/window/gui/border_sides：真实后端离屏像素断言与可操作的控件／Popover；
   同时回归corner_radius例程的共享接缝、焦点与按压。
-- 本机独立X11和远端Windows／macOS的结果、平台条件与验证缺口记录在Plan。
+- 本机独立X11和远端Windows／macOS的结果与平台条件随 PR 记录，需继续处理的缺口留在本文。

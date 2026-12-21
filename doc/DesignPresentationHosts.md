@@ -188,7 +188,7 @@ Windows amd64、macOS arm64 测试目标编译/链接通过，未执行本轮远
 widgets 依赖；不代表移动 GUI 或新生命周期已运行。旧 android_gui 验收需要迁移。
 
 Linux ARM64 的 SYS_PIPE/SYS_POLL 既有编译问题已用 HEAD 原文件复现，另行跟踪。
-本阶段命令与结果通过对应变更的 Git 历史查询；当前待验收项见 [Plan](Plan.md#移动绘制生命周期与设置)。
+本阶段命令与结果通过对应变更的 Git 历史查询；当前待验收项见 [设备生命周期](DesignMobileLifecycle.md#设备生命周期待验收)。
 
 ## 8. 原生 UI 主线程调度切片（2026-11-08）
 

@@ -151,7 +151,7 @@ Snapshot 是该活动项的投影。Selected 到 Hovered 的外观映射保留�
 在 contains-pointer 退出时清空所属 PopoverMenu 的活动项；
 [Qt 6.8 QMenu.leaveEvent](https://github.com/qt/qtbase/blob/v6.8.0/src/widgets/widgets/qmenu.cpp#L3270)
 在没有活动子菜单时清空当前操作。GOUI 采用菜单层拥有活动项及完整退出规则，
-不照搬 GTK 焦点体系；子菜单时序另见当前级联设计。这些是固定版本源码行为，原生运行结果另记 Plan。
+不照搬 GTK 焦点体系；子菜单时序另见当前级联设计。这些是固定版本源码行为，原生运行结果随 PR 记录。
 
 ## 共享命令与快捷键列（2026-11-04）
 

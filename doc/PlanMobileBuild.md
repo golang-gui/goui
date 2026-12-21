@@ -880,7 +880,7 @@ Android 安装验收还发现临时 ZIP 重组代码把 `resources.arsc` 错误�
 
 本次专用 iOS 模拟器已关闭删除，Android 模拟器与专用 ADB server 已停止。
 没有运行 iOS 真机、正式签名/商店分发、Android 16K 内核或 Windows 消费环境。
-历史运行结果随对应变更保留，当前待处理缺口见 [Plan](Plan.md)。
+历史运行结果随对应变更保留，当前待处理缺口见 [签名与设备](DesignMobileBuild.md#签名与设备待验收)。
 
 ### 13.5 下一阶段
 
@@ -1015,7 +1015,7 @@ LLD 的明确 target 行为及 Mach-O response tokenizer 依据：
 - Android ARM64、iOS ARM64 Simulator/Device 各自空缓存，普通 Go 包从源码
   编译，通过 Go 链接驱动和组件完成最终链接，消费时 C 编译器调用为零。
   iOS 归档生产已完全使用 Go pack，不再调用 LLVM ar。
-- 历史原生运行与全仓测试结果随对应变更保留，当前待验收项见 [Plan](Plan.md)；不将真机目标编译成功写成
+- 历史原生运行与全仓测试结果随对应变更保留，当前待验收项见 [签名与设备](DesignMobileBuild.md#签名与设备待验收)；不将真机目标编译成功写成
   真机安装/运行验收，也不把 ad-hoc 模拟器签名写成正式应用签名完成。
 
 
@@ -1110,7 +1110,7 @@ cgo 包；两种 iOS 各收集 bridge 与 runtime/cgo。基座消费仍由普通
 
 ### 15.4 验证记录与边界
 
-结果和失败命令统一记录于 Plan。验收产物位于仓库外
+结果和失败命令随 PR 记录。验收产物位于仓库外
 `/tmp/goui-mobile-ffi-stage3`，远端 Mac 使用同名目录。修复前 Linux ARM64
 原有十二项中混合结构体失败；完整 macOS 回归还捕获了普通结构体栈对齐错误，
 原测试断言保留。回调栈计划测试独立复现了窄参数后间接指针偏移 1 而非 8 的问题。
@@ -1172,7 +1172,7 @@ fixture。逻辑测试覆盖组件不匹配、错误 Go 环境、argv/路径、�
 远端 Windows amd64 使用固定 Go 版本、预置的 Windows LLD 和已验证的目标
 组件消费同一份源码，不安装 SDK/C 编译器；产物再交 Android/iOS 模拟器运行。
 Windows 原生编译、模拟器执行、iOS Device 仅链接、尚未运行的场景分别记录，
-不把交叉构建或格式检查写成真机运行。每阶段更新 Plan/Roadmap。
+不把交叉构建或格式检查写成真机运行。分阶段更新本文的进度与后续工作。
 
 维护者 Go driver 的生成另外使用临时的空 GOMODCACHE。自动下载的 Go 1.25.8
 位于用户模块缓存内，Go 1.25.8 work/init.go 会拒绝覆盖被视为模块依赖的文件；

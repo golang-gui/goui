@@ -503,3 +503,9 @@ InputMethodClient，通过现有 InputMethodContext Commit 信号进入编辑行
 
 Qt 6.8.3 的 [QInputMethod::update](https://github.com/qt/qtbase/blob/v6.8.3/src/gui/kernel/qinputmethod.cpp#L279)
 同样提供重新查询焦点输入能力的入口。GOUI 采用单一函数，不引入多标志查询协议。
+
+## 原生输入待验收
+
+- [ ] 在 iOS 真机和更多 Android 输入法上核对预编辑、候选位置、取消及输入框切换。分屏或键盘遮挡下验证选区手柄拖动、触摸菜单和焦点输入框可见性。
+- [ ] 桌面使用真实 IME 验证预编辑、候选定位、遮蔽输入及上下文切换。程序化提交和离屏排版不能替代原生绑定。原生 Popover 的独立绑定尚未实现，见 §5.1。
+- XIM 同步调用期间服务退出可能导致 libX11 等待回复。保留这项限制，避免以任意超时掩盖协议问题。

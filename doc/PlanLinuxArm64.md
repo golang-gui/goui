@@ -31,7 +31,7 @@
 
 遵循[平台规范](../platform/AGENTS.md)、[Linux 规范](../platform/linux/AGENTS.md)、
 [测试约定](Testing.md)、[绘制颜色契约](DesignGraphicsColor.md)和
-[Typography 设计](DesignTypography.md)。全局进度见 [Plan](Plan.md)／[Roadmap](Roadmap.md)。
+[Typography 设计](DesignTypography.md)。
 
 ## 2. 已核实的现状
 
@@ -294,7 +294,7 @@ demo 覆盖上层集成。外部应用拒绝私有拖放类型等既有平台差
 - `platform/linux/x11/event_linux.go`；仅在现有窗口入口缺少必要覆盖时增加小型独立用例。
 - `go.mod`／`go.sum`，仅限实际依赖关系变更，不预设 sum 一定需要变化。
 - ABI 诊断证明有问题的原绑定／类型及相应回归，不以此重写整个 libs。
-- 本文、`doc/Plan.md`／`doc/Roadmap.md`；验收完成后再同步 README 和
+- 本文的适配进度与剩余验收项；验收完成后再同步 README 和
   `cmd/goui/README.md` 的支持说明与使用示例。
 
 已有未跟踪测试不自动纳入提交；需采用时先检查其内容、归属和有效覆盖。

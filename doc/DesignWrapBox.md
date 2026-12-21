@@ -126,4 +126,4 @@ Snapshot 的角色为 `RoleWrapBox`（`wrapbox`），保留真实子树和窗口
 - ui：协调身份、默认值恢复、Children 变更、归一化、布局与快照。
 - 桌面例程：`go run ./tests/window/ui/wrap`。入口注释包含操作与预期。
 
-具体执行结果和待验收项记入 Plan/Roadmap。
+具体结果随 PR 记录，待验收项留在本文。

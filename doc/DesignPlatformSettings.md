@@ -213,7 +213,7 @@ References and their role:
 The executable regression is `tests/window/platform/xsettings`; its entry
 comment describes source errors, manager replacement, automatic UI rebuilds,
 focus/selection retention and startup-scale checks. Measured results accompany
-the change; remaining verification tasks are tracked in [Plan](Plan.md).
+the change.
 
 The fixed GTK CSS themes are Go strings in `themes_linux.go`. The executable
 writes them to its private temporary data directory; it does not require a

@@ -115,7 +115,7 @@ Apple 的 [allowedFileTypes 契约](https://developer.apple.com/documentation/ap
 
 ### 交付结果（2026-11-19）
 
-四项均已按上述契约实现并独立提交；GOUI main 仅维护总计划，生产修复留在各分支。
+当时四项均已按上述契约实现并独立提交，生产修复留在各分支。
 SourceView 的同名配套分支负责调用新入口及原生输入验收，不改变应用业务代码。
 
 | 分支 | `go test ./... -count=1 -json` 测试／子测试通过数 | 失败 | 条件跳过 |

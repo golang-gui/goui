@@ -76,7 +76,7 @@ GUI 在 Application.activate 初始化原生服务后取得首份快照，再开
 ## 参考依据与取舍
 
 核对于 2026-12-01。以下文档说明公共契约，源码用于核对来源范围；GOUI 原生实测
-和交付范围单列在 Plan，不将源码类比写成已验收事实。
+和交付范围随对应变更记录，不将源码类比写成已验收事实。
 
 - Android [LocaleManager](https://developer.android.com/reference/android/app/LocaleManager)
   从 API33 提供应用语言和系统语言；
@@ -119,3 +119,7 @@ GUI 在 Application.activate 初始化原生服务后取得首份快照，再开
   应用语言/主题不被改写、退出清理及停止后不再更新。
 - 全仓测试、相关 race 和正式 APK/Simulator App/device 构建分别记录；模拟器不是
   真机，合成输入不是原生触摸或 IME，未执行的最低系统/真机流程保留缺口。
+
+## 设备设置待验收
+
+- [ ] 验证系统语言与明暗切换、Android API 30–32、API 34+ 非线性字号缩放、自定义字体资源主题，以及 iOS 最低运行时与真机。API 29 夜间模式锁定的环境未通过暗色验收。无法用族名表达的字体资源继续报告不支持。

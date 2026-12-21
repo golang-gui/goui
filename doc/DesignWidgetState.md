@@ -98,4 +98,4 @@ GUI、widgets 和 demo 复用同一辅助函数；自定义控件文档与技能
 合成会话验证 Software/OpenGL 1x/2x 的 Box、外部自定义控件、按钮/选择/拖动/Tab、
 主题与 StyleScope；真实输入仍经 Window.DispatchEvent，不使用 DevServer。
 执行全仓 go test、针对性 race/vet、Windows amd64/macOS arm64 交叉编译。本轮不做
-远端桌面验证，交叉编译不算原生验收。结果与剩余缺口记入 Plan，不弱化既有断言。
+远端桌面验证，交叉编译不算原生验收。结果随 PR 记录，剩余缺口留在本文，不弱化既有断言。

@@ -102,7 +102,7 @@ adopt GTK's direct-input-focus fallback. [ShowWindow](https://learn.microsoft.co
 and [SetForegroundWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow)
 define the Win32 behavior and foreground restrictions. AppKit uses the existing
 deminiaturize/activation/key-window bindings. Native macOS verification is separate
-from cross-compilation; see Plan for this slice's actual coverage.
+from cross-compilation; see the corresponding change for actual coverage.
 
 Window verification: `go run ./tests/window/gui/window_show [-auto]
 [-chrome=native|integrated|none]`. The program checks repeated/hidden/minimized
@@ -229,7 +229,7 @@ and declaration preservation/rejection. The desktop entry
 symmetry, rebuild identity, Hide/Show preservation and explicit overrides via
 the public GUI/UI interfaces. It has Chinese procedures and an explicit -auto
 mode, without DevServer. Native desktop validation and its limits are recorded
-in Plan; initial size requests do not guarantee a WM-independent final geometry.
+with the change. Initial size requests do not guarantee a WM-independent final geometry.
 
 ### 2026-10-13 Center verification
 
@@ -363,7 +363,7 @@ In particular, Position(nil) alone cannot remember which monitor a window used.
 Evidence: [ClientToScreen's device-coordinate contract](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-clienttoscreen)
 and [EWMH 1.5 client-origin gravity](https://specifications.freedesktop.org/wm/1.5/ar01s09.html).
 These are API/specification contracts, not claims that every WM honors requests.
-Native runtime coverage is recorded in Plan separately.
+Record native runtime coverage with the change.
 
 The fixed `_NET_MOVERESIZE_WINDOW` atom is owned by X11 Platform.atoms and
 interned once with the other protocol atoms during platform initialization
@@ -678,3 +678,7 @@ execution is needed.
 - [Win32 ShowWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-showwindow)
 - [EWMH window state](https://specifications.freedesktop.org/wm/latest/ar01s05.html)
 - [AppKit window drag](https://developer.apple.com/documentation/appkit/nswindow/performdrag(with:))
+
+## 待复核的窗口定位
+
+- [ ] 在 Xfwm4 下复核 `Center=false` 窗口 Hide／Show 后重新定位的差异。对照 `tests/window/ui/window_center`，区分应用发出的请求与窗口管理器实际采用的位置。

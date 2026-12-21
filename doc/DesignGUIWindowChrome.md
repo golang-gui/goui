@@ -179,7 +179,7 @@ UI OnDragRegion coordinate callback or additional GUI caption registration API.
 
 ## Planned WindowHandle and HeaderBar separation
 
-Decision (2026-11-26): implement this work in the next version after v0.8.2.
+The 2026-11-26 decision targeted the release after v0.8.2. Implementation remains pending.
 It is a composition/API improvement, not an identified release-blocking failure.
 Existing Chrome queries remain available for custom regions. v0.8.2 retains its
 current HeaderBar background, 8 DIP padding, vertical centering and 40 DIP default

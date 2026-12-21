@@ -105,7 +105,7 @@ CF 集合是否保留成员取决于传入的 callbacks，见
 Typography 接口、三端实现与必要测试按依赖整合为 `d67e89d`
 （`Update typography font and placeholder support.`）；不能把原规划写成实际提交顺序。
 
-继续在本文记录新验收及范围，在 Plan／Roadmap 维护进度和未验收项；不把前置
+继续在本文维护进度和待验收范围，验证结果随 PR 记录；不把前置
 诊断结果追认为新实现验收。后续提交、推送或 Release 更新仍需用户授权。
 
 当前进度：
