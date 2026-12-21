@@ -401,7 +401,7 @@ func TestInputPanelBrowsing(t *testing.T) {
 				mustDispatch(t, h, events.KeyEvent{EventType: events.KeyDown, Key: events.KeyArrowLeft})
 			case "标记现有文本", "标记后编辑":
 				f.SetSelection(TextSelection{Anchor: 1, Caret: 1})
-				if !h.imClient.Apply(platform.InputMethodResult{Kind: platform.InputMethodMark, Start: 0, End: 3}) || h.imClient.State().Caret != 1 {
+				if !h.imClient.Apply(platform.InputMethodResult{Kind: platform.InputMethodMark, Start: 0, End: 3}) || mustIMState(t, h.imClient).Caret != 1 {
 					t.Fatal("标记原有文字时改变了选区")
 				}
 				if tc.name == "标记后编辑" {

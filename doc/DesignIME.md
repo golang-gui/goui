@@ -88,7 +88,8 @@ im.SetClient(&platform.InputMethodClient{Apply: apply})
 保留原有操作编号，新增 `platform.InputMethodSetComposingText` 表达文档内组合。
 原先通过 Preedit 加 RetainOnBlur 传递文档内组合的后端，改用新操作并照常传递
 Text、Anchor、Caret 和 HasSelection。普通预编辑仍用 `platform.InputMethodPreedit`。
-两者均通过已有的 `IMContext.ConnectPreedit` 通知基础客户端，无需更改信号签名。
+平台客户端的 State 和 Text 回调分别返回
+`(platform.InputMethodState, bool)` 和 `(string, bool)`，false 表示结果不可用。
 
 Android 的 Java 宿主仍通过编号 1 报告非空 setComposingText，由 Go 侧 Android 适配器转换。
 空串替换保持原有空 Commit 路径。iOS 的 setMarkedText 交付文档内组合，unmarkText 交付 Finish。

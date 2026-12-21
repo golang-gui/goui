@@ -1167,17 +1167,17 @@ func (w *surfaceBase) newIMClient() *platform.InputMethodClient {
 	if t == nil {
 		return client
 	}
-	client.State = func() platform.InputMethodState {
-		if current() {
-			return t.imState()
-		}
-		return platform.InputMethodState{ComposingStart: -1, ComposingEnd: -1}
-	}
-	client.Text = func(start, end int) string {
+	client.State = func() (platform.InputMethodState, bool) {
 		if !current() {
-			return ""
+			return platform.InputMethodState{}, false
 		}
-		return t.imText(start, end)
+		return t.imState(), true
+	}
+	client.Text = func(start, end int) (string, bool) {
+		if !current() || start < 0 || end < start || end > t.imState().Length {
+			return "", false
+		}
+		return t.imText(start, end), true
 	}
 	client.CaretRect = func(pos int) (geometry.Rectangle, bool) {
 		if !current() || pos < 0 || pos > t.imState().Length {

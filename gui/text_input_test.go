@@ -2463,7 +2463,7 @@ func TestTextEditorTouchDragComposingRegion(t *testing.T) {
 		t.Fatal("键盘标记后未继续滚动")
 	}
 	touchInput(t, w, 2, events.PointerUp, p.X, 139)
-	if !mark() || w.imClient.State().ComposingStart < 0 {
+	if !mark() || mustIMState(t, w.imClient).ComposingStart < 0 {
 		t.Fatal("释放后键盘不能重新标记单词")
 	}
 }

@@ -719,7 +719,7 @@ func (o *UIViewEditMenuOverride) methods() []objc.MethodDef {
 // The native responder is transparent and is not a touch target.
 type UITextInputOverride struct {
 	State     func(ID) TextState
-	Text      func(ID, int, int) string
+	Text      func(ID, int, int) (string, bool)
 	Insert    func(ID, string)
 	Delete    func(ID)
 	Select    func(ID, int, int)
@@ -804,7 +804,11 @@ func ImplementTextInput(o UITextInputOverride) error {
 		if a < 0 || b < a {
 			return 0
 		}
-		t := ToNSString(o.Text(v, a, b))
+		text, ok := o.Text(v, a, b)
+		if !ok {
+			return 0
+		}
+		t := ToNSString(text)
 		t.AutoRelease()
 		return t.ID
 	})
