@@ -45,9 +45,9 @@ HTTP goroutine 只接触解析的请求及 detached 响应数据。
 
 `Surface.CommitText(text)` / `Popover.CommitText(text)`：
 
-- 必须在 GUI 线程调用；将 UTF-8 已确认文本发送给本宿主当前逻辑焦点的 IMClient。
+- 必须在 GUI 线程调用；将 UTF-8 已确认文本发送给本宿主当前逻辑焦点的 InputMethodClient。
 - 不改变焦点、激活窗口、调用 SetText、写剪贴板或伪造物理按键。
-- 和原生提交共享 IMContext 的 Commit 路径，保留控件的归一化、选区替换、撤销和信号。
+- 和原生提交共享 InputMethodContext 的 Commit 路径，保留控件的归一化、选区替换、撤销和信号。
 - 已销毁/隐藏宿主、无有效可编辑焦点、禁用/只读、无效 UTF-8，返回错误。
 - Surface 被模态目标拦截时返回错误，不编辑底层字段、不自动转发到另一宿主。
   可见 Popover 必须是当前模态输入目标，不能向没有键盘输入权的 modeless 内容提交。

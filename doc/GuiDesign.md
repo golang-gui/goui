@@ -1129,7 +1129,7 @@ func (w *window) Snapshot() WindowInfo
 func (w *window) DispatchEvent(event events.Event) error
 ```
 
-`Window.DispatchEvent` 是窗口事件的统一入口。平台回调 `onEvent` 只负责把 platform event 转交给它；自动化或测试找到公开 Window 后也进入同一入口，Popover 同理。`DispatchEvent` 先处理 `CloseEvent`、`SizeEvent`、`ScaleEvent`、`PaintEvent` 等窗口级事件，Pointer、Wheel、Key 等输入事件再交给本窗口的 `EventDispatcher` 做控件树传播。文本走独立的 IMContext 路径，宿主 CommitText 与原生文字提交共用该路径。
+`Window.DispatchEvent` 是窗口事件的统一入口。平台回调 `onEvent` 只负责把 platform event 转交给它；自动化或测试找到公开 Window 后也进入同一入口，Popover 同理。`DispatchEvent` 先处理 `CloseEvent`、`SizeEvent`、`ScaleEvent`、`PaintEvent` 等窗口级事件，Pointer、Wheel、Key 等输入事件再交给本窗口的 `EventDispatcher` 做控件树传播。文本走独立的 InputMethodContext 路径，宿主 CommitText 与原生文字提交共用该路径。
 
 后续 HTTP GET/POST 只是这些方法的协议外壳。模拟操作必须通过 `DispatchEvent` 投递输入事件，不能直接触发控件信号或调用控件动作方法，以保证真实输入和模拟输入路径一致。
 

@@ -16,51 +16,30 @@
 当前文本输入由平台原生组合／提交路径提供，旧 keyEventText 的 ASCII 映射已删除。
 X11 使用 XIM/XIC，Windows 使用 WM_CHAR／IMM32，macOS 使用 NSTextInputClient，
 Android 使用 InputConnection，iOS 使用 UITextInput。
-共享编辑核心接收 IMCommit，不从逻辑 KeyCode 猜字符。
+共享编辑核心接收 InputMethodCommitRequest，不从逻辑 KeyCode 猜字符。
 
 目标:给**文本类控件**一个极小、好用的输入法接口,把各平台富且异步的文本输入协议全部吸收在 `platform` 层,**不往通用 `Widget`/`WidgetBase` 增加任何公开方法**(输入法只有文本控件才需要)。
 
-## 1. 从别人身上学什么、避什么
+## 1. 交互模型
 
-| 框架 | 借鉴 | 规避 |
-|---|---|---|
-| **GTK** | `GtkIMContext` 对象模型:控件持有 context、连 commit/preedit、报 caret 位置——最贴 goui | `filter_keypress` 同步喂键 + 手动 `focus_in/out` 是控件负担,且同步返回值在 win32 IMM(异步)上兑现不了 |
-| **Flutter** | 框架集中管 IME 生命周期,控件只声明自己是 `TextInputClient` | `TextInputConnection` 那层连接对象偏重 |
-| **Qt** | commit + preedit 一起给,caret 用查询 | `inputMethodQuery` 大杂烩查询接口太杂 |
-| **AppKit** | `NSTextInputClient` 能力强 | 富协议方法太多,绝不摊给每个控件作者 |
+[GTK 4.20](https://github.com/GNOME/gtk/blob/4.20.0/gtk/gtktextview.c#L2152-L2165)
+通过上下文信号交付输入并查询周边文字。GOUI 沿用这种控件接入方式，由 Surface 自动管理焦点。
+[Qt 6.8.3](https://github.com/qt/qtbase/blob/v6.8.3/src/plugins/platforms/android/qandroidinputcontext.cpp#L1069-L1124)
+用带替换范围的提交事件处理删除。GOUI 将指定替换归入 Commit，保留两侧删除的原子语义。
+[Flutter 3.32.0](https://github.com/flutter/flutter/blob/3.32.0/packages/flutter/lib/src/services/text_input.dart#L1723-L1767)
+同步两端编辑状态。GOUI 的移动后端可以同步询问编辑器，因此只在平台层缓存偏移索引，避免复制完整文档。
 
-**一句话教训:平台的富/异步文本输入协议全部吸收在 `platform` 层,只给控件作者留一个极小的 commit/preedit/caret 面。** 这决定了下面的分层。
+## 2. 输入法与控件
 
-## 2. 命名
+### 2.1 公开职责
 
-| 名字 | 层 | 含义 |
-|---|---|---|
-| `gui.IMContext` | gui | 控件持有的输入法上下文(GTK 血统)。**封印接口**(带未导出方法),实现是未导出的 `gui.imContext`;由 `NewIMContext()` 获取。见 §2.1 |
-| `gui.IMClient` | gui | `interface{ IMContext() IMContext }`,文本控件实现它,window 靠它在聚焦时找到上下文 |
-| `IMContext.SetCaretRect(geometry.Rectangle)` | gui | 报光标矩形(控件**本地坐标**)。用 `caret` 不用 GTK 的 `cursor`——goui 里 caret=文本插入点、cursor=鼠标 |
-| `platform.InputMethod` | platform | 每个窗口的原生输入法。通过 `Platform.NewInputMethod(window)` 创建，随窗口销毁。 |
-| `gui.InputPanel` | gui | 由 `Surface.InputPanel()` 取得的窗口级服务，管理系统输入面板的显示请求和遮挡查询。 |
-| `platform.WindowInputPanel` | platform | 原生窗口的可选能力，提供显示与隐藏请求、面板状态快照。 |
-| `platform.InputMethodClient` | platform | 每次焦点绑定的编辑回调和查询。编辑通过 `Apply(InputMethodResult)` 同步交付。 |
-
-**为什么砍 `FilterKey`**:GTK 的同步 `filter_keypress` 在 x11(`Xutf8LookupString` 同步)、cocoa(`interpretKeyEvents:` 同步)上成立,但 **win32 IMM 是异步的**——`WM_IME_COMPOSITION` 在 `WM_KEYDOWN` 之后才到,控件在 keyDown 里同步问"IME 吃了这键吗"答不出来。三后端有一个撑不住,统一的同步 `FilterKey(e) bool` 就是假的。所以**不给控件喂键**,改由平台后端自判(见 §4)。
-
-**为什么砍 `FocusIn/FocusOut`**:goui 焦点集中在 window,原生 IME 又是每窗口一个,所以由 window 按焦点自动接线(§5),控件不调任何 focus 方法。比 GTK 手动 focus_in/out 更省,也不会漏掉 blur 导致 preedit 卡死。
-
-### 2.1 `IMContext` 是封印接口
-
-`IMContext` 是**接口**,实现是未导出的 `imContext`,只由 `NewIMContext()` 产出。它和 `gui.Settings`/`gui.Clipboard` 那种"纯外部访问、无替换点"的公开接口不同:`IMContext` 由 `IMClient.IMContext()` **交回给 window**,有被替换的机会。所以接口带一组未导出方法(`emitCommit`/`emitPreedit`/`setSurface`)把它**封印**——和本仓库 `events.Event.isEvent()`、`ui.RootView.rootView()` 同一手法。由此得到三条边界:
-
-| 场景 | 结果 |
-|---|---|
-| 凭空从零实现一个 `IMContext` | ❌ 编译期挡掉(写不出跨包的未导出 `emitCommit`)→ 强制走 `NewIMContext` |
-| 嵌入真货装饰 `ConnectCommit`/`SetCaretRect` 等监听信号 | ✅ 允许(Go 嵌入接口会提升全部方法,含未导出的,故 wrapper 仍满足接口) |
-| 篡改内部 `emitCommit`/`setSurface` 管线 | ❌ 挡掉(跨包同名未导出方法不覆盖提升来的 `gui.emitCommit`,框架管线不可劫持) |
-
-应用可以包装 `ConnectCommit`、`ConnectPreedit`、`SetCaretRect` 和 `Reset`。
-框架内部使用 `contextIdentity`、`emitCommit`、`emitPreedit`、`hasPreedit` 和
-`setSurface(inputMethodHost)`（传入 nil 解绑）。`SetCaretRect` 在绑定时向平台转发光标矩形。
-控件获得焦点后在下一帧绘制时报告位置，窗口无需从上下文读回缓存。
+- `gui.InputMethodClient` 只提供当前上下文。编辑器拥有文档、组合投影、编辑策略、选择、几何和历史。
+- `gui.InputMethodContext` 由 `gui.NewInputMethodContext` 创建。外部可以嵌入包装，框架通过封印方法识别底层身份。
+  上下文转发编辑请求、可选查询、重置及状态失效。内置和第三方控件使用同一组公开信号。
+- Surface 管理逻辑焦点、模态归属、绑定有效期和坐标转换。每次实际绑定生成独立的 `platform.InputMethodClient`。
+  已解绑客户端的编辑和查询均失效。回调可以换焦、卸载控件或销毁宿主，返回后必须重新校验。
+- `platform.InputMethod` 管理窗口原生输入法，负责消息和原生单位换算。控件无需手动过滤键盘事件或转发焦点。
+- `gui.InputPanel` 独立管理系统输入面板的显示请求和遮挡观察。控件接入及签名迁移见第 6 节。
 
 ### 2.2 平台接口与迁移
 
@@ -88,7 +67,7 @@ im.SetClient(&platform.InputMethodClient{Apply: apply})
 保留原有操作编号，新增 `platform.InputMethodSetComposingText` 表达文档内组合。
 原先通过 Preedit 加 RetainOnBlur 传递文档内组合的后端，改用新操作并照常传递
 Text、Anchor、Caret 和 HasSelection。普通预编辑仍用 `platform.InputMethodPreedit`。
-平台客户端的 State 和 Text 回调分别返回
+两者由 GUI 分别映射到 Update 和 Compose。平台客户端的 State 和 Text 回调分别返回
 `(platform.InputMethodState, bool)` 和 `(string, bool)`，false 表示结果不可用。
 
 Android 的 Java 宿主仍通过编号 1 报告非空 setComposingText，由 Go 侧 Android 适配器转换。
@@ -111,8 +90,7 @@ Android 的 Java 宿主仍通过编号 1 报告非空 setComposingText，由 Go 
 
 文字服务通过绑定的 Client 编辑。Android 输入连接的
 标准菜单动作使用 ID 为零的 `EditMenuEvent`，由当前编辑器处理。已有原生编辑菜单
-继续使用非零会话 ID。普通自定义控件可以继续通过 `NewIMContext` 的 Commit、Preedit
-信号接收文字。完整的周边文本和选区适配由内置编辑器提供。
+继续使用非零会话 ID。所有自定义控件均可连接公开的编辑、周边文字和几何信号。
 
 ### 3.2 组合、文本范围与撤销
 
@@ -285,7 +263,7 @@ Surface 管理原生输入法。每次焦点绑定有自己的客户端，普通
 TextInput 和 TextView 在正常逻辑失焦、窗口暂时失活或点击重新定位时，取消普通预编辑，
 完成文档内组合。控件在旧目标上完成文字，不依赖原生 Reset 回送提交。
 窗口失活本身保留逻辑焦点及绑定，避免将系统授权等短暂失活当成编辑目标移交。
-禁用、进入模态阻塞或显式取消时不提交临时文字。基础 IMClient 仍自行管理预编辑显示及失焦策略。
+禁用、进入模态阻塞或显式取消时不提交临时文字。自定义控件自行管理预编辑显示及失焦策略。
 
 ### 5.1 跨宿主：原生 Popover IME（未实现）
 
@@ -299,44 +277,108 @@ TextInput 和 TextView 在正常逻辑失焦、窗口暂时失活或点击重新
 必须使用实际表面几何；还须复核 owner/modal 路由、迟到提交与销毁重入。
 不为这项缺口恢复 GUI 模拟字符或给所有 Widget 增加 IME 方法。
 
-## 6. 第三方控件开发者的使用面
+## 6. 第三方控件接入与迁移
 
-**`WidgetBase` 零污染。** 文本控件通过"自己 New 一个 IMContext + 实现 `IMClient`"opt-in,普通控件作者无感。接输入法就这几步:
+### 从 v0.8.5 迁移
+
+这是一次源码不兼容的变更。控件、封装和测试替身应一起更新，没有旧名称的别名。
+
+| 原接口 | 当前接口 |
+|---|---|
+| `gui.IMClient` | `gui.InputMethodClient` |
+| `IMContext() gui.IMContext` | `InputMethodContext() gui.InputMethodContext` |
+| `gui.NewIMContext()` | `gui.NewInputMethodContext()` |
+| `ConnectCommit(func(gui.IMCommit))` | `ConnectCommit(func(gui.InputMethodCommitRequest, *bool))` |
+| `ConnectPreedit(func(string, int))` | `ConnectPreedit(func(gui.InputMethodPreeditRequest, *bool))` |
+
+每个编辑目标持有一个稳定的上下文。控件在初始化时连接请求，在只读、禁用或没有编辑目标时返回 nil。
+已聚焦时改变该策略须调用 `gui.RefreshInputMethod`。控件无需直接绑定原生输入法，也无需嵌入内置文本控件。
 
 ```go
-type TextInput struct {
-    gui.WidgetBase
-    im      gui.IMContext
-    text    string
-    preedit string
+func (v *Editor) InputMethodContext() gui.InputMethodContext {
+    if v.readOnly || !gui.IsEnabled(v) {
+        return nil
+    }
+    return v.im
 }
 
-func NewTextInput() *TextInput {
-    t := &TextInput{im: gui.NewIMContext()}
-    t.im.ConnectCommit(t.onCommit)     // IMCommit 携带文字及原生提交来源
-    t.im.ConnectPreedit(t.onPreedit)   // 内联组合串,不进 Text()
-    // key controller 只处理"残余键":方向/退格/回车……
-    ...
-    return t
+func (v *Editor) connectInput() {
+    v.im = gui.NewInputMethodContext()
+    v.im.ConnectCommit(func(r gui.InputMethodCommitRequest, accepted *bool) {
+        reveal := gui.PrepareInputPanelReveal(v)
+        *accepted = v.applyCommit(r)
+        if *accepted {
+            reveal()
+        }
+    })
+    v.im.ConnectPreedit(v.preedit)
+    v.im.ConnectSelection(v.selectText)
+    v.im.ConnectDelete(v.deleteText)
+    v.im.ConnectSubmit(v.submit)
+    v.im.ConnectQueryState(func(out *optional.Optional[gui.InputMethodState]) {
+        out.SetValue(v.projectedState())
+    })
+    v.im.ConnectQueryText(func(r gui.TextRange, out *optional.Optional[string]) {
+        if text, ok := v.projectedText(r); ok {
+            out.SetValue(text)
+        }
+    })
 }
-
-// 框架侧唯一约定:实现 IMClient,让 window 在聚焦时找到上下文。仅文本控件实现。
-func (t *TextInput) IMContext() gui.IMContext { return t.im }
-
-func (t *TextInput) onCommit(c gui.IMCommit)       { t.insertAtCaret(c.Text); t.clearPreedit() }
-func (t *TextInput) onPreedit(s string, caret int) { t.setPreedit(s, caret); t.im.SetCaretRect(t.caretRect()) }
 ```
 
-面就这么大:`NewIMContext` / `ConnectCommit` / `ConnectPreedit` / `SetCaretRect` / `Reset` + 实现 `IMClient`。**没有 FilterKey、没有 FocusIn/Out。**
+示例中的编辑和投影方法由控件提供。完整的内置用法见 [text_editor_input_method.go](../gui/text_editor_input_method.go)，
+包外接入见 [input_method_client_test.go](../gui/input_method_client_test.go)。
 
-`ConnectCommit(func(IMCommit))` 的值参数包含 `Text string` 和 `Composed bool`。
-`Composed` 仅表示原生 API 已确认这是组合/文字服务的提交，即使此前没有 preedit；
-false 表示普通字符或来源不可辨别，不承诺排除组合。Windows 的 `GCS_RESULTSTR`
-和 `WM_IME_CHAR`、XIM 的 `XLookupChars` 或服务端 `keycode=0` 的提交、macOS
-已有 marked text 时的 `insertText` 会携带该事实。普通文字不能根据 ASCII/CJK
-内容分类。信号使用值参数，不借用可被重入覆盖的上下文状态，也不另设提交信号。
-IMContext 不管理撤销；TextInput/TextView 将组合提交作为独立撤销步骤，并继续
-识别 preedit-end 后才收到 commit 的原生顺序。上述最小示例未展示历史管理。
+### 编辑请求
+
+所有信号在 GUI 线程同步执行。输入参数按值传递，输出指针仅在回调期间借用。
+编辑请求和查询直接使用 `core/signal`，按连接顺序调用所有未阻断且未断开的处理者。
+同一次请求共享输出，每次发送独立初始化，内层重入不复用外层结果。编辑请求的 `accepted`
+初始为 false，调用结束后以最终值为准。无处理者时请求失败。
+
+旁路监听可读取请求与已有结果，保持输出不变。多个编辑处理者需要自行协调，避免重复写入。
+已经接受的请求可以由后续处理者观察。修改反馈不能撤销已经执行的编辑，输入过滤应在写入前完成。
+若只关心实际文档变化，使用控件的文字、选区或提交信号。
+
+| 信号 | 编辑语义 |
+|---|---|
+| ConnectCommit | `Replacement` 缺失时替换组合或当前选区。存在时仅替换指定投影区间，包含在起点插入的合法零范围。组合内部的替换保留组合。 |
+| ConnectPreedit | Update 和 Compose 携带文字及相对选区。Mark 使用绝对 Range。Finish 保留组合文字，Cancel 恢复组合前状态。 |
+| ConnectSelection | 请求修改投影中的有方向选区，可以独立于组合区域。 |
+| ConnectDelete | Backward 按编辑器规则退格。Surrounding 的 Before、After 基于同一个投影，先验证两侧，再作为一个事务删除。 |
+| ConnectSubmit | 编辑器决定是否接受完成动作。单行控件先结束组合，失败时停止。 |
+
+返回 true 时，后续查询应当立即读到最新逻辑状态，布局和绘制可以稍后执行。
+如果应用回调改变模型、焦点或绑定，后续操作需复核有效性。
+`Composed` 保留 Windows GCS_RESULTSTR、WM_IME_CHAR 等可以确定的来源，false 也可能表示来源未知。
+不要从语言、字符内容或前一次预编辑推断原生来源。
+
+### 可选查询
+
+查询按需连接，使用 `core/optional` 的零值表达不可用。通过 `SetValue` 提供有效值，包括空串、零位置及零宽光标。
+编辑器可使用自己的文本模型、节点投影、主选区和命中规则。当前单元格或段落也可以作为逻辑编辑区域。
+同一绑定内保持偏移空间一致。切换到不兼容的投影时，返回新的上下文并刷新绑定，防止旧位置误用。
+
+| 信号 | 请求 | 回传 |
+|---|---|---|
+| ConnectQueryState | 无 | InputMethodState，包含 Length、Selection、可选 Composing、Multiline 和 Obscured |
+| ConnectQueryText | TextRange | 投影文字。起点必须是字符边界，分块读取的终点落在字符内部时向前收缩 |
+| ConnectQueryCaret | 文字偏移 | 指定位置的光标矩形 |
+| ConnectQuerySelection | TextRange | 当前可见的选区矩形切片。无可见片段时允许 nil |
+| ConnectQueryPosition | 局部点 | 命中的逻辑文字位置 |
+
+原生服务需要 UTF-16 偏移转换时须同时提供 State 和 Text。Android 和 iOS 获取有效状态后才能建立有效的原生编辑目标。
+安全输入应明确报告 Obscured。平台内部为换算位置可以按范围读取文字，但不能向系统周边文字请求返回明文。
+状态或偏移无法取得时，依赖这些信息的操作失败。不要通过返回空文档或关闭安全属性来伪造有效状态。
+
+### 主动同步
+
+- 正文或投影文字变化时调用 `Update(gui.InputMethodTextChanged)`。选区及组合范围变化使用
+  `gui.InputMethodSelectionChanged`。输入属性变化使用 `gui.InputMethodConfigChanged`。多种变化可以按位合并。
+- 控件向 `SetCaretRect` 提供有效的当前插入位置。光标闪烁或绘制隐藏不改变逻辑位置。
+  `ConnectQueryCaret` 则响应指定偏移的几何查询，布局尚未完成时可不提供结果。
+- 显式 `Reset` 发起 Cancel 并重置仍属原绑定的原生输入法。收到 Cancel 时只撤销本地组合，
+  不再次发起 Reset。正常换焦的收尾策略见第 5 节。
 
 X11 的普通字符查询结果在提交前报告一次可消费的 KeyDown；只有该次默认动作未被
 取消，且查询所属上下文仍有效时，才发送 Commit。XIM 明确的组合提交继续直接发送，
@@ -344,19 +386,18 @@ X11 的普通字符查询结果在提交前报告一次可消费的 KeyDown；�
 启用状态变化或原生上下文失效会作废本次待提交结果，避免回调切换焦点后的文字泄漏。
 具体边界及验证入口见 [快捷键默认动作](DesignShortcuts.md#原生默认动作与文字输入)。
 
-## 7. caret 单位与坐标
+## 7. 单位与坐标
 
-- **单位:字节。** 与排版层同一索引空间(x11 走 Pango,用 UTF-8 字节索引)。已提交文本 caret 与 preedit 内 caret 都是字节偏移;渲染 `display = text[:caret] + preedit + text[caret:]`,可见光标落 `caret + preeditCaret` 字节处,提交/组合/命中测试共用一套索引。
-- **坐标:控件本地。** 控件把本地 caret rect 交 `IMContext.SetCaretRect`;window 转发时加聚焦控件的窗口偏移(window 已知 focusedWidget 及其 `windowRect()`),得窗口坐标再给 `platform.InputMethod.SetCaretRect`。控件不碰坐标换算。
+所有文字索引使用 UTF-8 字节，范围为左闭右开。预编辑内部选区相对于本次文字，
+其余位置使用当前投影的绝对偏移。控件提供局部 DIP。Surface 转换窗口原点和 Zoom 等缩放，
+平台转换原生坐标。用户隐藏光标与逻辑插入点、几何是否可用相互独立。
 
-## 8. 平台后端与落地路径
-
-x11 先行(dev 平台);其余后端同契约后补。
+## 8. 平台后端
 
 1. 平台通过 `Platform.NewInputMethod(window)` 创建输入法，用 `SetClient` 绑定编辑目标。无此能力的后端返回 `ErrUnsupported`。
 2. **x11(XIM/XIC)**:`platform` 层 `setlocale(LC_CTYPE,"")` + `XSetLocaleModifiers("")` + `XOpenIM`(每 display 一个);`window` 建 `XCreateIC`;事件循环先 `XFilterEvent`;`KeyPress` 用 `Xutf8LookupString` → Commit/Key 分流;`SetClient`→`XSetICFocus`/`XUnsetICFocus`;`Reset`→`Xutf8ResetIC`;`SetCaretRect`→`XNSpotLocation`(经 `XVaCreateNestedList`+`XSetICValues`)。非 `XIMPreeditPosition` 样式的 spot 是 Xlib/输入法扩展，不是 XIM 通用保证；绑定返回属性是否被接受，平台不补偿被拒绝的坐标，具体限制见 §9。
-3. **gui**:`IMContext` + `IMClient` + `gui.Window` 路由(焦点绑定、事件转投、caret 换算)。
- 4. **gui.TextInput**:接 IMContext、渲染 preedit。~~`keyEventText` 暂留作过渡回退~~——**已全局移除**(三平台 commit 路径齐备后,见 §9):文字只经 `InputMethodCommit` 进入,物理按键不再猜测字符(键盘布局、死键、AltGr、IME 均无法从键码推导)。
+3. **gui**:`InputMethodContext` + `InputMethodClient` + `gui.Window` 路由(焦点绑定、事件转投、caret 换算)。
+ 4. **gui.TextInput**:接 InputMethodContext、渲染 preedit。~~`keyEventText` 暂留作过渡回退~~——**已全局移除**(三平台 commit 路径齐备后,见 §9):文字只经 `InputMethodCommit` 进入,物理按键不再猜测字符(键盘布局、死键、AltGr、IME 均无法从键码推导)。
  5. **win32(IMM32)——已实现**(交叉编译验证,未在真机 runtime 测):`WM_IME_COMPOSITION` 的 `GCS_RESULTSTR`→Commit、`GCS_COMPSTR`+`GCS_CURSORPOS`→Composition(内联 preedit);`WM_IME_STARTCOMPOSITION` 返回 0 抑制默认组合窗;`ImmSetCompositionWindow`/`ImmSetCandidateWindow`→caret;`ImmAssociateContext`→enable/disable;`ImmNotifyIME(CPS_CANCEL)`→reset。**解耦**:组合键靠 `WM_KEYDOWN==VK_PROCESSKEY` 抑制;直接 ASCII 走 `WM_CHAR`/`WM_IME_CHAR`→Commit(UTF-16 代理对组装、重复计数、控制字符交还按键路径),`WM_IME_COMPOSITION` 已消费的 `GCS_RESULTSTR` 不再交给 `DefWindowProc` 合成第二条字符路径。
 6. **cocoa(NSTextInputClient)——已实现**(交叉编译验证,待 Mac runtime 测):靠 `cgo.NewCallback`(goexlib/cgo 新增,支持 struct/float 入参返回)把协议方法写成普通 Go 函数;`class.AddMethod` + `AddProtocol` 注册到内容视图;`keyDown`→`interpretKeyEvents:`,文本→Commit、组合→内联 Preedit、命令键→`doCommandBySelector:` 重发 KeyEvent。候选定位坐标转换待现场调(§9)。
 
@@ -369,10 +410,10 @@ x11 先行(dev 平台);其余后端同契约后补。
 ## 程序化已确认文本提交（2026-10-10）
 
 Window / Popover 提供 `CommitText(text string) error`，面向当前有效逻辑焦点的
-IMClient，通过现有 IMContext Commit 信号进入编辑行为；不调用编辑器 SetText，
+InputMethodClient，通过现有 InputMethodContext Commit 信号进入编辑行为；不调用编辑器 SetText，
 不模拟原生按键，不假造 Composed 来源。UTF-8 校验、无输入目标、禁用/只读、
 模态输入归属及已知非空 preedit 的拒绝规则见 [DevAutomation](DesignDevAutomation.md)。
-IMContext 仅记录已知 preedit 状态，先更新状态再通知；不替代平台 IME 的组合算法。
+上下文优先查询当前投影的组合区间，缺少状态时使用已接收的预编辑信息。
 此能力不等于下面仍未实现的原生 Popover IME 委托；候选窗与原生 caret 定位仍待实现。
 
 ## 9. 未做 / 首版限制(明确记账,勿当已覆盖)
@@ -436,13 +477,13 @@ IMContext 仅记录已知 preedit 状态，先更新状态再通知；不替代�
 ## 聚焦期间的输入策略刷新
 
 第三方控件的只读／可编辑状态改变后，在 GUI 线程调用 `gui.RefreshInputMethod(widget)`。
-框架重新查询当前焦点的 IMContext，不重新聚焦或激活窗口。nil、未挂载、销毁、
+框架重新查询当前焦点的 InputMethodContext，不重新聚焦或激活窗口。nil、未挂载、销毁、
 非当前焦点或没有原生绑定能力的宿主不做操作；Popover 原生 IME 仍未实现。
 内部文本编辑器和第三方控件使用同一路径，不给 WidgetBase 或 ui 增加特例。
 
 相同底层上下文重复刷新不调用 Reset，保留组合输入。封印上下文允许应用嵌入包装，
 身份使用内部上下文指针，不比较可能含 slice 的应用 interface 值。实际切换或禁用时
-先 Reset 旧上下文，再解绑并绑定新上下文。Reset 调用期间拒绝被重置客户端回送的编辑，
+先重置旧原生绑定，再解绑并绑定新上下文。Reset 调用期间拒绝被重置客户端回送的编辑，
 避免已取消的组合再次提交。显式 Reset 返回后，仍有效的同一客户端可继续输入。
 已解绑客户端的迟到请求不能送往新目标。重入时不递归调用原生 Reset，
 但新安装的客户端可以在 SetClient 期间同步接收输入。

@@ -73,14 +73,14 @@ UI 的 View 是本次声明；不要为每段 UI 新建一套状态、事件或�
 
 ## 自定义文本输入与焦点
 
-- 复用 IMClient／IMContext 接收 Commit 和 Preedit，用局部 DIP 报告光标矩形。
+- 复用 InputMethodClient／InputMethodContext 接收 Commit 和 Preedit，用局部 DIP 报告光标矩形。
   预编辑不是已提交正文，不把它直接写入新文档、查找框或撤销历史；普通按键与文本
   提交也不能合并成一条路径。只读或可编辑状态在回调中继续校验。
-- 已聚焦控件改变输入策略或 IMContext 后，在 GUI 线程调用公开的
+- 已聚焦控件改变输入策略或 InputMethodContext 后，在 GUI 线程调用公开的
   gui.RefreshInputMethod(widget)。重复 SetFocusedWidget 不是刷新绑定的替代，
   不采用反复失焦／聚焦的补偿。上下文可按控件生命周期稳定持有，是否返回它仍由
   输入策略决定；不为绕过绑定刷新而改变只读语义。
-- 当前 IMContext.Reset 是取消组合，不是提交当前候选；没有可请求并等待的组合
+- 当前 InputMethodContext.Reset 是取消组合，不是提交当前候选；没有可请求并等待的组合
   完成入口。不要把预编辑拼音当最终文本，或合成空格键猜测候选。业务需要切换目标
   或执行命令时，先确定可实现的组合处理策略并说明差异。
 - 当前默认指针聚焦早于 Widget 捕获阶段。StopPropagation 不撤销已经发生的焦点
