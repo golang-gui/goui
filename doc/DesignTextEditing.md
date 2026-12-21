@@ -32,7 +32,7 @@ Monaco／VSCode 的增量文本存储和编辑历史为辅助参考。参考用�
   是分层失效、行布局复用和短文本位置缓存的实现参考；不将这些机制直接等同于
   GOUI 的段落 LRU，也不将其缓存键移植到不同字体、后端或视图之间。
   `win32/ScintillaWin.cxx` 的组合输入处理提供 Windows 原生 IME 接入参考，不能
-  外推为 macOS/Linux 的行为；GOUI 仍通过 platform → Window → IMContext 接入。
+  外推为 macOS/Linux 的行为；GOUI 仍通过 platform → Window → InputMethodContext 接入。
 - [Scintilla 布局缓存契约](https://www.scintilla.org/ScintillaDoc.html#SCI_SETLAYOUTCACHE)：
   对比光标行、可见区域和全文缓存的内存/重复计算取舍；GOUI 不照搬缓存模式 API。
   [idle styling](https://www.scintilla.org/ScintillaDoc.html#SCI_SETIDLESTYLING)
@@ -69,7 +69,7 @@ Scintilla 的缓存和原生接入经验也不证明 GOUI 已达到相同响应�
 
 模型不依赖原生排版。平台只报告文字、排版和输入事实；编辑行为属于 GUI。
 UI 只是声明式适配，不另建编辑状态机。真实和模拟按键/鼠标经过既有事件分发路径。
-原生文本提交继续通过现有 InputMethod/IMContext 路径，不从物理按键推导字符。
+原生文本提交继续通过现有 InputMethod/InputMethodContext 路径，不从物理按键推导字符。
 
 ### 独立文本编辑包
 
@@ -95,7 +95,7 @@ Geometry 将同一字节位置、同一显示行上仅有 float32 表示误差�
 原始行／cluster 度量不变。这样避免超长不换行坐标上一次方向键只改变 affinity、
 字符位置却停留不动；独立普通值测试及三后端原生字体回归覆盖此行为。
 
-GUI 的私有 textEditor 保留事件解释、焦点、Clipboard、IMContext、Timer、
+GUI 的私有 textEditor 保留事件解释、焦点、Clipboard、InputMethodContext、Timer、
 样式、原生排版缓存、绘制、视口锚定与滚动协调，以及 Widget 生命周期和 Snapshot。
 不为拆包引入模拟 Widget 的宿主接口。不同视图只共享 Model，不共享 Projection、
 Geometry、HeightIndex 或原生排版资源；所有可变对象仍要求顺序访问。
@@ -134,7 +134,7 @@ Linux XIM 在服务端公布支持时选择 `XIMPreeditCallbacks`，将按字符
 `XFilterEvent`/`Xutf8LookupString` 后才通知 GUI，允许信号回调重置或销毁上下文。
 不支持回调时保留 root-style/none；不能从字符内容猜测组合输入。平台通过
 `InputMethodResult.Composed` 报告已识别的原生组合提交，Window 原样转入
-`IMContext.ConnectCommit(func(IMCommit))`；编辑器据此决定独立撤销步骤。
+`InputMethodContext.ConnectCommit(func(InputMethodCommitRequest, *bool))`；编辑器据此决定独立撤销步骤。
 false 只表示普通输入或来源未知，仍保留 preedit-end→commit 的状态识别。
 具体平台来源和候选定位的原生版本限制见 [IME 设计](DesignIME.md)。
 
@@ -868,7 +868,7 @@ ui.ScrollView(ui.TextView().BindText(&text).BindSelection(&selection)).Style("te
 `label_test.go` 保留 Label 行为测试；
 通用 ScrollView 测量期间替换内容的回归归入 `scroll_view_test.go`，
 TextView 的滚动集成仍在 `text_view_test.go`。
-`input_method_test.go` 保留 IMContext 和 Window 输入路由测试。
+`input_method_test.go` 保留 InputMethodContext 和 Window 输入路由测试。
 
 `gui/textedit/model_test.go` 集中模型、存储块生命周期、通知、行定位与模型
 基准；几何、高度索引、投影仍各自对应实现文件。外部包 `textedit_test` 的
@@ -1154,8 +1154,8 @@ Clipboard；Software/OpenGL/Direct2D 验证选择、裁剪、光标和 1x/2x。�
 
 ### 2026-09-20 提交来源、候选定位与 Software 裁剪
 
-- 补齐 `InputMethodResult.Composed` → `IMCommit` 的原生事实传递；
-  `ConnectCommit` 现在接收值类型 `IMCommit`，第三方文字控件应从 `.Text` 取文字。
+- 补齐 `InputMethodResult.Composed` → `InputMethodCommitRequest` 的原生事实传递；
+  `ConnectCommit` 接收 `InputMethodCommitRequest` 和接受结果指针，第三方文字控件按编辑结果写入该指针。
   TextInput/TextView 在同一私有编辑核心内执行分组，不改变 TextModel 的平台独立性。
   包内测试覆盖无 preedit 的连续普通字符、ASCII 组合提交、中文组合提交、两侧普通
   输入的 undo/redo，以及信号重入时来源标记不被覆盖。Windows UTF-16 组装新增

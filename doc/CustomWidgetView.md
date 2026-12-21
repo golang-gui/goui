@@ -246,6 +246,14 @@ Constraint 的 Max 中 0 则是硬零；不能拿空 Constraint 代替 Unbounded
   Attributes。Surface 是装饰容器，不伪造 click 动作；属性只放脱离可变对象的
   JSON 数据，不把 Widget、原生句柄或回调放进快照。
 
+### 自定义文字输入
+
+编辑控件实现 `InputMethodContext() gui.InputMethodContext`，通过 `gui.NewInputMethodContext()` 创建并持有上下文。
+使用编辑请求信号同步修改投影并写入接受结果。移动端周边文字和偏移转换需要同时连接
+`ConnectQueryState` 与 `ConnectQueryText`。控件自行提供局部文字几何，按需实现
+`gui.InputPanelTarget` 定义键盘遮挡时的显露范围。只读策略改变后调用 `gui.RefreshInputMethod`。
+详见 [输入法公共协议与迁移](DesignIME.md#6-第三方控件接入与迁移)。
+
 ### 原生资源与生命周期
 
 控件按 ConnectMount／ConnectUnmount 管理能明确释放的资源；unmount 不等于最终
