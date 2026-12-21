@@ -13,6 +13,9 @@
 //     Shadow only 将主体和父容器移到视口右边，仅留下紫色阴影。
 //     No shadow 移除阴影，ClipSelf 截断自身外扩，Outside 将整个范围移出视口，三者均为白底。
 //     点击 In view 恢复。上下两组可以独立切换。
+//  6. 上方右侧两个方框分别用独立视口和 ChildrenClipper 保护绿色边框。
+//     左框内容为蓝色，右框的两个子项分别为红色和蓝色。点击 Self 去掉边框，
+//     Children 加宽边框，Zero 只留下绿色，None 恢复窄边框。
 //
 // 平台差异仅允许字体、窗口装饰和边缘抗锯齿不同。只创建本进程窗口并输出结果，
 // 关闭窗口退出。自动模式使用当前后端 RenderWidget 采样，桌面呈现另按上述步骤观察。
@@ -21,6 +24,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"image"
 	"image/color"
 	"log"
 	"time"
@@ -60,6 +64,47 @@ func (s *sample) Arrange(r geometry.Rectangle) {
 
 func (*sample) Paint(p gui.Painter) {
 	p.FillRect(geometry.Rect(-80, 0, 160, 48), graphics.ColorOf(red))
+}
+
+// 包外容器用独立视口保护边框。蓝色子项与整个外框等大，四边都越过视口。
+type insetFrame struct {
+	gui.WidgetBase
+	viewport *gui.Fixed
+	inset    float32
+}
+
+func (f *insetFrame) Arrange(r geometry.Rectangle) {
+	f.WidgetBase.Arrange(r)
+	f.viewport.Arrange((geometry.Rectangle{Size: r.Size}).Inset(f.inset))
+}
+
+func (f *insetFrame) Paint(p gui.Painter) {
+	p.FillRect(geometry.Rectangle{Size: f.Rect().Size}, graphics.ColorOf(green))
+}
+
+// 两个子项的分配始终不变，只有共同的绘制区域随内缩变化。
+type sharedClipPanel struct {
+	gui.WidgetBase
+	inset float32
+}
+
+var _ gui.ChildrenClipper = (*sharedClipPanel)(nil)
+
+func (*sharedClipPanel) ClipMode() gui.ClipMode { return gui.ClipChildren }
+
+func (p *sharedClipPanel) ChildrenClipRect() geometry.Rectangle {
+	return (geometry.Rectangle{Size: p.Rect().Size}).Inset(p.inset)
+}
+
+func (p *sharedClipPanel) Arrange(r geometry.Rectangle) {
+	p.WidgetBase.Arrange(r)
+	for i, child := range p.Children() {
+		child.Arrange(geometry.Rect(float32(i)*r.Width/2, 0, r.Width/2, r.Height))
+	}
+}
+
+func (p *sharedClipPanel) Paint(draw gui.Painter) {
+	draw.FillRect(geometry.Rectangle{Size: p.Rect().Size}, graphics.ColorOf(green))
 }
 
 type card struct {
@@ -112,7 +157,7 @@ func main() {
 	app, err := gui.NewApplication("org.golang-gui.ClipMode")
 	must(err)
 	app.SetStyleSheet(modern.Sheet(modern.Options{}))
-	win, err := app.NewWindow(&gui.WindowOptions{Size: geometry.Size{Width: 600, Height: 430}})
+	win, err := app.NewWindow(&gui.WindowOptions{Size: geometry.Size{Width: 660, Height: 430}})
 	must(err)
 	defer win.Destroy()
 	must(win.SetTitle("GOUI  /  PaintBounds & ClipMode"))
@@ -121,7 +166,7 @@ func main() {
 	root.SetSpacing(12)
 	root.AddChild(gui.NewLabel("Red: self     Blue: child"))
 	stage := gui.NewFixed()
-	stage.SetMinSize(geometry.Size{Width: 480, Height: 96})
+	stage.SetMinSize(geometry.Size{Width: 576, Height: 96})
 	bg := gui.NewDrawingArea(func(p gui.Painter, size geometry.Size) {
 		p.FillRect(geometry.Rectangle{Size: size}, graphics.ColorOf(white))
 		for _, x := range []float32{160, 320} {
@@ -136,6 +181,31 @@ func main() {
 	s.AddChild(s, s.child)
 	stage.AddChild(s)
 	stage.SetChildPosition(s, geometry.Point{X: 160, Y: 24})
+	frame := &insetFrame{viewport: gui.NewFixed()}
+	frame.SetMinSize(geometry.Size{Width: 64, Height: 64})
+	content := gui.NewDrawingArea(func(p gui.Painter, size geometry.Size) {
+		p.FillRect(geometry.Rectangle{Size: size}, graphics.ColorOf(blue))
+	})
+	content.SetMinSize(frame.MinSize())
+	frame.viewport.AddChild(content)
+	frame.AddChild(frame, frame.viewport)
+	zoom := gui.NewZoom()
+	zoom.SetScale(1.25)
+	zoom.SetChild(frame)
+	stage.AddChild(zoom)
+	stage.SetChildPosition(zoom, geometry.Point{X: 400, Y: 8})
+	panel := new(sharedClipPanel)
+	panel.SetMinSize(frame.MinSize())
+	for _, fill := range []color.RGBA{red, blue} {
+		panel.AddChild(panel, gui.NewDrawingArea(func(p gui.Painter, size geometry.Size) {
+			p.FillRect(geometry.Rectangle{Size: size}, graphics.ColorOf(fill))
+		}))
+	}
+	panelZoom := gui.NewZoom()
+	panelZoom.SetScale(1.25)
+	panelZoom.SetChild(panel)
+	stage.AddChild(panelZoom)
+	stage.SetChildPosition(panelZoom, geometry.Point{X: 496, Y: 8})
 	root.AddChild(stage)
 	row := gui.NewLinearBox(layout.DirectionHorizontal)
 	row.SetSpacing(6)
@@ -144,16 +214,21 @@ func main() {
 		name  string
 		mode  gui.ClipMode
 		width float32
+		inset float32
 		want  [4]color.RGBA
 	}{
-		{"None", gui.ClipNone, 160, [4]color.RGBA{red, red, blue, blue}},
-		{"Self", gui.ClipSelf, 160, [4]color.RGBA{white, red, blue, blue}},
-		{"Children", gui.ClipChildren, 160, [4]color.RGBA{red, red, blue, white}},
-		{"All", gui.ClipAll, 160, [4]color.RGBA{white, red, blue, white}},
-		{"Zero", gui.ClipNone, 0, [4]color.RGBA{white, white, white, white}},
+		{"None", gui.ClipNone, 160, 8, [4]color.RGBA{red, red, blue, blue}},
+		{"Self", gui.ClipSelf, 160, 0, [4]color.RGBA{white, red, blue, blue}},
+		{"Children", gui.ClipChildren, 160, 16, [4]color.RGBA{red, red, blue, white}},
+		{"All", gui.ClipAll, 160, 8, [4]color.RGBA{white, red, blue, white}},
+		{"Zero", gui.ClipNone, 0, 32, [4]color.RGBA{white, white, white, white}},
 	}
 	show := func(i int) {
 		s.mode = cases[i].mode
+		frame.inset = cases[i].inset
+		frame.viewport.SetChildPosition(content, geometry.Point{X: -frame.inset, Y: -frame.inset})
+		frame.RequestLayout()
+		panel.inset = cases[i].inset
 		must(win.RequestPaint())
 		s.SetMinSize(geometry.Size{Width: cases[i].width, Height: 48})
 	}
@@ -218,7 +293,17 @@ func main() {
 	if *auto {
 		step := 0
 		var scale float32
-		win.ConnectAfterPaint(func(p gui.Painter, _ geometry.Rectangle) { scale = p.PixelScale() })
+		var backend string
+		win.ConnectAfterPaint(func(p gui.Painter, _ geometry.Rectangle) {
+			scale = p.PixelScale()
+			if backend == "" {
+				// 记录实际后端，避免把自动回退误报为首选后端的结果。
+				probe, err := p.NewImage(image.NewRGBA(image.Rect(0, 0, 1, 1)))
+				must(err)
+				backend = fmt.Sprintf("%T", probe)
+				probe.Destroy()
+			}
+		})
 		deadline := time.Now().Add(15 * time.Second)
 		timer := app.NewTimer()
 		timer.ConnectTimeout(func() {
@@ -240,6 +325,34 @@ func main() {
 				if got != tc.want[j] {
 					log.Fatalf("%s x=%g：得到 %v，期望 %v", tc.name, x, got, tc.want[j])
 				}
+			}
+			// 64 DIP 经 1.25 倍 Zoom 后占 80 DIP。沿两条中线从四边向内采样，
+			// 检查边框、内缩更新和空视口。实色内部按上述 RGBA8 规则精确比较。
+			if gui.IsDrawable(content) != (tc.inset < 32) {
+				log.Fatalf("%s 内框子项可绘制性错误", tc.name)
+			}
+			for i, child := range panel.Children() {
+				if child.Rect() != geometry.Rect(float32(i)*32, 0, 32, 64) || gui.IsDrawable(child) != (tc.inset < 32) {
+					log.Fatalf("%s 共享裁剪子项 %d 分配或可绘制性错误：%v", tc.name, i, child.Rect())
+				}
+			}
+			for _, d := range []float32{5, 15, 30} {
+				check := func(x, y float32, want color.RGBA) {
+					if d < tc.inset*1.25 {
+						want = green
+					}
+					if got := color.RGBAModel.Convert(img.At(int(x*scale), int(y*scale))); got != want {
+						log.Fatalf("%s 内框 (%g,%g)：得到 %v，期望 %v", tc.name, x, y, got, want)
+					}
+				}
+				check(400+d, 48, blue)
+				check(480-d, 48, blue)
+				check(440, 8+d, blue)
+				check(440, 88-d, blue)
+				check(496+d, 48, red)
+				check(576-d, 48, blue)
+				check(526, 8+d, red)
+				check(546, 88-d, blue)
 			}
 			shadowCase := shadowCases[step%len(shadowCases)]
 			if gui.IsDrawable(c) != shadowCase.drawable {
@@ -274,7 +387,7 @@ func main() {
 			if step == len(cases) {
 				timer.Stop()
 				done = true
-				fmt.Printf("PASS ClipMode PaintBounds scale=%g\n", scale)
+				fmt.Printf("PASS ClipMode PaintBounds ChildrenClipper scale=%g backend=%s\n", scale, backend)
 				win.Destroy()
 				return
 			}
