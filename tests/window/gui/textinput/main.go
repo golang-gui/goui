@@ -25,7 +25,7 @@
 //  5. -clipboard：复制／剪切后仍为标记文本，粘贴可替换选区并经过输入策略。
 //  6. 多行限制保留换行，另一个视图同步模型但不应用自身策略；外部模型赋值保持原样。
 //
-// 键盘自动操作经 Window.DispatchEvent；文字经 Window.CommitText 进入正常 IMContext。
+// 键盘自动操作经 Window.DispatchEvent；文字经 Window.CommitText 进入正常 InputMethodContext。
 // 自动提交不代替真实中文 IME：-auto=false 下用系统输入法在密码框组合／取消／提交，
 // 应始终遮蔽预编辑，候选窗跟随掩码光标；组合阶段不提前限长，最终提交才执行策略。
 // 人工：右键密码框，复制／剪切应禁用；长密码应水平滚动，拖选／Shift+箭头不拆字素。

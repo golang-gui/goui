@@ -237,7 +237,7 @@ func TestTextViewSharedModelAndUnmount(t *testing.T) {
 	if a.paragraphs[0].layout == b.paragraphs[0].layout {
 		t.Fatal("shared native layout")
 	}
-	a.im.emitCommit(IMCommit{Text: "X"})
+	a.im.emitCommit(InputMethodCommitRequest{Text: "X"})
 	if a.selection.Caret != 2 || b.selection.Caret != 4 {
 		t.Fatalf("view positions not independently mapped: %+v %+v", a.selection, b.selection)
 	}
@@ -422,7 +422,7 @@ var _ Scrollable = (*TextView)(nil)
 
 var _ ScrollIntoViewRequester = (*TextView)(nil)
 
-var _ IMClient = (*TextView)(nil)
+var _ InputMethodClient = (*TextView)(nil)
 
 // 多行预编辑投影与生命周期。
 
@@ -874,7 +874,7 @@ func TestTextViewAnchorAtLastPageSettles(t *testing.T) {
 
 func TestTextViewTypingAtTopDoesNotScrollAwayNewline(t *testing.T) {
 	editor, scroll, _ := anchoredEditorFixture(t, "abc\ndef\nghi")
-	editor.onCommit(IMCommit{Text: "\n"})
+	editor.onCommit(InputMethodCommitRequest{Text: "\n"})
 	for range 3 {
 		scroll.Arrange(scroll.Rect())
 	}

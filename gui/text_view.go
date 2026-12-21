@@ -87,7 +87,7 @@ func (t *TextView) ConnectSelection(fn func(TextSelection)) signal.Handle {
 func (t *TextView) ConnectScrollIntoView(fn func(geometry.Rectangle)) signal.Handle {
 	return t.connectScrollIntoView(fn)
 }
-func (t *TextView) IMContext() IMContext                           { return t.imContext() }
+func (t *TextView) InputMethodContext() InputMethodContext         { return t.inputMethodContext() }
 func (t *TextView) StyleChanged()                                  { t.styleChanged() }
 func (t *TextView) ContentSize() geometry.Size                     { return t.contentSize() }
 func (t *TextView) Measure(c layout.Constraint) layout.Measurement { return t.measure(c) }

@@ -79,7 +79,7 @@ func advanceObscureTimer(t *testing.T, q *timerTestQueue, delay time.Duration) {
 func TestTextInputObscureDelayAndRestart(t *testing.T) {
 	input, _, q := obscuredInputFixture(t)
 	input.SetText("é")
-	input.im.emitCommit(IMCommit{Text: "中"})
+	input.im.emitCommit(InputMethodCommitRequest{Text: "中"})
 	if got := obscuredLayoutText(input); got != "•中" {
 		t.Fatal("最后一个提交字素没有显露", got)
 	}
@@ -103,9 +103,9 @@ func TestTextInputObscureDelayAndRestart(t *testing.T) {
 	if input.model.Revision() != revision || input.Selection() != selection || !input.model.CanUndo() {
 		t.Fatal("视觉计时改变了正文、选区或历史")
 	}
-	input.im.emitCommit(IMCommit{Text: "a"})
+	input.im.emitCommit(InputMethodCommitRequest{Text: "a"})
 	q.advance(600 * time.Millisecond) // 原到期通知已经排队，但尚未派发。
-	input.im.emitCommit(IMCommit{Text: "👨‍👩‍👧‍👦"})
+	input.im.emitCommit(InputMethodCommitRequest{Text: "👨‍👩‍👧‍👦"})
 	for len(q.posts) > 0 {
 		q.dispatch(t)
 	}
@@ -127,7 +127,7 @@ func TestTextInputObscureDelayCancellation(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			input, win, q := obscuredInputFixture(t)
 			input.SetText("a")
-			input.im.emitCommit(IMCommit{Text: "中"})
+			input.im.emitCommit(InputMethodCommitRequest{Text: "中"})
 			if obscuredLayoutText(input) != "•中" {
 				t.Fatal("取消前没有显露")
 			}
@@ -188,9 +188,9 @@ func TestTextInputObscureDelayEditOrigins(t *testing.T) {
 			switch action {
 			case "default":
 				input.SetObscureDelay(0)
-				input.im.emitCommit(IMCommit{Text: "x"})
+				input.im.emitCommit(InputMethodCommitRequest{Text: "x"})
 			case "multi":
-				input.im.emitCommit(IMCommit{Text: "xy", Composed: true})
+				input.im.emitCommit(InputMethodCommitRequest{Text: "xy", Composed: true})
 			case "paste":
 				clip := &editorClipboard{}
 				App.(*application).clipboard = clip
@@ -199,18 +199,18 @@ func TestTextInputObscureDelayEditOrigins(t *testing.T) {
 			case "programmatic":
 				input.SetText("x")
 			case "history":
-				input.im.emitCommit(IMCommit{Text: "x"})
+				input.im.emitCommit(InputMethodCommitRequest{Text: "x"})
 				editorKey(t, win, events.KeyZ, textCommandModifier())
 				editorKey(t, win, events.KeyZ, textCommandModifier()|events.ModifierShift)
 			case "reject":
 				input.SetInputFilter(textedit.DigitsOnly())
-				input.im.emitCommit(IMCommit{Text: "x"})
+				input.im.emitCommit(InputMethodCommitRequest{Text: "x"})
 			case "transform_many":
 				input.SetInputFilter(func(textedit.Input) (string, bool) { return "xy", true })
-				input.im.emitCommit(IMCommit{Text: "x"})
+				input.im.emitCommit(InputMethodCommitRequest{Text: "x"})
 			case "truncate_multi":
 				input.SetInputFilter(textedit.LimitLength(1))
-				input.im.emitCommit(IMCommit{Text: "xy"})
+				input.im.emitCommit(InputMethodCommitRequest{Text: "xy"})
 			}
 			if input.obscureHint != nil && input.obscureHint.span != (TextRange{}) {
 				t.Fatal("非单字素用户提交触发了显露")
@@ -225,7 +225,7 @@ func TestTextInputObscureDelayEditOrigins(t *testing.T) {
 func TestTextInputObscureDelayCompositionReentryAndUnavailableTimer(t *testing.T) {
 	input, _, q := obscuredInputFixture(t)
 	input.SetText("e")
-	input.im.emitCommit(IMCommit{Text: "́"})
+	input.im.emitCommit(InputMethodCommitRequest{Text: "́"})
 	if obscuredLayoutText(input) != "é" {
 		t.Fatal("连接到前一个字符的组合符没有显露完整字素")
 	}
@@ -233,12 +233,12 @@ func TestTextInputObscureDelayCompositionReentryAndUnavailableTimer(t *testing.T
 	if obscuredLayoutText(input) != "••" {
 		t.Fatal("预编辑没有遮蔽")
 	}
-	input.im.emitCommit(IMCommit{Text: "中", Composed: true})
+	input.im.emitCommit(InputMethodCommitRequest{Text: "中", Composed: true})
 	if obscuredLayoutText(input) != "•中" {
 		t.Fatal("单字素 IME 最终提交没有显露")
 	}
 	input.ConnectText(func(string) { input.SetSelection(TextSelection{}) })
-	input.im.emitCommit(IMCommit{Text: "x"})
+	input.im.emitCommit(InputMethodCommitRequest{Text: "x"})
 	if input.obscureHint.span != (TextRange{}) {
 		t.Fatal("选区回调取消后又显露了过期输入")
 	}
@@ -250,7 +250,7 @@ func TestTextInputObscureDelayCompositionReentryAndUnavailableTimer(t *testing.T
 	other.SetObscureDelay(time.Second)
 	other.Arrange(geometry.Rect(0, 40, 240, 36))
 	input.Window().SetFocusedWidget(other)
-	other.im.emitCommit(IMCommit{Text: "x"})
+	other.im.emitCommit(InputMethodCommitRequest{Text: "x"})
 	if other.obscureHint.timer.Active() || obscuredLayoutText(other) != "•" {
 		t.Fatal("计时器失败后仍显露输入")
 	}
@@ -259,7 +259,7 @@ func TestTextInputObscureDelayCompositionReentryAndUnavailableTimer(t *testing.T
 func TestTextInputObscureTimeoutKeepsPendingPasteAndHandlesDestruction(t *testing.T) {
 	t.Run("pending_paste", func(t *testing.T) {
 		input, win, q := obscuredInputFixture(t)
-		input.im.emitCommit(IMCommit{Text: "x"})
+		input.im.emitCommit(InputMethodCommitRequest{Text: "x"})
 		clip := &editorClipboard{}
 		App.(*application).clipboard = clip
 		editorKey(t, win, events.KeyV, textCommandModifier())
@@ -274,7 +274,7 @@ func TestTextInputObscureTimeoutKeepsPendingPasteAndHandlesDestruction(t *testin
 	})
 	t.Run("destroy_callback", func(t *testing.T) {
 		input, _, q := obscuredInputFixture(t)
-		input.im.emitCommit(IMCommit{Text: "x"})
+		input.im.emitCommit(InputMethodCommitRequest{Text: "x"})
 		timer := input.obscureHint.timer
 		input.paragraph(0).layout.ConnectDestroy(func() { input.WidgetBase.destroy(input) })
 		advanceObscureTimer(t, q, 600*time.Millisecond)
@@ -288,7 +288,7 @@ func TestTextInputObscureCancelPreeditStopsAfterLayoutCallback(t *testing.T) {
 	for _, readOnly := range []bool{false, true} {
 		t.Run(fmt.Sprint(readOnly), func(t *testing.T) {
 			input, _, _ := obscuredInputFixture(t)
-			input.im.emitCommit(IMCommit{Text: "x"})
+			input.im.emitCommit(InputMethodCommitRequest{Text: "x"})
 			input.paragraph(0).layout.ConnectDestroy(func() {
 				if readOnly {
 					input.SetReadOnly(true)
@@ -680,7 +680,7 @@ func TestTextInputCommitInsertsAtCaret(t *testing.T) {
 	input.SetText("ac")
 	input.SetSelection(TextSelection{Anchor: len("a"), Caret: len("a")})
 
-	input.onCommit(IMCommit{Text: "b"})
+	input.onCommit(InputMethodCommitRequest{Text: "b"})
 
 	if input.Text() != "abc" {
 		t.Fatalf("unexpected text: %q", input.Text())
@@ -1121,7 +1121,7 @@ func TestTextInputObscuredClipboardAndPreedit(t *testing.T) {
 	if info.Preedit == nil || info.Preedit.Text != "" || info.Preedit.Caret != 3 || info.VisibleText != "" {
 		t.Fatal("快照暴露预编辑文本或偏移错误", info)
 	}
-	input.im.emitCommit(IMCommit{Text: "文", Composed: true})
+	input.im.emitCommit(InputMethodCommitRequest{Text: "文", Composed: true})
 	if input.Text() != "é中文" {
 		t.Fatal("组合提交未保留真实文本")
 	}
@@ -1544,7 +1544,7 @@ func TestTextEditorMultiClickCanceledPressStartsNewSequence(t *testing.T) {
 func TestTextEditorMultiClickStopsAfterIMEResetChangesModel(t *testing.T) {
 	e, win, _ := multiclickFixture(t, false)
 	e.onPreedit("候选", 1)
-	e.im = &editorResetIM{IMContext: e.im, onReset: func() {
+	e.im = &editorResetIM{InputMethodContext: e.im, onReset: func() {
 		e.model.SetText("replacement")
 	}}
 	editorPointer(t, win, events.PointerDown, geometry.Point{X: 24, Y: 8}, 0)
@@ -2276,7 +2276,7 @@ func TestTouchCaretAndHandle(t *testing.T) {
 	if !ok || caret.X != v.Padding().Left || caret.Width != 1 {
 		t.Fatal("逻辑光标几何错误", caret)
 	}
-	im := &paintCaretRecorder{IMContext: v.im}
+	im := &paintCaretRecorder{InputMethodContext: v.im}
 	v.im = im
 	line, drop := new(testTextInputPainter), new(testTextInputPainter)
 	v.Paint(line)
