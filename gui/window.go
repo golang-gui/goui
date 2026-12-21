@@ -204,7 +204,7 @@ func newWindow(app *application, options WindowOptions) (*window, error) {
 
 	// Text input is optional. Without a native input method, navigation still
 	// uses KeyEvent, but GUI does not invent characters from physical keys.
-	// Commit/preedit are routed to the focused widget's IMContext.
+	// Commit/preedit are routed to the focused widget's InputMethodContext.
 	win.inputMethod, _ = app.platform.NewInputMethod(platformWindow)
 
 	// Cursor is an optional platform capability; nil means the platform controls
@@ -429,12 +429,12 @@ func (w *window) contentBounds() geometry.Rectangle {
 	return geometry.Rect(0, 0, max(0, w.width), max(0, w.height))
 }
 
-func imContextOf(widget Widget) IMContext {
-	client, ok := widget.(IMClient)
+func inputMethodContextOf(widget Widget) InputMethodContext {
+	client, ok := widget.(InputMethodClient)
 	if !ok {
 		return nil
 	}
-	im := client.IMContext()
+	im := client.InputMethodContext()
 	if im == nil {
 		return nil
 	}

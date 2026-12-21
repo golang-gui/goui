@@ -226,9 +226,9 @@ func (t *TextInput) SetReadOnly(value bool)   { t.setReadOnly(value) }
 func (t *TextInput) Padding() geometry.Insets { return t.padding }
 
 // SetPadding sets the per-edge content inset in DIP; invalid edges become zero.
-func (t *TextInput) SetPadding(value geometry.Insets) { t.setPadding(value) }
-func (t *TextInput) IMContext() IMContext             { return t.imContext() }
-func (t *TextInput) StyleChanged()                    { t.styleChanged() }
+func (t *TextInput) SetPadding(value geometry.Insets)       { t.setPadding(value) }
+func (t *TextInput) InputMethodContext() InputMethodContext { return t.inputMethodContext() }
+func (t *TextInput) StyleChanged()                          { t.styleChanged() }
 
 func (t *TextInput) Measure(c layout.Constraint) layout.Measurement {
 	if !t.Visible() {

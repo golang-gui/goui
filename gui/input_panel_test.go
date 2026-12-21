@@ -516,12 +516,12 @@ func TestInputPanelSharedModelKeepsBrowsingPosition(t *testing.T) {
 
 type panelEditor struct {
 	WidgetBase
-	im             IMContext
+	im             InputMethodContext
 	anchor, target geometry.Rectangle
 	available      bool
 }
 
-func (v *panelEditor) IMContext() IMContext                         { return v.im }
+func (v *panelEditor) InputMethodContext() InputMethodContext       { return v.im }
 func (v *panelEditor) InputPanelAnchor() (geometry.Rectangle, bool) { return v.anchor, v.available }
 func (v *panelEditor) InputPanelRevealRect(size geometry.Size) (geometry.Rectangle, bool) {
 	return v.target, v.available
@@ -532,7 +532,7 @@ func TestInputPanelCustomEditor(t *testing.T) {
 	native := &panelTestWindow{}
 	root, sv := NewContentBox(), NewScrollView()
 	sv.SetDirection(ScrollVertical)
-	v := &panelEditor{im: NewIMContext(), anchor: geometry.Rect(0, 250, 1, 15), target: geometry.Rect(0, 280, 1, 20), available: true}
+	v := &panelEditor{im: NewInputMethodContext(), anchor: geometry.Rect(0, 250, 1, 15), target: geometry.Rect(0, 280, 1, 20), available: true}
 	v.SetFocusable(true)
 	v.SetMinSize(geometry.Size{Width: 120, Height: 620})
 	sv.SetChild(v)

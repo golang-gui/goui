@@ -41,10 +41,10 @@ func TestTextEditorDisabledPreservesContentAndRejectsLateInput(t *testing.T) {
 		t.Fatal("preedit setup failed")
 	}
 	editor.SetEnabled(false)
-	if editor.Model().Text() != "abc" || editor.Selection() != selection || editor.preedit != nil || win.FocusedWidget() != nil || editor.imContext() != nil {
+	if editor.Model().Text() != "abc" || editor.Selection() != selection || editor.preedit != nil || win.FocusedWidget() != nil || editor.inputMethodContext() != nil {
 		t.Fatal("disable changed content or retained active editing")
 	}
-	editor.onCommit(IMCommit{Text: "late"})
+	editor.onCommit(InputMethodCommitRequest{Text: "late"})
 	editor.onPreedit("late", 0)
 	if editor.Model().Text() != "abc" || editor.preedit != nil || editor.canEditCommand(textSelectAll) {
 		t.Fatal("disabled editor accepted native input or menu command")
@@ -88,7 +88,7 @@ func TestTextEditorDisableDuringSelectionNormalizationStopsCommit(t *testing.T) 
 					editor.SetEnabled(true)
 				}
 			})
-			editor.onCommit(IMCommit{Text: "late"})
+			editor.onCommit(InputMethodCommitRequest{Text: "late"})
 			if normalizations != 1 || editor.Model().Text() != "e\u0301x" {
 				t.Fatal("commit continued after selection callback disabled the editor")
 			}
@@ -97,7 +97,7 @@ func TestTextEditorDisableDuringSelectionNormalizationStopsCommit(t *testing.T) 
 }
 
 type editorResetIM struct {
-	IMContext
+	InputMethodContext
 	onReset func()
 }
 
@@ -108,7 +108,7 @@ func TestTextEditorDisabledResetStopsAfterIMEReentry(t *testing.T) {
 	win.SetFocusedWidget(nil) // Exercise the controller cleanup, not focus exit.
 	editor.onPreedit("候选", 1)
 	resets := 0
-	editor.im = &editorResetIM{IMContext: editor.im, onReset: func() {
+	editor.im = &editorResetIM{InputMethodContext: editor.im, onReset: func() {
 		resets++
 		editor.SetEnabled(true)
 		// A synchronous callback owns the new state. Stale cleanup must not
@@ -247,7 +247,7 @@ func TestTextEditorContextMenuCommands(t *testing.T) {
 					}
 					editor.setSelectionValue(TextSelection{Anchor: 1, Caret: 4})
 					if command == "Undo" || command == "Redo" {
-						editor.im.emitCommit(IMCommit{Text: "XY"})
+						editor.im.emitCommit(InputMethodCommitRequest{Text: "XY"})
 						if command == "Redo" {
 							editorKey(t, win, events.KeyZ, textCommandModifier())
 						}
@@ -634,7 +634,7 @@ func TestTextViewKeysSelectionNativeCommitAndReadonly(t *testing.T) {
 	if editor.Selection() != (TextSelection{Anchor: 1, Caret: 2}) {
 		t.Fatalf("shift selection %+v", editor.Selection())
 	}
-	editor.im.emitCommit(IMCommit{Text: "中"})
+	editor.im.emitCommit(InputMethodCommitRequest{Text: "中"})
 	if editor.model.Text() != "a中\ncd" || editor.selection != (TextSelection{Anchor: 4, Caret: 4}) {
 		t.Fatalf("commit result %q %+v", editor.model.Text(), editor.selection)
 	}
@@ -647,11 +647,11 @@ func TestTextViewKeysSelectionNativeCommitAndReadonly(t *testing.T) {
 		t.Fatal("enter did not insert LF")
 	}
 	editor.SetReadOnly(true)
-	if editor.IMContext() != nil || win.activeIM != nil {
+	if editor.InputMethodContext() != nil || win.activeIM != nil {
 		t.Fatal("read-only still enables IME")
 	}
 	editorKey(t, win, events.KeyBackspace, 0)
-	editor.im.emitCommit(IMCommit{Text: "NO"})
+	editor.im.emitCommit(InputMethodCommitRequest{Text: "NO"})
 	if editor.model.Text() != "a中\ncd" {
 		t.Fatal("read-only changed document")
 	}
@@ -725,9 +725,9 @@ func TestTextViewUndoRestoresInvokerSelectionAndSplitsEditors(t *testing.T) {
 	t.Cleanup(func() { other.SetWidget(nil) })
 	a.SetSelection(TextSelection{Anchor: 2, Caret: 2})
 	b.SetSelection(TextSelection{Anchor: 2, Caret: 2})
-	a.im.emitCommit(IMCommit{Text: "x"})
-	a.im.emitCommit(IMCommit{Text: "y"})
-	b.im.emitCommit(IMCommit{Text: "z"})
+	a.im.emitCommit(InputMethodCommitRequest{Text: "x"})
+	a.im.emitCommit(InputMethodCommitRequest{Text: "y"})
+	b.im.emitCommit(InputMethodCommitRequest{Text: "z"})
 	editorKey(t, win, events.KeyZ, textCommandModifier())
 	if a.model.Text() != "abxy" || a.selection != (TextSelection{Anchor: 4, Caret: 4}) {
 		t.Fatalf("undo from other view: %q %+v", a.model.Text(), a.selection)
@@ -762,12 +762,12 @@ func TestTextViewReentrantModelAndSelectionCallbacks(t *testing.T) {
 	t.Cleanup(func() { win.SetWidget(nil) })
 	editor.Arrange(geometry.Rect(0, 0, 209, 108))
 	editor.SetSelection(TextSelection{Anchor: 1, Caret: 1})
-	editor.im.emitCommit(IMCommit{Text: "X"})
+	editor.im.emitCommit(InputMethodCommitRequest{Text: "X"})
 	if m.Text() != "YaX" || editor.selection != (TextSelection{Anchor: 3, Caret: 3}) {
 		t.Fatalf("reentrant model: %q %+v", m.Text(), editor.selection)
 	}
 	editor.ConnectSelection(func(TextSelection) { win.SetWidget(nil) })
-	editor.im.emitCommit(IMCommit{Text: "Z"})
+	editor.im.emitCommit(InputMethodCommitRequest{Text: "Z"})
 	if editor.modelHandle != nil || !editor.suspended {
 		t.Fatal("selection callback unmount was ignored")
 	}
@@ -1775,11 +1775,11 @@ func TestTextEditorInputFiltersAndHistory(t *testing.T) {
 			editor.inputFilter = textedit.Chain(textedit.DigitsOnly(), textedit.LimitLength(3))
 			changes := 0
 			editor.connectChange(func(TextChange) { changes++ })
-			editor.im.emitCommit(IMCommit{Text: "x"})
+			editor.im.emitCommit(InputMethodCommitRequest{Text: "x"})
 			if editor.model.Text() != "12" || changes != 0 || editor.model.CanUndo() {
 				t.Fatal("拒绝的输入修改了正文或历史")
 			}
-			editor.im.emitCommit(IMCommit{Text: "345"})
+			editor.im.emitCommit(InputMethodCommitRequest{Text: "345"})
 			if editor.model.Text() != "123" || changes != 1 || editor.selection.Caret != 3 {
 				t.Fatal("提交没有限长或更新选区", editor.model.Text(), editor.selection)
 			}
@@ -1842,11 +1842,11 @@ func TestTextEditorInputPolicyIsolationAndComposition(t *testing.T) {
 	if a.preedit == nil || a.Model().Text() != "abc" {
 		t.Fatal("预编辑被过早拒绝")
 	}
-	a.im.emitCommit(IMCommit{Text: "候选", Composed: true})
+	a.im.emitCommit(InputMethodCommitRequest{Text: "候选", Composed: true})
 	if a.preedit != nil || a.Model().Text() != "abc" {
 		t.Fatal("非法组合提交没有被拒绝")
 	}
-	a.im.emitCommit(IMCommit{Text: "12"})
+	a.im.emitCommit(InputMethodCommitRequest{Text: "12"})
 	if a.Model().Text() != "abc12" {
 		t.Fatal("字符策略错误地检查并拒绝了既有内容")
 	}
@@ -1870,7 +1870,7 @@ func TestTextEditorInputFilterReentry(t *testing.T) {
 				}
 				return in.Text, true
 			})
-			v.im.emitCommit(IMCommit{Text: "must not insert"})
+			v.im.emitCommit(InputMethodCommitRequest{Text: "must not insert"})
 			if strings.Contains(v.Model().Text(), "must not insert") {
 				t.Fatal("回调后继续提交过期编辑")
 			}
@@ -1883,7 +1883,7 @@ func TestTextViewPaintUsesContinuousBodyOriginWithFixedViewport(t *testing.T) {
 	for _, scale := range []float32{1, 1.25, 1.5, 2} {
 		t.Run(fmt.Sprintf("scale=%g", scale), func(t *testing.T) {
 			v, _, _ := newEditorFixture(t, strings.Repeat("paragraph\n", 20))
-			im := &paintCaretRecorder{IMContext: v.im}
+			im := &paintCaretRecorder{InputMethodContext: v.im}
 			v.im = im
 			App.SetStyleSheet(style.Sheet(style.Name("text-view").BackgroundColor(color.White)))
 			v.Arrange(geometry.Rect(7.25, 9.5, 209, 108))
@@ -1924,7 +1924,7 @@ func TestTextViewPaintUsesContinuousBodyOriginWithFixedViewport(t *testing.T) {
 }
 
 type paintCaretRecorder struct {
-	IMContext
+	InputMethodContext
 	rect  geometry.Rectangle
 	calls int
 }

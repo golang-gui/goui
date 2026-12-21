@@ -9,24 +9,29 @@ import (
 	"github.com/golang-gui/goui/platform/events"
 )
 
-// IMContext 与窗口输入路由。
+// InputMethodContext 与窗口输入路由。
 
-// TextInput must satisfy IMClient so the window can find its context on focus.
-var _ IMClient = (*TextInput)(nil)
+// TextInput must satisfy InputMethodClient so the window can find its context on focus.
+var _ InputMethodClient = (*TextInput)(nil)
 
-func TestIMContextEmitsCommitAndPreedit(t *testing.T) {
-	c := NewIMContext()
+func TestInputMethodContextEmitsCommitAndPreedit(t *testing.T) {
+	c := NewInputMethodContext()
 
 	var commits []string
 	var preeditText string
 	var preeditCaret int
-	c.ConnectCommit(func(commit IMCommit) { commits = append(commits, commit.Text) })
-	c.ConnectPreedit(func(s string, caret int) {
+	c.ConnectCommit(func(commit InputMethodCommitRequest, accepted *bool) {
+		*accepted = true
+		commits = append(commits, commit.Text)
+	})
+	c.ConnectPreedit(func(p InputMethodPreeditRequest, accepted *bool) {
+		*accepted = true
+		s, caret := p.Text, p.Selection.Caret
 		preeditText = s
 		preeditCaret = caret
 	})
 
-	c.emitCommit(IMCommit{Text: "你好"})
+	c.emitCommit(InputMethodCommitRequest{Text: "你好"})
 	c.emitPreedit("shi", 2)
 
 	if len(commits) != 1 || commits[0] != "你好" {
@@ -37,25 +42,31 @@ func TestIMContextEmitsCommitAndPreedit(t *testing.T) {
 	}
 }
 
-func TestIMContextUnboundCaretAndResetAreSafe(t *testing.T) {
+func TestInputMethodContextUnboundCaretAndResetAreSafe(t *testing.T) {
 	// Before the owning widget is focused the context has no window bound, so
 	// SetCaretRect/Reset must be safe no-ops rather than panic.
-	c := NewIMContext()
+	c := NewInputMethodContext()
 	c.SetCaretRect(geometry.Rect(1, 2, 1, 10))
 	c.Reset()
 }
 
-func TestIMContextCommitMetadataSurvivesReentry(t *testing.T) {
-	c := NewIMContext()
-	var got []IMCommit
-	c.ConnectCommit(func(commit IMCommit) {
+func TestInputMethodContextCommitMetadataSurvivesReentry(t *testing.T) {
+	c := NewInputMethodContext()
+	var got []InputMethodCommitRequest
+	c.ConnectCommit(func(commit InputMethodCommitRequest, accepted *bool) {
+		*accepted = true
 		if commit.Composed {
-			c.emitCommit(IMCommit{Text: "nested"})
+			c.emitCommit(InputMethodCommitRequest{Text: "nested"})
 		}
 	})
-	c.ConnectCommit(func(commit IMCommit) { got = append(got, commit) })
-	c.emitCommit(IMCommit{Text: "outer", Composed: true})
-	if len(got) != 2 || got[0] != (IMCommit{Text: "nested"}) || got[1] != (IMCommit{Text: "outer", Composed: true}) {
+	c.ConnectCommit(func(commit InputMethodCommitRequest, accepted *bool) {
+		if !*accepted {
+			t.Error("重入后丢失了本次接受结果")
+		}
+		got = append(got, commit)
+	})
+	c.emitCommit(InputMethodCommitRequest{Text: "outer", Composed: true})
+	if len(got) != 2 || got[0] != (InputMethodCommitRequest{Text: "nested"}) || got[1] != (InputMethodCommitRequest{Text: "outer", Composed: true}) {
 		t.Fatalf("reentrant commit changed outer metadata: %+v", got)
 	}
 }
@@ -68,7 +79,7 @@ func TestWindowBindsAndRoutesIMEToFocusedTextInput(t *testing.T) {
 		t.Fatal("text input should accept focus")
 	}
 	if win.activeIM != input.im {
-		t.Fatal("window should bind the focused text input's IMContext")
+		t.Fatal("window should bind the focused text input's InputMethodContext")
 	}
 
 	// 原生提交和预编辑通过窗口绑定转发给当前编辑器。
@@ -125,13 +136,18 @@ func TestWindowCommitTextUsesEditingPath(t *testing.T) {
 	editor.SetSelection(TextSelection{Anchor: 1, Caret: 2})
 	changes := 0
 	editor.ConnectChange(func(TextChange) { changes++ })
-	var received IMCommit
-	editor.im.ConnectCommit(func(commit IMCommit) { received = commit })
+	var received InputMethodCommitRequest
+	editor.InputMethodContext().ConnectCommit(func(r InputMethodCommitRequest, accepted *bool) {
+		if !*accepted {
+			t.Error("观察者未收到编辑器的提交结果")
+		}
+		received = r
+	})
 	text := "你👋e\u0301"
 	if err := win.CommitText(text); err != nil {
 		t.Fatal(err)
 	}
-	if editor.Model().Text() != "a"+text+"c" || changes != 1 || received != (IMCommit{Text: text}) {
+	if editor.Model().Text() != "a"+text+"c" || changes != 1 || received != (InputMethodCommitRequest{Text: text}) {
 		t.Fatalf("commit bypassed edit path: text=%q changes=%d metadata=%+v", editor.Model().Text(), changes, received)
 	}
 	editorKey(t, win, events.KeyZ, textCommandModifier())
@@ -230,9 +246,9 @@ func TestPopoverCommitTextUsesModalLogicalFocus(t *testing.T) {
 	p.Destroy()
 }
 
-type reentrantIMClient struct {
+type reentrantInputMethodClient struct {
 	WidgetBase
-	im    IMContext
+	im    InputMethodContext
 	query func()
 }
 
@@ -260,17 +276,17 @@ func (p *refreshIMProbe) Reset() {
 }
 
 // 应用可以嵌入封印接口；动态值含 slice 时不能直接比较 interface。
-type wrappedIMContext struct {
-	IMContext
+type wrappedInputMethodContext struct {
+	InputMethodContext
 	extra []string
 }
 
-func refreshIMFixture(t *testing.T) (*window, *reentrantIMClient, *refreshIMProbe) {
+func refreshIMFixture(t *testing.T) (*window, *reentrantInputMethodClient, *refreshIMProbe) {
 	t.Helper()
 	win := testWindowWithSurface(&window{})
 	probe := new(refreshIMProbe)
 	win.inputMethod = probe
-	input := &reentrantIMClient{im: NewIMContext()}
+	input := &reentrantInputMethodClient{im: NewInputMethodContext()}
 	input.SetFocusable(true)
 	win.SetWidget(input)
 	win.SetFocusedWidget(input)
@@ -281,11 +297,12 @@ func refreshIMFixture(t *testing.T) (*window, *reentrantIMClient, *refreshIMProb
 func TestRefreshInputMethodBindingAndIdentity(t *testing.T) {
 	win, input, probe := refreshIMFixture(t)
 	im := input.im
+	im.ConnectPreedit(func(_ InputMethodPreeditRequest, accepted *bool) { *accepted = true })
 	im.emitPreedit("shi", 3)
-	input.im = wrappedIMContext{im, []string{"wrapper"}}
+	input.im = wrappedInputMethodContext{im, []string{"wrapper"}}
 	RefreshInputMethod(input)
 	RefreshInputMethod(input)
-	if probe.resets != 0 || !probe.enabled || !im.hasPreedit() || !sameIMContext(win.activeIM, im) {
+	if probe.resets != 0 || !probe.enabled || !im.hasPreedit() || !sameInputMethodContext(win.activeIM, im) {
 		t.Fatal("相同底层上下文被重置")
 	}
 	win.onInputMethod(platform.InputMethodResult{Kind: platform.InputMethodPreedit, Text: "ni", Caret: 2})
@@ -296,10 +313,10 @@ func TestRefreshInputMethodBindingAndIdentity(t *testing.T) {
 	}
 	input.im = im
 	RefreshInputMethod(input)
-	if !probe.enabled || !sameIMContext(win.activeIM, im) {
+	if !probe.enabled || !sameInputMethodContext(win.activeIM, im) {
 		t.Fatal("保持焦点恢复编辑未绑定")
 	}
-	input.im = NewIMContext()
+	input.im = NewInputMethodContext()
 	RefreshInputMethod(input)
 	if probe.resets != 2 || win.activeIM != input.im {
 		t.Fatal("新上下文没有替换旧绑定")
@@ -309,7 +326,7 @@ func TestRefreshInputMethodBindingAndIdentity(t *testing.T) {
 func TestRefreshInputMethodIgnoresOtherRootsAndFocus(t *testing.T) {
 	win, input, probe := refreshIMFixture(t)
 	RefreshInputMethod(nil)
-	other := &reentrantIMClient{im: NewIMContext()}
+	other := &reentrantInputMethodClient{im: NewInputMethodContext()}
 	RefreshInputMethod(other)
 	other.SetFocusable(true)
 	popup := &popover{owner: win, visible: true}
@@ -345,7 +362,7 @@ func TestRefreshInputMethodReentrantQuery(t *testing.T) {
 				case "destroy":
 					win.Destroy()
 				case "refresh":
-					input.im = NewIMContext()
+					input.im = NewInputMethodContext()
 					RefreshInputMethod(input)
 				}
 			}
@@ -367,8 +384,8 @@ func TestRefreshInputMethodReentrantReset(t *testing.T) {
 			win, input, probe := refreshIMFixture(t)
 			old, prior := input.im, probe.client
 			oldCommits := 0
-			old.ConnectCommit(func(IMCommit) { oldCommits++ })
-			input.im = NewIMContext()
+			old.ConnectCommit(func(_ InputMethodCommitRequest, accepted *bool) { *accepted = true; oldCommits++ })
+			input.im = NewInputMethodContext()
 			probe.reset = func() {
 				if prior.Apply(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "tail"}) ||
 					prior.Apply(platform.InputMethodResult{Kind: platform.InputMethodPreedit}) {
@@ -402,9 +419,12 @@ func TestRefreshInputMethodReentrantReset(t *testing.T) {
 func TestRefreshInputMethodInputDuringRebind(t *testing.T) {
 	win, input, probe := refreshIMFixture(t)
 	old := probe.client
-	input.im = NewIMContext()
+	input.im = NewInputMethodContext()
 	var received []string
-	input.im.ConnectCommit(func(commit IMCommit) { received = append(received, commit.Text) })
+	input.im.ConnectCommit(func(commit InputMethodCommitRequest, accepted *bool) {
+		*accepted = true
+		received = append(received, commit.Text)
+	})
 	probe.installed = func(c *platform.InputMethodClient) {
 		if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "new"}) {
 			t.Error("新绑定拒绝了合法输入")
@@ -435,7 +455,7 @@ func TestRefreshInputMethodDuringFocusNotification(t *testing.T) {
 	}
 }
 
-func (w *reentrantIMClient) IMContext() IMContext {
+func (w *reentrantInputMethodClient) InputMethodContext() InputMethodContext {
 	if w.query != nil {
 		w.query()
 	}
@@ -446,12 +466,12 @@ func TestCommitTextRechecksHostAfterIMClientQuery(t *testing.T) {
 	for _, action := range []string{"destroy", "modal", "change-focus"} {
 		t.Run(action, func(t *testing.T) {
 			win := testWindowWithSurface(&window{})
-			input := &reentrantIMClient{im: NewIMContext()}
+			input := &reentrantInputMethodClient{im: NewInputMethodContext()}
 			input.SetFocusable(true)
 			win.SetWidget(input)
 			win.SetFocusedWidget(input)
 			commits := 0
-			input.im.ConnectCommit(func(IMCommit) { commits++ })
+			input.im.ConnectCommit(func(_ InputMethodCommitRequest, accepted *bool) { *accepted = true; commits++ })
 			input.query = func() {
 				input.query = nil
 				switch action {
@@ -648,7 +668,7 @@ func TestIMEDeleteAroundProjectionAndReset(t *testing.T) {
 	if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodDeleteSurrounding, Start: 0, End: 3}) || mustIMText(t, c, 0, 1) != "t" || mustIMState(t, c).ComposingStart != 0 || field.Text() != "你好" {
 		t.Fatal("删除组合区两侧时丢失了投影或修改了选区", field.Text(), mustIMState(t, c))
 	}
-	field.IMContext().Reset()
+	field.InputMethodContext().Reset()
 	if mustIMState(t, c).ComposingStart != -1 || mustIMText(t, c, 0, 6) != "你好" || field.Selection() != (TextSelection{Anchor: 0, Caret: 6}) {
 		t.Fatal("显式重置应取消组合并恢复选区", mustIMState(t, c))
 	}
@@ -683,7 +703,21 @@ func TestIMERejectedCommitWithIndependentChange(t *testing.T) {
 			f.SetInputFilter(func(textedit.Input) (string, bool) { return "", false })
 			submits, commits := 0, 0
 			f.ConnectSubmit(func() { submits++ })
-			f.IMContext().ConnectCommit(func(IMCommit) { commits++; f.SetText("app") })
+			observe := func(accepted *bool) {
+				if *accepted {
+					t.Error("过滤拒绝后观察者收到成功结果")
+				}
+				commits++
+				f.SetText("app")
+			}
+			im := f.InputMethodContext()
+			im.ConnectCommit(func(_ InputMethodCommitRequest, accepted *bool) { observe(accepted) })
+			im.ConnectPreedit(func(r InputMethodPreeditRequest, accepted *bool) {
+				if r.Kind == InputMethodPreeditFinish {
+					observe(accepted)
+				}
+			})
+			im.ConnectSubmit(observe)
 			if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodPreedit, Text: "xyz", Caret: 1}) {
 				t.Fatal("未建立预编辑")
 			}
@@ -901,13 +935,16 @@ func TestIMERebindSameEditorDuringReset(t *testing.T) {
 func TestIMESignalClientComposition(t *testing.T) {
 	_, input, probe := refreshIMFixture(t)
 	preedits, commits := 0, 0
-	input.im.ConnectPreedit(func(text string, caret int) {
+	input.im.ConnectPreedit(func(p InputMethodPreeditRequest, accepted *bool) {
+		*accepted = true
+		text, caret := p.Text, p.Selection.Caret
 		preedits++
 		if text != "ab" || caret != 1 || !input.im.hasPreedit() {
 			t.Error("基础客户端的预编辑内容或状态错误", text, caret)
 		}
 	})
-	input.im.ConnectCommit(func(commit IMCommit) {
+	input.im.ConnectCommit(func(commit InputMethodCommitRequest, accepted *bool) {
+		*accepted = true
 		commits++
 		if commit.Text != "中" || !commit.Composed || input.im.hasPreedit() {
 			t.Error("基础客户端的提交内容或状态错误", commit)
@@ -932,7 +969,7 @@ func TestIMEExplicitResetKeepsBinding(t *testing.T) {
 			t.Error("显式重置期间接受了尾随编辑")
 		}
 	}
-	f.IMContext().Reset()
+	f.InputMethodContext().Reset()
 	probe.reset = nil
 	if probe.resets != 1 || c != probe.client || mustIMState(t, c).ComposingStart != -1 || f.Text() != "a" ||
 		!c.Apply(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "b"}) || f.Text() != "ab" {
@@ -942,7 +979,10 @@ func TestIMEExplicitResetKeepsBinding(t *testing.T) {
 
 func TestIMEMarkSelectionDuringNotification(t *testing.T) {
 	_, f, c := imeBinding(t, "abcde")
-	f.IMContext().ConnectPreedit(func(text string, caret int) {
+	f.InputMethodContext().ConnectPreedit(func(r InputMethodPreeditRequest, accepted *bool) {
+		if r.Kind != InputMethodPreeditMark {
+			return
+		}
 		if state := mustIMState(t, c); state.Anchor != 5 || state.Caret != 5 || state.ComposingStart != 1 || state.ComposingEnd != 3 {
 			t.Error("标记通知暴露了临时选区", state)
 		}
@@ -971,6 +1011,36 @@ func TestIMEEnterRejectedComposition(t *testing.T) {
 	}
 }
 
+func mustIMState(t *testing.T, c *platform.InputMethodClient) platform.InputMethodState {
+	t.Helper()
+	s, ok := c.State()
+	if !ok {
+		t.Fatal("缺少编辑状态")
+	}
+	return s
+}
+func mustIMText(t *testing.T, c *platform.InputMethodClient, a, b int) string {
+	t.Helper()
+	s, ok := c.Text(a, b)
+	if !ok {
+		t.Fatal("缺少投影文字", a, b)
+	}
+	return s
+}
+func staleIMText(c *platform.InputMethodClient) bool {
+	s, ok := c.Text(0, 1)
+	return ok || s != ""
+}
+
+// NewInputMethodTestWindow 只为包外控件测试提供带原生输入法替身的公开窗口。
+func NewInputMethodTestWindow(t *testing.T, im platform.InputMethod) Window {
+	t.Helper()
+	win := testWindowWithSurface(&window{})
+	win.inputMethod = im
+	t.Cleanup(win.Destroy)
+	return win
+}
+
 // 过滤器内部短暂换焦或切换只读后，旧请求不能在同一个控件的新绑定中写入。
 func TestIMEFilterRebindsSameEditor(t *testing.T) {
 	for _, action := range []string{"focus", "readOnly"} {
@@ -995,25 +1065,4 @@ func TestIMEFilterRebindsSameEditor(t *testing.T) {
 			}
 		})
 	}
-}
-
-func mustIMState(t *testing.T, c *platform.InputMethodClient) platform.InputMethodState {
-	t.Helper()
-	s, ok := c.State()
-	if !ok {
-		t.Fatal("缺少编辑状态")
-	}
-	return s
-}
-func mustIMText(t *testing.T, c *platform.InputMethodClient, a, b int) string {
-	t.Helper()
-	s, ok := c.Text(a, b)
-	if !ok {
-		t.Fatal("缺少投影文字", a, b)
-	}
-	return s
-}
-func staleIMText(c *platform.InputMethodClient) bool {
-	s, ok := c.Text(0, 1)
-	return ok || s != ""
 }
