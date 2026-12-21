@@ -7,7 +7,7 @@
 证据与实施顺序，不把早期“先平台再 GUI”的未完成描述当作当前状态；模拟器与
 构建通过仍不是完整移动应用可交付的声明。
 
-关联：[核心原则](Design.md#cross-platform-scope)、[跨层约定](DesignConventions.md)、
+关联：[核心原则](Design.md#cross-platform-scope)、[接入顺序与依赖](Design.md#接入顺序与依赖)、
 [移动生命周期](DesignMobileLifecycle.md)、[移动平台](DesignMobilePlatform.md)、
 [触摸](DesignTouchInput.md)、[安全区域与 ContentBox](DesignContentBox.md)。
 

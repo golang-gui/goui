@@ -468,7 +468,7 @@ Painter 的订阅与缓存管理见 [ImageCache](../platform/graphics/internal/t
   不完全一致，不承诺这些方法都以相同方式 panic 或返回。
 - 不支持的方法与参数不通过新增日志、默认错误弹窗或上层坐标补偿伪装成功。
 
-跨层反馈原则见 [错误约定](DesignConventions.md#错误反馈规则)。
+跨层反馈原则见 [错误约定](Design.md#错误反馈规则)。
 
 ## 10. 后端实现中的资源安全
 

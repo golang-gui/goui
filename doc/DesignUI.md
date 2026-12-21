@@ -6,7 +6,7 @@
 > 2026-09-24：§3.6 的 ID/Name 分离与 ID 查询已实现；§3.7 的拖放源数据声明已接入。
 > 2026-10-01：§2.1 增加局部 ID 匹配与相对重排；§2.2 改为普通节点的显式移交，移除任意 State 查询。
 > 2026-10-03：BuildContext 改为可保留的节点借用上下文，延迟行构建动态解析当前 Root；详见 §2.1 和 DesignTreeView §6.3。
-> 定位:记 ui 层 **View/reconciler 模型**的具体设计/约定。应用**入口、`app` 句柄、生命周期、StyleSheet 落点、DevPort** 见 `doc/DesignApp.md`;总哲学见 `doc/Design.md`「Declarative UI Principles」/「Semantic and AI Integration Principles」;popup 平台/事件模型见 `doc/DesignPopup.md`;跨层约定见 `doc/DesignConventions.md`。
+> 定位:记 ui 层 **View/reconciler 模型**的具体设计/约定。应用**入口、`app` 句柄、生命周期、StyleSheet 落点、DevPort** 见 `doc/DesignApp.md`;总哲学见 [声明式 UI](Design.md#11-声明式-ui-与状态更新)与[语义](Design.md#10-输入事件与语义);popup 平台/事件模型见 `doc/DesignPopup.md`。
 
 ---
 
@@ -352,16 +352,12 @@ func (v *ButtonView) OnClick(fn func()) *ButtonView { v.onClick = fn; return v }
   ```
   控件的 `Update` 只写控件专属(onClick、children…);共享横切全归框架。(附着浮层 tooltip/menu/popover 的 apply 属 Popup 阶段 §4,当前 `apply` 只做 id/visible/style。)
 
-### 3.3 与「避免自引用技巧」原则的张力(诚实标注)
+### 3.3 共享修饰器的自引用取舍
 
-`Design.md` 的 Declarative UI Principles 有一条:**避免不安全的自引用技巧、内嵌 Props 结构、以及只为模仿别的语言而存在的抽象**。`ViewBase[T]{Self *T}` 正是一种自引用(CRTP,源自 C++)。
-
-**为何仍采用(有意识的例外)**:
-- 它解决的是**真实的 Go 问题**——值语义链式 builder 下,共享修饰器无法返回具体类型(内嵌基类只能返回基类型,断链);不是"为模仿而模仿"。
-- 收益是**结构性的**:所有横切修饰器(Name/Hidden/Tooltip/ContextMenu/Popover,及未来 Padding/Align…)一处定义、零重复,控件越多越赚。
-- "不安全"的部分被**围栏**:见 §3.4。
-
-> 结论:这是一处**受控的、有明确收益 + 护栏**的自引用,而非该原则要防的"炫技/模仿"。`Design.md` 的 Declarative UI Principles 已相应放宽——明确"受控 + 有护栏(panic-on-nil + 测试)的 self-type 允许,纯自引用/模仿不允许"。两份文档一致。
+Go 的内嵌方法只知道内嵌类型。链式调用需要继续返回具体 View 时，`ViewBase[T]` 通过
+`Self *T` 返回外层对象，让各控件复用共同修饰器。构造器负责建立这项关系，必须保留
+空值防护和构造器测试，见 §3.4。此约定只适用于声明式基类，不要求自定义 Widget 设置反向指针。
+避免为链式语法引入额外的 Props 结构或模拟继承。
 
 ### 3.4 `Self` footgun + 兜底
 

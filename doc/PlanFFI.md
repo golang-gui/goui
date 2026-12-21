@@ -42,6 +42,44 @@ layout.Destroy，新增持久 pin 后被运行时泄漏检查捕获；已补齐�
 与[位图上下文示例](https://developer.apple.com/library/archive/documentation/GraphicsImaging/Conceptual/drawingwithquartz2d/dq_context/dq_context.html)
 核对借用缓冲及释放顺序。没有引入新FFI框架或改变原生ABI。
 
+## 原生同步回调与 Go 地址稳定性
+
+同步调用也可能形成 `Go → 原生函数 → Go 回调 → 原生函数返回`。原生函数持有的
+Go 内存地址必须在整个调用期间稳定，不能假设锁定 OS 线程就同时锁定 goroutine 栈。
+回调中的布局、分配或 GC 都可能改变 Go 栈；`runtime.KeepAlive` 只保证存活，不固定地址。
+
+Windows SDK 根据具体调用路径选择防护，不因参数含有指针就批量改写绑定。
+GetMessage、PeekMessage、DispatchMessage 等消息入口，以及已确认会同步调用
+窗口过程的 CreateWindowEx、BeginPaint、同进程窗口文字读写，使用既有
+`syscall.LazyProc.Call`，让 `uintptrescapes` 在地址转换处生效。消息循环在循环外
+分配一个 MSG 并复用，每次取消息前清零；`new` 本身不保证堆分配，由调用边界保障
+逃逸，并核对编译器结果。
+
+普通查询和绘图沿用 Syscall/CallRaw；CallRaw 的每层 uintptr 转发入口必须在地址
+转换处提供 uintptrescapes 契约，最底层 syscall 的声明不能补救上游已丢失的指针语义。
+GOUI 原生封装依赖 cgo 的函数、Symbol、LazySymbol 三种入口；nanovgo GL 的外层
+call 也必须保留该契约。
+结构体按值及浮点等 ABI 转换继续采用原有
+`cgo.Call/CallRet`。Call/CallRet 有反射与参数构造成本，不能为统一写法搬入绘图热路径。
+检查原生回调之外，也须留意地址转换后、中间 Go 包装调用的栈增长；保留 typed pointer
+直到受保护的调用入口，不预先构造 Go 地址整数或 uintptr 参数表再交给桥接层。
+原生调用返回后继续保存 Go 地址时，资源所有者负责持有并固定缓冲区，释放原生对象后再 Unpin；
+例如文本光栅器的 Cairo surface/CoreGraphics context，以及软件上传期间的 XImage。
+不可复制已使用的 Pinner 值；有显式资源转移的 painter 使用指向 Pinner 的所有权指针。
+已经按生命周期固定的 OLE 对象继续由原所有者管理。原生函数若在返回后保留数据，
+仍须另外满足其所有权和长期有效期契约。
+
+依据：Go 1.25.8 的 [Proc.Call](https://github.com/golang/go/blob/go1.25.8/src/syscall/dll_windows.go)
+逃逸声明及 [原生回调实现](https://github.com/golang/go/blob/go1.25.8/src/runtime/syscall_windows.go)；
+微软 [GetMessageW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getmessagew)
+明确调用期间会派发 sent messages。`tests/window/platform/message_reentry` 使用实际
+同步消息和强制栈增长验证 MSG 地址及回复内容，分别隔离 GetMessage、PeekMessage
+及 DispatchMessage 的缓冲区。
+其它保留 Proc.Call 的入口依据微软的 [CreateWindowExW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-createwindowexw)、
+[BeginPaint](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-beginpaint)、
+[GetWindowTextW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getwindowtextw) 和
+[SetWindowTextW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowtextw) 的同步消息契约。
+
 ## 验证
 
 - cgo raw_pointer_test：真实 libc 写入、独立字节预期和 canary，覆盖包函数、Symbol、

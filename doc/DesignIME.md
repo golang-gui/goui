@@ -7,7 +7,7 @@
 > 防止背景编辑器接收迟到 commit。详见 [快捷键消费边界](DesignShortcuts.md#原生默认动作与文字输入)。
 
 > 普通窗口与移动 Surface 使用同一套输入法绑定。原生 Popover 的独立 IME 仍需单独接入。
-> 定位:记"文本控件如何接输入法、平台与 gui 如何配合、命名与机制为何这样定"的设计。总哲学见 `doc/Design.md`;事件/焦点见 `doc/GuiDesign.md`;跨层约定见 `doc/DesignConventions.md`。参考 GTK/Flutter/Qt/AppKit,**吸取经验而非照搬**。
+> 定位:记"文本控件如何接输入法、平台与 gui 如何配合、命名与机制为何这样定"的设计。总哲学见 `doc/Design.md`;事件与焦点见[输入、事件与语义](Design.md#10-输入事件与语义)。参考 GTK/Flutter/Qt/AppKit,**吸取经验而非照搬**。
 
 ---
 

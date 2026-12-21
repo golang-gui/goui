@@ -1,354 +1,271 @@
-# GOUI Design Principles
-
-This document records the core design principles of GOUI. It is not an API
-reference and should not be treated as an implementation checklist. Its purpose
-is to help human contributors and AI agents make consistent design decisions as
-the project evolves.
-
-## Core Thesis
-
-GOUI aims to keep the kernel small, give applications room to choose their
-own behavior, and remain maintainable by one person over the long term.
-
-GOUI is built around a clear three-layer architecture:
-
-- platform: low-level platform facts and native integration.
-- gui: an imperative widget kernel.
-- ui: a declarative view layer built on top of gui.
-
-The layers are intentionally separate. This increases short-term implementation
-work, but it keeps responsibilities explicit and makes the system easier to
-reason about, test, and extend.
-
-The design favors clarity over cleverness. GOUI should not force Go to imitate
-GTK, Qt, SwiftUI, Flutter, or the web. It may learn from them, but the final
-shape must fit Go's language model: explicit data flow, simple interfaces,
-ordinary values, and minimal hidden behavior.
-
-## Small Kernel and Orthogonal Composition
-
-As the component library grows, the concepts needed to understand the kernel
-should stay roughly stable. Prefer adding a feature by composing existing
-capabilities. Extend the kernel when a real use case exposes a gap in a shared
-contract. Weigh the benefit against the dependencies, platform work, and
-regression tests that a maintainer will have to carry forward.
-
-### Mechanisms, policies, and components
-
-A **mechanism** provides a general operation, such as propagating an event or
-changing focus. A **policy** decides when and how to use it, such as choosing
-where Tab moves focus. A **component** combines mechanisms and policies to
-deliver a complete interaction. These responsibilities can live in the same
-package or type.
-
-Keep decisions with the object that has the information to make them. For
-example, an editor knows which caret rectangle matters. A policy can decide
-when to bring it into view and when to respect a user's intervening scroll.
-The scrolling container knows which offsets it can reach. Sharing the intent
-to reveal a rectangle lets each part keep its own state and rules.
-
-### Defaults and independent use
-
-Standard components should work with sensible defaults. Give applications a
-way to replace or disable a policy when a concrete workflow requires it.
-Keep reusable capabilities available to custom controls through the same
-public contracts that built-in controls use.
-
-For example, a `ScrollView` supplies standard scroll bars. An application can
-also bind a document overview to one axis through `ScrollClient`. The overview
-requests positions and receives the actual scroll metrics. The view retains
-authority over the offset and the application owns the overview. Disconnecting
-the binding leaves ordinary scrolling intact.
-
-### Choosing an abstraction
-
-Use functions for calculations and plain structs for state with a clear
-owner. Compose them directly. Use a signal for a change that others need to
-observe and a small interface when a consumer needs interchangeable behavior.
-An `EventController` can add an interaction without adding a method to every
-`Widget`. Introduce a coordinator only when several objects need shared
-ordering or lifecycle management and its ownership is clear.
-
-An independent responsibility can fit in a private function. Giving each
-policy a public switch or each responsibility a service adds concepts that
-callers and maintainers have to learn.
-
-### Evaluating complexity
-
-Consider how a feature will change over its lifetime. **Independence** means
-removing it leaves unrelated behavior intact. **Locality** means changing
-its rules touches the objects that own them. **Substitutability** lets a
-custom implementation participate through the documented contract.
-**Composability** lets independently designed features work together without
-special cases for each pairing. For example, a widget can draw with `Painter`
-in local coordinates whether it appears in a scrolling view or a fixed layout.
-
-Finally, consider **cognitive cost**. A developer writing a simple custom
-control should be able to understand its input, painting, and lifetime
-without first learning the protocols of advanced components. File counts,
-line counts, and API counts alone cannot measure that cost.
-
-## Cross-platform Scope
-
-GOUI shares a GUI kernel and composable components across platforms. It does not
-promise that one application entry point, lifecycle, navigation model, or complete
-view tree will fit both desktop and mobile. Applications may provide separate
-desktop and mobile views while sharing business logic, state, and suitable
-components. Platform and window-size conditions are legitimate application design
-choices, not evidence that the framework has failed.
-
-Design from concrete native workflows in each environment before extracting a
-common contract. Mobile must not be an accumulation of exceptions to desktop
-interfaces. Desktop must not acquire unnecessary lifecycle or startup machinery
-solely to resemble mobile. Different entry points and presentation hosts may use
-the same widget tree, layout, painting, event interpretation, signals, and
-declarative reconciliation mechanisms.
-
-GUI adaptation should provide coherent shared semantics where they exist. It
-does not need to erase every platform difference. Window management, navigation,
-and application lifetime may have distinct APIs. Do not preserve a universal
-interface through empty implementations, fabricated success, or changed meaning;
-do not restrict all platforms to their lowest common denominator either.
-
-Reporting platform facts does not require exposing every native detail publicly.
-Keep implementation details inside native bindings and backends unless GUI or
-application code has a demonstrated need for them. Concentrate necessary
-adaptation at platform integration and interaction boundaries rather than making
-ordinary widgets repeatedly query platform names or capabilities.
-
-An unstable API may be redesigned when real workflows and native contracts show
-that its boundary is wrong. Existing code is not proof that a contract should
-remain, and hypothetical portability is not sufficient reason for a rewrite.
-Review changes from both desktop and mobile perspectives. Build, ABI, and runtime
-validation establish technical feasibility, not a complete mobile GUI product.
-Use a small real application to prove interaction and lifecycle behavior before
-making broader support commitments. See [Mobile API Review](PlanMobileAPI.md).
-
-## Layer Responsibilities
-
-The platform layer exposes platform facts. It creates windows, event loops,
-graphics backends, typography contexts, and native input events. It should avoid
-GUI policy. For example, platform should report pointer, wheel, key, focus,
-paint, size, and scale events, but it should not decide widget hover state,
-button behavior, layout, or declarative updates.
-
-The gui layer is the imperative widget kernel. It owns windows, widgets, layout,
-painting, event dispatch, event controllers, focus state, lifecycle, signals,
-and semantic snapshots. It is the stable middle layer that proves the platform
-layer is usable and gives the declarative layer a reliable target.
-
-The ui layer is declarative. It describes what the interface should look like and
-updates the gui widget tree accordingly. It should remain thin. It should reuse
-gui widgets, setters, layout, painting, event dispatch, and signals instead of
-creating a parallel GUI framework.
-
-## Platform Principles
-
-Platform APIs should be minimal and factual. They should expose what the
-operating system provides, normalize only what is necessary, and avoid guessing
-high-level GUI meaning too early.
-
-Platform objects are thread-affine unless explicitly documented otherwise.
-Cross-thread interaction should go through the event loop posting mechanism.
-This keeps platform integration predictable and avoids implicit queued behavior
-in higher layers.
-
-Platform changes should be verified before higher layers depend on them. A new
-input event, rendering primitive, or window capability should first be validated
-at the platform level, then integrated into gui, and only then exposed through
-ui when needed.
-
-## GUI Principles
-
-The gui layer is not merely an implementation detail, but it is not the primary
-application authoring surface either. Most application code should use ui.
-Complex custom controls may use gui directly.
-
-Window is not a Widget. A window is a host for a widget tree and a boundary to
-the native platform window. It owns painting, event dispatch, lifecycle, and
-resources that are scoped to the native window.
-
-Widget and Container are separate concepts. A widget is a node in the visual and
-semantic tree. A container is a widget that can own child widgets. Not every
-widget should carry container semantics.
-
-WidgetBase is a helper for implementing widgets. It may centralize common tree,
-state, layout, painting, event-controller, focus, and lifecycle behavior, but it
-should not become an inheritance system. GOUI should use Go embedding and small
-interfaces pragmatically, without pretending Go has virtual classes.
-
-GUI state should be ordinary Go state unless a stronger abstraction is proven
-necessary. MVP does not need a property system. Setters are enough when they
-perform the required layout, paint, semantic, or signal notifications.
-
-## Signals
-
-Signals are the unified notification mechanism of the gui layer.
-
-GOUI should not provide both signal-style connections and SetOnXXX-style single
-callback APIs for the same GUI event. Two parallel mechanisms create ambiguity:
-which one should users choose, which one wins, and how do internal controls,
-debuggers, automation tools, and external listeners coexist?
-
-Signals are more general and therefore the preferred GUI mechanism. They support
-multiple listeners, independent disconnection, temporary blocking, and lifecycle
-management through handles.
-
-The declarative ui layer may expose OnXXX chain methods, but those methods are
-declarative syntax, not a separate event model. Internally they may connect to
-gui signals and manage handles through the ui reconciliation mechanism.
-
-Signals should be used where meaningful semantic notifications exist. GOUI
-should avoid turning every field into a property-changed signal. A small number
-of important notifications is better than a large reactive surface that is hard
-to reason about.
-
-## Event Dispatch Principles
-
-Real input and simulated input must use the same path. Automation and AI-driven
-interaction should dispatch platform events into windows, not bypass behavior
-through helper methods such as direct click-by-id actions.
-
-The event path is platform event, Window.DispatchEvent, EventDispatcher,
-EventController, widget state or signal, layout or paint, semantic snapshot.
-This path is central to correctness.
-
-EventDispatcher owns hit testing, propagation paths, and propagation phases.
-EventController interprets input into widget-specific behavior and semantic
-signals. Widgets and applications should normally care about semantic signals,
-not raw platform events.
-
-Propagation should stay explicit. Hidden queued event handling, implicit async
-delivery, and action side channels should be avoided unless there is a strong
-reason to add them.
-
-## Declarative UI Principles
-
-The declarative layer should be a small adapter over gui, not a second widget
-system.
-
-View values describe UI structure. Root reconciles those values into a gui
-widget tree. Within each mounting target, a non-empty ID plus concrete view type
-provides stable identity; views without an ID use the existing positional/type
-fallback. IDs are not global ownership keys. Cross-root transfer is explicit,
-not inferred from matching IDs. See [Widget Identity](DesignWidgetIdentity.md).
-
-The declarative syntax should be Go-friendly. Chain methods are acceptable when
-they produce clearer code than struct literals. The API should avoid embedded
-Props structures and abstractions that exist only to mimic other languages.
-
-Self-reference is not banned outright. A generic base whose chain methods return
-the concrete `*T` (through a `Self` back-pointer) is an acceptable, deliberate
-exception when it removes real duplication of shared modifiers across controls,
-provided its one unsafe edge — the `Self` wiring done at construction — is fenced
-by a panic-on-nil guard plus a test. The line is payoff-with-guardrails, not
-self-reference for its own sake or to mimic another language. See
-`doc/DesignUI.md` §3 for the concrete `viewBase` / `ViewBase[T]` design.
-
-The declarative layer should hide signal handles from normal application code.
-Application authors should write OnXXX callbacks and request updates. The ui
-runtime should manage signal connection lifetimes internally.
-
-Declarative updates should be explicit. State can be ordinary Go variables.
-When state changes, code requests an update. A full reactive state system,
-automatic dependency tracking, and property binding are not required for MVP and
-should not be introduced prematurely.
-
-## Layout and Painting Principles
-
-Layout algorithms should be separate from widgets where practical. A layout
-manager should operate on measurable and arrangeable children, not on full
-widget objects. This keeps layout reusable and limits dependencies.
-
-Measure and arrange are distinct phases. Measure computes desired size under
-constraints. Arrange assigns final rectangles. Painting uses the assigned
-rectangles.
-
-Widget rectangles are parent-local. Semantic snapshots expose window-local
-absolute bounds, because automation and AI agents should not need to reconstruct
-the widget tree geometry manually.
-
-Painting should use widget-local coordinates. Parent painting should translate
-and clip child painters so custom controls can draw relative to their own origin.
-
-## Lifecycle and Resource Ownership
-
-Window owns the final fallback lifecycle of its widget tree and window-scoped
-resources. Widgets should release resources as early as they safely can, but
-window destruction must be able to clean up what remains.
-
-Mount and unmount describe tree attachment. They should be precise about when
-Parent, Root, and Window are still valid. Resource cleanup should not depend on
-ambiguous ordering.
-
-Declarative roots should clean up their own signal handles and reconciliation
-state. They should not steal ownership of gui widget destruction from the
-window.
-
-## Text and Input Principles
-
-Text input is not just key handling. Key events, text editing, IME composition,
-clipboard, selection, caret geometry, focus, platform keyboard state, and
-accessibility all interact. These concerns should be added incrementally and
-only at the layer where they belong.
-
-Pure key and pointer events belong in platform and gui. Text input and IME
-composition require a more careful design and should not be forced into the same
-event model prematurely.
-
-Declarative text controls must eventually distinguish controlled and
-uncontrolled behavior. If a view explicitly provides text, the widget is driven
-by external state. If it does not, the widget may preserve internal editing
-state. This should be designed deliberately rather than accidentally.
-
-## Style and Settings Principles
-
-Style should affect drawing, not replace widget behavior. It should be small,
-value-oriented, and easy to reason about.
-
-System settings such as dark mode, accent colors, double-click interval, cursor
-behavior, and platform conventions belong below or at the gui boundary, not in
-application code. Platform-specific reading and change notification should be
-implemented in platform and consumed by gui.
-
-GOUI should learn from CSS, but it should not become CSS. A widget resolves its
-own StyleName; parents do not implicitly supply child styles. Application rules
-override the complete Basic fallback. Browser compatibility, selector complexity,
-tree-level cascading and local style-sheet inheritance are not current contracts.
-
-## Semantic and AI Integration Principles
-
-Semantic snapshots are part of the core architecture, not an afterthought. A
-widget tree should be inspectable in terms of roles, names, text, bounds,
-visibility, focus, and supported actions.
-
-AI and automation should interact with the application through the same event
-path as users. They may use semantic snapshots to decide what to do, but the
-operation itself should be expressed as platform input events dispatched to a
-window.
-
-Clear architecture improves AI correctness. When each layer has a narrow role,
-AI agents are less likely to modify the wrong subsystem or create shortcuts that
-work in one test but violate the design.
-
-## Evolution Principles
-
-Prefer small, verifiable steps. Platform additions, gui integration, and ui
-exposure should be implemented and tested separately when possible.
-
-Do not add abstractions because another toolkit has them. Add them when GOUI has
-a concrete need and the abstraction reduces complexity in Go.
-
-Avoid parallel APIs for the same concept. If one mechanism is more general and
-fits the architecture, prefer one clear mechanism over two partially overlapping
-ones.
-
-Keep MVP conclusions stable. The project has already validated the core
-architecture: platform adaptation works, the imperative gui layer is useful, and
-Go can express a simple declarative UI through chainable view values. Future
-work should build on this foundation rather than reopen settled decisions
-without strong evidence.
-
-When tradeoffs appear, choose the design that makes ownership, event flow,
-threading, and lifecycle easier to explain. A design that is easy to explain is
-usually easier for both humans and AI agents to implement correctly.
+# GOUI 核心设计
+
+本文解释 GOUI 的架构取舍和跨层契约。开发流程见[仓库指南](../AGENTS.md)，长期方向见[路线](Roadmap.md)。
+某项能力的具体接口、适用范围、演进计划和验收边界由对应专题维护。
+
+## 1. 项目定位与设计目标
+
+GOUI 是以 Go 为编程模型的跨平台 GUI 框架。目标是内核简单、应用灵活，一个人也能长期维护。
+普通应用应当可以直接使用带有完整默认行为的组件。需要特殊交互的应用可以组合更基础的能力，
+保留对业务状态、输入解释和呈现方式的控制。自定义控件是检验框架是否具备这种灵活性的基本场景。
+
+分层会增加一些适配工作。它的收益在于让开发者能够独立理解平台事实、控件行为和声明式更新，
+定位问题时可以从公开操作追溯到状态所有者。优先选择能讲清楚事件流、线程、资源和生命周期的方案。
+借鉴成熟框架时看清它们解决的问题、原生限制和维护代价，用 Go 的普通值、小接口和显式数据流表达适用的部分。
+
+<a id="small-kernel-and-orthogonal-composition"></a>
+
+## 2. 小内核与正交组合
+
+内核维护控件树、布局、绘制、输入和生命周期等共同机制及必须一致的约束。组件库可以持续增长，
+理解一个基础控件需要掌握的概念应保持相对稳定。判断内核大小要看共享契约和变化的影响范围。
+同一个 Go 包里可以同时有内核机制和标准组件，包内也要保持清楚的依赖方向。
+
+### 机制、策略和组件
+
+- **机制**提供通用操作，例如沿命中路径传播事件、切换焦点和转换坐标。机制只依赖完成操作所需的事实。
+- **策略**决定何时、对谁、以何种方式使用机制。例如 Tab 导航选取下一个焦点目标。由了解交互目的的对象承担决策。
+- **组件**组合机制和策略，管理自己的领域状态，为常见场景提供可直接使用的默认体验。真实应用需要改变策略时，应能在合适的边界替换或关闭它。
+
+例如，编辑器了解插入点和选区的几何。避让策略判断何时需要显示插入点、何时应尊重用户刚刚发起的滚动。
+滚动容器了解可达的偏移范围。围绕“让目标矩形可见”分工，容器无需解释编辑历史，编辑器也无需改写祖先的滚动状态。
+具体协作还要定义矩形坐标、布局生效时机，以及旧请求何时失效。
+
+正交性主要约束可以独立变化的能力。可选功能应能独立接入、变更或移除。基础机制可以有必要而稳定的依赖，
+例如移除控件时必须同步维护焦点和输入绑定。不要为了形式上的独立，将这种正确性责任转交给应用逐项组装。
+
+### 何时扩展内核
+
+先用现有公共契约尝试表达需求，检查内置与包外实现能否正确接入、更新、解绑和释放。
+能在组件中独立完成的行为留在组件。只有现有组合缺少必要能力，或必须统一协调才能维护共同约束时，
+才考虑扩展内核。说明缺失的事实或操作、适用对象和验证方式，评估对无关控件及平台的长期成本。
+功能常用、属于标准控件或能缩短局部代码，都不足以单独证明需要扩展基础接口。
+
+优先用函数表达计算，用普通结构体持有状态，用组合复用行为。需要通知时用信号，需要隔离独立变化或
+替换实现时用小接口。多个对象确实需要共同排序或管理生命周期时，明确协调责任由谁承担。
+一个私有函数也可以完整表达一项职责。避免为每项策略增加开关、为每个职责建立服务。
+
+允许少量局部重复，尤其是目前写法相似但变化原因不同的逻辑。比较合并前后的调用成本、状态数量、
+生命周期和回归范围。共同的坐标换算、资源安全和输入协议等必须一致的规则应集中维护。
+
+### 如何评估复杂度
+
+| 维度 | 在设计中观察什么 |
+| --- | --- |
+| 独立性 | 断开外部滚动控制器后，原有滚动仍能正常工作。 |
+| 局部性 | 调整手势识别规则时，变化集中在相应控制器，无需给每个 Widget 增加方法。 |
+| 可替换性 | 自定义文档缩略图可以像滚动条一样通过公开契约请求滚动、观察实际位置。 |
+| 可组合性 | 同一控件在固定布局和滚动区域中都按局部坐标绘制，无需识别每种祖先组合。 |
+| 认知成本 | 编写简单控件只需理解它用到的输入、布局、绘制和生命周期，复杂组件的内部协议留在所属领域。 |
+
+## 3. 架构分层与依赖方向
+
+| 层 | 拥有的职责 | 对消费者的承诺 |
+| --- | --- | --- |
+| `platform` | 原生对象、事件循环、原生输入、图形和排版 | 报告系统事实、支持范围和失败，保留原生单位及生命周期的必要约束。 |
+| `gui` | 命令式控件树、宿主、布局、绘制、分发、焦点、信号和语义 | 提供共同操作和可观察结果，集中适配平台差异，管理 GUI 资源。 |
+| `ui` | 声明式值、组件协调、更新调度和连接管理 | 将声明落实到现有 GUI 对象，运行时命令保留 GUI 的操作结果。 |
+
+常规依赖沿 `ui → gui → platform`。底层的 `core` 和 `layout` 提供可独立使用的基础能力和布局算法。
+`gui/dev` 围绕 GUI 应用适配开发协议，可由 `ui` 接入。扩展控件在 `widgets` 中消费公开能力，
+声明式绑定在 `widgets/ui` 中复用协调机制。内核不反向依赖这些消费者。
+
+每层都应为自己的直接使用者提供自然、够用的操作。通用宿主和调度器可以询问目标是否具备某种能力，
+不能读取具体控件的文档模型、排版缓存或交互状态机。需要反向通信时区分请求、查询和通知。
+例如 `ScrollClient` 可以请求某个偏移，滚动容器负责约束偏移并报告实际值，客户端只更新自己的显示。
+连接由调用方按使用期管理，容器无需接管客户端的所有权。
+
+## 4. 抽象与公共 API
+
+### 能力和类型
+
+从调用者想完成的操作出发，优先使用组合和按需实现的小接口。确认是否已有真实的替换边界，
+即使当前只有一个实现，也可隔离独立变化。避免为假想用途设计万能接口、属性系统或类型继承体系。
+审视增加到 Widget、WidgetBase、Window 或 Root 的每个成员会给所有消费者带来什么责任。
+
+常规调用应能使用所在层的词汇。语义完全一致、无需适配的值或枚举，可以通过类型别名和对应常量传递。
+涉及线程、错误、所有权或默认值转换时，由本层类型负责适配。基础几何等共享值可直接使用。
+有意提供底层访问的入口应明确依赖、线程和有效期。不要为了隐藏导入路径制造整套镜像类型。
+
+公共契约按需要说明参数、单位、坐标空间、默认行为、结果、失败、执行线程和生效时机。
+借用对象和回调要说明有效期、重入及失效条件。保持接口小也包括减少调用者必须记住的隐含时序。
+变更公共行为时检查现有调用方、包外扩展点和所有适用后端。
+
+### 命名和值的含义
+
+- 命令式配置使用 `SetX`，查询和服务入口用明确的名词，动作用动词。声明式修饰器可以更短。具体声明类型见[声明式设计](DesignUI.md)。
+- 显式配置与最终生效值分开表达。例如控件未指定样式名时，配置查询保留空值，样式解析按控件类型选择默认值。
+  如有归一化或约束，说明查询返回的是记录的配置还是实际结果。查询系统状态时报告观察值。
+- 当零值也是有效输入时，明确区分省略、显式设置和重置。不同操作意图由参数、类型或独立操作表达，避免特殊数值和回调期间的临时标志。
+- 同一语义提供一套入口。只有使用者确实需要的区别才成为公共概念。保持已确认的行为，出现新证据时先复核契约及迁移影响。
+
+<a id="cross-platform-scope"></a>
+
+## 5. 跨平台设计与原生接入
+
+### 共享范围
+
+共享 GUI 内核、业务状态和适合复用的组件。桌面和移动端可分别组织应用入口、窗口管理、
+生命周期、导航和完整视图树。先从各端真实工作流提取共同语义，允许系统提供的宿主与应用创建的窗口
+具有不同接口。不要用空实现、伪造成功或改变含义维持统一外形，也不要把共享 API 压缩到能力最少的平台。
+
+区分原生协议强制要求、系统自动行为与 GOUI 主动请求。平台只做必要适配，报告调用结果和观察到的事实，
+避免提前判断点击、悬停、样式或布局策略。原生对象和回调可以留在后端，按实际消费需求公开事实。
+GUI 统一处理有共同含义的差异，具体用途、导航和业务取舍保留给组件与应用。
+
+### 接入顺序与依赖
+
+先在平台层验证原生契约、线程、单位、失败和资源回收，再在 GUI 层提供共同操作及必要回退，
+最后按使用场景提供声明式入口。服务在所属线程和系统允许的生命周期阶段创建。可选服务不可用时，
+按照其契约降级，避免令无关应用流程无法启动。用真实应用流程验证支持边界，区分目标编译、原生调用和完整交互。
+
+原生集成优先依赖系统提供的 API 和动态库。评估外部工具包对事件循环、全局状态、分发和部署的影响，
+以及缺失时能否合理降级。例如可选的系统属性查询可以浅层接入，剪贴板与拖放等依赖持续事件处理的能力
+应沿用所属平台的原生协议，避免引入另一套主循环。原生绑定和 ABI 要求见[平台规范](../platform/AGENTS.md)。
+
+## 6. 状态、请求与错误反馈
+
+### 状态所有权
+
+每项可变状态只有一个权威来源。区分输入事实、操作意图、实际状态、派生值和呈现状态。
+缓存和投影必须能说明来源及失效条件。窗口管理器接受请求后仍可能调整位置，应用应通过明确的查询或通知
+取得实际位置。需要知道结果时由执行者交付，不从无关状态变化推断。
+
+`gui` 用信号通知有意义的变化。多个监听者可以独立连接、阻塞和解除连接。信号不替代请求及其结果，
+也无需为每个字段建立通知。避免并存的信号与单一回调 setter。`ui` 的 `OnXXX` 由协调过程连接，
+更新时保持目标和回调有效，离开使用范围时断开。按影响范围失效，避免因局部变化重建整棵树。
+
+### 错误反馈规则
+
+失败如何交付取决于操作语义。平台查询失败应如实报告。上层只在有明确默认值或尽力而为契约时消化失败。
+
+| 情况 | 处理方式 |
+| --- | --- |
+| 有可靠默认值的查询 | GUI 或样式层选择约定的默认值，例如主题偏好。 |
+| 尽力而为的系统提示 | 可不返回错误。需要确认时观察实际状态，不能将发出请求当成成功。 |
+| 影响业务且无合理兜底的操作 | 打开外部资源、写剪贴板等失败交给调用方，由应用决定提示、重试或替代。 |
+| 用户取消 | 作为正常结果，与系统故障区分。契约允许时可用空结果及 nil 错误表示。 |
+| 应用无法启动或继续运行 | 由创建或运行入口交付错误。局部命令失败不应自动结束整个应用。 |
+
+同步命令直接返回操作结果。异步调用区分调度受理和完成，说明未受理时是否回调、取消和销毁如何处理。
+同一失败只交付一次，不以日志、全局错误信号或默认弹窗替代或重复上报。诊断信息不直接充当本地化文案。
+应用只依赖公开的错误语义，不应解析平台错误字符串。暴露可解包的底层错误也会形成公共承诺。
+
+## 7. 线程、生命周期与资源所有权
+
+### 线程与重入
+
+平台和 GUI 对象默认线程亲和。原生对象在契约规定的线程创建、调用和释放。除明确支持跨线程的入口外，
+通过事件循环转交操作。后台回调先投递到 GUI 线程，再访问控件和发送信号。系统状态轮询同样遵循原生线程要求。
+声明式运行时命令按契约使用异步投递或同步转交，同步调用在所属线程直接执行，避免等待自身。
+
+同步原生调用也可能进入 Go 回调。保持 Go 内存地址稳定与锁定调用线程是两个独立要求。
+原生保留指针时核对持有者、缓冲区地址、分配器及释放顺序，见 [FFI 地址稳定性](PlanFFI.md)。
+
+任何外部回调都可能改变焦点、重新绑定、卸载或销毁目标。回调后仍要访问对象时，检查生命周期及本次操作
+是否仍然有效。即使目标对象相同，重新绑定也可能建立了新的操作关系。排队的旧操作不得覆盖更新的意图。
+清空信号不能代替有效性检查。
+
+### 生命周期与资源
+
+挂载描述控件属于哪棵树，映射描述呈现关系，销毁结束对象的使用期。普通卸载或移交后可能重新挂载。
+明确各阶段何时还能访问父节点和宿主。控件在绑定、挂载或映射关系结束时及时释放对应资源。
+窗口对自己的树和窗口资源做最终兜底清理。声明式协调器清理连接和协调状态，尊重宿主对控件的销毁权。
+
+每项资源说明所有者、借用期、失效原因和销毁顺序，创建失败也要清理已获得的资源。绘制目标丢失与逻辑宿主
+销毁可以发生在不同时间。恢复呈现时重新检查目标相关资源，避免使用旧目标的缓存或回调。
+
+共享不可变数据前核对缓存键和有效期，隔离各对象的可变样式、尺寸、选区和变换。例如复用字体资源时，
+一次排版的宽度和样式变化不能影响另一个布局。缓存必须能从权威状态重新得到，优化前后应有同条件对照。
+
+## 8. Widget 与组件组合
+
+窗口位于原生平台窗口与控件树之间，负责输入、生命周期和窗口资源。它提供可用区域并发起布局，
+自身不作为 Widget 参与树内布局。控件依赖所需的宿主能力，不假设总能操作桌面窗口。弹出内容可以拥有
+独立的树和输入目标，组件应通过明确契约取得位置和宿主关系。
+
+Widget 是参与布局、绘制和语义的节点。遍历子节点与管理内容是不同能力。叶子可以返回空的子节点集合，
+多子容器提供增删操作，单内容容器提供整体替换操作。内部结构子节点不自动成为应用可编辑的内容。
+组合者通过声明的内容入口操作，避免依赖其他组件的内部子树、创建顺序或实现类型。
+
+`WidgetBase` 辅助实现共同的挂载、测量、事件和失效行为。优先使用组合和显式方法，避免要求使用者
+手动初始化指向自己的指针或模拟虚方法分派。框架可以封闭自己拥有的对象并提供公开构造入口。
+具有通用复用价值的能力，应能由包外控件使用同一契约接入，保留自己的命中、编辑和业务策略。
+通过包外用例检查构造、更新、解绑和清理，详见[自定义 Widget 与 View](CustomWidgetView.md)。
+
+## 9. 布局、坐标与绘制
+
+### 布局与坐标
+
+布局算法只依赖测量和放置子项所需的事实，尽量独立于具体控件。`Measure` 在父约束下返回期望尺寸，
+`Arrange` 写入最终矩形。父容器拥有分配决策。控件矩形相对于父级，绘制使用自身局部坐标，
+语义快照使用窗口局部绝对坐标。跨树、跨宿主时明确参照对象和转换是否有效。
+
+布局、输入和动画使用连续 DIP。平台适配层在原生协议边界转换单位，原生 ABI 和物理资源保留真实表示。
+绘制几何的设备转换和像素对齐归 `graphics.Painter`。上层可选择绘制策略、共享组合几何和按目标分辨率
+准备光栅资源。对齐结果不反馈到布局、输入或动画。统一的变换与裁剪规则见 [HiDPI](HiDPI.md)。
+
+### 绘制范围与隔离
+
+控件只绘制自身。GUI 遍历控件树，按分配和声明的裁剪范围准备原点、缩放和裁剪，隔离每次回调的绘制状态。
+子树是否受限于父级分配由明确的裁剪契约决定。可见性剔除使用的保守边界与实际裁剪分开处理。
+绘制顺序与命中顺序要有明确关系，但绘制裁剪和命中规则各自独立。
+
+Painter 提供通用绘制操作，控件和主题决定外观。绘制上下文只在相应回调中借用。绘制可能被合并、跳过或
+在不同目标上重复，不能依赖绘制调用推进动画、改变业务状态或完成资源释放。
+详见 [Widget Painter](DesignWidgetPainter.md)。
+
+`graphics.Color` 使用预乘颜色。明确图片与文字位图的格式、采样和透明合成语义。原生 API 需要非预乘
+分量时，只在相应后端边界转换。控件和样式无需针对某一后端修正颜色。见[绘制颜色契约](DesignGraphicsColor.md)。
+
+## 10. 输入、事件与语义
+
+同类真实输入和模拟输入经过同一个正式入口。对指针、键盘和触摸，由目标宿主接收平台事件，
+分发器负责命中测试、传播路径与阶段，控制器解释交互意图。控件更新状态或发出信号，框架据此更新布局、
+绘制及语义。应用通常观察语义通知。禁止自动化绕过正式分发或绑定，直接执行内部动作。
+
+焦点标识当前输入目标，导航策略决定如何切换。输入法的组合编辑、查询和候选位置依赖有效的焦点绑定。
+平台负责原生协议，宿主管理绑定和坐标，编辑器拥有文档、选区与编辑结果。
+程序化提交已确认文本走宿主提供的提交入口，不能替代真实组合输入及原生绑定验证。见[输入法设计](DesignIME.md)。
+
+语义快照是内核契约的一部分。控件应准确描述角色、文本、状态、边界、焦点、子树和支持的动作，
+不为装饰内容伪造交互。快照供检查者理解界面，避免泄漏可变内部对象或为描述不可见内容强制创建控件。
+操作仍走对应输入路径。自动化能力与系统无障碍接入各有自己的验收范围。
+
+## 11. 声明式 UI 与状态更新
+
+`ui` 负责把声明式值协调到现有 GUI 树。View 使用普通 Go 值表达意图，布局、绘制、事件和交互状态机
+仍由 GUI 维护。声明式层复用已有调度、子节点协调和连接管理，避免增加平行控件体系或具体控件特判。
+
+节点身份限定在挂载目标内。有显式 ID 时结合声明类型匹配，无 ID 时按位置和类型匹配。
+跨目标移交必须显式表达，避免从碰巧相同的 ID 推断所有权。见[控件身份](DesignWidgetIdentity.md)。
+
+更新来自显式状态写入或更新请求。`ui.State` 的自动读依赖仅在 `ComposeView.Build` 的同步范围内收集。
+普通 Go 变量和范围外读取保持普通求值语义。局部属性绑定按其契约更新对应属性，避免把任意读取
+变成订阅或把每次变化扩大为全应用刷新。见[声明式协调](DesignUI.md)。
+
+对文本、选择等可编辑内容，明确由谁持有当前值。外部显式提供的值、双向绑定与由控件保留的状态
+需要区分；更新声明时只按对应契约写入，避免省略值意外覆盖用户编辑。连接、回写和解除绑定应能处理重入。
+
+## 12. 样式与系统设置
+
+样式是影响布局和绘制的小型值模型。控件拥有交互、焦点和语义，不能依赖外观实现这些行为。
+控件按自己的样式名和状态解析样式。父级不会自动为子控件提供样式，避免复杂选择器、隐式级联和继承。
+应用规则优先于默认主题，基础主题提供完整回退。扩展控件通过主题的公开入口注册外观，
+不需要中心样式包了解具体控件。见[第三方控件样式](DesignThirdPartyStyles.md)。
+
+原生设置由平台读取并报告失败或变化，GUI 集中处理默认值与适配。消费者按变化的含义决定影响范围。
+例如字号变化可能需要重新测量，双击间隔变化只影响输入解释。样式相关资源通过共同的样式变化和失效机制更新，
+避免每个控件分别监听系统设置或重复判断主题变化。见[系统设置](Settings.md)。
+
+## 13. 扩展性与架构演进
+
+从真实应用遇到的限制出发，区分契约缺口、实现偏差和可由应用选择的策略。优先在拥有问题的边界修正，
+避免额外刷新、固定延时或上层补偿把局部错误变成长期协议。具体实现可以演进，改变已确认的契约时
+应说明原决定、新证据、受影响的消费者和迁移方式。
+
+用可以独立验证的步骤推进跨层能力。共同机制要在不同调用方和后端上保持语义一致，外部扩展以公开契约验证。
+优化应对照相同环境和测量范围，先确认资源隔离、坐标精度和交互正确性。无法验证的组合保留明确边界。
+
+项目方向、架构原则和功能状态各有归属。一个组件的演进通常只影响对应专题。跨模块工作由主责专题维护
+共同决定、依赖和剩余验收条件，其他专题引用它并维护各自的契约。只有改变了长期共同规则的决定才进入本文。

@@ -3,7 +3,7 @@
 状态：三平台文件选择、GUI／UI 接入及 FileAccess 凭据已实现。2026-10-14 同步
 当前契约，替代早期 []string／ErrCancelled 草案。2026-11-01 增补窗口模态与异步启动，
 Linux 已接入 godbus + Portal FileChooser，并保留 helper 降级；详细资源归属和分平台验证见
-[文件访问](DesignFileAccess.md)，错误规则见 [跨层约定](DesignConventions.md#错误反馈规则)。
+[文件访问](DesignFileAccess.md)，错误规则见 [跨层约定](Design.md#错误反馈规则)。
 
 ## 定位与分层
 

@@ -4,7 +4,7 @@
 运行时平台映射与手工图标打包说明见 [DesignApplicationIdentity.md](DesignApplicationIdentity.md)。
 
 > 状态:**已实现**(`feature/style-layout`)。`ui.Run("com.example.Editor", func(app ui.App) RootView)` + `App` 句柄接口(Post/Sync/Quit/RequestUpdate/Clipboard/Settings)+ `ui.Root().StyleSheet(...)` 声明式换肤(reconcile 到 `gui.App`)+ DevPort 走 `import _ gui/dev` + `GOUI_DEV_ADDR`;`var ui.App` / `SetDevPort` 已移除。落地细节见 §8。
-> 定位:记 ui 层"如何启动、如何拿运行期能力、配置放哪"的设计。总哲学见 `doc/Design.md`;View/reconciler 模型见 `doc/DesignUI.md`;样式见 `doc/DesignStyle.md`;跨层约定见 `doc/DesignConventions.md`。
+> 定位:记 ui 层"如何启动、如何拿运行期能力、配置放哪"的设计。总哲学见 `doc/Design.md`;View/reconciler 模型见 `doc/DesignUI.md`;样式见 `doc/DesignStyle.md`。
 
 ---
 
@@ -268,7 +268,7 @@ Qt/GTK 收 `argc,argv` 是 C 世界观。Go 里:
 ## 8. 实现影响面(已落地,`feature/style-layout`)
 
 - `ui/app.go`:**句柄就是运行时**——接口 `App` 由具体类型 `app`(即原 `appRuntime`,与 gui 层 `Application`/`application` 同构:`ui.App` 接口、`ui.app` 具体)实现,`Post`/`Sync`/`Quit`/`RequestUpdate` 直接操作 receiver(无 `appHandle` 无状态壳,也无包级转发 + 全局查活)。`Run` 里 `rt` 建好后直接递进 build 闭包(`build(rt)`)。`SetDevPort`/`devAddr`/`devServer`/`stopDevServer` 全删。
-- `ui/clipboard.go`/`ui/settings.go`:gui 提供**自有接口** + 未导出具体类型，ui 包装持有 `current *app` 与 GUI 服务，方法通过 `Sync` 转发。Settings 使用 GUI 默认值；Clipboard 保留写入与读取错误，无文本/空文本均为 ("", nil)，应用已停止时 SetText 返回 ErrAppStopped；RequestText 返回未受理错误且不调用回调，受理成功后由回调交付读取结果。错误反馈按 `DesignConventions.md` 第 2 节处理。`ui/state.go`:`State.Set` 用 `currentApp()`（视图树里没句柄，是该单例的内部用途；public=句柄、internal=单例）。
+- `ui/clipboard.go`/`ui/settings.go`:gui 提供**自有接口** + 未导出具体类型，ui 包装持有 `current *app` 与 GUI 服务，方法通过 `Sync` 转发。Settings 使用 GUI 默认值；Clipboard 保留写入与读取错误，无文本/空文本均为 ("", nil)，应用已停止时 SetText 返回 ErrAppStopped；RequestText 返回未受理错误且不调用回调，受理成功后由回调交付读取结果。遵循[错误反馈规则](Design.md#错误反馈规则)。`ui/state.go`:`State.Set` 用 `currentApp()`（视图树里没句柄，是该单例的内部用途；public=句柄、internal=单例）。
 - 外部打开：`App.OpenURL(string) error` / `App.OpenPath(string) error` 是运行时命令，不参与 Build 协调；Sync 返回该次操作结果，退出或未执行返回 `ui.ErrAppStopped`，局部失败不进入 `app.fail`，详见 `DesignExternalOpen.md`。
 - **Run 一次性**(§3.3):`activeRun` 一次性闩锁(`activeApp.ran` set 一次、永不复位)取代原 `if currentApp()!=nil` 早检查,盖住并发 + 顺序两种重入,第二次 Run 返回 `ErrAppRunOnce`(原 `ErrAppRunning` 删除)。`activeApp.current`(供 `State.Set` 找 runtime)与 `ran` 闩锁分离:`setActiveApp`/`clearActiveApp` 不碰闩锁,故测试可反复装卸 runtime。
 - StyleSheet:新增 `ui.RootNode` + `Root()`(链式 `StyleSheet`/`Windows`,值语义)。`resolveRoot` 从根拆出 `([]WindowView, style.StyleSheet)`;reconciler 的 `applyStyleSheet` 用 `reflect.DeepEqual` 判 sheet 变化(sheet 是含 slice 的**值类型**,`==` 会 panic)→ 变了才 `rt.gui.SetStyleSheet`(nil→回退默认),免每次 rebuild 全窗口 relayout。

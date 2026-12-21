@@ -238,7 +238,12 @@ var _ gui.ChildrenClipper = (*Panel)(nil)
 
 `WidgetBase.AddChild(parent, child)` 是供控件实现使用的低层 helper。上面的示例
 传入实际的 SurfaceWidget 或 Panel，不能传入内嵌的 WidgetBase 或另一个根容器。应用使用 Surface
-时只调用 SetChild，不绕过单子槽。
+时只调用 SetChild，不绕过单子槽。对 Bin 而言，低层 AddChild 会拒绝未登记在 Child 槽中的子项。
+RemoveChild 根据子项已登记的父关系处理移除。Widget 的 Children 供遍历整棵树使用，
+叶子返回空集合。需要修改内容时，使用相应容器的公开操作。
+
+显式传入实际父控件，避免要求每个构造器初始化指向外层的 Self 字段。多层组合中容易漏设
+或绑定错误的对象，在基座和外层方法之间来回调用也可能导致递归。
 
 公开单子容器实现 `gui.Bin`；公开多子容器实现 `gui.Container`，其 AddChild 包装
 `WidgetBase.AddChild(w, child)`。Widget 本身不等于 Container。实现内部结构孩子时

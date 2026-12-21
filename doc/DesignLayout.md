@@ -13,7 +13,7 @@
 > 后续缺口见 [未来路线](Roadmap.md#future-layout)。
 > 默认值升级（2026-09-07）：`CrossDefault`、Button/MenuButton 内容居中及 GUI
 > 布局参数归一化已实现，详见 §16。字体/主题度量和二维布局仍为后续工作。
-> 相关:`doc/DesignPopup.md`、`doc/HiDPI.md`(逻辑/物理坐标)、`doc/DesignConventions.md`(facts-vs-policy)。
+> 相关:`doc/DesignPopup.md`、`doc/HiDPI.md`(逻辑/物理坐标)、[平台事实与策略](Design.md#cross-platform-scope)。
 
 ---
 
