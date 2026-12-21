@@ -127,6 +127,7 @@ type surfaceBase struct {
 	imClient       *platform.InputMethodClient
 	imBinding      uint64 // changes only when a binding actually changes
 	imResetting    bool
+	imResetClient  *platform.InputMethodClient
 	activeIM       IMContext // the focused text widget's context bound to the native IME; nil when none
 	panel          *inputPanel
 	inputMethod    platform.InputMethod // this host's native IME; nil when unsupported
@@ -242,7 +243,7 @@ func (w *surfaceBase) paint() {
 func (w *surfaceBase) onInputMethod(r platform.InputMethodResult) {
 	previous := w.imBinding
 	ensureModal(w.owner())
-	if w.destroyed || w.activeIM == nil || previous != w.imBinding {
+	if w.destroyed || w.activeIM == nil || previous != w.imBinding || (w.imResetting && w.imResetClient == w.imClient) {
 		return
 	}
 	// A modal target owns keyboard input. A trailing native result must not
@@ -1084,11 +1085,12 @@ func (w *surfaceBase) imSetCaretRect(local geometry.Rectangle) {
 	w.inputMethod.SetCaretRect(widgetCoordinates(w.focusedWidget).rect(local))
 }
 
-// imReset asks the platform to cancel any in-progress composition.
+// Native reset cannot recurse. Only the client being reset is silenced:
+// SetClient may synchronously deliver input to a new binding before Reset returns.
 func (w *surfaceBase) imReset() {
 	if w.inputMethod != nil && !w.imResetting {
-		w.imResetting = true
-		defer func() { w.imResetting = false }()
+		w.imResetting, w.imResetClient = true, w.imClient
+		defer func() { w.imResetting, w.imResetClient = false, nil }()
 		w.inputMethod.Reset()
 	}
 }
@@ -1140,14 +1142,14 @@ func (w *surfaceBase) newIMClient() *platform.InputMethodClient {
 	}
 	t := ctx.editor
 	client.Apply = func(r platform.InputMethodResult) bool {
-		if w.imResetting || !current() {
+		if w.imResetClient == client || !current() {
 			return false
 		}
 		ensureModal(w.owner())
 		if !current() {
 			return false
 		}
-		if t != nil && (t.resettingIME || t.suspended || t.readOnly || !IsEnabled(widget)) {
+		if t != nil && (t.suspended || t.readOnly || !IsEnabled(widget)) {
 			return false
 		}
 		switch r.Kind {

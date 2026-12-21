@@ -268,7 +268,6 @@ type textEditor struct {
 	preedit           *textedit.Projection
 	placeholder       string
 	placeholderLayout *textPlaceholderLayout
-	resettingIME      bool
 	nextCommitAtomic  bool
 	inputRevision     uint64
 	pasteRevision     uint64
@@ -385,8 +384,7 @@ func (t *textEditor) setModel(model *TextModel) {
 	}
 	previous, epoch := t.model, t.mountEpoch
 	t.hideContextMenu()
-	t.cancelPreedit(true)
-	if t.owner.base().destroyed || t.model != previous || t.mountEpoch != epoch {
+	if !t.cancelPreedit(true) || t.owner.base().destroyed || t.model != previous || t.mountEpoch != epoch {
 		return
 	}
 	if t.input != nil {
@@ -456,9 +454,7 @@ func (t *textEditor) setSelectionValue(selection TextSelection) {
 	if selection != t.selection {
 		t.endTouchSelection()
 	}
-	model, epoch := t.model, t.mountEpoch
-	t.cancelPreedit(true)
-	if t.owner.base().destroyed || t.model != model || t.mountEpoch != epoch {
+	if !t.cancelPreedit(true) || t.owner.base().destroyed {
 		return
 	}
 	t.hasDesiredX = false
@@ -635,7 +631,7 @@ func (t *textEditor) modelChanged(change TextChange) {
 	t.owner.RequestLayout()
 	t.owner.base().requestSemanticUpdate()
 	if hadPreedit {
-		t.resetInputMethod()
+		t.im.Reset()
 	}
 	if t.owner.base().destroyed || t.model != model || t.mountEpoch != epoch {
 		return
@@ -2020,7 +2016,7 @@ func (t *textEditor) displayCaret() textedit.Position {
 
 func (t *textEditor) onPreedit(text string, caret int) {
 	t.endTouchSelection()
-	if t.owner.base().destroyed || t.suspended || !IsEnabled(t.owner) || t.readOnly || t.resettingIME {
+	if t.owner.base().destroyed || t.suspended || !IsEnabled(t.owner) || t.readOnly {
 		return
 	}
 	model, epoch, revision, input := t.model, t.mountEpoch, t.model.Revision(), t.inputRevision
@@ -2070,7 +2066,7 @@ func (t *textEditor) onPreedit(text string, caret int) {
 }
 
 func (t *textEditor) onCommit(commit IMCommit) {
-	if t.owner.base().destroyed || t.suspended || !IsEnabled(t.owner) || t.readOnly || t.resettingIME {
+	if t.owner.base().destroyed || t.suspended || !IsEnabled(t.owner) || t.readOnly {
 		return
 	}
 	atomic := commit.Composed || t.preedit != nil || t.nextCommitAtomic
@@ -2085,12 +2081,12 @@ func (t *textEditor) onCommit(commit IMCommit) {
 }
 
 // cancelPreedit restores committed content without modifying model/history.
-// resetNative can synchronously invoke native callbacks; callers that continue
-// working must check their model/mount epoch after this call.
-func (t *textEditor) cancelPreedit(resetNative bool) {
+// A false result means a native reset invalidated the pending operation.
+// In particular, a new binding can edit the same view before Reset returns.
+func (t *textEditor) cancelPreedit(resetNative bool) bool {
 	p := t.preedit
 	if p == nil {
-		return
+		return true
 	}
 	t.preedit = nil
 	t.selection = t.compositionOriginal
@@ -2102,18 +2098,13 @@ func (t *textEditor) cancelPreedit(resetNative bool) {
 	t.syncBlink(true)
 	t.owner.RequestLayout()
 	t.owner.base().requestSemanticUpdate()
-	if resetNative {
-		t.resetInputMethod()
+	if !resetNative {
+		return true
 	}
-}
-
-func (t *textEditor) resetInputMethod() {
-	if t.im == nil || t.resettingIME {
-		return
-	}
-	t.resettingIME = true
-	defer func() { t.resettingIME = false }()
+	model, epoch, revision, input := t.model, t.mountEpoch, t.model.Revision(), t.inputRevision
 	t.im.Reset()
+	return !t.owner.base().destroyed && t.model == model && t.mountEpoch == epoch &&
+		model.Revision() == revision && t.inputRevision == input
 }
 
 // Keyboard bindings and menu items share operations, not synthetic key events.
@@ -2204,11 +2195,7 @@ func (t *textEditor) runEditCommand(command textEditCommand) {
 	if !t.canEditCommand(command) {
 		return
 	}
-	model, epoch := t.model, t.mountEpoch
-	if command != textCopy {
-		t.cancelPreedit(true)
-	}
-	if t.owner.base().destroyed || t.model != model || t.mountEpoch != epoch {
+	if command != textCopy && !t.cancelPreedit(true) {
 		return
 	}
 	// Copy during IME composition keeps the committed selection. Its offsets
@@ -2245,8 +2232,7 @@ func (t *textEditor) showContextMenu(point *geometry.Point) {
 		return
 	}
 	model, epoch := t.model, t.mountEpoch
-	t.cancelPreedit(true)
-	if t.owner.base().destroyed || t.model != model || t.mountEpoch != epoch || !t.normalizeEditingSelection() {
+	if !t.cancelPreedit(true) || !t.normalizeEditingSelection() {
 		return
 	}
 	t.input.Reset()
@@ -2543,8 +2529,7 @@ func (c *textEditController) beginSelection(ctx EventContext, event events.Point
 		c.Reset()
 		return
 	}
-	t.cancelPreedit(true)
-	if !current() {
+	if !t.cancelPreedit(true) || !current() {
 		c.Reset()
 		return
 	}
@@ -2836,10 +2821,8 @@ func (t *textEditor) replaceSelection(text string, atomic bool) (TextEdit, bool)
 	if t.owner.base().destroyed || !IsEnabled(t.owner) || t.readOnly || t.suspended {
 		return TextEdit{}, false
 	}
-	model, epoch := t.model, t.mountEpoch
 	enabledRevision := t.owner.base().enabledRevision
-	t.cancelPreedit(true)
-	if t.owner.base().destroyed || !IsEnabled(t.owner) || t.owner.base().enabledRevision != enabledRevision || t.model != model || t.mountEpoch != epoch {
+	if !t.cancelPreedit(true) || !IsEnabled(t.owner) || t.owner.base().enabledRevision != enabledRevision {
 		return TextEdit{}, false
 	}
 	if !t.normalizeEditingSelection() {
@@ -3093,9 +3076,7 @@ func (t *textEditor) lineEdge(end, document bool) textedit.Position {
 
 func (t *textEditor) editingKey(event events.KeyEvent) bool {
 	if t.preedit != nil && cancelsTextPreedit(event) {
-		model, epoch := t.model, t.mountEpoch
-		t.cancelPreedit(true)
-		if t.owner.base().destroyed || t.model != model || t.mountEpoch != epoch || event.Key == events.KeyEscape {
+		if !t.cancelPreedit(true) || event.Key == events.KeyEscape {
 			return true
 		}
 	}
