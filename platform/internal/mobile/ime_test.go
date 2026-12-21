@@ -39,7 +39,7 @@ func TestInputOffsetsAndSurroundingText(t *testing.T) {
 	if !in.Edit(common.InputMethodSelect, want+3, want+2, "") || got.Anchor != want+7 || got.Caret != want+4 {
 		t.Fatal("反向选区错误", got)
 	}
-	if !in.Edit(common.InputMethodPreedit, 2, 3, "😀你") || got.Anchor != 4 || got.Caret != 7 || !got.RetainOnBlur {
+	if !in.Edit(common.InputMethodSetComposingText, 2, 3, "😀你") || got.Anchor != 4 || got.Caret != 7 || got.Kind != common.InputMethodSetComposingText || !got.HasSelection {
 		t.Fatal("组合内选区错误", got)
 	}
 	s.Anchor, s.Caret, s.ComposingStart, s.ComposingEnd = want+4, want+4, -1, -1

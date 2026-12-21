@@ -368,7 +368,9 @@ Padding 是物理 left/top/right/bottom 布局值，不从 style 读取。
 
 首版包括单击定位、拖选、Shift 扩选、双击选词、三击选逻辑行、拖出视口自动滚动；方向键、
 Home/End、PageUp/PageDown、全选、剪切复制粘贴、undo/redo。Enter 插入 LF。
-Tab 默认不消费，AcceptsTab 显式开启插入 tab；不顺带实现全局 Tab 焦点遍历。
+Tab 默认交给宿主做焦点导航，AcceptsTab 显式开启插入制表符。
+文档内组合在实际失焦或编辑器处理光标导航前完成，原生选区同步保留组合。
+普通预编辑和文档内组合的区别见 [IME 组合与撤销](DesignIME.md#32-组合文本范围与撤销)。
 只读仍可导航、选择、复制，但不启用 IME。
 
 预编辑归属视图：开始时记录待替换选区，显示时临时替换，提交才修改模型，取消

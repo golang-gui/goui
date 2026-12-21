@@ -216,7 +216,13 @@ func (h *nativeApplication) imEdit(env jni.Env, _ jni.Object, token, id int64, o
 					return
 				}
 			}
-			ok = im.input.Edit(common.InputMethodKind(op), int(a), int(b), text)
+			// The published Java bridge uses PREEDIT (1) for setComposingText.
+			// Keep its wire value independent of the Go operation.
+			kind := common.InputMethodKind(op)
+			if kind == common.InputMethodPreedit {
+				kind = common.InputMethodSetComposingText
+			}
+			ok = im.input.Edit(kind, int(a), int(b), text)
 		}
 		if ok {
 			result = 1

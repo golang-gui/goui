@@ -82,7 +82,17 @@ im.SetClient(&platform.InputMethodClient{Apply: apply})
 `Update` 表示应用侧的文本、选区或配置改变。原生输入操作可以同步触发过滤、文本变更、
 焦点切换或销毁，适配层在返回后重新确认原来的绑定，避免把一次操作投递给两个编辑器。
 普通桌面输入继续按各自的原生协议提交文字和预编辑，无需读取全文。
-`Reset` 取消组合；`Destroy` 在销毁原生窗口前释放输入上下文。
+`Reset` 取消组合，`Destroy` 在销毁原生窗口前释放输入上下文。
+
+**从 v0.8.5 迁移自定义平台后端**。移除 `InputMethodResult.RetainOnBlur`。
+保留原有操作编号，新增 `platform.InputMethodSetComposingText` 表达文档内组合。
+原先通过 Preedit 加 RetainOnBlur 传递文档内组合的后端，改用新操作并照常传递
+Text、Anchor、Caret 和 HasSelection。普通预编辑仍用 `platform.InputMethodPreedit`。
+两者均通过已有的 `IMContext.ConnectPreedit` 通知基础客户端，无需更改信号签名。
+
+Android 的 Java 宿主仍通过编号 1 报告非空 setComposingText，由 Go 侧 Android 适配器转换。
+空串替换保持原有空 Commit 路径。iOS 的 setMarkedText 交付文档内组合，unmarkText 交付 Finish。
+平台只报告操作，控件决定用户打断组合时如何处理。
 
 ## 3. 绑定、编辑与原生协议
 
@@ -111,13 +121,23 @@ im.SetClient(&platform.InputMethodClient{Apply: apply})
 按块缓存长度，普通尾部输入复用前缀计数，外部修改使索引失效。密码编辑器不向原生
 周边文本查询返回明文。
 
-- `Commit` 替换当前组合或选区。`Preedit` 更新投影，空预编辑取消投影。
-- `Mark` 可以重新组合已提交的指定文本。`Finish` 保留当前组合内容并结束组合，
-  `Cancel` 恢复原来的文本和选区。移动输入法可通过 `RetainOnBlur` 指明一般焦点
-  切换或重新定位时应保留暂存的单词。显式取消和原有桌面预编辑仍保留取消语义。
+- `Preedit` 提供普通预编辑，空串取消投影。`SetComposingText` 更新文档内组合文字，
+  `Mark` 标记已经存在的范围并保留原来的选区。两类组合均先写入当前视图的投影。
+- `Commit` 用最终文字替换当前组合或选区。`Finish` 结束组合并保留当前文字。
+  内容未变时只解除标记。实际替换时保留组合前的选区方向用于撤销，即使标记范围与原选区不同。
+  `Cancel` 和显式 Reset 恢复原内容与选区，不写入历史。
 - `Select` 与 `Replace` 使用投影文本的绝对范围。`DeleteSurrounding` 删除选区及
   组合区域外的文字，两侧删除合为同一个撤销项。编辑仍通过文本过滤和历史机制。
-- 单行编辑器的完成操作触发 Submit，多行编辑器允许换行。
+- 单行编辑器的完成操作在组合成功结束后触发 Submit，多行编辑器允许换行。
+  内置编辑器直接报告本次提交结果。Commit 信号可以触发独立的应用修改，模型版本变化
+  无法单独证明本次编辑成功。拒绝输入时不能继续恢复旧选区或发出依赖本次操作的 Submit。
+  若过滤器改变了文字，保留实际编辑结果的光标，不能套用原组合的字节位置。
+
+[Android InputConnection](https://developer.android.com/reference/android/view/inputmethod/InputConnection)
+和 [UIKit UITextInput](https://developer.apple.com/documentation/uikit/uitextinput) 均可标记文档内组合。
+[Flutter 3.32.0 对组合范围的说明](https://github.com/flutter/flutter/blob/3.32.0/packages/flutter/lib/src/services/text_input.dart#L976-L996)
+同时列举英文预测及多阶段拼音输入。GOUI 不根据语言或字符内容猜测二者。
+若输入法在正常换焦前未提交候选或取消组合，内置编辑器可能保留尚未转换的拉丁文字。
 
 ### 3.3 移动后端
 
@@ -232,8 +252,12 @@ XFilterEvent(event) → True  : IME 消费了(组合中、选候选、编辑 pre
 ```
 
 - **Ctrl+A**:非组合 → 不消费 → `KeyEvent(KeyA, Ctrl)` → 控件现有 KeyEventController 处理。
-- **方向键**:非组合 → KeyEvent → 控件移光标;组合中 → 被消费(选候选)→ 不下发。
-- **字母/汉字**:IME 启用时所有键先给原生 IME;拉丁直接输入立即 commit,CJK 走组合。**控件只收到 IME 放行的键**,不会误动组合键,也不需要 "composing" 标志防御。
+- 输入法用于选择候选的方向键由原生端消费。只有放行到 GUI 且由编辑器实际处理的导航，
+  才需要在移动光标前结束组合。普通预编辑取消，文档内组合先完成。原生 Select 可在组合期间调整选区。
+- 导航用 Tab 和 Shift+Tab 交给快捷键与既有焦点分发。文档内组合在实际失焦时完成，
+  只剩一个焦点候选时不提前提交。TextView 消费的 Tab 先完成文档内组合，再插入制表符。
+- 放行到编辑器的 Escape 取消组合。程序化 SetText 和 SetSelection 保持各自的操作契约，
+  不因赋值隐式提交输入。
 
 win32(IMM 组合消息 vs 普通 `WM_KEYDOWN`)、cocoa(`interpretKeyEvents:` 消费 vs `doCommandBySelector:` 透传)是同一逻辑的不同外壳。
 
@@ -241,12 +265,14 @@ win32(IMM 组合消息 vs 普通 `WM_KEYDOWN`)、cocoa(`interpretKeyEvents:` 消
 
 ## 5. 焦点转移(窗口内控件间)
 
-一个窗口**一个原生输入上下文**,常驻;focus 转移只是**改路由 + 复位组合**,不重建。`gui.Window` 持 `activeIM`,在焦点钩子(`setFocusedWidget`)里:
+Surface 管理原生输入法。每次焦点绑定有自己的客户端，普通换焦不重建窗口级输入法。
+同一控件刷新相同底层上下文时保留绑定和组合。切换目标时重置旧绑定，再为可编辑的新目标设置客户端。
+清空焦点、切换为只读或进入模态阻塞时撤销原生绑定。恢复输入时只接受有效客户端的请求。
 
-1. **旧控件**：调用原生 InputMethod.Reset 收尾，再解绑旧 IMContext；原生尾随输出不能误投新控件。
-2. **新控件**：实现 IMClient 且返回非 nil 时绑定 activeIM，并请求启用输入法；存在 modal target 时仍保持原生 IME 禁用。caret 由随后 Paint 推送，不从不存在的缓存 getter 读回。非文本控件清空路由并禁用。
-
-**次序**:先收尾旧、再改绑新,否则收尾 commit 会落错控件。控件作者不管理原生绑定。相同控件、相同底层上下文=no-op;焦点清空/转非文本=收尾旧 + 关 IME;整窗口失焦=同样在窗口级"收尾+关闭"。
+TextInput 和 TextView 在正常逻辑失焦、窗口暂时失活或点击重新定位时，取消普通预编辑，
+完成文档内组合。控件在旧目标上完成文字，不依赖原生 Reset 回送提交。
+窗口失活本身保留逻辑焦点及绑定，避免将系统授权等短暂失活当成编辑目标移交。
+禁用、进入模态阻塞或显式取消时不提交临时文字。基础 IMClient 仍自行管理预编辑显示及失焦策略。
 
 ### 5.1 跨宿主：原生 Popover IME（未实现）
 

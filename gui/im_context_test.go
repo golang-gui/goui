@@ -573,7 +573,7 @@ func TestIMEProjectedQueriesAndFinish(t *testing.T) {
 
 func TestIMEBlurAndStaleClient(t *testing.T) {
 	win, field, c := imeBinding(t, "abc")
-	c.Apply(platform.InputMethodResult{Kind: platform.InputMethodPreedit, Text: "hi", HasSelection: true, RetainOnBlur: true, Anchor: 2, Caret: 2})
+	c.Apply(platform.InputMethodResult{Kind: platform.InputMethodSetComposingText, Text: "hi", HasSelection: true, Anchor: 2, Caret: 2})
 	win.SetFocusedWidget(nil)
 	if field.Text() != "abchi" {
 		t.Fatal("移动输入法的待确认单词在切换焦点时被丢弃", field.Text())
@@ -644,7 +644,7 @@ func TestIMEFilterAndReentrantFocus(t *testing.T) {
 func TestIMEDeleteAroundProjectionAndReset(t *testing.T) {
 	_, field, c := imeBinding(t, "A你好B")
 	field.SetSelection(TextSelection{Anchor: 1, Caret: 7})
-	c.Apply(platform.InputMethodResult{Kind: platform.InputMethodPreedit, Text: "t", Caret: 1, RetainOnBlur: true})
+	c.Apply(platform.InputMethodResult{Kind: platform.InputMethodSetComposingText, Text: "t", Caret: 1})
 	if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodDeleteSurrounding, Start: 0, End: 3}) || c.Text(0, 1) != "t" || c.State().ComposingStart != 0 || field.Text() != "你好" {
 		t.Fatal("删除组合区两侧时丢失了投影或修改了选区", field.Text(), c.State())
 	}
@@ -656,7 +656,7 @@ func TestIMEDeleteAroundProjectionAndReset(t *testing.T) {
 
 func TestIMEClientModalIsolation(t *testing.T) {
 	win, field, c := imeBinding(t, "start")
-	c.Apply(platform.InputMethodResult{Kind: platform.InputMethodPreedit, Text: "word", Caret: 4, RetainOnBlur: true})
+	c.Apply(platform.InputMethodResult{Kind: platform.InputMethodSetComposingText, Text: "word", Caret: 4})
 	win.SetModalTarget(&shortcutModal{})
 	if c.Apply(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "late"}) || win.imClient != nil {
 		t.Fatal("模态窗口未中止输入")
@@ -664,6 +664,204 @@ func TestIMEClientModalIsolation(t *testing.T) {
 	win.SetModalTarget(nil)
 	if win.imClient == nil || win.imClient == c || win.imClient.State().ComposingStart != -1 || field.Text() != "start" {
 		t.Fatal("恢复输入后保留了已经撤销的组合", field.Text(), field.preedit)
+	}
+}
+
+// 过滤器拒绝本次输入，另一个观察者恰好修改一次模型。版本号变化不能证明提交成功。
+func TestIMERejectedCommitWithIndependentChange(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		kind platform.InputMethodKind
+	}{
+		{"Commit", platform.InputMethodCommit},
+		{"Finish", platform.InputMethodFinish},
+		{"Submit", platform.InputMethodSubmit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, f, c := imeBinding(t, "abc")
+			f.SetSelection(TextSelection{Anchor: 3, Caret: 0})
+			f.SetInputFilter(func(textedit.Input) (string, bool) { return "", false })
+			submits, commits := 0, 0
+			f.ConnectSubmit(func() { submits++ })
+			f.IMContext().ConnectCommit(func(IMCommit) { commits++; f.SetText("app") })
+			if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodPreedit, Text: "xyz", Caret: 1}) {
+				t.Fatal("未建立预编辑")
+			}
+			op := platform.InputMethodResult{Kind: tc.kind}
+			if tc.kind == platform.InputMethodCommit {
+				op.Text = "xyz"
+				op.Composed = true
+			}
+			accepted := c.Apply(op)
+			if accepted || commits != 1 || submits != 0 || f.Text() != "app" || f.Selection() != (TextSelection{Anchor: 3, Caret: 3}) {
+				t.Fatalf("误判提交或覆盖了应用选区：accepted=%v commits=%d submits=%d text=%q selection=%+v", accepted, commits, submits, f.Text(), f.Selection())
+			}
+		})
+	}
+}
+
+// 过滤后字节数相同也不能沿用旧的字节偏移。原光标 1 落在新字的 UTF-8 编码内部。
+func TestIMEFinishFilteredSelection(t *testing.T) {
+	_, f, c := imeBinding(t, "abc")
+	before := TextSelection{Anchor: 3, Caret: 0}
+	f.SetSelection(before)
+	f.SetInputFilter(func(textedit.Input) (string, bool) { return "中", true })
+	if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodPreedit, Text: "xyz", Caret: 1}) ||
+		!c.Apply(platform.InputMethodResult{Kind: platform.InputMethodFinish}) || f.Text() != "中" ||
+		f.Selection() != (TextSelection{Anchor: 3, Caret: 3}) {
+		t.Fatal("转换后的光标位置错误", f.Text(), f.Selection())
+	}
+	f.undo(false)
+	if f.Text() != "abc" || f.Selection() != before {
+		t.Fatal("撤销未还原反向选区", f.Text(), f.Selection())
+	}
+}
+
+func TestIMEDocumentCompositionTabFocus(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mods   events.Modifiers
+		second bool
+	}{
+		{"Tab", 0, true}, {"ShiftTab", events.ModifierShift, true}, {"Single", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			win := testWindowWithSurface(&window{})
+			t.Cleanup(win.Destroy)
+			probe := new(refreshIMProbe)
+			win.inputMethod = probe
+			root := newTestWidget()
+			first, second := NewTextInput(), NewTextInput()
+			root.AddChild(first)
+			if tc.second {
+				root.AddChild(second)
+			}
+			win.SetWidget(root)
+			if !win.SetFocusedWidget(first) || probe.client == nil {
+				t.Fatal("未绑定")
+			}
+			c := probe.client
+			if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodSetComposingText, Text: "hello", Caret: 5}) {
+				t.Fatal("未建立组合")
+			}
+			editorKey(t, win, events.KeyTab, tc.mods)
+			if !tc.second {
+				if win.FocusedWidget() != first || probe.client != c || c.State().ComposingStart != 0 || first.Text() != "" {
+					t.Fatal("未换焦时提前结束组合")
+				}
+				return
+			}
+			if win.FocusedWidget() != second || probe.client == c || first.Text() != "hello" || second.Text() != "" {
+				t.Fatal("Tab 换焦时文字丢失或误投", first.Text(), second.Text())
+			}
+		})
+	}
+}
+
+// 只有编辑器自己处理的导航才能结束文档内组合，原生选区调整仍属于组合的一部分。
+func TestIMEComposingNavigation(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		key   events.Key
+		caret int
+	}{
+		{"Left", events.KeyArrowLeft, 1},
+		{"Right", events.KeyArrowRight, 3},
+		{"Home", events.KeyHome, 0},
+		{"End", events.KeyEnd, 3},
+		{"Enter", events.KeyEnter, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setTestApplication(t, &editorTypography{})
+			win, f, c := imeBinding(t, "abc")
+			f.Arrange(geometry.Rect(0, 0, 100, 40))
+			before := TextSelection{Anchor: 3, Caret: 0}
+			f.SetSelection(before)
+			changes, submits := 0, 0
+			f.ConnectText(func(string) { changes++ })
+			f.ConnectSubmit(func() { submits++ })
+			if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodSetComposingText, Text: "xyz", Caret: 3}) ||
+				!c.Apply(platform.InputMethodResult{Kind: platform.InputMethodSelect, Anchor: 2, Caret: 2}) {
+				t.Fatal("建立组合或调整组合选区失败")
+			}
+			editorKey(t, win, events.KeyArrowUp, 0)
+			if c.State().ComposingStart != 0 || changes != 0 || f.Text() != "abc" {
+				t.Fatal("未消费的按键提前结束了组合")
+			}
+			editorKey(t, win, tc.key, 0)
+			if f.Text() != "xyz" || f.Selection() != (TextSelection{Anchor: tc.caret, Caret: tc.caret}) ||
+				c.State().ComposingStart != -1 || changes != 1 || (tc.key == events.KeyEnter) != (submits == 1) {
+				t.Fatal("导航结果错误", f.Text(), f.Selection(), changes, submits)
+			}
+			editorKey(t, win, events.KeyZ, textCommandModifier())
+			if f.Text() != "abc" || f.Selection() != before {
+				t.Fatal("撤销没有恢复反向选区", f.Text(), f.Selection())
+			}
+		})
+	}
+}
+
+func TestIMEComposingTabInsertion(t *testing.T) {
+	f, w, _ := newEditorFixture(t, "")
+	w.SetFocusedWidget(nil)
+	probe := new(refreshIMProbe)
+	w.inputMethod = probe
+	w.SetFocusedWidget(f)
+	f.SetAcceptsTab(true)
+	if !probe.client.Apply(platform.InputMethodResult{Kind: platform.InputMethodSetComposingText, Text: "word", Caret: 4}) {
+		t.Fatal("未建立组合")
+	}
+	editorKey(t, w, events.KeyTab, 0)
+	if f.Model().Text() != "word\t" || w.FocusedWidget() != f {
+		t.Fatal("未在组合后插入制表符", f.Model().Text())
+	}
+}
+
+func TestIMEComposingRangeUndo(t *testing.T) {
+	for _, before := range []TextSelection{{Anchor: 5, Caret: 5}, {Anchor: 3, Caret: 1}} {
+		win, f, c := imeBinding(t, "abcde")
+		f.SetSelection(before)
+		if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodMark, Start: 1, End: 3}) ||
+			!c.Apply(platform.InputMethodResult{Kind: platform.InputMethodReplace, Start: 1, End: 3, Text: "新"}) ||
+			c.Text(0, 6) != "a新de" || f.Text() != "abcde" {
+			t.Fatal("标记区替换未保留投影")
+		}
+		win.SetFocusedWidget(nil)
+		if f.Text() != "a新de" {
+			t.Fatal("换焦丢失标记区替换", f.Text())
+		}
+		f.undo(false)
+		if f.Text() != "abcde" || f.Selection() != before {
+			t.Fatal("撤销错误使用标记范围替代原选区", f.Text(), f.Selection(), before)
+		}
+	}
+}
+
+func TestIMEComposingWindowActivation(t *testing.T) {
+	for _, kind := range []platform.InputMethodKind{platform.InputMethodPreedit, platform.InputMethodSetComposingText} {
+		w, f, c := imeBinding(t, "a")
+		if err := w.DispatchEvent(events.FocusEvent{Focused: true}); err != nil {
+			t.Fatal(err)
+		}
+		if !c.Apply(platform.InputMethodResult{Kind: kind, Text: "word", Caret: 4}) {
+			t.Fatal("未建立组合")
+		}
+		if err := w.DispatchEvent(events.FocusEvent{Focused: false}); err != nil {
+			t.Fatal(err)
+		}
+		want := "a"
+		if kind == platform.InputMethodSetComposingText {
+			want = "aword"
+		}
+		if f.Text() != want || w.FocusedWidget() != f || c.State().ComposingStart != -1 {
+			t.Fatal("失活改变绑定或错误处理组合", kind, f.Text())
+		}
+		if err := w.DispatchEvent(events.FocusEvent{Focused: true}); err != nil {
+			t.Fatal(err)
+		}
+		if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "!"}) || f.Text() != want+"!" {
+			t.Fatal("重新激活未恢复正常输入", f.Text())
+		}
 	}
 }
 
@@ -697,5 +895,78 @@ func TestIMERebindSameEditorDuringReset(t *testing.T) {
 				t.Fatal("旧重置覆盖了新绑定的输入或选区", probe.resets, f.Text(), f.Selection())
 			}
 		})
+	}
+}
+
+func TestIMESignalClientComposition(t *testing.T) {
+	_, input, probe := refreshIMFixture(t)
+	preedits, commits := 0, 0
+	input.im.ConnectPreedit(func(text string, caret int) {
+		preedits++
+		if text != "ab" || caret != 1 || !input.im.hasPreedit() {
+			t.Error("基础客户端的预编辑内容或状态错误", text, caret)
+		}
+	})
+	input.im.ConnectCommit(func(commit IMCommit) {
+		commits++
+		if commit.Text != "中" || !commit.Composed || input.im.hasPreedit() {
+			t.Error("基础客户端的提交内容或状态错误", commit)
+		}
+	})
+	if !probe.client.Apply(platform.InputMethodResult{Kind: platform.InputMethodSetComposingText, Text: "ab", Caret: 1}) ||
+		!probe.client.Apply(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "中", Composed: true}) ||
+		preedits != 1 || commits != 1 {
+		t.Fatal("基础客户端未按次接收操作", preedits, commits)
+	}
+}
+
+func TestIMEExplicitResetKeepsBinding(t *testing.T) {
+	w, f, c := imeBinding(t, "a")
+	probe := w.inputMethod.(*refreshIMProbe)
+	if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodSetComposingText, Text: "word", Caret: 4}) {
+		t.Fatal("未建立组合")
+	}
+	probe.reset = func() {
+		if c.Apply(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "tail"}) ||
+			c.Apply(platform.InputMethodResult{Kind: platform.InputMethodPreedit}) {
+			t.Error("显式重置期间接受了尾随编辑")
+		}
+	}
+	f.IMContext().Reset()
+	probe.reset = nil
+	if probe.resets != 1 || c != probe.client || c.State().ComposingStart != -1 || f.Text() != "a" ||
+		!c.Apply(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "b"}) || f.Text() != "ab" {
+		t.Fatal("显式重置未取消组合或破坏了原绑定", probe.resets, f.Text())
+	}
+}
+
+func TestIMEMarkSelectionDuringNotification(t *testing.T) {
+	_, f, c := imeBinding(t, "abcde")
+	f.IMContext().ConnectPreedit(func(text string, caret int) {
+		if state := c.State(); state.Anchor != 5 || state.Caret != 5 || state.ComposingStart != 1 || state.ComposingEnd != 3 {
+			t.Error("标记通知暴露了临时选区", state)
+		}
+		if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodSelect, Anchor: 3, Caret: 2}) {
+			t.Error("通知中调整选区失败")
+		}
+	})
+	if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodMark, Start: 1, End: 3}) ||
+		!c.Apply(platform.InputMethodResult{Kind: platform.InputMethodFinish}) ||
+		f.Selection() != (TextSelection{Anchor: 3, Caret: 2}) || f.Text() != "abcde" {
+		t.Fatal("标记操作覆盖了回调设置的选区", f.Selection())
+	}
+}
+
+func TestIMEEnterRejectedComposition(t *testing.T) {
+	w, f, c := imeBinding(t, "a")
+	f.SetInputFilter(func(textedit.Input) (string, bool) { return "", false })
+	submits := 0
+	f.ConnectSubmit(func() { submits++ })
+	if !c.Apply(platform.InputMethodResult{Kind: platform.InputMethodSetComposingText, Text: "word", Caret: 4}) {
+		t.Fatal("未建立组合")
+	}
+	editorKey(t, w, events.KeyEnter, 0)
+	if submits != 0 || f.Text() != "a" || c.State().ComposingStart != -1 {
+		t.Fatal("拒绝后错误提交了表单或保留了组合", submits, f.Text())
 	}
 }

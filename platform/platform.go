@@ -151,6 +151,7 @@ const (
 	InputMethodTextChanged       = common.InputMethodTextChanged
 	InputMethodSelectionChanged  = common.InputMethodSelectionChanged
 	InputMethodConfigChanged     = common.InputMethodConfigChanged
+	InputMethodSetComposingText  = common.InputMethodSetComposingText
 	InputMethodPreedit           = common.InputMethodPreedit
 
 	CursorDefault           = common.CursorDefault

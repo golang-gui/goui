@@ -215,7 +215,7 @@ func inputOverrides() ui.UITextInputOverride {
 		},
 		Select:  func(v ID, a, b int) { edit(v, common.InputMethodSelect, a, b, "") },
 		Replace: func(v ID, a, b int, t string) { edit(v, common.InputMethodReplace, a, b, t) },
-		Mark:    func(v ID, t string, a, b int) { edit(v, common.InputMethodPreedit, a, b, t) },
+		Mark:    func(v ID, t string, a, b int) { edit(v, common.InputMethodSetComposingText, a, b, t) },
 		Finish:  func(v ID) { edit(v, common.InputMethodFinish, 0, 0, "") },
 		Caret: func(v ID, at int) (rect cg.CGRect) {
 			withInput(v, func(im *inputMethod) {
