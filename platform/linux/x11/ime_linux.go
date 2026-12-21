@@ -88,7 +88,17 @@ func (im *inputMethod) SetCaretRect(rect geometry.Rectangle) {
 
 func (im *inputMethod) Reset() {
 	im.revision++
+	// Fcitx 4 can post a separate commit for a focused XIC on ResetIC.
+	// End the input focus first so that commit cannot reach the next client.
+	// Keep the X11 window focus and the binding intact across an explicit reset.
+	if im.enabled {
+		im.ic.UnsetFocus()
+	}
 	im.ic.ResetIC()
+	if im.enabled && im.ic != 0 {
+		im.spotSet = false
+		im.ic.SetFocus()
+	}
 	// Reset discards composition, including callbacks made during Xutf8ResetIC.
 	im.preedit = nil
 	im.preeditCaret = 0
