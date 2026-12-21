@@ -182,7 +182,7 @@ Settings 实际读取、完整 Basic／Modern、文本编辑／IME／Clipboard�
 Tab／FocusVisible、手势竞争／捕获、dev 协议、Overlay 与 widgets 复杂控件均已落地。
 它们不再是“明确推迟”项；分平台验证范围以各自设计的带日期记录为准。
 
-尚未实现与待评估方向统一见 [未来路线](Roadmap.md)，不在本篇重复维护 TODO。
+当前工作由各功能专题维护，长期方向见[路线](Roadmap.md)。
 触摸／笔、更多平台、原生无障碍桥接与检查工具等并非已经具备的能力。
 
 ## 原 MVP 实现顺序（已完成的历史）

@@ -72,7 +72,7 @@ Paint 仍在 GUI 线程同步完成，Painter 只在回调作用域内有效。
 是明确的 Visual 对齐选择；Apple 的
 [Core Animation Basics](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/CoreAnimation_guide/CoreAnimationBasics/CoreAnimationBasics.html)
 说明内容缓存和合成动画。以上用于理解职责与取舍，不构成 GOUI 的实现或性能承诺。
-路线状态见 [Roadmap](Roadmap.md#future-scene-graph)。
+场景图和独立合成体系尚未列入实施计划。
 
 ## 2. 公共接口
 

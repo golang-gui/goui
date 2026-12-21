@@ -515,8 +515,9 @@ even if class or ID are added later.
 The current implementation uses complete Basic defaults, application-level
 overrides, part/state styles and deterministic field-wise merge; no widget-local
 rule lists or implicit inheritance. Multi-name selectors, Class/ID selectors and
-style animation are unimplemented evaluation directions, not agreed APIs; see
-[Future Roadmap](Roadmap.md#future-style).
+style animation remain candidates for evaluation. Before adding implicit
+transitions, define invalidation, snapshot and resource lifetimes. Avoid
+replacing the entire style sheet on every frame.
 
 ## Explicit subtree sheets
 

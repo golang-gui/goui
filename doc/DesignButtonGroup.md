@@ -64,7 +64,7 @@ MenuButtonGroup 使用可配置间距的水平线性布局；ButtonGroup 的连�
 
 分数物理坐标上两个独立 Path 的 AA 覆盖再按 Over 合成，仍可能产生细线；这可用
 两个普通相邻矩形路径独立复现，不属于上述端点斜接。当前不承诺独立 Path 的
-亚像素拼接等同于单次并集填充；通用处理另行设计，见 [Roadmap](Roadmap.md)。
+亚像素拼接等同于单次并集填充；通用处理需另行设计，参见[绘制与裁剪](DesignGraphicsClipping.md)。
 
 ### 自定义按钮焦点部件
 

@@ -2,7 +2,7 @@
 
 > 状态：历史方案，已被新的实用化路线取代，不再作为实现依据。
 >
-> 当前方案：三平台 Window／Popup 透明绘制已实现，GUI PopoverMenu 消费样式绘制圆角／阴影。Menu／DropDown 保留原生 Popover；普通 Overlay 独立使用。显式输入区域已放弃，见 [透明绘制](DesignTransparency.md)、[菜单外观](DesignPopoverMenuAppearance.md) 与 [未来路线](Roadmap.md#withdrawn-proposals)。
+> 当前方案：三平台 Window／Popup 透明绘制已实现，GUI PopoverMenu 消费样式绘制圆角／阴影。呈现选择见 [Popover](DesignPopup.md)。不恢复显式窗口输入区域、鼠标穿透或窗口专用 Painter 遮罩，见[透明绘制](DesignTransparency.md)与[菜单外观](DesignPopoverMenuAppearance.md)。
 >
 > 下文保留历史设计供查阅：PopupAppearance、Settings.PopupCornerRadius、固定半径
 > 上报、Linux 二值视觉 Shape、窗口失败修改全局半径缓存等均不实施。原生 Popup

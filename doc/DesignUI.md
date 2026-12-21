@@ -422,8 +422,8 @@ Tooltip 已通过共享 `.Tooltip(text)` 修饰器实现，GUI 拥有显示策�
 或 DropDown 迁移到窗口内 Overlay。
 
 先前 OverlaySpec.Key／BuildContext.UpdateOverlays／WidgetBase.AttachPopover
-只是未采用的草案，不是待添加接口。通用 Popover 的未来需求、状态真相、独立宿主子树协调、
-dismiss 回写及生命周期边界集中记录在 [未来路线](Roadmap.md#future-ui-popover)；
+只是未采用的草案，不是待添加接口。若通用 Popover 确有需求，先明确锚点归属、
+显隐状态来源、独立宿主子树协调、关闭回写及资源释放。
 重新设计须复用已实现的挂载目标和 ID 协调，不给 Root 塞入控件特例。
 
 ## 5. 当前使用入口

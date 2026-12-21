@@ -205,7 +205,7 @@ Label("...").Cursor(ui.CursorNone)    // 隐藏
 
 ### 8.1 自定义光标的候选扩展（未实现）
 
-当前只支持具名标准光标枚举。自定义图片光标须按需求重新评估，见 [未来路线](Roadmap.md#future-input)；下面工厂及 SetImage 只是候选代码，不是公共 API。**已占坑**:`gui.Cursor` 封印接口 + `CursorShape` 实现它,将来加自定义光标时:
+当前只支持具名标准光标枚举。自定义图片光标须按需求重新评估；下面工厂及 SetImage 只是候选代码，不是公共 API。**已占坑**:`gui.Cursor` 封印接口 + `CursorShape` 实现它,将来加自定义光标时:
 
 ```go
 // 在 gui/cursor.go 加新类型(已有 Cursor 接口无需改)
@@ -229,7 +229,7 @@ func (c *platformCursor) SetImage(img image.Image, hotspot geometry.Point) error
 
 ### 8.2 其他非目标
 
-- **隐藏光标与手势捕获已支持，指针锁定尚未实现**:隐藏(指针不可见但仍在原位被追踪)作为 `CursorNone` 形状值,复用全部现有机制;"打字时隐藏、鼠标一动恢复"由控件自行在 keydown/mousemove 切换 `None`/`Text` 即可,无需新机制。已接受手势的输入捕获由 GUI 协调器管理；原生相对位移／锁定属于另一项待评估能力，见 [未来路线](Roadmap.md#future-input)。
+- **隐藏光标与手势捕获已支持，指针锁定尚未实现**:隐藏(指针不可见但仍在原位被追踪)作为 `CursorNone` 形状值,复用全部现有机制;"打字时隐藏、鼠标一动恢复"由控件自行在 keydown/mousemove 切换 `None`/`Text` 即可,无需新机制。已接受手势的输入捕获由 GUI 协调器管理；原生相对位移／锁定属于独立的待评估能力。
 - **不做标准光标热点**:标准光标由系统提供,goui 不管热点;仅自定义光标(上面预留)才需要传 hotspot。
 - **不进 style 系统**:光标是交互语义、不影响布局与绘制,不属于 `style.Style`(样式"影响布局和绘制,不替代控件行为/语义",见 AGENTS.md)。它是控件的行为属性,和 `Focusable` 同类,放 `WidgetBase`。
 - **HiDPI**:标准光标由系统按 DPI 渲染,goui 不缩放,无需处理。

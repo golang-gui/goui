@@ -113,7 +113,7 @@ pointer／wheel 和 painter 共享该值，不再提供已删除的 Window.Scale
 
 当前没有 gdk_monitor_get_scale_factor 查询或动态缩放监听；Cursor 的主题订阅
 也不能当作窗口 scale 已动态更新。动态缩放／跨显示器与更细的像素布局策略
-属于 [未来路线](Roadmap.md#future-settings-hidpi)，实施时必须同步尺寸和输入事实。
+仍待评估。实施时共同核对 SizeEvent、绘制目标、跨屏坐标和输入事实。
 
 ## 6. 验证方式
 

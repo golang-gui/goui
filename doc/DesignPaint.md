@@ -211,7 +211,7 @@ layout 私有 `textPainter` 让资源归属和隔离边界直接对应，但会�
 这块内存与 Painter 缓存的最终 `graphics.Image` 用途不同，却可能在稳定文字进入
 图片缓存后长期闲置。该问题属于工作区内存管理，不改变上述所有权设计。
 
-此优化尚未实施，见 [未来路线](Roadmap.md#future-performance)。后续必须保持以下边界：
+此优化尚未实施，需以同环境、同后端和同规模的测量确定收益。后续必须保持以下边界：
 
 - `TextLayout` 仍是其可变原生光栅状态的所有者，不能重新引入跨 layout 的
   PangoContext 或绘制状态共享。

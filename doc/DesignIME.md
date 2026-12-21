@@ -282,7 +282,7 @@ TextInput 和 TextView 在正常逻辑失焦、窗口暂时失活或点击重新
 编辑器接收迟到 commit。Popover 的逻辑焦点和 CommitText 已实现，后者提交
 已确认文本，不等于原生 preedit、候选窗和 caret 定位支持。
 
-原生 IME 委托是后续规划，集中记录于 [未来路线](Roadmap.md#future-popover-ime)。
+后续接入前先确认输入法上下文归属、坐标尺度、提交与取消路径以及隐藏后 owner 绑定的恢复。
 旧草案按 p.position 加偏移、估计只需几十行修改的实现配方不再作为开发依据：
 当前 Position 是 anchor-local 的请求值，实际工作区退避、主体／阴影偏移和嵌套锚点
 必须使用实际表面几何；还须复核 owner/modal 路由、迟到提交与销毁重入。
@@ -429,7 +429,7 @@ InputMethodClient，通过现有 InputMethodContext Commit 信号进入编辑行
 
 ## 9. 未做 / 首版限制(明确记账,勿当已覆盖)
 
-- **Popover 原生 IME 未实现**：普通按键转发和 CommitText 不代替预编辑／候选窗。后续范围及实施前复核项见 [未来路线](Roadmap.md#future-popover-ime)，不沿用旧签名和工作量估算。
+- **Popover 原生 IME 未实现**：普通按键转发和 CommitText 不代替预编辑／候选窗。后续范围及实施前复核项见 [跨宿主设计](#51-跨宿主原生-popover-ime未实现)，不沿用旧签名和工作量估算。
 - **x11 已接入样式协商和内联预编辑**：查询 XIM 支持列表，优先
   `XIMPreeditCallbacks` + StatusNothing/None，再回退 root-style/none。
   start/done/draw/caret 回调按字符索引维护每个 XIC 的预编辑缓冲，输出时转换成
@@ -442,7 +442,7 @@ InputMethodClient，通过现有 InputMethodContext Commit 信号进入编辑行
   不据此承诺所有 XIM 服务端均支持，也不替用户升级系统库。具体环境与结果见 TextEditing。
 - **win32 直接文本已切到 `WM_CHAR`→Commit、`keyEventText` 已全局删除**(x11 `Xutf8LookupString`、win32 WM_CHAR/IMM32、cocoa `interpretKeyEvents:` 三条 commit 路径齐备):CJK 走 IMM32(内联 preedit + 候选跟随 caret),直接拉丁走 `WM_CHAR`/`WM_IME_CHAR`(UTF-16 代理对组装、重复计数、控制字符交还按键路径)。**待真机验证**:非美式布局、AltGr、死键、代理对与重复提交,以及 `WM_IME_COMPOSITION` 消费 `GCS_RESULTSTR` 后 `DefWindowProc` 不再合成重复字符。
 - **cocoa(NSTextInputClient)已实现**,靠 `goexlib/cgo` 新增的 `cgo.NewCallback`(支持 struct/float 入参和返回,ABI 已在 Mac 上单测验证过),不再需要手写 asm trampoline。内容视图注册 NSTextInputClient 协议 + 全部方法(`cgo.NewCallback` 造 IMP + `class.AddMethod`);`keyDown`→`interpretKeyEvents:`,文本→`insertText`→Commit、组合→`setMarkedText`→Preedit(内联),命令键→`doCommandBySelector:` 里把暂存的原始 event 重发成 KeyEvent。**待 Mac 上 runtime 验证**:组合提交、撤销分组与候选窗定位(`SetCaretRect` 的窗口逻辑→屏幕坐标转换,含视图未 flipped 的 Y 翻转)。
-- preedit 分段样式、输入用途提示、reconversion／高级 substring 查询尚未实现；作为需求触发的评估方向记录于 [未来路线](Roadmap.md#future-input)。
+- preedit 分段样式、输入用途提示、reconversion／高级 substring 查询尚未实现，有实际需求时再评估。
 - x11 callback 样式不暴露 XIM feedback 子句样式；多输入法、布局和候选定位仍需验证。
 
 ### X11 组合取消与焦点

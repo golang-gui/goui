@@ -1,6 +1,6 @@
 # goui 输入后续事项
 
-> 状态（2026-10-14）：基础 Pointer／Wheel／Key、IME、Clipboard 与手势竞争已实现。Touch／Pen 等规划集中在 [未来路线](Roadmap.md#future-input)。以下保留输入事实和扩展边界，不把早期顺序当作当前待办。\
+> 状态（2026-10-14）：基础 Pointer／Wheel／Key、IME、Clipboard 与手势竞争已实现。触摸见[触摸输入](DesignTouchInput.md)，Pen 依实际设备和使用场景评估。以下保留输入事实和扩展边界，不把早期顺序当作当前待办。\
 > 适用范围：Pointer、Wheel、Key 后续迭代\
 > 核心原则：每一步只实现当前阶段必须验证的语义，不提前扩大事件结构和平台查询范围。
 

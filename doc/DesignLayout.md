@@ -10,7 +10,7 @@
 > 状态:尺寸真相源、布局约束流向、以及**具体机制(§8–§14)**的设计。本文写思路 / 哲学 / 约定 + 关键类型形态,不写实现细节。
 > 已落地：创建尺寸、Constraint／Measure／Arrange、基线、默认对齐、测量缓存和 WrapBox。
 > 固定位置、尺寸与子项独立的容器见 [Fixed](DesignFixed.md)。§14 是已完成切片的背景；
-> 后续缺口见 [未来路线](Roadmap.md#future-layout)。
+> 后续布局需求见[实施优先级](#166-实施优先级)。
 > 默认值升级（2026-09-07）：`CrossDefault`、Button/MenuButton 内容居中及 GUI
 > 布局参数归一化已实现，详见 §16。字体/主题度量和二维布局仍为后续工作。
 > 相关:`doc/DesignPopup.md`、`doc/HiDPI.md`(逻辑/物理坐标)、[平台事实与策略](Design.md#cross-platform-scope)。
@@ -487,7 +487,7 @@ setter 应用相同规则，未提供 `.Padding`/`.Paddings`/weight 修饰器时
 3. **已完成**：在 GUI setter 边界归一化 weight、spacing、padding、尺寸偏好
    中的负数和非有限数值。
 4. **待评估**：TextInput 建议宽度与字体容量度量；Padding 继续是控件／布局属性，不因主题成熟自动迁入样式。
-5. **需求触发**：Grid／FormLayout 的跨行列对齐；不改变 LinearBox 默认值或提前增加完整 FlexBox。见 [未来路线](Roadmap.md#future-layout)。
+5. **需求触发**：Grid／FormLayout 的跨行列对齐；不改变 LinearBox 默认值或提前增加完整 FlexBox。
 
 验证覆盖 HBox/VBox 默认值、方向切换与配置值回读、声明式修饰器撤销、Button
 骨架/MinSize/MaxSize/父级 tight 下的内容位置与 baseline、按钮内换行内容、显式

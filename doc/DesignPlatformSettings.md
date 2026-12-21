@@ -28,8 +28,8 @@ inside their backends while they have only backend consumers. Reuse does not
 require publishing an incomplete generic version or environment model. Queries
 about a specific presentation host must retain that host's context. Unknown or
 unavailable facts must not be replaced with invented versions or connectivity.
-See the [Settings extension decision](Settings.md#runtime-environment) and
-[roadmap](Roadmap.md#future-settings-environment) for current uses and revisit criteria.
+See the [Settings extension decision](Settings.md#runtime-environment) for
+current uses and revisit criteria.
 
 ## Interface
 

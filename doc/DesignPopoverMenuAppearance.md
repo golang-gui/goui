@@ -9,7 +9,7 @@
 >
 > 相关背景：[菜单模型与渲染](DesignMenu.md)、[Popover](DesignPopup.md)、
 > [样式系统](DesignStyle.md)、[透明表面](DesignTransparency.md)、
-> [阴影绘制](DesignShadow.md)、[实用化路线](Roadmap.md)。
+> [阴影绘制](DesignShadow.md)。
 
 ## 1. 目标与职责
 
@@ -27,8 +27,8 @@ GUI 使用独立的完整 Basic 兜底，包含菜单外壳和菜单项规则，
 重复绘制的背景和边框。MenuItem 仍是数据模型，不增加外观参数。
 
 单层及级联菜单键盘导航已实现，见 [菜单设计](DesignMenu.md#4-单层键盘导航)和
-[子菜单设计](DesignMenuSubmenu.md)。子菜单提供箭头列与展开反馈；后续范围见
-[路线](Roadmap.md#future-submenu)。工作区尺寸约束、位置退避和 ClearPath 已接入；
+[子菜单设计](DesignMenuSubmenu.md)。子菜单提供箭头列与展开反馈。
+工作区尺寸约束、位置退避和 ClearPath 已接入；
 通用圆角结构裁剪仍待评估，不新增
 鼠标穿透、窗口专用 Painter、隐式样式继承或第二套主题系统。
 

@@ -71,6 +71,7 @@ window, err := app.NewWindow(&gui.WindowOptions{
 
 两种 Options 的零值和 nil 均为 Auto。NewWindow 的 Auto 优先 Native；NewSurface
 的 Auto 使用 Overlay，对应当前桌面管理窗口与 Android/iOS 系统宿主的默认体验。
+菜单与下拉遵循宿主的呈现选择，不统一改为 Overlay。
 默认偏好属于 GUI 创建策略，不作为 platform 的 Popup 能力声明。配置复制后固定，
 系统绘制目标重建不改变它；不提供运行时 setter，也不预创建 Popup 探测能力。
 NewSurface 的配置在公开领取逻辑宿主时写入，非法配置不消耗领取机会。

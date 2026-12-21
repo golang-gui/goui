@@ -76,7 +76,7 @@ fallback 默认值是 **gui 自有常量**(`gui/settings.go`),不依赖 Label,�
 
 - **快照初始化**：创建 GUI Settings 时就在 GUI 线程读取首份解析快照，getter 只读快照、不直接查询平台；无效值和查询失败逐字段使用 GUI fallback。颜色复制为自有 RGBA64 值，不保留平台可变对象。变化时先替换完整快照再通知，首次轮询即可与初始快照比较。
 - **变化检测由 gui 在 UI 线程上驱动**。`Application.Run` 启动 `Settings.watch`，通过 `Application.NewTimer()` 每两秒在 GUI 线程读取、比较并通知；共用应用计时器调度器，不额外为 Settings 创建 ticker goroutine。Run 返回时停止计时器，过期回调不再查询或通知。创建应用但尚未 Run 时不轮询。
-- **platform 层不含 `NewSettings(onChanged)` 或后台 watcher**。当前为同步查询；X11内部复用原生事件处理光标设置，并不向GUI增加变化回调。原生设置变化通知替代GUI轮询属于 [待评估方向](Roadmap.md#future-settings-hidpi)，不能把轮询写成即时通知。
+- **platform 层不含 `NewSettings(onChanged)` 或后台 watcher**。当前为同步查询；X11内部复用原生事件处理光标设置，并不向GUI增加变化回调。原生设置变化通知替代GUI轮询仍待评估，不能把轮询写成即时通知。
 - **单一信号**(`Settings.ConnectChanged`,挂在 Settings 上而非外层 App):设置项增多时,一个 `func()` "变了,重读"即可,无需按项 diff;真出现具体的 per-setting 消费者再拆。
 - ui 层 getter 走 `App.Sync`(在 UI 线程直跑、否则投递并等待),读取始终线程安全。
 - ui 在首轮 build 前建立一条 Settings 变化连接，内部调用 RequestUpdate，与显式更新共用合并机制。初始化失败、更新失败及运行退出时断开；停止后的排队更新失效。用户在 build 中读取 Settings 即可，不必编写 OnSettingsChanged。固定主题参数仍可忽略系统值，相同样式表不重复下发到 GUI；普通应用状态仍须显式更新。
@@ -121,7 +121,7 @@ family可用时FontSize独立兜底。GTK settings.ini及GTK_THEME不属于新�
 启动缩放也从XSETTINGS／X Resources读取，保持既有进程环境覆盖优先级，运行期
 DPI变化不调整窗口几何。平台来源、资源归属和参考证据见
 [平台设置设计](DesignPlatformSettings.md#x11-desktop-settings-without-a-gtk-event-loop)，
-历史验收范围随对应修复保留在 Git 历史中；动态设置方向见[路线](Roadmap.md#future-settings-hidpi)。
+历史验收范围随对应修复保留在 Git 历史中；动态缩放的约束见 [HiDPI](HiDPI.md)。
 
 <a id="runtime-environment"></a>
 
@@ -166,4 +166,3 @@ DPI变化不调整窗口几何。平台来源、资源归属和参考证据见
 规定 XDG_CURRENT_DESKTOP 为标识列表，
 [Flutter 自适应方法](https://docs.flutter.dev/ui/adaptive-responsive/general)
 先测量再选择布局。以上文档核对于 2026-12-01，用于界定语义，不据此预建 GOUI 接口。
-后续进度见[路线图](Roadmap.md#future-settings-environment)。

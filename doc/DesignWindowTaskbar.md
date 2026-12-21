@@ -12,6 +12,9 @@ SkipTaskbar 只是请求省略该窗口的独立任务栏条目，与 Chrome、T
 Application.Windows 中，仍参与最后窗口关闭判断；不新增状态查询或运行时 setter。
 Linux Integrated 的透明 None 适配和 Native 回退均保留此选项。
 
+托盘与运行期本地通知属于独立的候选能力，按实际需求评估原生协议及资源归属。
+不以旧式托盘气泡替代现代通知，也不为此强制引入额外 Windows SDK runtime。
+
 ## 三平台边界
 
 - Windows x64：CreateWindowEx 的扩展样式增加 WS_EX_TOOLWINDOW，不设置
