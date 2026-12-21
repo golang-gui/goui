@@ -361,6 +361,9 @@ func newTextEditor(owner Widget, singleLine bool, padding geometry.Insets) *text
 			// Losing logical focus revokes a pending paste. Window activation
 			// changes (including a system permission sheet) keep this target.
 			t.pasteRevision++
+			// A filter may synchronously return focus to this same widget.
+			// The old pending edit still belongs to the previous focus grant.
+			t.inputRevision++
 			t.finishProvisional()
 			if t.owner.base().destroyed || t.suspended || t.owner.Focused() {
 				return
@@ -497,6 +500,7 @@ func (t *textEditor) setReadOnly(value bool) {
 	}
 	t.endTouchSelection()
 	t.readOnly = value
+	t.inputRevision++
 	model, epoch := t.model, t.mountEpoch
 	if value {
 		t.hideObscureHint()

@@ -970,3 +970,29 @@ func TestIMEEnterRejectedComposition(t *testing.T) {
 		t.Fatal("拒绝后错误提交了表单或保留了组合", submits, f.Text())
 	}
 }
+
+// 过滤器内部短暂换焦或切换只读后，旧请求不能在同一个控件的新绑定中写入。
+func TestIMEFilterRebindsSameEditor(t *testing.T) {
+	for _, action := range []string{"focus", "readOnly"} {
+		t.Run(action, func(t *testing.T) {
+			win, field, old := imeBinding(t, "abc")
+			field.SetInputFilter(func(textedit.Input) (string, bool) {
+				if action == "focus" {
+					win.SetFocusedWidget(nil)
+					win.SetFocusedWidget(field)
+				} else {
+					field.SetReadOnly(true)
+					field.SetReadOnly(false)
+				}
+				return "stale", true
+			})
+			if old.Apply(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "x"}) || win.imClient == old || field.Text() != "abc" {
+				t.Fatal("旧请求覆盖了重新绑定的编辑目标", field.Text())
+			}
+			field.SetInputFilter(nil)
+			if !win.imClient.Apply(platform.InputMethodResult{Kind: platform.InputMethodCommit, Text: "!"}) || field.Text() != "abc!" {
+				t.Fatal("新绑定无法输入", field.Text())
+			}
+		})
+	}
+}
