@@ -207,10 +207,37 @@ LinearBox／WrapBox 已支持同一套背景与边框绘制，单纯需要样式
 单纯的圆角背景也不等于圆角裁剪：孩子仍受矩形结构裁剪，
 需要安全留白时给内部容器设置 Padding，不宣称存在尚未提供的圆角 Clip 接口。
 
+### 保护容器边框
+
+多个子项共享同一块内容区时，容器可以实现 `gui.ChildrenClipper`。例如下面的
+面板允许自身绘制完整背景，所有子项和更深层后代都只能在内缩 4 DIP 的区域绘制。
+
+```go
+type Panel struct{ gui.WidgetBase }
+
+func (p *Panel) AddChild(child gui.Widget) {
+    p.WidgetBase.AddChild(p, child)
+}
+
+func (*Panel) ClipMode() gui.ClipMode { return gui.ClipChildren }
+
+func (p *Panel) ChildrenClipRect() geometry.Rectangle {
+    return (geometry.Rectangle{Size: p.Rect().Size}).Inset(4)
+}
+
+var _ gui.ChildrenClipper = (*Panel)(nil)
+```
+
+这里的 `geometry` 来自 `github.com/golang-gui/goui/core/geometry`。控件仍需通过布局
+安排子项。裁剪只限制绘制，不会移动子项或缩小普通命中区域。若布局已算出内容区，
+可以直接返回该局部矩形。只读当前几何，不在查询中刷新样式或布局。仅改变裁剪时
+应请求 Root 重绘。各组子项需要不同边界时使用独立视口，详见
+[子树裁剪](DesignWidgetPainter.md#所有后代共用的裁剪区域)。
+
 ### 控件树与布局
 
-`WidgetBase.AddChild(parent, child)` 是供控件实现使用的低层 helper。上例传入的是
-实际 SurfaceWidget，不能传 `&w.WidgetBase` 或另一个根容器。应用使用 Surface
+`WidgetBase.AddChild(parent, child)` 是供控件实现使用的低层 helper。上面的示例
+传入实际的 SurfaceWidget 或 Panel，不能传入内嵌的 WidgetBase 或另一个根容器。应用使用 Surface
 时只调用 SetChild，不绕过单子槽。
 
 公开单子容器实现 `gui.Bin`；公开多子容器实现 `gui.Container`，其 AddChild 包装
