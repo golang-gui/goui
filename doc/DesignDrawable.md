@@ -26,7 +26,9 @@ func IsDrawable(widget Widget) bool
 - 内置宿主尚未准备过有效屏幕绘制区域时返回 false。
 - 自身或任意祖先分配的宽或高非正时返回 false。
 - 从根裁剪开始，沿父链累加 DIP 原点，只与启用了 ClipChildren 的祖先内容边界和
-  自身启用 ClipSelf 时的分配矩形求交。有效裁剪为空时返回 false。未限制自身且
+  自身启用 ClipSelf 时的分配矩形求交。祖先实现 [ChildrenClipper](DesignWidgetPainter.md#所有后代共用的裁剪区域)
+  时，其内容边界为自身分配与局部 ChildrenClipRect 的交集。目标自身的
+  ChildrenClipRect 只限制其后代。有效裁剪为空时返回 false。未限制自身且
   分配完全离屏时，按目标控件的 PaintBounds 保守判断能否影响屏幕像素。
   查询不读取祖先的 PaintBounds，也不触发 StyleChanged。
 - true 表示可能绘制，不推断兄弟覆盖、窗口遮挡、透明度或最终 ClearPath 擦除。
@@ -37,6 +39,8 @@ func IsDrawable(widget Widget) bool
 宿主绘制和查询共用矩形相交规则。ScrollView 的内容负偏移及内部 viewport Widget
 已经表达滚动和裁剪，查询不读取 ScrollX／ScrollY，不判断容器具体类型。
 查询使用当前分配和声明的绘制范围，不预测尚未执行的布局。
+输入面板检查插入点是否仍然可见、触摸拖选计算可见文本区时同样使用祖先裁剪。
+普通指针命中仍按实际控件分配进行。
 
 ## 绘制遍历
 
@@ -58,7 +62,8 @@ WidgetBase.RequestPaint 先记录既有 Widget 请求意图，再决定是否转
    仍转发请求以清除旧像素。宿主按屏幕遍历序号判断，离屏绘制不参与，卸载清除记录。
 4. 其余情况下，只有确定当前不可绘制时才过滤请求。
 
-改变 ClipMode 时直接请求宿主重绘，以清除原有溢出像素或显示新放开的后代。
+改变 ClipMode 或独立于布局改变 ChildrenClipRect 时直接请求宿主重绘，
+以清除原有溢出像素或显示新放开的后代。
 不增加逐 Widget 待绘制队列。数据／资源失效标记仍由控件持有；滚动或重新显示引起
 正常宿主绘制时读取最新状态。RequestLayout 始终保留，例如离屏 Label 换行变化仍需
 更新内容高度和可见滚动条。Root.RequestPaint 与原生 PaintEvent 保持窗口级含义。

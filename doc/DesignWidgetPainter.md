@@ -372,8 +372,8 @@ Root 请求重绘，即使自身不可见，以清理原先绘制到外部的后
 | --- | --- | --- |
 | ClipNone（默认） | 继承 | 继承 |
 | ClipSelf | 限于自身分配 | 继承 |
-| ClipChildren | 继承 | 限于本层分配 |
-| ClipAll（ClipSelf &#124; ClipChildren） | 限于自身分配 | 限于本层分配 |
+| ClipChildren | 继承 | 限于本层分配，可用 ChildrenClipper 收窄 |
+| ClipAll（ClipSelf &#124; ClipChildren） | 限于自身分配 | 限于本层分配，可用 ChildrenClipper 收窄 |
 
 ```go
 func (*Viewport) ClipMode() gui.ClipMode { return gui.ClipChildren }
@@ -383,6 +383,39 @@ Label、Image、Icon、DrawingArea、DropDown 和 ProgressBar 声明 ClipSelf。
 Fixed 和滚动视口声明 ClipChildren。BorderBox 与 ContentBox 进一步将后代限制在
 已分配的内容区，保护边框和安全区。局部内容仍可在 Paint 内用
 `Save → IntersectClipRect → Restore` 收窄范围。该状态及用户变换不传给后代。
+
+### 所有后代共用的裁剪区域
+
+容器通过可选接口 `gui.ChildrenClipper` 声明一个对所有后代生效的矩形。
+单子容器、多子容器和有内部结构子项的控件都可以实现它。
+
+```go
+type ChildrenClipper interface {
+    ChildrenClipRect() geometry.Rectangle
+}
+```
+
+只有 `w.ClipMode() & gui.ClipChildren != 0` 时框架才查询此接口。矩形使用容器
+局部 DIP，原点相对于自身左上角。框架按容器自身的原点与倍率投影后，与继承
+裁剪及本层分配求交。负坐标和超出分配的部分按相同规则处理。宽高任一非正或
+任一分量非有限时跳过所有后代。需要完整区域时返回 `geometry.Rectangle{Size: w.Rect().Size}`。
+
+每次遍历容器时在子项循环前确定公共边界。各子树只能继续收窄，后代调用
+`Painter.SetClipRect` 也无法越过它。容器本身的 Paint 和 PaintBounds 不受该矩形
+限制。BorderBox 与 ContentBox 都返回实际子项的分配矩形，无有效子项时返回空矩形。
+
+在 GUI 线程读取当前几何，查询须廉价且无副作用。框架可能在 Paint 之外、
+StyleChanged 之前重复查询，也可能跳过查询。不要在查询中触发布局、解析样式、
+请求重绘或调用 IsDrawable。随布局变化的边界由正常布局更新，仅裁剪发生变化时
+直接请求 Root 重绘，确保收窄时清除旧像素、扩大时显露新内容。
+
+裁剪不改变布局、普通指针命中和语义边界。需要多个独立裁剪区域，或希望
+视口的布局边界同时约束命中时，可将各组内容放在独立视口内。外层按完整分配
+绘制装饰，在 Arrange 中将视口分配到局部 DIP 的内容矩形。视口声明
+`ClipChildren`，子项的位置相对于视口左上角。需要绝对定位时可直接使用
+`gui.Fixed`。例如[内缩视口用例](../tests/window/gui/clip_mode/main.go)把大于视口的
+内容放在负坐标，随内缩变化重新分配视口。祖先 Zoom 和设备缩放由绘制遍历及
+Painter 处理。视口是实际的控件树节点，布局、命中和语义应按该结构组织。
 
 ### 遍历与剔除
 
@@ -506,11 +539,13 @@ ScrollView
 └── horizontal ScrollBar
 ```
 
-- viewport 的矩形等于扣除可见滚动条后的 content area。
+- viewport 的矩形等于扣除外框安全边距、可见滚动条及间距后的 content area。
 - 普通内容以负 scroll offset 排列在 viewport 内；虚拟内容仍通过
   `Scrollable.LayoutVisible` 接收 offset。
 - viewport 通过 ClipChildren 将内容及后代限制在视口内。
 - 滚动条是后置兄弟节点，因而绘制和命中顺序都位于内容之上。
+- 内容视口的裁剪不适用于滚动条。若将其作为 ScrollView 的统一后代裁剪，
+  同级滚动条也会被裁出。外框内区由布局分配给视口及滚动条。
 - `ScrollView.Child()` 仍返回 content，但 content 的真实 `Parent()` 是 viewport。
 - 语义快照过滤 viewport 和滚动条，只暴露应用内容。
 
