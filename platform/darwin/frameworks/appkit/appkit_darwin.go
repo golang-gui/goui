@@ -1640,6 +1640,7 @@ func initNSWindow() {
 	NSWindowSel.PerformClose = objc.RegisterName("performClose:")
 	NSWindowSel.Close = objc.RegisterName("close")
 	NSWindowSel.SendEvent = objc.RegisterName("sendEvent:")
+	NSWindowSel.InstanceMethodForSelector = objc.RegisterName("instanceMethodForSelector:")
 	NSWindowSel.CanBecomeKeyWindow = objc.RegisterName("canBecomeKeyWindow")
 	NSWindowSel.CanBecomeMainWindow = objc.RegisterName("canBecomeMainWindow")
 	NSWindowSel.Frame = objc.RegisterName("frame")
@@ -1702,6 +1703,7 @@ var (
 		PerformClose                      objc.SEL
 		Close                             objc.SEL
 		SendEvent                         objc.SEL
+		InstanceMethodForSelector         objc.SEL
 		CanBecomeKeyWindow                objc.SEL
 		CanBecomeMainWindow               objc.SEL
 		Frame                             objc.SEL
@@ -1786,6 +1788,14 @@ func (w NSWindow) WindowNumber() NSInteger {
 func (w NSWindow) InitWith(contentRect NSRect, styleMask NSWindowStyleMask, backing NSBackingStoreType, defer_ bool) (res NSWindow) {
 	res.ID = w.Send(NSWindowSel.InitWith, contentRect, styleMask, backing, defer_)
 	return
+}
+
+// SuperSendEvent calls NSWindow's sendEvent: from a SendEvent override.
+// objc.SendSuper starts from the receiver's runtime class, so it recurses
+// forever once that class has been subclassed at runtime (as KVO does).
+func (w NSWindow) SuperSendEvent(event NSEvent) {
+	imp := objc.Send[uintptr](objc.ID(NSWindowClassId.Class), NSWindowSel.InstanceMethodForSelector, NSWindowSel.SendEvent)
+	purego.SyscallN(imp, uintptr(w.ID), uintptr(NSWindowSel.SendEvent), uintptr(event.ID))
 }
 
 func (w NSWindow) Center() {

@@ -3,8 +3,6 @@ package cocoa
 import (
 	"time"
 
-	"github.com/ebitengine/purego/objc"
-
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/platform/darwin/frameworks/iokit"
 	"github.com/golang-gui/goui/platform/events"
@@ -108,7 +106,7 @@ func windowSendEvent(self NSWindow, event NSEvent) {
 			}
 		}
 	}
-	objc.SendSuper[uintptr](self.ID, NSWindowSel.SendEvent, event.ID)
+	self.SuperSendEvent(event)
 }
 
 func mouseDown(self NSView, event NSEvent) {

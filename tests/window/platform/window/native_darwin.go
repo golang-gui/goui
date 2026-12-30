@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/ebitengine/purego/objc"
 	"github.com/golang-gui/goui/core/geometry"
 	"github.com/golang-gui/goui/platform"
 	"github.com/golang-gui/goui/platform/darwin/frameworks/appkit"
@@ -200,7 +201,32 @@ func controlsRectClose(a, b geometry.Rectangle) bool {
 }
 
 func checkNativeGeometry(plat platform.Platform) {
+	checkSubclassedSendEvent(plat)
 	checkWindowChromeMouseDownCannotMove(plat)
 	checkWindowControls(plat)
 	checkMacOSZoomState(plat)
+}
+
+// KVO 会在运行时为窗口创建子类；此后 sendEvent: 仍须到达 NSWindow，不能递归。
+func checkSubclassedSendEvent(plat platform.Platform) {
+	win, err := plat.NewWindow(geometry.Size{Width: 320, Height: 200}, func(platform.Event) {}, platform.WindowOptions{})
+	if err != nil {
+		panic(err)
+	}
+	defer win.Destroy()
+	foundation.AutoReleasePool(func() {
+		native := foundation.Cast[appkit.NSWindow](foundation.ID(win.NativeHandle()))
+		observer := foundation.ID(objc.GetClass("NSObject")).Send(objc.RegisterName("new"))
+		defer observer.Send(objc.RegisterName("release"))
+		key := foundation.ID(objc.GetClass("NSString")).Send(objc.RegisterName("stringWithUTF8String:"), "title")
+		class := native.Send(objc.RegisterName("class"))
+		native.Send(objc.RegisterName("addObserver:forKeyPath:options:context:"), observer, key, 0, 0)
+		defer native.Send(objc.RegisterName("removeObserver:forKeyPath:"), observer, key)
+		if native.ID.Class() == objc.Class(class) {
+			panic("KVO did not subclass the window")
+		}
+		event := appkit.NSEventClassId.OtherEventWithType(appkit.NSEventTypeApplicationDefined,
+			foundation.NSPoint{}, 0, 0, native.WindowNumber(), appkit.NSGraphicsContext{}, 0, 0, 0)
+		native.Send(appkit.NSWindowSel.SendEvent, event.ID)
+	})
 }
