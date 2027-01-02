@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/ebitengine/purego/objc"
 	"github.com/golang-gui/goui/core/geometry"
@@ -209,7 +210,16 @@ func checkNativeGeometry(plat platform.Platform) {
 
 // KVO 会在运行时为窗口创建子类；此后 sendEvent: 仍须到达 NSWindow，不能递归。
 func checkSubclassedSendEvent(plat platform.Platform) {
-	win, err := plat.NewWindow(geometry.Size{Width: 320, Height: 200}, func(platform.Event) {}, platform.WindowOptions{})
+	type keyStroke struct {
+		kind events.EventType
+		key  events.Key
+	}
+	var got []keyStroke
+	win, err := plat.NewWindow(geometry.Size{Width: 320, Height: 200}, func(event platform.Event) {
+		if keyEvent, ok := event.(events.KeyEvent); ok {
+			got = append(got, keyStroke{keyEvent.EventType, keyEvent.Key})
+		}
+	}, platform.WindowOptions{})
 	if err != nil {
 		panic(err)
 	}
@@ -228,5 +238,21 @@ func checkSubclassedSendEvent(plat platform.Platform) {
 		event := appkit.NSEventClassId.OtherEventWithType(appkit.NSEventTypeApplicationDefined,
 			foundation.NSPoint{}, 0, 0, native.WindowNumber(), appkit.NSGraphicsContext{}, 0, 0, 0)
 		native.Send(appkit.NSWindowSel.SendEvent, event.ID)
+
+		// 原生窗口必须把键盘事件交给第一响应者；仅返回而吞掉事件也应失败。
+		text := foundation.ToNSString("a")
+		defer text.Release()
+		for _, kind := range []appkit.NSEventType{appkit.NSEventTypeKeyDown, appkit.NSEventTypeKeyUp} {
+			keyEvent := appkit.NSEventClassId.KeyEventWithType(kind,
+				foundation.NSPoint{}, 0, 0, native.WindowNumber(), appkit.NSGraphicsContext{}, text, text, false, 0)
+			if !keyEvent.Valid() {
+				panic(fmt.Sprintf("无法创建原生键盘事件 %d", kind))
+			}
+			native.Send(appkit.NSWindowSel.SendEvent, keyEvent.ID)
+		}
+		want := []keyStroke{{events.KeyDown, events.KeyA}, {events.KeyUp, events.KeyA}}
+		if !slices.Equal(got, want) {
+			panic(fmt.Sprintf("KVO 窗口键盘事件：收到 %v，预期 %v", got, want))
+		}
 	})
 }
